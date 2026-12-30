@@ -97,6 +97,55 @@ fn sections_carry_the_right_types_and_flags() {
 }
 
 #[test]
+fn explicit_empty_sections_survive_without_labels() {
+    let b =
+        elf(".section .note.GNU-stack,\"\",@progbits\n.data\n.pushsection .other\n.popsection\n");
+    let secs = sections_of(&b);
+    assert!(secs.contains(&(".note.GNU-stack".into(), 1, 0, 0)));
+    assert!(secs.contains(&(".other".into(), 1, 0, 0)));
+    assert!(secs.contains(&(".data".into(), 1, 3, 0)));
+    assert!(!secs.iter().any(|s| s.0 == ".text"), "implicit section");
+}
+
+#[test]
+fn elf_types_and_entry_sizes_survive_section_switches() {
+    let src = concat!(
+        ".section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"a\"\n",
+        ".text\nf: ret\n.section .rodata.str1.1\n.asciz \"b\"\n",
+        ".section .init_array,\"aw\",@init_array\n.quad f\n",
+        ".section .fini_array.65535\n",
+        ".section .custom,\"aw\",%preinit_array\n",
+        ".section .vendor,\"\",@0x7000001e\n",
+        ".section .numeric,\"aw\",@8\n.space 3\n",
+    );
+    let b = elf(src);
+    let secs = sections_of(&b);
+    let shoff = u64at(&b, 0x28) as usize;
+    let check = |name: &str, ty, flags, size, entsize| {
+        let i = secs.iter().position(|s| s.0 == name).unwrap();
+        assert_eq!(secs[i], (name.to_owned(), ty, flags, size));
+        assert_eq!(u64at(&b, shoff + i * 64 + 56), entsize, "{name}");
+    };
+    check(".rodata.str1.1", 1, 0x32, 4, 1);
+    check(".init_array", 14, 3, 8, 8);
+    check(".fini_array.65535", 15, 3, 0, 8);
+    check(".custom", 16, 3, 0, 8);
+    check(".vendor", 0x7000001e, 0, 0, 0);
+    check(".numeric", 8, 3, 3, 0);
+
+    let b = elf_for("i386", ".section .callbacks,\"aw\",@14\n.long f\n");
+    let i = sections_of32(&b)
+        .iter()
+        .position(|s| s.0 == ".callbacks")
+        .unwrap();
+    assert_eq!(u32at(&b, u32at(&b, 0x20) as usize + i * 40 + 36), 4);
+
+    assert!(errors(".section .x,\"a\",@typo\n").contains("unsupported ELF section type"));
+    assert!(errors(".section .x,\"a\",@0x100000000\n").contains("invalid ELF section type"));
+    assert!(errors(".section .x,\"aM\",@progbits,0\n").contains("positive entry size"));
+}
+
+#[test]
 fn built_in_section_names_carry_their_own_flags() {
     // Every expectation is `x86_64-elf-as --64`'s for the same source. GNU as
     // opens `.text`, `.data` and `.bss` before it reads a line, so a

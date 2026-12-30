@@ -22,6 +22,17 @@ pub enum SectionKind {
     /// Zero-filled at load time (`.bss`).
     Nobits,
     Note,
+    InitArray,
+    FiniArray,
+    PreinitArray,
+    /// A numeric ELF section type, including processor-specific types.
+    Elf(u32),
+}
+
+impl SectionKind {
+    pub(crate) fn is_pointer_array(self) -> bool {
+        matches!(self, Self::InitArray | Self::FiniArray | Self::PreinitArray)
+    }
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
@@ -676,7 +687,10 @@ pub struct Section {
     pub flags: SectionFlags,
     /// Required alignment of the section itself.
     pub align: u64,
-    /// Entry size for mergeable sections; 0 otherwise.
+    /// Whether a source directive explicitly opened this section. An empty
+    /// declaration such as `.note.GNU-stack` still conveys information.
+    pub(crate) explicit: bool,
+    /// Entry size for mergeable sections and pointer arrays, or zero.
     pub entsize: u64,
     pub frags: Vec<Fragment>,
     /// Total size after the last layout pass.
@@ -731,6 +745,7 @@ impl Section {
             kind,
             flags,
             align: 1,
+            explicit: false,
             entsize: 0,
             frags: Vec::new(),
             size: 0,

@@ -31,6 +31,9 @@ const SHT_RELA: u32 = 4;
 const SHT_REL: u32 = 9;
 const SHT_NOBITS: u32 = 8;
 const SHT_NOTE: u32 = 7;
+const SHT_INIT_ARRAY: u32 = 14;
+const SHT_FINI_ARRAY: u32 = 15;
+const SHT_PREINIT_ARRAY: u32 = 16;
 const SHT_MIPS_DWARF: u32 = 0x7000_001e;
 const EM_MIPS: u16 = 8;
 
@@ -55,6 +58,18 @@ const STT_FUNC: u8 = 2;
 const STT_SECTION: u8 = 3;
 const STT_FILE: u8 = 4;
 const STT_TLS: u8 = 6;
+
+/// Give numeric type names the same layout rules as their named forms.
+pub(crate) fn numeric_kind(ty: u32) -> SectionKind {
+    match ty {
+        SHT_NOBITS => SectionKind::Nobits,
+        SHT_NOTE => SectionKind::Note,
+        SHT_INIT_ARRAY => SectionKind::InitArray,
+        SHT_FINI_ARRAY => SectionKind::FiniArray,
+        SHT_PREINIT_ARRAY => SectionKind::PreinitArray,
+        other => SectionKind::Elf(other),
+    }
+}
 
 /// Which ELF class is being written. Everything whose width or layout differs
 /// between the two goes through here rather than through a scattering of
@@ -281,14 +296,8 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     let mut sec_index: HashMap<SectionId, u16> = HashMap::new();
     let mut emitted: Vec<SectionId> = Vec::new();
 
-    // NASM writes every section a `section` directive named, empty or not,
-    // and the initial `.text` its standard macros select only when something
-    // went into it: a data-only NASM program has no `.text` in its object.
-    let nasm_named =
-        |id| asm.options.dialect == crate::lexer::Dialect::Nasm && asm.nasm.opened.contains(&id);
     // The sections the target writes of its own accord keep the type and
-    // flags their psABI gives them, which the section model has no room for:
-    // see `Architecture::elf_attributes`.
+    // flags their psABI gives them. See `Architecture::elf_attributes`.
     let attributes: HashMap<&'static str, (u32, u64)> = asm
         .attribute_sections()
         .iter()
@@ -306,7 +315,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         })
         .collect();
     for s in &asm.sections {
-        let keep_empty = nasm_named(s.id) || labelled.contains(&s.id);
+        let keep_empty = s.explicit || labelled.contains(&s.id);
         if s.size == 0 && s.frags.is_empty() && !keep_empty {
             continue;
         }
@@ -319,6 +328,10 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             ty: match s.kind {
                 SectionKind::Nobits => SHT_NOBITS,
                 SectionKind::Note => SHT_NOTE,
+                SectionKind::InitArray => SHT_INIT_ARRAY,
+                SectionKind::FiniArray => SHT_FINI_ARRAY,
+                SectionKind::PreinitArray => SHT_PREINIT_ARRAY,
+                SectionKind::Elf(ty) => ty,
                 // MIPS gives DWARF sections a type of their own, in both GNU
                 // as and llvm-mc.
                 SectionKind::Progbits

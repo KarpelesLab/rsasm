@@ -105,6 +105,22 @@ fn links_a_freestanding_program_in_memory() {
 }
 
 #[test]
+fn an_empty_gnu_stack_section_sets_the_stack_permissions() {
+    for (flags, permissions) in [("", 6), ("x", 7)] {
+        let src =
+            format!(".globl _start\n_start: ret\n.section .note.GNU-stack,\"{flags}\",@progbits\n");
+        let image = link::link(
+            vec![("entry.o".to_string(), object(&src))],
+            &Options::new(),
+            &mut DiagBag::new(),
+        )
+        .expect("the link succeeds");
+        let stack = segment(&image, 0x6474_e551).expect("PT_GNU_STACK");
+        assert_eq!(u32at(&image, stack + 4), permissions);
+    }
+}
+
+#[test]
 fn a_named_entry_symbol_is_used() {
     let src = "\
         .text\n\

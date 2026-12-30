@@ -89,6 +89,7 @@ impl Assembler {
             // ---- sections -------------------------------------------------
             ".text" | ".data" | ".bss" | ".rodata" => {
                 let id = self.standard_section(&text);
+                self.section_mut(id).explicit = true;
                 self.set_section(id);
                 true
             }
@@ -1118,7 +1119,7 @@ impl Assembler {
         // `SHF_TLS` is ELF's alone, so a COFF or Mach-O section that happens
         // to be called `.tdata` is an ordinary one there.
         flags.tls &= self.options.format == crate::output::Format::Elf;
-        let mut entsize = 0u64;
+        let mut entsize = None;
 
         // A COFF section's attributes are its own: flag letters that mean
         // different things, and a COMDAT selection where ELF has a type.
@@ -1173,35 +1174,41 @@ impl Assembler {
                 if cur.eat_punct(Punct::At).is_none() {
                     cur.eat_punct(Punct::Percent);
                 }
-                // A type may also be written as its number, as llvm-mc writes
-                // `@0x7000001e` for MIPS's DWARF sections; any such section
-                // holds bits.
-                if let TokKind::Int(_) = cur.peek().kind {
-                    cur.advance();
-                } else if let Some((tn, _)) = self.expect_name(cur)
+                if let Some(written) = self.elf_section_kind(cur)
                     && !standing
+                    && !kind.is_pointer_array()
                 {
-                    let t = self.interner.get(tn).to_ascii_lowercase();
-                    kind = match t.as_str() {
-                        "nobits" => SectionKind::Nobits,
-                        "note" => SectionKind::Note,
-                        _ => SectionKind::Progbits,
-                    };
+                    kind = written;
                 }
-                if cur.eat_punct(Punct::Comma).is_some()
+                if flags.merge
+                    && cur.eat_punct(Punct::Comma).is_some()
                     && let Some(e) = self.parse_expr(cur)
-                    && !standing
                 {
                     entsize = self
                         .eval_absolute(e, "section entry size")
-                        .unwrap_or(0)
-                        .max(0) as u64;
+                        .and_then(|n| u64::try_from(n).ok());
                 }
             }
         }
 
         let id = self.get_or_create_section(name, kind, flags, 1);
-        self.section_mut(id).entsize = entsize;
+        if kind.is_pointer_array() {
+            entsize = Some(u64::from(
+                self.target().pointer_bytes(&self.target().initial_state()),
+            ));
+        }
+        // A bare reopen must not clear the original entry size.
+        let section = self.section_mut(id);
+        if !section.explicit
+            && let Some(n) = entsize
+        {
+            section.entsize = n;
+        }
+        section.explicit = true;
+        if section.flags.merge && section.entsize == 0 {
+            self.diags
+                .error(span, "a mergeable section needs a positive entry size");
+        }
         if push {
             self.push_section_stack();
         }
@@ -1210,6 +1217,38 @@ impl Assembler {
             self.dwarf_section_named(id);
         }
         true
+    }
+
+    /// The type after `@` or `%` can be a number. Clang uses this form
+    /// for processor-specific types such as MIPS's `@0x7000001e`.
+    fn elf_section_kind(&mut self, cur: &mut Cursor<'_>) -> Option<SectionKind> {
+        if let TokKind::Int(n) = cur.peek().kind {
+            let tok = cur.advance();
+            return match u32::try_from(n) {
+                Ok(n) if n != 0 => Some(crate::output::elf::numeric_kind(n)),
+                _ => {
+                    self.diags
+                        .error(tok.span, "invalid ELF section type number");
+                    None
+                }
+            };
+        }
+        let (name, span) = self.expect_name(cur)?;
+        let name = self.interner.get(name).to_ascii_lowercase();
+        Some(match name.as_str() {
+            "progbits" => SectionKind::Progbits,
+            "nobits" => SectionKind::Nobits,
+            "note" => SectionKind::Note,
+            "init_array" => SectionKind::InitArray,
+            "fini_array" => SectionKind::FiniArray,
+            "preinit_array" => SectionKind::PreinitArray,
+            "unwind" if self.target().elf_machine() == 62 => SectionKind::Elf(0x7000_0001),
+            _ => {
+                self.diags
+                    .error(span, format!("unsupported ELF section type `{name}`"));
+                return None;
+            }
+        })
     }
 
     // ---- symbols ----------------------------------------------------------
@@ -1907,6 +1946,14 @@ fn builtin_section_kind(name: &str) -> Option<(SectionKind, SectionFlags)> {
         }
         _ if builtin_section(name, ".rodata") || name == ".rodata1" => {
             (SectionKind::Progbits, SectionFlags::rodata())
+        }
+        _ if builtin_section(name, ".init_array") => (SectionKind::InitArray, SectionFlags::data()),
+        _ if builtin_section(name, ".fini_array") => (SectionKind::FiniArray, SectionFlags::data()),
+        _ if builtin_section(name, ".preinit_array") => {
+            (SectionKind::PreinitArray, SectionFlags::data())
+        }
+        _ if builtin_section(name, ".note") && name != ".note.GNU-stack" => {
+            (SectionKind::Note, SectionFlags::default())
         }
         _ if builtin_section(name, ".tdata") => (SectionKind::Progbits, tls),
         _ if builtin_section(name, ".tbss") => (SectionKind::Nobits, tls),

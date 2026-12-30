@@ -992,7 +992,7 @@ impl Assembler {
         if explicit_align {
             self.nasm.explicit_align.insert(id);
         }
-        self.nasm.opened.insert(id);
+        self.section_mut(id).explicit = true;
         self.set_section(id);
         self.nasm.absolute = None;
     }
