@@ -108,6 +108,11 @@ disables an extension, for example `--mcpu=68020,no-68851`.
         tblsn.l 4(a0),d4
 ```
 
+A 68020 full extension word can suppress the base with `za0`–`za7` or
+`zpc`, and the index with `zd0`–`zd7` or `za0`–`za7`. For instance,
+`move.l 4(za2,zd2.l*2),d0` encodes both suppression bits. Motorola syntax
+retains the unused index size and scale. GNU syntax clears those bits.
+
 The CPU32 lookup instructions `tblu`, `tblun`, `tbls` and `tblsn` accept
 byte, word and long sizes with a register pair or a memory operand.
 

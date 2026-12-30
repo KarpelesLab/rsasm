@@ -88,19 +88,19 @@ impl G {
             Mode::PreDec(n) => G::Dec(*n),
             Mode::Indexed {
                 base, index: None, ..
-            } if *base != Base::None => G::Disp {
-                pc: *base == Base::Pc,
+            } if !base.suppressed() => G::Disp {
+                pc: base.is_pc(),
                 reg: match base {
                     Base::A(n) => Some(*n),
                     _ => None,
                 },
             },
             Mode::Indexed { base, .. } => G::Full {
-                pc: *base == Base::Pc,
+                pc: base.is_pc(),
                 memind: false,
             },
             Mode::MemInd { base, .. } => G::Full {
-                pc: *base == Base::Pc,
+                pc: base.is_pc(),
                 memind: true,
             },
             Mode::RegList(m) => G::List(*m),

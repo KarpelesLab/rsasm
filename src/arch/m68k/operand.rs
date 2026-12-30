@@ -55,6 +55,8 @@ pub struct Index {
     pub scale: u8,
     /// Whether the size was written rather than taken by default.
     pub(crate) sized: bool,
+    /// The register number is present but the CPU ignores this index.
+    pub(crate) suppressed: bool,
     pub span: Span,
 }
 
@@ -62,8 +64,28 @@ pub struct Index {
 pub enum Base {
     A(u8),
     Pc,
+    Za(u8),
+    Zpc,
     /// No base register at all: the 68020's `(d,Xn)`.
     None,
+}
+
+impl Base {
+    pub(crate) fn is_pc(self) -> bool {
+        matches!(self, Base::Pc | Base::Zpc)
+    }
+
+    pub(crate) fn suppressed(self) -> bool {
+        matches!(self, Base::None | Base::Za(_) | Base::Zpc)
+    }
+
+    pub(crate) fn full_field(self) -> u16 {
+        match self {
+            Base::A(n) | Base::Za(n) => 0o60 | u16::from(n),
+            Base::Pc | Base::Zpc => 0o73,
+            Base::None => 0o60,
+        }
+    }
 }
 
 /// Where a 68020 memory-indirect index is applied.
@@ -606,6 +628,11 @@ impl Parser<'_, '_> {
                     Reg::Ctl(rid::CCR) => Some(Mode::Ccr),
                     Reg::Ctl(rid::USP) => Some(Mode::Usp),
                     Reg::Ctl(id) => Some(Mode::Ctl(id)),
+                    Reg::Za(_) | Reg::Zd(_) | Reg::Zpc => {
+                        self.cx
+                            .error(span, "a suppressed register requires an indexed address");
+                        None
+                    }
                     Reg::Pc => {
                         self.cx
                             .error(span, "`pc` can only be a base register, as in `label(pc)`");
@@ -861,12 +888,20 @@ impl Parser<'_, '_> {
                     base = Base::A(a);
                     have_base = true;
                 }
-                Reg::Pc if !have_base => {
+                Reg::Za(a) if plain && !have_base => {
+                    base = Base::Za(a);
+                    have_base = true;
+                }
+                Reg::Pc | Reg::Zpc if !have_base => {
                     if !plain {
                         self.cx.error(r.span, "`pc` cannot be an index register");
                         return None;
                     }
-                    base = Base::Pc;
+                    base = if r.reg == Reg::Zpc {
+                        Base::Zpc
+                    } else {
+                        Base::Pc
+                    };
                     have_base = true;
                 }
                 _ => {
@@ -883,7 +918,12 @@ impl Parser<'_, '_> {
     }
 
     fn index_of(&mut self, r: RegTok) -> Option<Index> {
-        let Some(reg) = r.reg.index_bits() else {
+        let suppressed = matches!(r.reg, Reg::Za(_) | Reg::Zd(_));
+        let Some(reg) = (match r.reg {
+            Reg::Za(n) => Some(n | 8),
+            Reg::Zd(n) => Some(n),
+            other => other.index_bits(),
+        }) else {
             self.cx.error(
                 r.span,
                 "an index register must be a data or address register",
@@ -898,9 +938,15 @@ impl Parser<'_, '_> {
         let long = r.long.unwrap_or(self.gnu);
         Some(Index {
             reg,
-            long,
-            scale: r.scale.unwrap_or(1),
+            // GNU clears unused index size/scale bits, vasm retains them.
+            long: long && !(suppressed && self.gnu),
+            scale: if suppressed && self.gnu {
+                1
+            } else {
+                r.scale.unwrap_or(1)
+            },
             sized: r.long.is_some(),
+            suppressed,
             span: r.span,
         })
     }
@@ -911,6 +957,8 @@ impl Parser<'_, '_> {
         let base = match r.reg {
             Reg::A(a) if r.long.is_none() => Base::A(a),
             Reg::Pc if r.long.is_none() => Base::Pc,
+            Reg::Za(a) if r.long.is_none() => Base::Za(a),
+            Reg::Zpc if r.long.is_none() => Base::Zpc,
             _ => {
                 self.cx
                     .error(r.span, "`@` needs an address register or `pc` before it");

@@ -65,7 +65,7 @@ pub fn class(op: &Operand) -> u16 {
         Mode::Ind(_) => IND,
         Mode::PostInc(_) => POST,
         Mode::PreDec(_) => PRE,
-        Mode::Indexed { base: Base::Pc, .. } | Mode::MemInd { base: Base::Pc, .. } => PCREL,
+        Mode::Indexed { base, .. } | Mode::MemInd { base, .. } if base.is_pc() => PCREL,
         Mode::Indexed { .. } | Mode::MemInd { .. } => DISP,
         Mode::Abs(_) => ABS,
         Mode::Imm(..) => IMM,
@@ -549,7 +549,7 @@ fn index_bits(ix: &Index) -> u16 {
 fn full(index: Option<&Index>, suppress_base: bool, bd: Field, iis: u16, od: Field) -> Alt {
     let mut ext = 0x0100 | bd.bd_bits() << 4 | iis;
     match index {
-        Some(ix) => ext |= index_bits(ix),
+        Some(ix) => ext |= index_bits(ix) | (u16::from(ix.suppressed) << 6),
         None => ext |= 0x40,
     }
     if suppress_base {
@@ -622,12 +622,9 @@ fn indexed(
     {
         need_020(cx, cpu, ix.span, "a scaled index")?;
     }
-    let reg = match base {
-        Base::A(n) => n,
-        _ => 0,
-    };
-
     match base {
+        Base::Za(_) | Base::Zpc => suppressed(cx, base, disp, index, cpu, span),
+        _ if index.is_some_and(|ix| ix.suppressed) => suppressed(cx, base, disp, index, cpu, span),
         Base::None => {
             need_020(cx, cpu, span, "an operand with no base register")?;
             let bd = match disp {
@@ -638,7 +635,7 @@ fn indexed(
             alt.field = 0o60;
             Some(vec![alt])
         }
-        Base::A(_) => {
+        Base::A(reg) => {
             let Some(v) = disp else {
                 return Some(vec![match index {
                     None => Alt::field(2, reg),
@@ -743,6 +740,23 @@ fn indexed(
         }
         Base::Pc => pc_relative(cx, disp, index, cpu, span),
     }
+}
+
+/// An explicit suppressed register always needs a full extension word,
+/// even for an address that fits the short displacement or indirect form.
+fn suppressed(
+    cx: &mut AsmCtx<'_>,
+    base: Base,
+    disp: &Option<Value>,
+    index: &Option<Index>,
+    cpu: Cpu,
+    span: Span,
+) -> Option<Vec<Alt>> {
+    need_020(cx, cpu, span, "a suppressed base or index register")?;
+    let bd = full_disp(cx, disp, base.is_pc())?;
+    let mut alt = full(index.as_ref(), base.suppressed(), bd, 0, Field::Null);
+    alt.field = base.full_field();
+    Some(vec![alt])
 }
 
 /// A 16-bit displacement or a 32-bit base displacement, for the no-base form.
@@ -927,6 +941,33 @@ fn pc_relative(
     Some(alts)
 }
 
+/// In full extension words, GNU represents an explicit zero by a null
+/// displacement. Motorola syntax keeps the word requested by the source.
+/// A missing displacement is null in both dialects.
+fn full_disp(cx: &mut AsmCtx<'_>, value: &Option<Value>, pc: bool) -> Option<Field> {
+    let Some(v) = value else {
+        return Some(Field::Null);
+    };
+    no_brief_word(cx, v);
+    let n = cx.constant(v.e);
+    let target = pc && pc_is_target(cx, v);
+    if n == Some(0) && v.width.is_none() && cx.dialect == Dialect::Gas {
+        return Some(Field::Null);
+    }
+    let long = match v.width {
+        Some(w) => w == Width::L,
+        None => n.is_none_or(|n| !fits_i16(n)),
+    };
+    if !target
+        && let Some(n) = n
+        && (!fits_32(n) || !long && !fits_i16(n))
+    {
+        cx.error(v.span, "displacement does not fit the specified width");
+        return None;
+    }
+    Some(disp_field(cx, v, long, target))
+}
+
 fn mem_indirect(
     cx: &mut AsmCtx<'_>,
     base: Base,
@@ -935,42 +976,20 @@ fn mem_indirect(
     od: &Option<Value>,
     _span: Span,
 ) -> Option<Alt> {
-    let pc = base == Base::Pc;
-    // GNU as sizes both displacements alike: a value not known yet is 32
-    // bits, a constant the shortest of null, word and long that holds it.
-    let field = |cx: &mut AsmCtx<'_>, v: &Option<Value>, pc: bool| {
-        let Some(v) = v else {
-            return Field::Null;
-        };
-        no_brief_word(cx, v);
-        let target = pc && pc_is_target(cx, v);
-        let long = match (v.width, cx.constant(v.e)) {
-            (Some(w), _) => w == Width::L,
-            (None, _) if target => true,
-            (None, Some(0)) => return Field::Null,
-            (None, Some(n)) => !fits_i16(n),
-            (None, None) => true,
-        };
-        disp_field(cx, v, long, target)
-    };
-    let bd_field = field(cx, bd, pc);
-    let od_field = field(cx, od, false);
+    let bd_field = full_disp(cx, bd, base.is_pc())?;
+    let od_field = full_disp(cx, od, false)?;
     let od_bits = od_field.bd_bits();
     let iis = match index {
-        Some((_, IndexAt::Post)) => 4 | od_bits,
+        Some((ix, IndexAt::Post)) if !ix.suppressed => 4 | od_bits,
         _ => od_bits,
     };
     let mut alt = full(
         index.as_ref().map(|(i, _)| i),
-        base == Base::None,
+        base.suppressed(),
         bd_field,
         iis,
         od_field,
     );
-    alt.field = match base {
-        Base::A(n) => 0o60 | n as u16,
-        Base::None => 0o60,
-        Base::Pc => 0o73,
-    };
+    alt.field = base.full_field();
     Some(alt)
 }

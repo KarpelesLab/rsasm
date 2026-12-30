@@ -21,6 +21,10 @@ pub enum Reg {
     D(u8),
     /// `a0`-`a7`, including `sp` (and `fp`, in GNU syntax).
     A(u8),
+    /// Suppressed index and base registers in a full extension word.
+    Zd(u8),
+    Za(u8),
+    Zpc,
     /// `fp0`-`fp7`.
     Fp(u8),
     /// The program counter, only meaningful as a base register.
@@ -43,9 +47,7 @@ impl Reg {
 
 /// Registers named in `tc-m68k.c`'s `init_table` outside its block of `movec`
 /// control registers, which [`MOVEC_REGS`] holds. Only those some instruction
-/// here takes are listed: the suppressed
-/// `zd0`/`za0`/`zpc` and the coprocessor numbers `cop0`-`cop7` are left out,
-/// and stay ordinary symbols.
+/// here takes are listed. Coprocessor numbers remain ordinary symbols.
 const NAMED: &[(&str, u16)] = &[
     ("ac", rid::AC),
     ("ac0", rid::TT0),
@@ -111,6 +113,14 @@ pub fn lookup(name: &str, gnu: bool) -> Option<Reg> {
             _ => {}
         }
     }
+    if let [b'z', kind, digit @ b'0'..=b'7'] = b {
+        let n = digit - b'0';
+        match kind {
+            b'd' => return Some(Reg::Zd(n)),
+            b'a' => return Some(Reg::Za(n)),
+            _ => {}
+        }
+    }
     if b.len() == 3 && name.starts_with("fp") && (b'0'..=b'7').contains(&b[2]) {
         return Some(Reg::Fp(b[2] - b'0'));
     }
@@ -118,6 +128,7 @@ pub fn lookup(name: &str, gnu: bool) -> Option<Reg> {
         "sp" | "ssp" => Reg::A(7),
         "fp" if gnu => Reg::A(6),
         "pc" => Reg::Pc,
+        "zpc" => Reg::Zpc,
         _ => {
             let id = NAMED
                 .binary_search_by(|(n, _)| (*n).cmp(name))

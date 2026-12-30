@@ -2899,3 +2899,52 @@ const GNU_54455: &[(&str, &str)] = &[
     (r#"mvsb (%a0)+,%d3"#, "77 18"),
     (r#"mov3ql #3,%d4"#, "a7 44"),
 ];
+
+#[test]
+fn suppressed_68020_base_and_index_registers() {
+    // m68k-elf-as 2.47 clears suppressed index size/scale bits, while
+    // vasmm68k_mot 2.0f -no-opt retains them.
+    gas(
+        "move.l 4(%za2,%zd2.l*2),%d0\nmove.l %za2@(4,%d1:w),%d0",
+        "20 32 21 e0 00 04 20 32 11 a0 00 04",
+    );
+    mot(
+        " move.l 4(za2,zd2.l*2),d0\n move.l ([8,a1],zd3.l,4),d0",
+        "20 32 2b e0 00 04 20 31 39 62 00 08 00 04",
+    );
+    mot(
+        " move.l (za2),d0\n move.l (zpc),d0",
+        "20 32 01 d0 20 3b 01 d0",
+    );
+    mot(" move.l 4(a1,za3.w),d0", "20 31 b1 60 00 04");
+    gas("move.l 4(%zpc,%d3.w),%d0", "20 3b 31 a0 00 04");
+    assert_eq!(
+        hex(&text_dialect(
+            "68020",
+            Motorola,
+            " move.l ([8,zpc],d1.w,4),d0"
+        )),
+        "20 3b 11 a6 00 06 00 04"
+    );
+    assert_eq!(
+        relocs(
+            "68020",
+            Gas,
+            "move.l ext(%zpc,%d1.w),%d0\nmove.l ext(%za1,%d1.w),%d0"
+        ),
+        [(4, 4, 2), (12, 1, 0)]
+    );
+    for arch in ["68000", "68010", "cfv4e"] {
+        errors_dialect(arch, Motorola, " move.l (za2),d0");
+        errors_dialect(arch, Motorola, " move.l (a1,zd2.l),d0");
+    }
+    for src in [
+        " move.l za1,d0",
+        " move.l d0,4(zpc)",
+        " move.l (za2)+,d0",
+        " move.l 40000.w(za1),d0",
+        " move.l (a1,zpc.l),d0",
+    ] {
+        errors_dialect("68020", Motorola, src);
+    }
+}
