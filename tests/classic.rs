@@ -170,6 +170,86 @@ fn pdp11_mode_fields_extensions_and_eis_fis() {
 }
 
 #[test]
+fn pdp11_fp11_modes_accumulators_and_memory() {
+    check(
+        "pdp11",
+        "cfcc\nsetf\nseti\nsetd\nsetl\nldfps #7\nstfps (sp)\nstst r5\n",
+        "00 f0 01 f0 02 f0 09 f0 0a f0 57 f0 07 00 8e f0 c5 f0",
+    );
+    check(
+        "pdp11",
+        "CLRF AC5\ntstd (r1)+\nABSF @-(SP)\nnegd @4(r3)\n",
+        "05 f1 51 f1 ae f1 fb f1 04 00",
+    );
+    // MODD accepts odd AC numbers. They discard the integer part.
+    check(
+        "pdp11",
+        "mulf ac4,ac3\nMODD AC5,AC1\naddf @r3,ac1\nldd -(sp),ac0\nsubf @(r2)+,ac2\ncmpd ac0,ac3\nstf ac3,ac5\ndivd @#0x1234,ac1\n",
+        "c4 f2 45 f3 4b f4 26 f5 9a f6 c0 f7 c5 f8 5f f9 34 12",
+    );
+    check(
+        "pdp11",
+        "stexp ac2,r4\nstcfi ac1,r3\nstcdf ac3,ac4\nldexp #-4,ac1\nldcld r2,ac0\nldcfd ac5,ac2\n",
+        "84 fa 43 fb c4 fc 57 fd fc ff 02 fe 85 ff",
+    );
+    check(
+        "pdp11",
+        "a: ldf b,ac2\nstd ac3,@a\nb: rts pc\n",
+        "b7 f5 04 00 ff f8 f8 ff 87 00",
+    );
+    reject(
+        "pdp11",
+        &[
+            "ldf r3,ac1",
+            "clrd ac6",
+            "addf ac0,ac4",
+            "stf ac4,(r0)",
+            "ldexp ac3,ac0",
+            "stcfi ac0,ac1",
+            "stst ac0",
+            "stf ac0,#2.0",
+            "clrf #123",
+            "setd ac0",
+            "ldd ac2",
+            "tstd ac1,ac2",
+        ],
+    );
+}
+
+#[test]
+fn pdp11_fp11_immediate_is_one_word_even_in_double_and_long_modes() {
+    // PDP-11/45 Handbook §7.7. The following word is an instruction.
+    check(
+        "pdp11",
+        "setd\nldd #-1.5,ac3\nsetl\nldcld #0x1234,ac2\nrts pc\n",
+        "09 f0 d7 f5 c0 c0 0a f0 97 fe 34 12 87 00",
+    );
+    check(
+        "pdp11",
+        "ldf #1.5,ac0\nldf #^F1,ac2\nldf #^f-2.5,ac1\nldf #-0.0,ac0\nldf #0x4000,ac0\n",
+        "17 f5 c0 40 97 f5 80 40 57 f5 20 c1 17 f5 00 00 17 f5 00 40",
+    );
+    // Halfway, carry into the exponent, and the endpoints of the exponent range.
+    check(
+        "pdp11",
+        "ldf #1.00390625,ac2\nldf #1.99609375,ac2\nldf #2.938735877055719e-39,ac3\nldf #1.6947656946257664e38,ac3\n",
+        "97 f5 81 40 97 f5 00 41 d7 f5 80 00 d7 f5 ff 7f",
+    );
+    reject(
+        "pdp11",
+        &[
+            "ldf #,ac2",
+            "ldf #1.0e-41,ac0",
+            "ldf #1.0e-400,ac0",
+            "ldd #1.7e38,ac0",
+            "ldf #1.0e400,ac0",
+            "ldcld #65536,ac0",
+            "ldcif #1.5,ac1",
+        ],
+    );
+}
+
+#[test]
 fn spc700_memory_order_bit_fields_and_direct_pages() {
     check(
         "spc700",

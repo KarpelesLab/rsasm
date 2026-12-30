@@ -1,0 +1,49 @@
+# FP11 mode, status and unary operations.
+ cfcc
+ setf
+ setd
+ seti
+ setl
+ ldfps #7
+ stfps (r4)
+ stst r2
+ clrf ac5
+ clrd @r2
+ tstf (r3)+
+ tstd @(r5)+
+ absf -(r4)
+ absd @-(sp)
+ negf -12(r2)
+ negd @6(r4)
+# The AC field is two bits. A mode-0 operand can use all six accumulators.
+ mulf ac4,ac3
+ muld ac3,ac2
+ modf ac5,ac1
+ modd (r2),ac0
+ addf ac0,ac1
+ addd @8(r2),ac3
+ ldf (r0)+,ac0
+ ldd @#1234,ac1
+ subf -(r5),ac2
+ subd ac2,ac3
+ cmpf ac4,ac0
+ cmpd (r4),ac1
+ stf ac2,ac4
+ std ac1,@(r3)+
+ divf (r2)+,ac0
+ divd (sp),ac3
+# Exponent and integer conversions use CPU registers for mode 0.
+ stexp ac3,r5
+ stcfi ac0,r4
+ stcfl ac1,(r2)
+ stcdi ac2,4(r4)
+ stcdl ac3,@r5
+ stcfd ac1,ac5
+ stcdf ac3,-(sp)
+ ldexp #-4,ac0
+ ldcif #1234,ac1
+ ldclf r5,ac2
+ ldcid (sp)+,ac3
+ ldcld @8(r1),ac2
+ ldcfd ac4,ac1
+ ldcdf @r4,ac0

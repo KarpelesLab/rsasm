@@ -52,9 +52,10 @@ GPU and DSP instruction descriptions.
 
 ## DEC PDP-11
 
-The PDP-11/40 integer instruction set, extended integer instructions
-(EIS) and four stack floating-point instructions (FIS) are enabled
-together. Use `R0` to `R7`, with `SP` and `PC` denoting R6 and R7.
+The `pdp11` target enables the PDP-11/40 integer instruction set, extended
+integer instructions (EIS), stack floating-point instructions (FIS) and
+the FP11 floating-point processor. Use `R0` to `R7`, with `SP` and `PC`
+denoting R6 and R7. Directives use GAS syntax.
 
 ```asm
         mov #4,r0
@@ -70,10 +71,42 @@ deferred addressing. `#value` is immediate, `@#address` absolute, and a
 bare label PC-relative. Each extension word uses the PC immediately after
 that word. Branches count words and `SOB` counts backwards.
 `DIV` and `ASHC` require an even register for the pair. The FIS operations
-are `FADD`, `FSUB`, `FMUL` and `FDIV`. The later FP11 floating-point
-instruction set and MACRO-11 source directives are outside this target.
+are `FADD`, `FSUB`, `FMUL` and `FDIV`, each with one CPU register.
 
-See DEC's [PDP-11/40 Processor Handbook](https://bitsavers.org/pdf/dec/pdp11/handbooks/PDP-11_40_Processor_Handbook_1972.pdf).
+### FP11 floating point
+
+Use `SETF` or `SETD` for single or double precision, and `SETI` or `SETL`
+for 16-bit or 32-bit integer conversions. The processor reads the mode
+bits at run time. Paired spellings such as `ADDF` and `ADDD` encode the
+same opcode. The assembler never inserts a mode change.
+
+```asm
+        setf
+        ldf #1.5,ac0
+        addf (r0)+,ac0
+        stf ac0,ac5
+        seti
+        stcfi ac0,r1
+```
+
+In a two-operand instruction, the explicit accumulator field accepts
+`AC0` through `AC3`. A floating-point source or destination can use any
+of `AC0` through `AC5` or a memory address. Integer conversions, status
+transfers and exponent operations use CPU registers or memory for the
+integer operand. Write the accumulator first on stores and last on loads,
+arithmetic and comparisons.
+
+An immediate always occupies one word. For a floating-point source, a
+decimal point or `^F` selects DEC floating-point notation. For example,
+`#1.5`, `#^F1.5` and the raw word `#0x40c0` produce the same bytes. The
+assembler rounds to the seven stored fraction bits in the high word.
+The processor supplies zeros for the remaining words, including the low
+word of a long integer immediate. Use a memory operand for full precision.
+
+See DEC's [PDP-11/40 Processor Handbook](https://bitsavers.org/pdf/dec/pdp11/handbooks/PDP-11_40_Processor_Handbook_1972.pdf),
+the [PDP-11/45 Handbook](https://bitsavers.trailing-edge.com/pdf/dec/pdp11/handbooks/PDP-1145_Handbook_1973.pdf)
+§7.7 and the [PDP-11 Architecture Handbook](https://bitsavers.trailing-edge.com/pdf/dec/pdp11/handbooks/EB-23657-18_PDP-11_Architecture_Handbook_1983.pdf)
+chapter 6.
 
 ## Sony SPC700
 

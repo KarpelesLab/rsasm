@@ -2,7 +2,7 @@
 # Differential test against cross assemblers built by tools/oracles/build.sh.
 #
 # For targets neither llvm-mc nor the host's GNU as can assemble: m68k (in
-# GNU and Motorola syntax), V850/RH850, RL78, RX, SuperH, AVR, MSP430, and the 8-bit
+# GNU and Motorola syntax), V850/RH850, RL78, RX, SuperH, AVR, MSP430, PDP-11 FP11, and the 8-bit
 # Z80, 6502, 8080 and 8051. Assembles a corpus with rsasm and with the
 # reference, and compares the code bytes. ARM and Thumb, which llvm-mc does
 # assemble, are here too, as whole objects, for what GNU as decides and
@@ -137,6 +137,7 @@ rx-ccrx|rx|ccrx|rx-elf-as|elf:P
 z80|z80|8bit|z80-elf-as|linked:z80-elf-ld
 z80-gas|z80|gas|z80-elf-as|linked:z80-elf-ld|z80
 z80-vasm|z80|8bit|vasmz80_oldstyle -quiet -Fbin|bin|z80
+pdp11-fp11|pdp11|gas|asl -cpu pdp-11/94|p2bin
 i8080|i8080|8bit|asl -cpu 8080|p2bin
 78k0|78k0|renesas|asl -cpu 78070|p2bin
 i8051|8051|8bit|asl -cpu 8051 -i $bin/../share/asl|p2bin

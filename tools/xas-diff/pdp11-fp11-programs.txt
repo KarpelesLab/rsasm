@@ -1,0 +1,6 @@
+=== PC-relative FP11 loads and stores
+start:
+ ldd data,ac3
+ stf ac3,@start
+data:
+ stst @data

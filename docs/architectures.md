@@ -14,7 +14,7 @@ availability and processor-specific differences.
 | Zilog, Intel, Sharp and Rabbit | `z80`, `i8080`, `i8085`, `gbz80`, `z180`, `rcm2k`, `rcm3k`, `rcm4k` | [Z80 variants](retro-variants.md) |
 | Motorola, Hitachi, Turbo9 and Konami | `6800`, `6801`, `6803`, `68hc11`, `6809`, `6309`, `turbo9`, `konami2`, `konami2ext`, `68hc12` | [Motorola processors](motorola.md) |
 | Atari Jaguar | `jaguar-gpu`, `jaguar-dsp` | [GPU and DSP](classic.md#atari-jaguar) |
-| DEC | `pdp11` with EIS and FIS | [PDP-11](classic.md#dec-pdp-11) |
+| DEC | `pdp11` with EIS, FIS and FP11 | [PDP-11](classic.md#dec-pdp-11) |
 | Sony and SunPlus | `spc700`, `unsp`, `unsp11` | [SPC700](classic.md#sony-spc700) and [μnSP](classic.md#sunplus-μnsp) |
 | Virtual processors | `sweet16`, `tr3200` | [SWEET16](classic.md#apple-ii-sweet16) and [TR3200](classic.md#trillek-tr3200) |
 | IA-32 and early Arm | `ia32`, `8086`, `80386`, `armv1` through `armv4`, `armv4t`, `thumbv4t` | [Processor profiles](classic-variants.md) |

@@ -1,5 +1,7 @@
 //! DEC PDP-11/40 Processor Handbook, chapters 3 and 4. Use octal for
 //! instruction words so the two three-bit parts of each address are visible.
+mod fp11;
+
 use super::*;
 
 fn reg(cx: &AsmCtx<'_>, arg: &[Token]) -> Option<u16> {
@@ -100,6 +102,11 @@ pub(super) fn encode(cx: &mut AsmCtx<'_>, i: &InsnRequest<'_>, m: &str) -> Encod
             "sen" => 0o270,
             "scc" => 0o277,
             "return" => 0o207,
+            "cfcc" => 0o170000,
+            "setf" => 0o170001,
+            "seti" => 0o170002,
+            "setd" => 0o170011,
+            "setl" => 0o170012,
             "emt" => 0o104000,
             "trap" => 0o104400,
             _ => return bad(cx),
@@ -181,7 +188,7 @@ pub(super) fn encode(cx: &mut AsmCtx<'_>, i: &InsnRequest<'_>, m: &str) -> Encod
                         _ => (m, 0),
                     };
                     let Some(k) = ops.iter().position(|&s| s == stem) else {
-                        return bad(cx);
+                        return fp11::encode(cx, v, m, &args, i.span);
                     };
                     byte | (0o5000 + (k as u16) * 0o100)
                 }
@@ -240,7 +247,7 @@ pub(super) fn encode(cx: &mut AsmCtx<'_>, i: &InsnRequest<'_>, m: &str) -> Encod
                     "bicb" => 0o140000,
                     "bisb" => 0o150000,
                     "sub" => 0o160000,
-                    _ => return bad(cx),
+                    _ => return fp11::encode(cx, v, m, &args, i.span),
                 };
                 let src = address(cx, &mut v, a, i.span)?;
                 base | (src << 6) | address(cx, &mut v, b, i.span)?

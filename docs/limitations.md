@@ -183,8 +183,8 @@ and the relevant format guide before using compiler-generated input.
 
 - For [classic processors](classic.md), external references require a
   [VOBJ relocation](vobj.md#what-can-be-relocated) for the operand.
-  μnSP uses mnemonic syntax and covers ISA 1.0 and 1.1. PDP-11 includes
-  EIS and FIS but lacks the later FP11 extension.
+  μnSP uses mnemonic syntax and covers ISA 1.0 and 1.1. PDP-11 uses
+  GAS directives and does not read MACRO-11 source directives.
 - The [Motorola 8-bit targets](motorola.md) omit vasm's optional
   optimizer switches. HC12 uses the original CPU12 move rules.
 - [6502 variants](retro-variants.md) lack ca65’s `.proc`, `.scope` and `.struct`.

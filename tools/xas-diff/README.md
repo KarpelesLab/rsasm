@@ -2,7 +2,7 @@
 
 For targets that neither `tools/gas-diff` (the host's GNU as) nor
 `tools/mc-diff` (llvm-mc) can assemble: m68k, V850/RH850, RL78, RX, SuperH,
-AVR, MSP430, and the 8-bit Z80, 6502, 8080, 8051 and 78K0.
+AVR, MSP430, PDP-11 FP11, and the 8-bit Z80, 6502, 8080, 8051 and 78K0.
 And for ARM and Thumb whole objects, where GNU as is the reference that matters
 and llvm-mc answers differently; see [ARM](#arm). AArch64 is here for the
 same reason, its literal pools and its system instructions; see
@@ -55,6 +55,7 @@ copy, put it at `$RSASM_ORACLES/src/vasm.tar.gz` (by default
 | `z80` | `z80`, 8-bit syntax | `z80-elf-as`, linked at 0 by `z80-elf-ld` |
 | `z80-gas` | `z80`, GNU syntax | `z80-elf-as`, on `z80.txt` |
 | `z80-vasm` | `z80`, 8-bit syntax | `vasmz80_oldstyle`, on `z80.txt` and its own programs |
+| `pdp11-fp11` | `pdp11`, FP11 instructions | `asl -cpu pdp-11/94`, converted by `p2bin` |
 | `i8080` | `i8080`, 8-bit syntax | `asl -cpu 8080`, converted by `p2bin` |
 | `78k0` | `78k0`, CA78K0 syntax | `asl -cpu 78070`, converted by `p2bin` |
 | `powerpc64` / `powerpc64le` | `powerpc64` / `powerpc64le` | `powerpc64-linux-gnu-as -a64 -mfuture` with `-mbig` / `-mlittle`, both on `powerpc64.txt`; see [PowerPC](#powerpc) |
@@ -79,6 +80,11 @@ GNU as `--mri` reads its own way (see `tools/fuzz/m68k.py`, `mri_skips`).
 Extended and packed float immediates are checked against vasm, in
 `m68k-vasm-020`: GNU as writes the first without the 68881 format's 16 zero
 bits and refuses the second.
+
+The FP11 corpus covers all 46 mnemonic spellings. AS emits multiple
+words for floating and long integer immediates. The PDP-11/45 Handbook
+§7.7 specifies a single word for PC autoincrement, so `tests/classic.rs`
+checks those operands against the handbook.
 
 ## Comparing objects
 
