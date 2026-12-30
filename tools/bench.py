@@ -18,6 +18,15 @@ def cases(n):
     yield "labels", "-a x86-64 -f elf", "".join(
         f"lbl{i}: leaq lbl{i}(%rip),%rdi\ncall ext{i}\n.quad lbl{i}\n" for i in range(n)
     )
+    for fmt in ("coff", "macho"):
+        yield fmt, f"-a x86-64 -f {fmt}", "".join(
+            f"_function_{i}: .quad _external_{i}\n.quad _function_{i}\n" for i in range(n)
+        )
+        yield fmt + "data", f"-a x86-64 -f {fmt}", f".data\n.space {n * 1024},90\n"
+    yield "comdat", "-a x86-64 -f coff", "".join(
+        f'.section .text$fn{i},"xr",discard,fn{i}\n.globl fn{i}\nfn{i}: .quad ext{i}\n'
+        for i in range(max(1, n // 4))
+    )
     yield "arm", "-a arm -f bin", "mov r0,#42\nadd r1,r0,r2\nstr r1,[r3,#8]\n" * n
     yield "powerpc", "-a powerpc -f bin", "li 3,12\naddi 4,3,1\nstw 4,8(1)\n" * n
     yield "m68k", "-a 68020 -f bin", " move.l (a0)+,d1\n add.l d1,d2\n move.w d0,8(a2,d3.w)\n" * n
