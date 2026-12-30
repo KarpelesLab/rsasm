@@ -1606,8 +1606,9 @@ def fuzz(args):
 
     forms = build_forms() if args.forms != "simd" else []
     extra = simd.forms() if args.forms != "base" else []
-    if args.forms == "simd" and not extra:
-        sys.exit("--forms simd needs the binutils source from tools/oracles/build.sh")
+    if args.forms != "base" and not extra:
+        sys.exit(f"--forms {args.forms} needs the binutils opcode tables from "
+                 "tools/oracles/build.sh. Use --forms base for the hand-written forms only.")
     if args.only:
         rx = re.compile(args.only)
         forms = [f for f in forms if rx.search(f.mnem) or rx.search(f.group)]

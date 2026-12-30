@@ -171,8 +171,10 @@ pick a vector length the row allows, the EVEX-only registers, a memory
 operand whose displacement lands on and off every disp8\*N scale, and, where
 the row takes them, a writemask, `{z}`, a `{1toN}` broadcast and embedded
 rounding or `{sae}`; a mutated case gets a decorator that should be refused.
-`--forms base|simd|all` (default `all`) chooses the set; `all` gives the two
-halves of the cases. APX's rows are the one family read from that table and
+`--forms all` (the default) draws half the cases from each set. Both
+`--forms all` and `--forms simd` require the binutils tables. Use
+`--forms base` to run just the hand-written cases without those tables.
+APX's rows are the one family read from that table and
 not fuzzed: its pseudo-prefixes and `{dfv=...}` are not shapes this renderer
 writes, so its forms live in the corpora instead (`x86-64-apx.txt`).
 

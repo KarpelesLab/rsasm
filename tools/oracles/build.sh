@@ -124,7 +124,8 @@ build_binutils() { # target
   local t=$1
   if [ -x "$out/bin/$t-as" ] && [ -x "$out/bin/$t-ld" ]; then echo "$t already built"; return; fi
   fetch "$BINUTILS_URL" "$src/binutils-$BINUTILS_VERSION.tar.xz" "$BINUTILS_SHA256"
-  [ -d "$src/binutils-$BINUTILS_VERSION" ] || tar -xJf "$src/binutils-$BINUTILS_VERSION.tar.xz" -C "$src"
+  # A CI cache can contain just the fuzzer tables from the source tree.
+  [ -f "$src/binutils-$BINUTILS_VERSION/configure" ] || tar -xJf "$src/binutils-$BINUTILS_VERSION.tar.xz" -C "$src"
   local b="$out/build/binutils-$t"
   rm -rf "$b" && mkdir -p "$b"
   echo "building binutils $BINUTILS_VERSION for $t"
@@ -143,9 +144,14 @@ build_binutils() { # target
 }
 
 build_vasm() { # cpu syntax
-  local exe="vasm$1_$2"
-  if [ -x "$out/bin/$exe" ]; then echo "$exe already built"; return; fi
+  local exe="vasm$1_$2" table=vasm/cpus/m68k/opcodes.h
+  # The m68k fuzzer reads mnemonic spellings even on a cached build.
+  if [ -x "$out/bin/$exe" ] && { [ "$1" != m68k ] || [ -s "$src/$table" ]; }; then
+    echo "$exe already built"
+    return
+  fi
   fetch "$VASM_URL" "$src/vasm.tar.gz" "$VASM_SHA256" "$VASM_MIRROR"
+  if [ "$1" = m68k ]; then tar -xzf "$src/vasm.tar.gz" -C "$src" "$table"; fi
   # One tree per backend: vasm builds a single CPU and syntax per binary, and
   # its objects do not say which, so builds sharing a tree would mix them.
   local b="$out/build/vasm-$1-$2"

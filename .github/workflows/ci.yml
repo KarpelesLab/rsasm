@@ -277,14 +277,19 @@ jobs:
       # references are cross builds of binutils plus vasm. Building them takes
       # minutes, so the install is cached, keyed on the build script: that is
       # where the versions and checksums live, so bumping a reference rebuilds.
-      # share/ holds the headers AS's 8051 corpus includes.
-      - name: Cache the reference assemblers
+      # AS uses the 8051 headers in share/. The fuzzers also read opcode
+      # and operand tables directly from the extracted source trees.
+      - &reference-cache
+        name: Cache reference assemblers and fuzzer tables
         id: oracles
         uses: actions/cache@v4
         with:
           path: |
             ${{ github.workspace }}/../oracles/bin
             ${{ github.workspace }}/../oracles/share
+            ${{ github.workspace }}/../oracles/src/binutils-*/opcodes
+            ${{ github.workspace }}/../oracles/src/binutils-*/gas/config
+            ${{ github.workspace }}/../oracles/src/vasm/cpus/m68k/opcodes.h
           key: oracles-${{ runner.os }}-${{ hashFiles('tools/oracles/build.sh') }}
 
       # The archives the build unpacks, kept apart from what it builds. A
@@ -292,7 +297,8 @@ jobs:
       # has to reach every upstream host again. Restoring older entries is
       # safe because build.sh verifies each archive against its pinned
       # checksum and fetches a fresh copy if the cached one differs.
-      - name: Cache the reference sources
+      - &source-cache
+        name: Cache the reference sources
         if: steps.oracles.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
@@ -302,7 +308,8 @@ jobs:
           key: oracle-src-${{ hashFiles('tools/oracles/build.sh') }}
           restore-keys: oracle-src-
 
-      - name: Build the reference assemblers
+      - &build-references
+        name: Build the reference assemblers
         if: steps.oracles.outputs.cache-hit != 'true'
         run: tools/oracles/build.sh
 
@@ -454,36 +461,10 @@ jobs:
         with:
           key: fuzz
 
-      # Keyed exactly as in xas_diff, on the build script, so the two jobs
-      # share one entry. On a miss both build it; that only happens when the
-      # script itself changed, which is when a rebuild is the point.
-      - name: Cache the reference assemblers
-        id: oracles
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ github.workspace }}/../oracles/bin
-            ${{ github.workspace }}/../oracles/share
-          key: oracles-${{ runner.os }}-${{ hashFiles('tools/oracles/build.sh') }}
-
-      # The archives the build unpacks, kept apart from what it builds. A
-      # cache of binaries is evicted after a week of disuse and a rebuild then
-      # has to reach every upstream host again. Restoring older entries is
-      # safe because build.sh verifies each archive against its pinned
-      # checksum and fetches a fresh copy if the cached one differs.
-      - name: Cache the reference sources
-        if: steps.oracles.outputs.cache-hit != 'true'
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ github.workspace }}/../oracles/src/*.tar.*
-            ${{ github.workspace }}/../oracles/src/*.zip
-          key: oracle-src-${{ hashFiles('tools/oracles/build.sh') }}
-          restore-keys: oracle-src-
-
-      - name: Build the reference assemblers
-        if: steps.oracles.outputs.cache-hit != 'true'
-        run: tools/oracles/build.sh
+      # Both jobs write the same cache. Either can populate it on a miss.
+      - *reference-cache
+      - *source-cache
+      - *build-references
 
       # x86, ARM, AArch64, PowerPC, RISC-V, MIPS and SPARC are compared
       # against llvm-mc as well as GNU as, and its answers change between
