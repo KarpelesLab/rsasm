@@ -894,6 +894,21 @@ _f:
     );
 }
 
+/// A section can be reopened but only has one indirect symbol table base.
+/// Use the equivalent contiguous source here, since llvm-mc 22 itself
+/// misplaces the final pointer when sections are interleaved.
+#[cfg(feature = "x86")]
+#[test]
+fn indirect_symbols_are_contiguous_per_section() {
+    let a = ".non_lazy_symbol_pointer\n.indirect_symbol _a\n.quad 0\n";
+    let b = ".section __DATA,__other,non_lazy_symbol_pointers\n.indirect_symbol _b\n.quad 0\n";
+    let c = ".non_lazy_symbol_pointer\n.indirect_symbol _c\n.quad 0\n";
+    assert_eq!(
+        macho_for("x86-64", &format!("{a}{b}{c}")).unwrap(),
+        macho_for("x86-64", &format!("{a}{c}{b}")).unwrap(),
+    );
+}
+
 /// `.indirect_symbol` in a non-lazy and in a lazy pointer section, with the
 /// deployment target and a linker option beside them: the indirect symbol
 /// table the `LC_DYSYMTAB` points at, the lazy reference type on the symbol

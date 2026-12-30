@@ -599,6 +599,9 @@ impl Assembler {
     /// Interns the symbol of every `.indirect_symbol`, once the source has
     /// been read; see [`super::State::indirect_bound`].
     pub(crate) fn macho_bind_indirect_symbols(&mut self) {
+        if self.macho.indirect_symbols.is_empty() {
+            return;
+        }
         let named = std::mem::take(&mut self.macho.indirect_symbols);
         // llvm-mc creates the symbols of the pointers that are not lazy
         // first, which is what decides the two orders a symbol named by both
@@ -614,6 +617,16 @@ impl Assembler {
                 self.macho.indirect_bound.push((section, id));
             }
         }
+        // A section has a single reserved1 index, so its pointers must
+        // occupy consecutive slots even if the source reopens the section.
+        // Keep the first appearance of each section and its pointer order.
+        let bound = &mut self.macho.indirect_bound;
+        let mut first = vec![usize::MAX; self.sections.len()];
+        for (i, &(section, _)) in bound.iter().enumerate() {
+            let slot = &mut first[section.0 as usize];
+            *slot = (*slot).min(i);
+        }
+        bound.sort_by_key(|(section, _)| first[section.0 as usize]);
         self.macho.indirect_symbols = named;
     }
 

@@ -470,8 +470,8 @@ pub(crate) struct State {
     /// the pointer or stub section it was in, and the name.
     pub(crate) indirect_symbols: Vec<(SectionId, crate::intern::Name)>,
     /// The same with the symbols interned, which only happens once the source
-    /// has been read. Their order is the indirect symbol table's, and where a
-    /// section's first entry falls in it is that section's `reserved1`.
+    /// has been read. Entries are contiguous by section, starting at
+    /// that section's `reserved1` index in the indirect symbol table.
     ///
     /// llvm-mc creates these symbols last of all
     /// (`MachObjectWriter::bindIndirectSymbols`), so one that nothing else in
@@ -1130,7 +1130,7 @@ enum Named {
 /// The indirect symbol table and where each pointer section's own part of it
 /// begins; see [`State::indirect_bound`].
 struct Indirect {
-    /// One entry per `.indirect_symbol`, in the order they were written.
+    /// One entry per `.indirect_symbol`, in source order within a section.
     entries: Vec<u32>,
     /// The index of a section's first entry, which is its `reserved1`.
     bases: HashMap<SectionId, u32>,
@@ -1475,7 +1475,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         })
         .collect();
 
-    // The indirect symbol table, in the order the directives were written: a
+    // The indirect symbol table, grouped by pointer or stub section: a
     // symbol's index, or, for a pointer the linker needs no symbol to fill
     // in, the flags that say so.
     let entries: Vec<u32> = asm
@@ -1508,8 +1508,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     Ok(write(asm, cpu, &secs, syms, counts, &regions, &indirect))
 }
 
-/// Every section of the object, in the order the source created them. Unlike
-/// ELF, Mach-O keeps a section with nothing in it.
+/// Every section of the object, in the order the source created them.
 fn collect_sections(asm: &Assembler) -> Result<Vec<Sec>, OutputError> {
     let mut out = Vec::new();
     for s in &asm.sections {
