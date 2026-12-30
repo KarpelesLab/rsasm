@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Compare two rsasm builds on identical input. Requires a POSIX host with wait4."""
+
+import argparse
+import filecmp
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def cases(n):
+    """Keep the same instruction mix at different scales."""
+    yield "x86", "-a x86-64 -f bin", "addq $17,%rax\nxor %ecx,%ecx\nmovq 8(%rcx,%rdx,4),%r9\n" * n
+    yield "labels", "-a x86-64 -f elf", "".join(
+        f"lbl{i}: leaq lbl{i}(%rip),%rdi\ncall ext{i}\n.quad lbl{i}\n" for i in range(n)
+    )
+    yield "arm", "-a arm -f bin", "mov r0,#42\nadd r1,r0,r2\nstr r1,[r3,#8]\n" * n
+    yield "powerpc", "-a powerpc -f bin", "li 3,12\naddi 4,3,1\nstw 4,8(1)\n" * n
+    yield "6502", "-a 6502 -f bin", " lda #$23\n adc $40,x\n sta $1234\n" * n
+    yield "z80", "-a z80 -f bin", " ld a,(ix+5)\n ld hl,1234h\n add a,b\n" * n
+    yield "data", "-a x86-64 -f bin", ".long 1,2,3,4,5,6,7,8\n" * n
+    yield "repeat", "-a i386 -d nasm -f bin", f"times {n * 256} db 1,2,3,4\n"
+    yield "fill", "-a x86-64 -f bin", f".space {n * 2048},90\n"
+    yield "ihex", "-a 8051 -f ihex", f".space {n * 128},90\n"
+    yield "hex", "-a x86-64 -f bin --hex", f".space {n * 64},90\n"
+
+
+def measure(binary, args, source, output):
+    cmd = [binary, *args.split(), source]
+    to_stdout = "--hex" in args
+    if not to_stdout:
+        cmd += ["-o", output]
+    with open(output if to_stdout else os.devnull, "wb") as out:
+        start = time.perf_counter()
+        with subprocess.Popen(cmd, stdout=out) as proc:
+            _, status, usage = os.wait4(proc.pid, 0)
+            proc.returncode = os.waitstatus_to_exitcode(status)
+            if proc.returncode:
+                raise subprocess.CalledProcessError(proc.returncode, cmd)
+        duration = time.perf_counter() - start
+    rss = usage.ru_maxrss / (1024 * 1024 if sys.platform == "darwin" else 1024)
+    return duration * 1000, (usage.ru_utime + usage.ru_stime) * 1000, rss
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("before", type=Path)
+    parser.add_argument("after", type=Path)
+    parser.add_argument("--runs", type=int, default=7)
+    parser.add_argument("--size", type=int, default=20000)
+    parser.add_argument("--case", action="append", choices=[c[0] for c in cases(1)])
+    args = parser.parse_args()
+    if args.runs <= 0 or args.size <= 0:
+        parser.error("size and runs must be positive")
+    binaries = args.before.resolve(), args.after.resolve()
+    print("case        wall ms (old/new)     CPU ms (old/new)     peak MiB (old/new)")
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        source = root / "case.s"
+        outputs = root / "before", root / "after"
+        for case, flags, code in cases(args.size):
+            if args.case and case not in args.case:
+                continue
+            source.write_text(code)
+            samples = [], []
+            for run in range(args.runs + 1):
+                # Warm up each build once. Alternate which build runs first.
+                for i in (0, 1) if run % 2 == 0 else (1, 0):
+                    result = measure(binaries[i], flags, source, outputs[i])
+                    if run:
+                        samples[i].append(result)
+                filecmp.clear_cache()
+                if not outputs[0].stat().st_size or not filecmp.cmp(*outputs, shallow=False):
+                    sys.exit(f"{case}: empty or different output")
+            medians = [list(map(statistics.median, zip(*runs))) for runs in samples]
+            columns = [f"{a:8.1f} / {b:7.1f}" for a, b in zip(*medians)]
+            print(f"{case:<9} " + "   ".join(columns), flush=True)
+
+
+if __name__ == "__main__":
+    main()

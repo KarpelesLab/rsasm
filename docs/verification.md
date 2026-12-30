@@ -389,3 +389,21 @@ code in another section, whose offset GNU as checks before the linker has
 placed the section, and a literal pool entry holding a difference of labels
 its parser cannot fold (`ldr r0, =l1-l0`). See [the cross-assembler guide](../tools/xas-diff/README.md) and
 the ARM backend's module documentation.
+
+## Measuring assembly time
+
+Build two optimized executables with the same Rust version, Cargo features
+and build options. Save the first outside the target directory before
+building the second. On a POSIX system with Python and `wait4`, run
+
+```sh
+tools/bench.py /tmp/rsasm-before target/release/rsasm --runs 9
+```
+
+The script alternates execution order, discards a warm-up pair, and checks
+for identical, nonempty output on every run. It reports median elapsed
+time, user plus system CPU time and peak resident memory per process.
+Small jobs can inherit the Python parent's resident memory as a lower
+bound. Use `--size 50000` for larger inputs or repeat `--case labels` and
+`--case ihex` to select particular workloads. On Linux, prefix the command
+with `taskset -c 3` to run both builds on the same logical CPU.
