@@ -1,0 +1,141 @@
+//! Flat image backends. Operand expressions, including forward references,
+//! pass through the normal layout and fixup machinery.
+mod sweet16;
+
+use super::retro::common::{bad_operands, expr_of, operands, sole_ident, span_of};
+use super::{ArchState, Architecture, AsmCtx, CommentSyntax, Endian, InsnRequest, Syntax};
+use crate::expr::ExprRef;
+use crate::lexer::{Dialect, LexConfig, Punct, Token};
+use crate::section::{Fixup, FixupKind, Variant};
+use crate::source::Span;
+
+type Encoding = Option<Vec<Variant>>;
+type Encoder = fn(&mut AsmCtx<'_>, &InsnRequest<'_>, &str) -> Encoding;
+
+#[derive(Copy, Clone)]
+pub(super) struct Target {
+    pub(super) name: &'static str,
+    aliases: &'static [&'static str],
+    endian: Endian,
+    bytes: u8,
+    padding: &'static [u8],
+    encode: Encoder,
+    mnemonic: Option<fn(&str) -> bool>,
+}
+
+pub(super) const TARGETS: &[Target] = &[Target {
+    name: "sweet16",
+    aliases: &["sweet-16"],
+    endian: Endian::Little,
+    bytes: 2,
+    padding: &[0x01, 0],
+    encode: sweet16::encode,
+    mnemonic: Some(sweet16::known),
+}];
+
+pub(super) fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
+    let t = TARGETS
+        .iter()
+        .find(|t| name == t.name || t.aliases.contains(&name))?;
+    Some(Box::new(*t))
+}
+
+impl Architecture for Target {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+    fn aliases(&self) -> &'static [&'static str] {
+        self.aliases
+    }
+    fn endian(&self) -> Endian {
+        self.endian
+    }
+    fn pointer_bytes(&self, _: &ArchState) -> u8 {
+        self.bytes
+    }
+    fn initial_state(&self) -> ArchState {
+        ArchState {
+            bits: self.bytes * 8,
+            syntax: Syntax::Att,
+            features: 0,
+            cpu_features: [0; 3],
+            intel_register_prefix: false,
+            used: 0,
+            private: 0,
+        }
+    }
+    fn supports_syntax(&self, syntax: Syntax) -> bool {
+        syntax == Syntax::Att
+    }
+    fn elf_machine(&self) -> u16 {
+        0
+    }
+    fn data_reloc(&self, _: u8, _: bool) -> Option<u32> {
+        None
+    }
+    fn pcrel_number_is_address(&self) -> bool {
+        true
+    }
+    fn nop_fill(&self, _: &ArchState, len: u64) -> Vec<u8> {
+        self.padding
+            .iter()
+            .copied()
+            .cycle()
+            .take(len as usize)
+            .collect()
+    }
+    fn default_dialect(&self) -> Dialect {
+        if self.mnemonic.is_some() {
+            Dialect::EightBit
+        } else {
+            Dialect::Gas
+        }
+    }
+    fn mnemonics(&self) -> Option<fn(&str) -> bool> {
+        self.mnemonic
+    }
+    fn comments(&self) -> CommentSyntax {
+        CommentSyntax {
+            anywhere: &[";", "//"],
+            line_start: &[],
+        }
+    }
+    fn tune_lexer(&self, cfg: &mut LexConfig) {
+        cfg.stmt_sep.clear();
+        cfg.number_prefixes.push(('$', 16));
+    }
+    fn assemble(&self, cx: &mut AsmCtx<'_>, i: &InsnRequest<'_>) -> Encoding {
+        let m = cx.name(i.mnemonic).to_ascii_lowercase();
+        (self.encode)(cx, i, &m)
+    }
+}
+
+fn immediate(ts: &[Token]) -> &[Token] {
+    match ts {
+        [h, rest @ ..] if h.is_punct(Punct::Hash) => rest,
+        _ => ts,
+    }
+}
+
+fn reg_num(name: &str, max: u8) -> Option<u8> {
+    let n = name.strip_prefix('r')?;
+    if !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    n.parse().ok().filter(|&r| r <= max)
+}
+
+fn field(v: &mut Variant, offset: u32, expr: ExprRef, kind: FixupKind, span: Span) {
+    v.fixups.push(Fixup {
+        offset,
+        expr,
+        kind,
+        span,
+    });
+}
+
+fn append(v: &mut Variant, expr: ExprRef, kind: FixupKind, span: Span) {
+    let n = v.bytes.len();
+    field(v, n as u32, expr, kind, span);
+    v.bytes.resize(n + kind.size as usize, 0);
+}

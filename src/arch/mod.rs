@@ -30,6 +30,8 @@ pub(crate) mod aarch64;
 pub(crate) mod arm;
 #[cfg(feature = "avr")]
 pub(crate) mod avr;
+#[cfg(feature = "retro")]
+mod classic;
 #[cfg(feature = "m68k")]
 pub(crate) mod m68k;
 #[cfg(feature = "mips")]
@@ -1982,6 +1984,10 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
     if let Some(a) = avr::lookup(&lower) {
         return Some(a);
     }
+    #[cfg(feature = "retro")]
+    if let Some(a) = classic::lookup(&lower) {
+        return Some(a);
+    }
     #[cfg(feature = "msp430")]
     if let Some(a) = msp430::lookup(&lower) {
         return Some(a);
@@ -2028,6 +2034,8 @@ pub fn available() -> Vec<&'static str> {
     v.extend_from_slice(avr::NAMES);
     #[cfg(feature = "msp430")]
     v.extend_from_slice(msp430::NAMES);
+    #[cfg(feature = "retro")]
+    v.extend(classic::TARGETS.iter().map(|t| t.name));
     v
 }
 
