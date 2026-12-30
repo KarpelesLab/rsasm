@@ -215,6 +215,27 @@ mod nasm {
     }
 
     #[test]
+    fn default_rel_exempts_fs_and_gs_unless_explicit() {
+        let asm = assemble_dialect(
+            "x86-64",
+            Nasm,
+            "default rel\nextern g\n\
+             mov rax,[fs:g]\nmov rax,[gs:g]\nmov rax,[g]\n\
+             mov rax,[fs:rel g]\nmov rax,[rel gs:g]\nmov rax,[abs gs:g]\n\
+             mov rax,fs:[g]\nmov rax,gs:[rel g]",
+        );
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let relocs: Vec<_> = asm.relocs.iter().map(|r| (r.kind, r.addend)).collect();
+        let abs = (11, 0); // R_X86_64_32S
+        let rel = (2, -4); // R_X86_64_PC32
+        assert_eq!(relocs, [abs, abs, rel, rel, rel, abs, abs, rel]);
+    }
+
+    #[test]
     fn a_symbol_defined_here_relocates_against_its_section() {
         // Like NASM, a reference to a defined symbol names its section, so a
         // linker sees `.data + offset` rather than the label.

@@ -83,6 +83,12 @@ f:
         mov     eax, [g]
         lea     rsi, [g]
         mov     rax, [abs g]
+        mov     rax, [fs:g]
+        mov     rax, [gs:g]
+        mov     rax, [fs:rel g]
+        mov     rax, [rel gs:g]
+        mov     rax, fs:[g]
+        mov     rax, gs:[rel g]
         ret
 === struc in a data section
         struc pixel

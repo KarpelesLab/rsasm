@@ -719,8 +719,7 @@ impl OperandParser<'_, '_> {
                 // `seg:[...]`
                 if r.class == RegClass::Segment && cur.check_punct(Punct::Colon) {
                     cur.advance();
-                    let mut m = self.intel_memory(cur, start)?;
-                    m.seg = Some(r);
+                    let m = self.intel_memory(cur, start, Some(r))?;
                     let span = start.to(m.span);
                     let decor = self.decorators(cur)?;
                     return Some(Operand {
@@ -741,7 +740,7 @@ impl OperandParser<'_, '_> {
         }
 
         if cur.check_punct(Punct::LBracket) {
-            let m = self.intel_memory(cur, start)?;
+            let m = self.intel_memory(cur, start, None)?;
             let span = start.to(m.span);
             let decor = self.decorators(cur)?;
             return Some(Operand {
@@ -821,7 +820,12 @@ impl OperandParser<'_, '_> {
     }
 
     /// `[ base + index*scale + disp ]`, in any order.
-    fn intel_memory(&mut self, cur: &mut Cursor<'_>, start: Span) -> Option<Mem> {
+    fn intel_memory(
+        &mut self,
+        cur: &mut Cursor<'_>,
+        start: Span,
+        segment: Option<Reg>,
+    ) -> Option<Mem> {
         let open = cur.peek();
         if cur.eat_punct(Punct::LBracket).is_none() {
             self.cx
@@ -831,6 +835,7 @@ impl OperandParser<'_, '_> {
         let mut m = Mem::empty(start);
         m.addr_size = self.addr_size;
         m.bracketed = true;
+        m.seg = segment;
 
         // `[rel x]` forces a RIP-relative reference, `[abs x]` an absolute one,
         // overriding `default rel`.
@@ -846,6 +851,11 @@ impl OperandParser<'_, '_> {
             if let Some(r) = reg::lookup(&text)
                 && r.class == RegClass::Segment
             {
+                if m.seg.is_some() {
+                    self.cx
+                        .error(cur.peek().span, "same type of prefix used twice");
+                    return None;
+                }
                 cur.advance();
                 cur.advance();
                 m.seg = Some(r);
@@ -955,9 +965,11 @@ impl OperandParser<'_, '_> {
         }
         // `default rel` makes a reference to a symbol RIP-relative when it has
         // no register of its own and was not written `[abs …]`. A pure number
-        // stays absolute, as NASM leaves it.
+        // stays absolute. FS and GS have their own bases and need an
+        // explicit `rel`, even when `default rel` is in effect.
         let default_rel = self.cx.state.features & crate::arch::FEATURE_DEFAULT_REL != 0;
         if default_rel
+            && !m.seg.is_some_and(|s| matches!(s.num, 4 | 5))
             && !force_abs
             && !m.rip_relative
             && m.base.is_none()
