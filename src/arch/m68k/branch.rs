@@ -10,21 +10,9 @@
 //! - `$FF` means, on the 68020 and later, that a 32-bit displacement follows.
 //!   A short displacement of -1 would land on an odd address anyway.
 //!
-//! Layout picks among variants by range alone, and a range cannot have a hole
-//! in the middle. So the short form is offered twice, once for backward
-//! branches (`-128..=-2`) and once for forward ones (`1..=127`), each with a
-//! second, *guard* fixup on the same byte. The guard writes nothing; it only
-//! exists so that its range, shifted by its `adjust`, cuts off the escape
-//! codes. Layout moves past a variant as soon as any of its fixups does not
-//! fit, which is exactly the check needed.
-//!
-//! The guard has two costs, both confined to a branch written `.s`, which
-//! has no longer form to fall back on. Its diagnostic can only be the core's
-//! range message about the guard's own shifted value, so `bra.s` to the next
-//! instruction is rejected — as GNU as and vasm both reject it — but with an
-//! unhelpful number in the message. And against an undefined symbol the guard
-//! has no relocation to become, so `bra.s ext` is an error where GNU as emits
-//! `R_68K_PC8`; an 8-bit reach into another object file is rarely wanted.
+//! A single PC8 fixup excludes the escape codes both while relaxing and
+//! when checking the selected form. An explicitly short branch to an
+//! unresolved target uses the normal PC8 relocation.
 //!
 //! Which forms an unsized branch may take depends on the syntax. Motorola
 //! assemblers relax `bra` to whatever reaches. GNU as does that only for its
@@ -50,11 +38,6 @@ pub enum BranchSize {
     Relax,
 }
 
-/// Leaves the instruction untouched. A guard fixup is only a range check.
-fn keep(word: u64, _value: i64) -> u64 {
-    word
-}
-
 fn fixup(offset: u32, expr: ExprRef, kind: FixupKind, span: Span) -> Fixup {
     Fixup {
         offset,
@@ -64,25 +47,17 @@ fn fixup(offset: u32, expr: ExprRef, kind: FixupKind, span: Span) -> Fixup {
     }
 }
 
-/// The two short variants: backward, then forward.
-fn short(op: u8, target: ExprRef, span: Span) -> [Variant; 2] {
-    // The real field: one byte, measured from the end of the opcode word,
-    // which is one byte past the field.
-    let real = FixupKind::pcrel(1, 1).with_reloc(reloc::R_68K_PC8);
-    // The guard sits on the same byte, so its value is `disp + 1 - adjust`.
-    //
-    // Backward: `disp + 65` must fit a signed 7-bit field, `-64..=63`, which
-    // allows `disp` from -129 to -2. The real field cuts off -129.
-    let back = FixupKind::pcrel(1, -64).with_field(7, 1).scatter(keep);
-    // Forward: `disp - 65` must fit an unsigned 7-bit field, `-64..=127`,
-    // which allows `disp` from 1 to 192. The real field cuts off 128 and up.
-    let mut fwd = FixupKind::pcrel(1, 66).with_field(7, 1).scatter(keep);
-    fwd.signed = false;
-    let make = |guard: FixupKind| Variant {
+fn short(op: u8, target: ExprRef, span: Span) -> Variant {
+    // The displacement is measured from the end of the opcode word,
+    // one byte past the field.
+    let kind = FixupKind::pcrel(1, 1)
+        .with_reloc(reloc::R_68K_PC8)
+        .accepting(|n| !matches!(n, -1 | 0))
+        .with_range_hint("a short branch cannot encode displacements of -1 or 0");
+    Variant {
         bytes: vec![op, 0],
-        fixups: vec![fixup(1, target, real, span), fixup(1, target, guard, span)],
-    };
-    [make(back), make(fwd)]
+        fixups: vec![fixup(1, target, kind, span)],
+    }
 }
 
 fn word(op: u8, target: ExprRef, span: Span) -> Variant {
@@ -141,11 +116,11 @@ pub(crate) fn bcc(
         // A number is no distance relaxation can settle, and GNU as jumps to
         // it absolutely: `jra 0x100` is `jmp 0x100`.
         BranchSize::Relax if constant => vec![far(cond, target, span)],
-        BranchSize::Short => short(op, target, span).to_vec(),
+        BranchSize::Short => vec![short(op, target, span)],
         BranchSize::Word => vec![word(op, target, span)],
         BranchSize::Long => vec![long(op, target, span)],
         BranchSize::Relax => {
-            let mut v = short(op, target, span).to_vec();
+            let mut v = vec![short(op, target, span)];
             v.push(word(op, target, span));
             v.push(if cpu.long_branch_for(cond) {
                 long(op, target, span)

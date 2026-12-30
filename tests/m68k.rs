@@ -514,6 +514,12 @@ fn pc_relative_relocations_carry_the_distance_to_their_base_in_the_addend() {
             (0x30, R16, 0),
         ]
     );
+    // An explicitly short external branch carries the same PC8 relocation
+    // as GNU as, even though local targets must avoid the escape values.
+    assert_eq!(
+        relocs("68020", Gas, "bra.s external\nbne.b external+4\n"),
+        vec![(1, PC8, -1), (3, PC8, 3)]
+    );
     // And from `-m68000`, where the brief extension word's byte is +1.
     assert_eq!(
         relocs(
