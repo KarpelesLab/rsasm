@@ -147,10 +147,12 @@ pub enum F {
     /// number is written out in full and the low bit dropped, and the
     /// extension bit is again elsewhere: bit 10 for T, 29 and 30 for A and B.
     Xtp,
-    #[allow(dead_code)]
     Xap,
-    #[allow(dead_code)]
     Xbp,
+    /// Matrix accumulator AT or AS in bits 6:8.
+    Acc,
+    /// The AES key size M in bits 15 and 20 of an XX2 or XX3 form.
+    AesM,
     /// GPR in bits 21:25, where `maddld` keeps its addend.
     Rc,
     /// `paste.`'s L, bit 10, which reads 1 when it is left out: the

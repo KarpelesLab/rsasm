@@ -380,22 +380,18 @@ their range, displacements at the multiple their form requires, the R bit,
 and `sym@l` and `sym@pcrel` references. `--mutations` (default 0.25) makes a
 fraction invalid: out-of-range or misaligned values, a register past its bank
 or from another one, an odd VSX pair, an operand too many or too few, an R of
-1 with a base register. The [unsupported instructions](../../docs/limitations.md)
-(the MMA accumulators, POWER11's AES instructions, the privileged set) are left
-out of the table.
+1 with a base register.
 
-The classes are x86.py's, plus **deviation**: both references agree and rsasm
-refuses on purpose. There are two: a doubleword instruction in 32-bit code,
-and a register name from the wrong bank (`%vs3` where a GPR goes), which both
-references read as its number, GNU as with a warning. The known splits
-between the references are GNU as accepting more mnemonics, operands and
-ranges than llvm-mc (rsasm accepts them too), llvm-mc accepting register
-numbers and immediates past the end of their field (rsasm refuses them, as
-GNU as does), the relocations llvm-mc writes for DS-form and `@pcrel`
-references in 32-bit code (rsasm writes GNU as's), and `@pcrel` with an R of
-0 (GNU as writes it, llvm-mc refuses or mis-encodes it, and rsasm refuses
-it). A run of 600,000 instructions, 200,000 per target, finds no case where
-rsasm differs from both references and no split outside those.
+The **deviation** class covers doubleword instructions in 32-bit code,
+register names from the wrong bank and overlap between MMA accumulators
+and source VSRs. Both references permit the overlap under `-mfuture`.
+[Power ISA 3.1C and RFC02653](../../docs/verification.md#powerpc)
+distinguish the original MMA instructions from their Dense Math forms.
+
+Known differences include aliases and immediate ranges, the RFC02657 AES
+mode field, and DS-form and `@pcrel` relocations in 32-bit code. rsasm
+follows GNU as on these. It rejects a PC-relative reference with R set
+to zero.
 
 | Variable | Default |
 |---|---|

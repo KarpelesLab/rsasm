@@ -226,11 +226,6 @@ from a pool. Entries are grouped by width, aligned and shared between loads
 of the same value. `tools/xas-diff/aarch64-relocs.txt` checks mapping symbols
 and relocations, and `tools/flat-diff/aarch64-gas.txt` checks linked images.
 
-`tools/tables/powerpc.py` generates `src/arch/powerpc/vector.rs` from the
-binutils opcode table. The PowerPC fuzzer exercises AltiVec, VSX and
-POWER8–10 instructions. The Rust tests also check register classes and
-reject doubleword instructions in 32-bit mode.
-
 `tools/tables/arm.py` reads the A32, narrow Thumb, wide Thumb, coprocessor
 and NEON tables in `opcodes/arm-dis.c`. It accounts for generated forms,
 handwritten encoders, disassembly-only spellings and unsupported features.
@@ -238,6 +233,24 @@ An unclassified row is an error. The generator uses additional constraints
 from GNU as and the architecture manual, including register classes and
 immediate widths. Run `python3 tools/tables/arm.py check` to verify the generated
 table and [the Arm tests](../tests/arm.rs) to verify instruction fields.
+
+### PowerPC
+
+`tools/tables/powerpc.py` generates `src/arch/powerpc/vector.rs` and the
+PowerPC comparison corpora from the binutils opcode table. The fuzzer
+checks AltiVec, VSX and POWER8–10 instructions. The
+[modern PowerPC tests](../tests/powerpc_modern.rs) use
+[Power ISA 3.1C and the approved OpenPOWER RFCs](https://openpower.foundation/specifications/isa/)
+to check operand restrictions and the ordering of fields.
+
+* In Book I §7.6.2.12, accumulator `aN` overlaps `vs(4*N)` through
+  `vs(4*N+3)`. For example, `xvi8ger4 a1,vs3,vs63` is valid and
+  `xvi8ger4 a1,vs4,vs63` is invalid. The `dm` and `pmdm` forms defined
+  by RFC02653 have independent registers.
+* RFC02657 defines `xxaes*` and `xxgfmul128*`. The AES mode uses bit
+  15 as its high bit and bit 20 as its low bit. LLVM 22 exchanges them.
+  The GNU as corpus covers all modes, including the 192- and 256-bit
+  encodings where the tools differ.
 
 ## Interpreting differences
 

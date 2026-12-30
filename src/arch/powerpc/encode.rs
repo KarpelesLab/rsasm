@@ -136,6 +136,22 @@ impl<'c, 'a> Encoder<'c, 'a> {
                 self.failed = true;
             }
         }
+        // Power ISA 3.1C, Book I §7.6. The four VSRs backing the target
+        // accumulator cannot be inputs to a GER. The Dense Math Facility
+        // (dm... and pmdm... spellings) separates these register files.
+        if !self.failed
+            && r.def.ops.first() == Some(&F::Acc)
+            && ops.len() >= 3
+            && !self.mnemonic.contains("dm")
+        {
+            let acc = (self.word >> CRFD) & 7;
+            for (op, slot, ext) in [(&ops[1], RA, AX), (&ops[2], RB, BX)] {
+                let vsr = ((self.word >> slot) & 31) | (((self.word >> ext) & 1) << 5);
+                if vsr / 4 == acc {
+                    self.reject(op, format!("vs{vsr} overlaps accumulator a{acc}"));
+                }
+            }
+        }
         if r.def.ops.contains(&F::Pcrel) {
             self.check_pcrel(span);
         }
@@ -468,6 +484,18 @@ impl<'c, 'a> Encoder<'c, 'a> {
             F::Xtp => self.vsx_pair(op, RT, TX_PAIR),
             F::Xap => self.vsx_pair(op, RA, AX),
             F::Xbp => self.vsx_pair(op, RB, BX),
+            F::Acc => {
+                let v = self.reg_in(op, RegClass::Acc, "an MMA accumulator");
+                self.put(CRFD, v);
+            }
+            F::AesM => {
+                // OpenPOWER RFC02657 concatenates m0 (bit 15) and m1
+                // (bit 20). M=3 is reserved.
+                if let Some(v) = self.small(op, 2, "AES key size selector") {
+                    self.put(RA, Some(v >> 1));
+                    self.put(RB, Some(v & 1));
+                }
+            }
             F::Rc => {
                 let v = self.gpr(op);
                 self.put(FRC, v);
@@ -692,6 +720,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
     /// A register operand, written either as a name of `class` or as the bare
     /// number that PowerPC assembly usually uses.
     fn reg_in(&mut self, op: &Operand, class: RegClass, what: &str) -> Option<u32> {
+        let max = if class == RegClass::Acc { 7 } else { 31 };
         match Self::plain(op) {
             Some(Value::Reg(r)) if r.class == class => Some(r.num as u32),
             Some(Value::Reg(r)) => {
@@ -700,11 +729,11 @@ impl<'c, 'a> Encoder<'c, 'a> {
                 None
             }
             Some(v) => match self.number(v) {
-                Some(v) if (0..=31).contains(&v) => Some(v as u32),
+                Some(v) if (0..=max).contains(&v) => Some(v as u32),
                 Some(v) => {
                     self.reject(
                         op,
-                        format!("register number {v} is out of range: must be 0 to 31"),
+                        format!("register number {v} is out of range: must be 0 to {max}"),
                     );
                     None
                 }

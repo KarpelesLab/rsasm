@@ -70,10 +70,8 @@ and the relevant format guide before using compiler-generated input.
   `movprfx` is assembled but its sequence is not checked, where llvm-mc
   refuses an instruction that does not use the prefixed register and GNU as
   warns
-- PowerPC: POWER10's matrix-multiply accelerator (`xvi8ger4` and the other
-  MMA instructions), POWER11's `xxaes*` and `xxgfmul128*`, decimal floating
-  point, the quadword `lqarx`, `stqcx.`, `plq` and `pstq`, the `bctar`
-  branches, and the privileged, hypervisor, cache-hint and synchronisation
+- PowerPC: decimal floating point, the quadword `lqarx`, `stqcx.`, `plq` and
+  `pstq`, the `bctar` branches, and the privileged, hypervisor, cache-hint and synchronisation
   instructions POWER8–10 added (`stop`, `slbieg`, `hashst`, `mfdscr` and the
   like). rsasm also rejects halfword thread-local modifiers on a prefixed
   instruction and thread-local modifiers on an eight-byte word in ELF32

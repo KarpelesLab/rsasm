@@ -1672,6 +1672,284 @@ xxspltidp 3, 305419896
 xxspltidp 35, -1
 xxspltiw 3, 305419896
 xxspltiw 35, -1
+
+# ---- Matrix Math Assist and Dense Math Facility spellings
+dmsetaccz 3
+dmsetaccz 7
+dmxvbf16ger2 3, 2, 3
+dmxvbf16ger2 7, 40, 52
+dmxvbf16ger2nn 3, 2, 3
+dmxvbf16ger2nn 7, 40, 52
+dmxvbf16ger2np 3, 2, 3
+dmxvbf16ger2np 7, 40, 52
+dmxvbf16ger2pn 3, 2, 3
+dmxvbf16ger2pn 7, 40, 52
+dmxvbf16ger2pp 3, 2, 3
+dmxvbf16ger2pp 7, 40, 52
+dmxvf16ger2 3, 2, 3
+dmxvf16ger2 7, 40, 52
+dmxvf16ger2nn 3, 2, 3
+dmxvf16ger2nn 7, 40, 52
+dmxvf16ger2np 3, 2, 3
+dmxvf16ger2np 7, 40, 52
+dmxvf16ger2pn 3, 2, 3
+dmxvf16ger2pn 7, 40, 52
+dmxvf16ger2pp 3, 2, 3
+dmxvf16ger2pp 7, 40, 52
+dmxvf32ger 3, 2, 3
+dmxvf32ger 7, 40, 52
+dmxvf32gernn 3, 2, 3
+dmxvf32gernn 7, 40, 52
+dmxvf32gernp 3, 2, 3
+dmxvf32gernp 7, 40, 52
+dmxvf32gerpn 3, 2, 3
+dmxvf32gerpn 7, 40, 52
+dmxvf32gerpp 3, 2, 3
+dmxvf32gerpp 7, 40, 52
+dmxvf64ger 3, 4, 3
+dmxvf64ger 7, 36, 52
+dmxvf64gernn 3, 4, 3
+dmxvf64gernn 7, 36, 52
+dmxvf64gernp 3, 4, 3
+dmxvf64gernp 7, 36, 52
+dmxvf64gerpn 3, 4, 3
+dmxvf64gerpn 7, 36, 52
+dmxvf64gerpp 3, 4, 3
+dmxvf64gerpp 7, 36, 52
+dmxvi16ger2 3, 2, 3
+dmxvi16ger2 7, 40, 52
+dmxvi16ger2pp 3, 2, 3
+dmxvi16ger2pp 7, 40, 52
+dmxvi16ger2s 3, 2, 3
+dmxvi16ger2s 7, 40, 52
+dmxvi16ger2spp 3, 2, 3
+dmxvi16ger2spp 7, 40, 52
+dmxvi4ger8 3, 2, 3
+dmxvi4ger8 7, 40, 52
+dmxvi4ger8pp 3, 2, 3
+dmxvi4ger8pp 7, 40, 52
+dmxvi8ger4 3, 2, 3
+dmxvi8ger4 7, 40, 52
+dmxvi8ger4pp 3, 2, 3
+dmxvi8ger4pp 7, 40, 52
+dmxvi8ger4spp 3, 2, 3
+dmxvi8ger4spp 7, 40, 52
+dmxxmfacc 3
+dmxxmfacc 7
+dmxxmtacc 3
+dmxxmtacc 7
+pmdmxvbf16ger2 3, 2, 3, 1, 1, 1
+pmdmxvbf16ger2 7, 40, 52, 15, 15, 3
+pmdmxvbf16ger2nn 3, 2, 3, 1, 1, 1
+pmdmxvbf16ger2nn 7, 40, 52, 15, 15, 3
+pmdmxvbf16ger2np 3, 2, 3, 1, 1, 1
+pmdmxvbf16ger2np 7, 40, 52, 15, 15, 3
+pmdmxvbf16ger2pn 3, 2, 3, 1, 1, 1
+pmdmxvbf16ger2pn 7, 40, 52, 15, 15, 3
+pmdmxvbf16ger2pp 3, 2, 3, 1, 1, 1
+pmdmxvbf16ger2pp 7, 40, 52, 15, 15, 3
+pmdmxvf16ger2 3, 2, 3, 1, 1, 1
+pmdmxvf16ger2 7, 40, 52, 15, 15, 3
+pmdmxvf16ger2nn 3, 2, 3, 1, 1, 1
+pmdmxvf16ger2nn 7, 40, 52, 15, 15, 3
+pmdmxvf16ger2np 3, 2, 3, 1, 1, 1
+pmdmxvf16ger2np 7, 40, 52, 15, 15, 3
+pmdmxvf16ger2pn 3, 2, 3, 1, 1, 1
+pmdmxvf16ger2pn 7, 40, 52, 15, 15, 3
+pmdmxvf16ger2pp 3, 2, 3, 1, 1, 1
+pmdmxvf16ger2pp 7, 40, 52, 15, 15, 3
+pmdmxvf32ger 3, 2, 3, 1, 1
+pmdmxvf32ger 7, 40, 52, 15, 15
+pmdmxvf32gernn 3, 2, 3, 1, 1
+pmdmxvf32gernn 7, 40, 52, 15, 15
+pmdmxvf32gernp 3, 2, 3, 1, 1
+pmdmxvf32gernp 7, 40, 52, 15, 15
+pmdmxvf32gerpn 3, 2, 3, 1, 1
+pmdmxvf32gerpn 7, 40, 52, 15, 15
+pmdmxvf32gerpp 3, 2, 3, 1, 1
+pmdmxvf32gerpp 7, 40, 52, 15, 15
+pmdmxvf64ger 3, 4, 3, 1, 1
+pmdmxvf64ger 7, 36, 52, 15, 3
+pmdmxvf64gernn 3, 4, 3, 1, 1
+pmdmxvf64gernn 7, 36, 52, 15, 3
+pmdmxvf64gernp 3, 4, 3, 1, 1
+pmdmxvf64gernp 7, 36, 52, 15, 3
+pmdmxvf64gerpn 3, 4, 3, 1, 1
+pmdmxvf64gerpn 7, 36, 52, 15, 3
+pmdmxvf64gerpp 3, 4, 3, 1, 1
+pmdmxvf64gerpp 7, 36, 52, 15, 3
+pmdmxvi16ger2 3, 2, 3, 1, 1, 1
+pmdmxvi16ger2 7, 40, 52, 15, 15, 3
+pmdmxvi16ger2pp 3, 2, 3, 1, 1, 1
+pmdmxvi16ger2pp 7, 40, 52, 15, 15, 3
+pmdmxvi16ger2s 3, 2, 3, 1, 1, 1
+pmdmxvi16ger2s 7, 40, 52, 15, 15, 3
+pmdmxvi16ger2spp 3, 2, 3, 1, 1, 1
+pmdmxvi16ger2spp 7, 40, 52, 15, 15, 3
+pmdmxvi4ger8 3, 2, 3, 1, 1, 1
+pmdmxvi4ger8 7, 40, 52, 15, 15, 255
+pmdmxvi4ger8pp 3, 2, 3, 1, 1, 1
+pmdmxvi4ger8pp 7, 40, 52, 15, 15, 255
+pmdmxvi8ger4 3, 2, 3, 1, 1, 1
+pmdmxvi8ger4 7, 40, 52, 15, 15, 15
+pmdmxvi8ger4pp 3, 2, 3, 1, 1, 1
+pmdmxvi8ger4pp 7, 40, 52, 15, 15, 15
+pmdmxvi8ger4spp 3, 2, 3, 1, 1, 1
+pmdmxvi8ger4spp 7, 40, 52, 15, 15, 15
+pmxvbf16ger2 3, 2, 3, 1, 1, 1
+pmxvbf16ger2 7, 40, 52, 15, 15, 3
+pmxvbf16ger2nn 3, 2, 3, 1, 1, 1
+pmxvbf16ger2nn 7, 40, 52, 15, 15, 3
+pmxvbf16ger2np 3, 2, 3, 1, 1, 1
+pmxvbf16ger2np 7, 40, 52, 15, 15, 3
+pmxvbf16ger2pn 3, 2, 3, 1, 1, 1
+pmxvbf16ger2pn 7, 40, 52, 15, 15, 3
+pmxvbf16ger2pp 3, 2, 3, 1, 1, 1
+pmxvbf16ger2pp 7, 40, 52, 15, 15, 3
+pmxvf16ger2 3, 2, 3, 1, 1, 1
+pmxvf16ger2 7, 40, 52, 15, 15, 3
+pmxvf16ger2nn 3, 2, 3, 1, 1, 1
+pmxvf16ger2nn 7, 40, 52, 15, 15, 3
+pmxvf16ger2np 3, 2, 3, 1, 1, 1
+pmxvf16ger2np 7, 40, 52, 15, 15, 3
+pmxvf16ger2pn 3, 2, 3, 1, 1, 1
+pmxvf16ger2pn 7, 40, 52, 15, 15, 3
+pmxvf16ger2pp 3, 2, 3, 1, 1, 1
+pmxvf16ger2pp 7, 40, 52, 15, 15, 3
+pmxvf32ger 3, 2, 3, 1, 1
+pmxvf32ger 7, 40, 52, 15, 15
+pmxvf32gernn 3, 2, 3, 1, 1
+pmxvf32gernn 7, 40, 52, 15, 15
+pmxvf32gernp 3, 2, 3, 1, 1
+pmxvf32gernp 7, 40, 52, 15, 15
+pmxvf32gerpn 3, 2, 3, 1, 1
+pmxvf32gerpn 7, 40, 52, 15, 15
+pmxvf32gerpp 3, 2, 3, 1, 1
+pmxvf32gerpp 7, 40, 52, 15, 15
+pmxvf64ger 3, 4, 3, 1, 1
+pmxvf64ger 7, 36, 52, 15, 3
+pmxvf64gernn 3, 4, 3, 1, 1
+pmxvf64gernn 7, 36, 52, 15, 3
+pmxvf64gernp 3, 4, 3, 1, 1
+pmxvf64gernp 7, 36, 52, 15, 3
+pmxvf64gerpn 3, 4, 3, 1, 1
+pmxvf64gerpn 7, 36, 52, 15, 3
+pmxvf64gerpp 3, 4, 3, 1, 1
+pmxvf64gerpp 7, 36, 52, 15, 3
+pmxvi16ger2 3, 2, 3, 1, 1, 1
+pmxvi16ger2 7, 40, 52, 15, 15, 3
+pmxvi16ger2pp 3, 2, 3, 1, 1, 1
+pmxvi16ger2pp 7, 40, 52, 15, 15, 3
+pmxvi16ger2s 3, 2, 3, 1, 1, 1
+pmxvi16ger2s 7, 40, 52, 15, 15, 3
+pmxvi16ger2spp 3, 2, 3, 1, 1, 1
+pmxvi16ger2spp 7, 40, 52, 15, 15, 3
+pmxvi4ger8 3, 2, 3, 1, 1, 1
+pmxvi4ger8 7, 40, 52, 15, 15, 255
+pmxvi4ger8pp 3, 2, 3, 1, 1, 1
+pmxvi4ger8pp 7, 40, 52, 15, 15, 255
+pmxvi8ger4 3, 2, 3, 1, 1, 1
+pmxvi8ger4 7, 40, 52, 15, 15, 15
+pmxvi8ger4pp 3, 2, 3, 1, 1, 1
+pmxvi8ger4pp 7, 40, 52, 15, 15, 15
+pmxvi8ger4spp 3, 2, 3, 1, 1, 1
+pmxvi8ger4spp 7, 40, 52, 15, 15, 15
+xvbf16ger2 3, 2, 3
+xvbf16ger2 7, 40, 52
+xvbf16ger2nn 3, 2, 3
+xvbf16ger2nn 7, 40, 52
+xvbf16ger2np 3, 2, 3
+xvbf16ger2np 7, 40, 52
+xvbf16ger2pn 3, 2, 3
+xvbf16ger2pn 7, 40, 52
+xvbf16ger2pp 3, 2, 3
+xvbf16ger2pp 7, 40, 52
+xvf16ger2 3, 2, 3
+xvf16ger2 7, 40, 52
+xvf16ger2nn 3, 2, 3
+xvf16ger2nn 7, 40, 52
+xvf16ger2np 3, 2, 3
+xvf16ger2np 7, 40, 52
+xvf16ger2pn 3, 2, 3
+xvf16ger2pn 7, 40, 52
+xvf16ger2pp 3, 2, 3
+xvf16ger2pp 7, 40, 52
+xvf32ger 3, 2, 3
+xvf32ger 7, 40, 52
+xvf32gernn 3, 2, 3
+xvf32gernn 7, 40, 52
+xvf32gernp 3, 2, 3
+xvf32gernp 7, 40, 52
+xvf32gerpn 3, 2, 3
+xvf32gerpn 7, 40, 52
+xvf32gerpp 3, 2, 3
+xvf32gerpp 7, 40, 52
+xvf64ger 3, 4, 3
+xvf64ger 7, 36, 52
+xvf64gernn 3, 4, 3
+xvf64gernn 7, 36, 52
+xvf64gernp 3, 4, 3
+xvf64gernp 7, 36, 52
+xvf64gerpn 3, 4, 3
+xvf64gerpn 7, 36, 52
+xvf64gerpp 3, 4, 3
+xvf64gerpp 7, 36, 52
+xvi16ger2 3, 2, 3
+xvi16ger2 7, 40, 52
+xvi16ger2pp 3, 2, 3
+xvi16ger2pp 7, 40, 52
+xvi16ger2s 3, 2, 3
+xvi16ger2s 7, 40, 52
+xvi16ger2spp 3, 2, 3
+xvi16ger2spp 7, 40, 52
+xvi4ger8 3, 2, 3
+xvi4ger8 7, 40, 52
+xvi4ger8pp 3, 2, 3
+xvi4ger8pp 7, 40, 52
+xvi8ger4 3, 2, 3
+xvi8ger4 7, 40, 52
+xvi8ger4pp 3, 2, 3
+xvi8ger4pp 7, 40, 52
+xvi8ger4spp 3, 2, 3
+xvi8ger4spp 7, 40, 52
+xxmfacc 3
+xxmfacc 7
+xxmtacc 3
+xxmtacc 7
+xxsetaccz 3
+xxsetaccz 7
+
+# ---- VSX AES and Galois-field acceleration
+xxaes128decp 2, 4, 6
+xxaes128decp 34, 36, 38
+xxaes128encp 2, 4, 6
+xxaes128encp 34, 36, 38
+xxaes128genlkp 2, 6
+xxaes128genlkp 34, 38
+xxaes192decp 2, 4, 6
+xxaes192decp 34, 36, 38
+xxaes192encp 2, 4, 6
+xxaes192encp 34, 36, 38
+xxaes192genlkp 2, 6
+xxaes192genlkp 34, 38
+xxaes256decp 2, 4, 6
+xxaes256decp 34, 36, 38
+xxaes256encp 2, 4, 6
+xxaes256encp 34, 36, 38
+xxaes256genlkp 2, 6
+xxaes256genlkp 34, 38
+xxaesdecp 2, 4, 6, 0
+xxaesdecp 34, 36, 38, 2
+xxaesencp 2, 4, 6, 0
+xxaesencp 34, 36, 38, 2
+xxaesgenlkp 2, 6, 0
+xxaesgenlkp 34, 38, 2
+xxgfmul128 1, 2, 3, 0
+xxgfmul128 63, 40, 52, 1
+xxgfmul128gcm 1, 2, 3
+xxgfmul128gcm 63, 40, 52
+xxgfmul128xts 1, 2, 3
+xxgfmul128xts 63, 40, 52
 # ---- end: generated
 
 # ---- vector register spellings

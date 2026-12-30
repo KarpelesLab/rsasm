@@ -171,17 +171,15 @@ plwa""".split())
 # Prefixed instructions left out: the quadword loads and a FUTURE spelling.
 PREFIXED_SKIP = {"plq", "pstq", "plis", "pstfsx"}
 
-# Operands naming what rsasm does not reach: the MMA accumulators and their
-# masks, quadword GPR pairs, the hash operands, POWER11's AES key size and
-# Galois-field polynomial.
-UNSUPPORTED = {"ACC", "DMR", "DMRAB", "DMRATp", "XMSK", "XMSK8", "YMSK", "YMSK2",
-               "PMSK2", "PMSK4", "PMSK8", "RTQ", "RSQ", "RAX", "RBX", "RAS", "DW",
-               "XA6a", "XB6a", "XA6ap", "PRAQ", "AESM", "PGF1", "XTOP2", "SVP64"}
+# Forms that need additional encoders for their register or memory fields.
+UNSUPPORTED = {"DMR", "DMRAB", "DMRATp", "RTQ", "RSQ", "RAX", "RBX", "RAS", "DW",
+               "PRAQ", "XTOP2", "SVP64"}
 
 # binutils operand -> rsasm field. Anything not named here is read off the
 # operand table: a plain immediate becomes Uim or Sim with the table's width
 # and shift.
 FIELD = {
+    "ACC": "Acc", "XA6a": "Xa", "XB6a": "Xb", "XA6ap": "Xap", "AESM": "AesM",
     "VD": "Vt", "VS": "Vt", "VA": "Va", "VB": "Vb", "VC": "Vc", "VAB": "VaVb",
     "XT6": "Xt", "XS6": "Xt", "XA6": "Xa", "XB6": "Xb", "XC6": "Xc",
     "XAB6": "Xab", "XTQ6": "Xtq", "XSQ6": "Xtq", "XTS": "Xts",
@@ -241,13 +239,9 @@ def choose(operands, opcodes):
         name, ops = e["name"], e["ops"]
         if e["cpu"] not in CPUS or name in base_names or name.endswith(("-", "+")):
             continue
-        # POWER11's AES and Galois-field instructions: GNU as 2.47 only takes
-        # them with -mfuture, and llvm-mc swaps the 192- and 256-bit forms.
-        if name.startswith(("xxaes", "xxgfmul")):
-            continue
         prefixed = e["word"] >> 32 != 0
         vector = any(o in FIELD and FIELD[o][0] in "VX" for o in ops)
-        if not (vector or name in SCALAR or name in VECTOR_OTHER
+        if not (vector or "ACC" in ops or name in SCALAR or name in VECTOR_OTHER
                 or (prefixed and name not in PREFIXED_SKIP)):
             continue
         p = pattern(ops)
@@ -305,11 +299,19 @@ SECTIONS = [
     ("""    // ---- prefixed (POWER10) ------------------------------------------------
     // Eight bytes: a prefix word carrying the top of a 34-bit displacement
     // and the R bit, then an ordinary instruction word.""", "prefixed (POWER10)"),
+    ("""    // ---- Matrix Math Assist and Dense Math Facility spellings --------------""",
+     "Matrix Math Assist and Dense Math Facility spellings"),
+    ("""    // ---- VSX AES and Galois-field acceleration (OpenPOWER RFC02657) --------""",
+     "VSX AES and Galois-field acceleration"),
 ]
 
 
 def section(e):
     name, primary = e["name"], e["word"] >> 26
+    if "ACC" in e["ops"]:
+        return 6
+    if name.startswith(("xxaes", "xxgfmul")):
+        return 7
     if e["word"] >> 32:
         return 5
     if name.startswith(("lv", "stv")) or name in (
@@ -482,6 +484,7 @@ def render_table(entries):
 # displacement. The R operand stays 0, since it can only be 1 with no base
 # register; the hand-written cases after the generated block cover that.
 SAMPLE = {
+    "Acc": ("3", "7"), "AesM": ("0", "2"),
     "Vt": ("2", "30"), "Va": ("3", "1"), "Vb": ("4", "31"), "Vc": ("5", "0"),
     "VaVb": ("3", "31"),
     "Xt": ("1", "63"), "Xa": ("2", "40"), "Xb": ("3", "52"), "Xc": ("4", "33"),
@@ -567,7 +570,10 @@ def corpora(entries):
     for bits, names in ((64, ("powerpc64", "powerpc64le")), (32, ("powerpc",))):
         lines = corpus_lines(entries, bits)
         refused = refused_by_llvm_mc(lines)
-        mc = [line for i, line in enumerate(lines) if i not in refused]
+        # LLVM 22 interchanges m0 and m1 in OpenPOWER RFC02657. GNU as
+        # checks all AES forms, including both of the affected key sizes.
+        mc = [line for i, line in enumerate(lines) if i not in refused
+              and not re.match(r"xxaes(192|256|[a-z]+ .*?, [12]$)", line)]
         for name in names:
             path = os.path.join(ROOT, "tools", "mc-diff", f"{name}.txt")
             out[path] = splice(path, mc)

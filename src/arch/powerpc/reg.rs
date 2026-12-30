@@ -25,6 +25,8 @@ pub enum RegClass {
     /// `vs0`-`vs63`, the VSX registers. The upper half of the bank is the
     /// AltiVec registers seen again: `vs32` is `v0`.
     Vsr,
+    /// MMA accumulators, named a0..a7 in GNU as and acc0..acc7 in LLVM.
+    Acc,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -71,6 +73,8 @@ pub fn lookup(name: &str) -> Option<Reg> {
     // `fr` before `f`, `vs` before `v`, and `cr` before nothing, so that the
     // longer prefix wins.
     for (prefix, class, max) in [
+        ("acc", RegClass::Acc, 7),
+        ("a", RegClass::Acc, 7),
         ("fr", RegClass::Fpr, 31),
         ("cr", RegClass::Cr, 7),
         ("vs", RegClass::Vsr, 63),
@@ -113,6 +117,7 @@ pub fn describe(r: Reg) -> String {
         RegClass::Gpr => format!("r{}", r.num),
         RegClass::Fpr => format!("f{}", r.num),
         RegClass::Cr => format!("cr{}", r.num),
+        RegClass::Acc => format!("a{}", r.num),
         RegClass::Vr => format!("v{}", r.num),
         RegClass::Vsr => format!("vs{}", r.num),
         RegClass::Spr => match r.num {

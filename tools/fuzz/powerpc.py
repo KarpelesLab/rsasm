@@ -88,13 +88,9 @@ FLAG = {
 CPUS = {"PPCVEC", "PPCVEC2", "PPCVEC3", "PPCVSX", "PPCVSX2", "PPCVSX3", "PPCVSXF",
         "POWER8", "POWER9", "POWER10"}
 
-# What rsasm does not implement, and says so in docs/limitations.md: the MMA
-# accumulators, POWER11's AES and Galois-field instructions, quadword atomics
-# and loads, decimal floating point, the BCTAR branches with their hints, and
-# the privileged, hypervisor, cache and synchronisation instructions.
+# Other POWER8–10 instruction groups not yet exercised here.
 NOT_IMPLEMENTED = re.compile(r"""^(
-    x?x?v?[if]\d+gerx?\d*.* | dm.* | pmx.* | pmdm.* | xxm[ft]acc | xxsetaccz
-  | xxaes.* | xxgfmul.* | lqarx | stqcx\. | plq | pstq
+    lqarx | stqcx\. | plq | pstq
   | dcffixqq | dctfixqq | dtstsfiq? | b.*tar.* | mf.* | mt.* | wait.* | pause_short
   | .*sync | stop | urfid | rfscv | rfebb | exser | slb.* | msg.* | tlbie.*
   | hash.* | clrbhrb | cpabort | pbt\. | rmieg | dcb.* | lwat | ldat | stwat | stdat
@@ -162,7 +158,12 @@ def operand_kind(name, spec):
     mask, shift, insert, flags = spec
     optional = bool(flags & FLAG["PPC_OPERAND_OPTIONAL"])
     k = lambda *a, **kw: Kind(*a, optional=optional, name=name, **kw)  # noqa: E731
-    if flags & (FLAG["PPC_OPERAND_ACC"] | FLAG["PPC_OPERAND_DMR"]):
+    if flags & FLAG["PPC_OPERAND_ACC"]:
+        # Only the bare number is common to both assemblers.
+        return k("imm", 0, 7)
+    if name == "AESM":
+        return k("imm", 0, 2)
+    if flags & FLAG["PPC_OPERAND_DMR"]:
         return None
     if flags & FLAG["PPC_OPERAND_VSR"]:
         return k("vsp" if mask == 0x3E else "vs")
@@ -540,6 +541,9 @@ def gas_pcrel_without_r(g, m, ctx):
 
 # (name, predicate, the side rsasm should follow, or None where both are fine)
 KNOWN_SPLITS = [
+    # LLVM 22 swaps m0 and m1 and accepts the reserved M=3. RFC02657
+    # assigns the high bit to bit 15 and the low bit to bit 20.
+    ("aes-mode", lambda g, m, ctx: ctx["text"].startswith("xxaes"), "gas"),
     ("mc-register-number", mc_register_number, "gas"),
     ("mc-wider-range", mc_wider_range, "gas"),
     ("reloc-in-32-bit", reloc_in_32_bit, "gas"),
@@ -550,6 +554,10 @@ KNOWN_SPLITS = [
 
 # Where both references agree and rsasm deliberately does not.
 DEVIATIONS = [
+    # Both references allow overlap under -mfuture. The traditional
+    # POWER10 spellings retain the 3.1C accumulator restrictions.
+    ("mma-overlap", lambda g, m, r, ctx: r[0] == "err" and "overlaps accumulator" in r[1]
+     and ctx["text"].startswith(("xv", "pmxv"))),
     ("64-bit-only", lambda g, m, r, ctx: ctx["bits"] == 32 and r[0] == "err"
      and "64-bit instruction" in r[1]),
     # A register name of another bank (`%vs3` where a GPR goes): both
