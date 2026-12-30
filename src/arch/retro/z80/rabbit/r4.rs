@@ -23,6 +23,7 @@ pub(super) fn extra(m: &str) -> bool {
             | "sbox"
             | "setsysp"
             | "setusrp"
+            | "sjp"
             | "sll"
             | "test"
     )
@@ -49,6 +50,8 @@ fn page(reg: &str) -> Option<u8> {
 pub(super) fn moved(op: u8) -> bool {
     match op {
         0x40..=0x7e => op & 7 < 6 && (op >> 3) & 7 < 6,
+        // OR A and XOR A also retain one-byte forms (pages 267 and 379).
+        0xaf | 0xb7 => false,
         0x7f..=0xbf => true,
         _ => false,
     }
@@ -126,11 +129,29 @@ fn branch(m: &str, args: &[Op]) -> Option<Enc> {
     }
 }
 
+// Digi's SJP pseudo-instruction (page 346) selects JR, JP or LJP. Let
+// layout relax the jump even when the label is defined later in the file.
+pub(super) fn smart_jump(target: ExprRef, span: Span) -> Vec<Variant> {
+    let mut jr = Enc::op(&[0x18]);
+    jr.rel8(target, span);
+    let mut jp = Enc::op(&[0xc3]);
+    jp.imm16(target, span);
+    let mut ljp = Enc::op(&[0xc7]);
+    ljp.addr24(target, span);
+    vec![jr.into_variant(), jp.into_variant(), ljp.into_variant()]
+}
+
 pub(super) fn encode(cx: &AsmCtx<'_>, m: &str, args: &[Op]) -> Option<Enc> {
     match args {
         _ if matches!(m, "jr" | "jp" | "jre" | "llcall" | "lljp" | "flag") => branch(m, args),
         [a] => unary(m, a),
         [d, s] if matches!(m, "ld" | "ldf" | "ldl") => load(m, d, s),
+        // Chapter 5 uses RLA/RRA 8 for the byte rotates called RLB/RRB in
+        // the detailed instruction descriptions.
+        [d, s] if matches!(m, "rla" | "rra") && cx.constant(d.imm()?)? == 8 => Some(Enc::op(&[
+            page(s.reg())?,
+            if m == "rla" { 0x6f } else { 0x7f },
+        ])),
         [d, s] if position(&ROT, m).is_some() && page(s.reg()).is_some() => {
             let op = (position(&ROT, m)? << 4) + 0x48;
             let count = cx.constant(d.imm()?)?;

@@ -139,6 +139,8 @@ Use `ALTD` or a prime on a destination register to address the alternate
 register set. `IOI` and `IOE` select internal and external I/O. The native
 `LD dd',BC` and `LD dd',DE` instructions use their own encodings.
 `LJP` and `LCALL` accept either `page,address` or a packed 24-bit address.
+The opcode chart’s `IOIP`, `IOEP`, `IP` and `IPRET` spellings are aliases
+for `IOI`, `IOE`, `IPSET` and `IPRES`.
 
 ```asm
         ipset 2
@@ -152,6 +154,13 @@ register set. `IOI` and `IOE` select internal and external I/O. The native
 Rabbit 4000 mode moves many Z80 register operations to the `$7f` page.
 It adds the BCDE and JKHL groups, PW through PZ pointers, physical
 `LDF` loads and stores, `LDL`, extended conditions, `JRE`, `LLJP` and `LLCALL`.
+`RLA 8,BCDE` and `RRA 8,JKHL` are also spelled `RLB A,BCDE` and
+`RRB A,JKHL`. Both spellings work for either register group.
+
+`SJP label` picks a relative `JR` when the destination is in range, an
+absolute `JP` for other 16-bit addresses and `LJP` for longer addresses.
+This also works for forward labels. Use an explicit jump instruction when
+its length must be fixed.
 
 ```asm
         ld pw,$12345678
@@ -168,7 +177,8 @@ synthesize calls to runtime helpers for missing Z80 operations.
 
 ## Validation and differences between assemblers
 
-[Variant tests](../tests/retro_variants.rs) cover CPU selection, addressing
+[Variant tests](../tests/retro_variants.rs) and
+[Rabbit tests](../tests/rabbit.rs) cover CPU selection, addressing
 and range checks. The tests walk all 212 documented W65C02 opcodes, 234
 HuC6280 opcodes, the complete 256-entry primary pages of the 65CE02,
 45GS02, 65802 and 65816, and all 500 SM83 operations across both pages.
@@ -184,6 +194,8 @@ separate regression tests.
 | `rcm2k` `ipres` | `ed 5d` | Digi assigns `ed 54`, the vasm result, to `ex (sp),hl`. |
 | `rcm2k` `ld a,iir` | `ed 5f` | Digi assigns `ed 57` to `ld a,eir`. |
 | `rcm3k` `syscall` | `ed 75` | Digi assigns `ed 65` to the physical store `ldp (mn),hl`. |
+| `rcm4k` `xor a` and `or a` | `af` and `b7` | Digi lists these single-byte forms. vasm uses the longer `7f` page forms. |
+| `rcm4k` `ld a,a` | `7f 7f` | vasm emits only the page prefix, which would affect the next instruction. |
 
 References include the [W65C816S data sheet](https://www.westerndesigncenter.com/wdc/documentation/w65c816s.pdf),
 the [MEGA65 Book, Appendix H](https://mega65.org/upload/mega65-book.pdf),

@@ -47,7 +47,17 @@ fn fixed(cpu: Retro, m: &str) -> Option<&'static [u8]> {
 pub(crate) fn is_mnemonic(cpu: Retro, m: &str) -> bool {
     matches!(
         m,
-        "altd" | "ioi" | "ioe" | "bool" | "ipset" | "ljp" | "lcall" | "ldp"
+        "altd"
+            | "ioi"
+            | "ioe"
+            | "ioip"
+            | "ioep"
+            | "bool"
+            | "ipset"
+            | "ip"
+            | "ljp"
+            | "lcall"
+            | "ldp"
     ) || fixed(cpu, m).is_some()
         || (cpu == R4 && r4::extra(m))
         || (super::is_mnemonic(m)
@@ -195,10 +205,16 @@ pub(crate) fn assemble(
     let mut rest = insn.operands;
     let mut alt = false;
     let mut io = None;
-    while matches!(m.as_str(), "altd" | "ioi" | "ioe") {
+    while matches!(m.as_str(), "altd" | "ioi" | "ioe" | "ioip" | "ioep") {
         match m.as_str() {
             "altd" if !alt => alt = true,
-            "ioi" | "ioe" if io.is_none() => io = Some(if m == "ioi" { 0xd3 } else { 0xdb }),
+            "ioi" | "ioe" | "ioip" | "ioep" if io.is_none() => {
+                io = Some(if matches!(m.as_str(), "ioi" | "ioip") {
+                    0xd3
+                } else {
+                    0xdb
+                });
+            }
             _ => {
                 cx.error(insn.span, "conflicting Rabbit prefixes");
                 return None;
@@ -351,6 +367,12 @@ fn encode_rabbit(
         return Enc::op(bytes).done();
     }
     if cpu == R4 {
+        if m == "sjp"
+            && let [a] = args
+            && let Some(target) = a.imm()
+        {
+            return Some(r4::smart_jump(target, a.span));
+        }
         if let Some(enc) = r4::encode(cx, m, args) {
             return enc.done();
         }
@@ -362,7 +384,7 @@ fn encode_rabbit(
     let last = args.last().map_or("", Op::reg);
     match (m, args) {
         ("ljp" | "lcall", _) => return long_jump(cx, insn, m, args),
-        ("ipset", [a]) => {
+        ("ipset" | "ip", [a]) => {
             let Some(n @ 0..=3) = a.imm().and_then(|e| cx.constant(e)) else {
                 cx.error(a.span, "expected an interrupt priority from 0 to 3");
                 return None;
