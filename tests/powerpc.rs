@@ -1126,6 +1126,7 @@ fn vector_operands_are_range_checked() {
         ("lxvp 3, 16(4)\n", "must be even-numbered"),
         ("addpcis 3, 65536\n", "must be -32768 to 65535"),
         ("pli 3, 8589934592\n", "out of range"),
+        ("psubi 3,4,-9223372036854775808\n", "out of range"),
         ("xxspltiw 3, 8589934592\n", "out of range"),
         ("vcmpequbo 2, 3, 4\n", "unknown instruction"),
         ("vaddubm. 2, 3, 4\n", "unknown instruction"),

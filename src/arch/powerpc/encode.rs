@@ -969,19 +969,20 @@ impl<'c, 'a> Encoder<'c, 'a> {
             self.reject(op, "a relocation modifier must apply to a symbol here");
             return;
         }
-        let v = if neg { -v } else { v };
-        if !(-0x2_0000_0000..=0x1_ffff_ffff).contains(&v) {
-            let (lo, hi) = if neg {
-                (-0x1_ffff_ffffi64, 0x2_0000_0000i64)
-            } else {
-                (-0x2_0000_0000, 0x1_ffff_ffff)
-            };
+        // Check the source range before negating it. The parser can
+        // represent i64::MIN, whose positive counterpart is out of range.
+        let (lo, hi) = if neg {
+            (-0x1_ffff_ffffi64, 0x2_0000_0000i64)
+        } else {
+            (-0x2_0000_0000, 0x1_ffff_ffff)
+        };
+        if !(lo..=hi).contains(&v) {
             return self.reject(
                 op,
                 format!("immediate is out of range: must be {lo} to {hi}"),
             );
         }
-        self.word |= d34_bits(v);
+        self.word |= d34_bits(if neg { -v } else { v });
     }
 
     /// The relocation a symbolic 34-bit field needs. `@pcrel` makes the field
