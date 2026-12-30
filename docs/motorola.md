@@ -1,4 +1,4 @@
-# Motorola 8-bit processors
+# Motorola 6800, 6809, 68HC11, 68HC12 and related processors
 
 Build with the default features or `--no-default-features --features retro`.
 These targets produce big-endian flat images. Pass `-f bin` or `-f ihex`
@@ -10,6 +10,7 @@ and select the processor with `-a`.
 | `6801` | `m6801`, `mc6801` | Adds D arithmetic, multiply, X stack operations and direct JSR |
 | `6803` | `m6803`, `mc6803` | Same instructions as the 6801 |
 | `68hc11` | `hc11`, `m68hc11`, `mc68hc11` | Adds Y, divide, bit masks and bit branches |
+| `68hc12` | `hc12`, `m68hc12`, `mc68hc12`, `cpu12` | Original M68HC12 instruction set and PC-relative move behavior |
 | `6809` | `m6809`, `mc6809`, `6809e` | MC6809 direct page, indexed modes and S/U stacks |
 | `6309` | `hd6309`, `h6309`, `6309e` | Hitachi HD6309 extensions |
 | `turbo9` | `turbo-9` | MC6809 instructions and Turbo9 multiply/divide extensions |
@@ -124,3 +125,46 @@ them or spell them out, for example `BMOVE Y,X,U` and `BSETW D,X,U`.
 The opcode and addressing reference for this target is the
 [Konami CPU model in MAME](https://github.com/mamedev/mame/tree/master/src/devices/cpu/m6809).
 The two revision selectors follow the [vasm 6809 documentation](https://sun.hasenbraten.de/vasm/release/vasm.pdf).
+
+## 68HC12
+
+This target implements the original Motorola CPU12. The direct page is
+fixed at zero. For example, `STAA $10` is direct and `STAA $1000` is
+extended. `JSR` accepts both forms, while `JMP` uses extended or indexed.
+
+```asm
+        org  $4000
+        ldx  #$1000
+        ldy  #$2000
+        ldd  #16
+copy:   movb 1,x+,1,y+
+        dbne d,copy
+        call $5000,$10
+        rts
+```
+
+- X, Y, SP and PC accept 5-, 9- and 16-bit displacements. `<1,X` and
+  `>1,X` force 9 and 16 bits. `,X` means zero. Indexing also accepts
+  A, B and D. Indirection requires `[D,X]` or a word offset like `[4,Y]`.
+- Auto-update uses a constant step from 1 through 8 and X, Y or SP.
+  Write `2,-SP` for predecrement or `2,SP+` for postincrement.
+- With PC as the base, a displacement expression specifies a target
+  address. The assembler accounts for mask, branch and page bytes at
+  the end of an instruction. For `MOVB` and `MOVW` it applies the original
+  M68HC12 instruction queue adjustments from the CPU12 manual, table 3-3.
+  Later HCS12 processors have different behavior for these moves.
+- `MOVB`, `MOVW`, `TBL` and `ETBL` accept only indexed modes that fit
+  in one postbyte without indirection. Moves can also use extended
+  addresses or an immediate source. Separate operands with commas.
+- `CALL $5000,$10` and `CALL 2,X,$10` supply the page explicitly.
+  `CALL [D,X]` and `CALL [2,Y]` read it from memory. `RTC` returns.
+- The six loop branches take a counter register and a label within
+  −256 to +255 bytes of the following instruction. Use `BRSET 1,X,#2,loop`
+  for an eight-bit relative bit branch. `TRAP` requires a number in
+  `$30..$39` or `$40..$FF`.
+
+The [CPU12 Reference Guide](https://courses.washington.edu/mengr477/resources/CPU12RG.pdf)
+and [CPU12 Reference Manual](https://www.secs.oakland.edu/~ganesan/old/courses/HC12%20Manual%20.pdf)
+define the encodings used here. In particular, `ABA` is `18 06`, `EMACS`
+starts with `18 12`, `ETBL` starts with `18 3F`, and `EXG D,X` is `B7 C5`.
+These cases have separate tests because vasm 2.0f produces different bytes.

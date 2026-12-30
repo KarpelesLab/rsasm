@@ -296,3 +296,148 @@ fn extended_konami_word_operations() {
         reject(cpu, "lsrdi $12");
     }
 }
+
+#[test]
+fn hc12_opcodes_and_transfer_registers() {
+    check(
+        "mc68hc12",
+        "bgnd\nnop\naba\ndaa\nemacs $1234\ntbl b,x\netbl 2,y\nemaxd [d,x]\nrev\nwav\ntrap #$30\ntrap $ff",
+        &[
+            0, 0xa7, 0x18, 0x06, 0x18, 0x07, 0x18, 0x12, 0x12, 0x34, 0x18, 0x3d, 0xe5, 0x18, 0x3f,
+            0x42, 0x18, 0x1a, 0xe7, 0x18, 0x3a, 0x18, 0x3c, 0x18, 0x30, 0x18, 0xff,
+        ],
+    );
+    check(
+        "68hc12",
+        "tfr d,x\nexg d,x\nxgdx\nsex a,d\nsex ccr,sp\nexg x,y\ntfr sp,a\nclra\ntstb\nrolb\nstd $12\nstx $1234\nstaa ,x\njsr $42\njmp $42",
+        &[
+            0xb7, 0x45, 0xb7, 0xc5, 0xb7, 0xc5, 0xb7, 4, 0xb7, 0x27, 0xb7, 0xd6, 0xb7, 0x70, 0x87,
+            0xd7, 0x55, 0x5c, 0x12, 0x7e, 0x12, 0x34, 0x6a, 0, 0x17, 0x42, 6, 0, 0x42,
+        ],
+    );
+    for s in [
+        "sex d,x",
+        "sex a,b",
+        "tfr a,u",
+        "exg a,pc",
+        "trap #$3f",
+        "trap #$2f",
+        "trap #$100",
+        "staa #2",
+        "maxa $1234",
+        "tbl 16,x",
+        "etbl [d,y]",
+        "leax [1,x]",
+        "lbsr *",
+    ] {
+        reject("68hc12", s);
+    }
+}
+
+#[test]
+fn hc12_index_width_boundaries() {
+    check(
+        "hc12",
+        "ldaa ,x\nldaa 15,y\nldaa -16,sp\nldaa 16,x\nldaa -17,y\nldaa 255,x\nldaa -256,x\nldaa 256,x\nldaa -257,x\nldaa <1,x\nldaa >1,x",
+        &[
+            0xa6, 0, 0xa6, 0x4f, 0xa6, 0x90, 0xa6, 0xe0, 16, 0xa6, 0xe9, 0xef, 0xa6, 0xe0, 0xff,
+            0xa6, 0xe1, 0, 0xa6, 0xe2, 1, 0, 0xa6, 0xe2, 0xfe, 0xff, 0xa6, 0xe0, 1, 0xa6, 0xe2, 0,
+            1,
+        ],
+    );
+    check(
+        "hc12",
+        "ldaa a,x\nldaa b,y\nldaa d,sp\nldaa [d,pc]\nldaa [1,x]\nldaa 1,+x\nldaa 8,-sp\nldaa 3,y+\nldaa 2,x-",
+        &[
+            0xa6, 0xe4, 0xa6, 0xed, 0xa6, 0xf6, 0xa6, 0xff, 0xa6, 0xe3, 0, 1, 0xa6, 0x20, 0xa6,
+            0xa8, 0xa6, 0x72, 0xa6, 0x3e,
+        ],
+    );
+    let data = assemble("68hc12", "org $8000\nleax table,pc\nrmb 255\ntable: nop").unwrap();
+    assert_eq!(&data[..3], &[0x1a, 0xf8, 0xff]);
+    for s in [
+        "ldaa 0,x+",
+        "ldaa ,x+",
+        "ldaa 9,-y",
+        "ldaa 1,+pc",
+        "ldaa 2,u",
+        "ldaa [a,x]",
+        "ldaa [2,x-]",
+        "ldaa [2]",
+        "ldaa <256,sp",
+        "ldaa -32769,x",
+    ] {
+        reject("hc12", s);
+    }
+}
+
+#[test]
+fn hc12_loops_banked_calls_and_bits() {
+    check(
+        "68hc12",
+        "dbeq a,*+258\ndbne x,*-253\ntbeq b,*\ntbne sp,*\nibeq d,*\nibne y,*\nlbra *\nbsr *",
+        &[
+            4, 0, 255, 4, 0x35, 0, 4, 0x51, 0xfd, 4, 0x77, 0xfd, 4, 0x94, 0xfd, 4, 0xb6, 0xfd,
+            0x18, 0x20, 255, 0xfc, 7, 0xfe,
+        ],
+    );
+    check(
+        "68hc12",
+        "call $1234,#1\ncall 16,y,$ff\ncall [d,x]\ncall [1,sp]\ncall next,pc,2\nnext: rtc",
+        &[
+            0x4a, 0x12, 0x34, 1, 0x4b, 0xe8, 16, 0xff, 0x4b, 0xe7, 0x4b, 0xf3, 0, 1, 0x4b, 0xc0, 2,
+            10,
+        ],
+    );
+    check(
+        "68hc12",
+        "bset $12,#$80\nbclr $1234,1\nbrset 3,y,2,*\nbrclr next,pc,#1,*\nnext: nop",
+        &[
+            0x4c, 0x12, 0x80, 0x1d, 0x12, 0x34, 1, 0x0e, 0x43, 2, 0xfc, 0x0f, 0xc0, 1, 0xfc, 0xa7,
+        ],
+    );
+    for s in [
+        "dbne ccr,*",
+        "dbeq x,*+259",
+        "ibne y,*-254",
+        "call $1234",
+        "call 1,x",
+        "call 1,x,256",
+        "call [d,x],1",
+        "brclr [d,x],2,*",
+        "bset 1,#256",
+    ] {
+        reject("68hc12", s);
+    }
+}
+
+#[test]
+fn hc12_move_order_and_queue_bias() {
+    check(
+        "cpu12",
+        "movb #1,$12\nmovw #$1234,2,x\nmovb $1234,$5678\nmovb $1234,1,y\nmovw 2,x,$3456\nmovw 2,x+,2,y+",
+        &[
+            0x18, 0x0b, 1, 0, 0x12, 0x18, 0, 2, 0x12, 0x34, 0x18, 0x0c, 0x12, 0x34, 0x56, 0x78,
+            0x18, 9, 0x41, 0x12, 0x34, 0x18, 5, 2, 0x34, 0x56, 0x18, 2, 0x31, 0x71,
+        ],
+    );
+    // Original M68HC12 only, CPU12 Reference Manual table 3-3.
+    check(
+        "68hc12",
+        "org $1000\nmovb $2000,$1007,pc\nmovb next,pc,next,pc\nnext: movw #1,last,pc\nlast: nop",
+        &[
+            0x18, 9, 0xc0, 0x20, 0, 0x18, 10, 0xc1, 0xdf, 0x18, 0, 0xde, 0, 1, 0xa7,
+        ],
+    );
+    for s in [
+        "movb 1,#2",
+        "movb #1,16,x",
+        "movw -17,x,1",
+        "movb 1,[d,x]",
+        "movw [1,y],1",
+        "movb 1",
+        "movw 1,2,3,4,5",
+    ] {
+        reject("68hc12", s);
+    }
+}

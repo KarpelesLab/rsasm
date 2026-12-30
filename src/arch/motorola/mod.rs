@@ -2,6 +2,8 @@
 //! variable-length addressing modes are ordinary layout variants. This lets
 //! forward labels, even those following an ORG, select the smaller form.
 mod early;
+mod hc12;
+mod hc12_index;
 mod index;
 mod konami;
 mod nine;
@@ -21,6 +23,7 @@ enum Cpu {
     M6801,
     M6803,
     Hc11,
+    Hc12,
     M6809,
     Hd6309,
     Turbo9,
@@ -35,6 +38,7 @@ const TARGETS: &[(Cpu, &str, &[&str])] = &[
     (M6801, "6801", &["m6801", "mc6801"]),
     (M6803, "6803", &["m6803", "mc6803"]),
     (Hc11, "68hc11", &["hc11", "m68hc11", "mc68hc11"]),
+    (Hc12, "68hc12", &["hc12", "m68hc12", "mc68hc12", "cpu12"]),
     (M6809, "6809", &["m6809", "mc6809", "6809e"]),
     (Hd6309, "6309", &["hd6309", "h6309", "6309e"]),
     (Turbo9, "turbo9", &["turbo-9"]),
@@ -64,6 +68,7 @@ fn is_mnemonic(name: &str) -> bool {
         name,
         "fcb" | "fcc" | "fdb" | "rmb" | "dc.b" | "dc.w" | "dc.l" | "ds.b"
     ) || early::is_mnemonic(name)
+        || hc12::is_mnemonic(name)
         || nine::is_mnemonic(name)
         || konami::is_mnemonic(name)
 }
@@ -100,6 +105,7 @@ impl Architecture for Cpu {
         // these cores in mixed-target diagnostics.
         match self {
             Hc11 => 70,
+            Hc12 => 53,
             _ => 0,
         }
     }
@@ -113,6 +119,7 @@ impl Architecture for Cpu {
         let nop = match self {
             M6809 | Hd6309 | Turbo9 => 0x12,
             Konami | KonamiExt => 0xae,
+            Hc12 => 0xa7,
             _ => 0x01,
         };
         vec![nop; len as usize]
@@ -170,6 +177,7 @@ impl Architecture for Cpu {
         match self {
             M6809 | Hd6309 | Turbo9 => nine::assemble(*self, cx, insn, &name),
             Konami | KonamiExt => konami::assemble(*self, cx, insn, &name),
+            Hc12 => hc12::assemble(cx, insn, &name),
             _ => early::assemble(*self, cx, insn, &name),
         }
     }
