@@ -533,3 +533,42 @@ fn apollo_moves_use_the_register_extensions_on_core_12898() {
         [4, 12]
     );
 }
+
+#[test]
+fn explicit_apollo_fp_conversion_direction_and_rounding() {
+    for (src, expected) in [
+        (" floadi.w e2,e3", "71 05 f2 02 51 80"),
+        (" fstorei.w e2,e3", "71 05 f2 03 71 00"),
+        (" floadi.d e2,e19", "71 07 f2 02 55 80"),
+        (" fstorei.d e2,e19", "71 07 f2 03 75 00"),
+        (" fmoveurz.l e9,e22", "71 0b f2 06 60 83"),
+        (" fmoverz.b e11,e20", "71 0b f2 04 79 81"),
+        (" fmove.x fp1,e2", "71 01 f2 00 05 00"),
+        // PRM pp. 89 and 90 also permit extended format to Dn and
+        // signed or unsigned round-to-zero transfers to memory.
+        (" fmove.x fp3,d1", "f2 01 69 80"),
+        (" fmove.x e10,d1", "71 08 f2 01 69 00"),
+        (" fmoverz.w fp4,(a3)+", "f2 1b 72 01"),
+        (" fmoveurz.l e17,8(a2)", "71 0c f2 2a 60 83 00 08"),
+    ] {
+        assert_eq!(
+            hex(&text_dialect("68080", Motorola, src)),
+            expected,
+            "{src}"
+        );
+    }
+    for src in [
+        " floadi.w e2,e24",
+        " fstorei.d fp1,e2",
+        " fstorei.w e2,d0",
+        " floadi.w (a0),fp1",
+        " fmoveurz.s fp1,d1",
+        " fmoverz.l d0,d1",
+        " fmoverz.b fp0,#0",
+        " fmoverz.w e2,e24",
+        " fmoverz.l e2,(b1)",
+    ] {
+        errors_dialect("68080", Motorola, src);
+    }
+    errors_dialect("68060", Motorola, " fmoverz.l fp1,d2");
+}

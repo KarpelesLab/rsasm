@@ -7,9 +7,10 @@
 use super::encode::{self, EaCtx, Part, Place, Sz, build};
 mod ammx;
 mod extended;
+mod fpu;
 mod texture;
 use super::operand::{self, Mode, Operand, register_text};
-use super::{Cpu, M68k, branch, f, generic, insn, table};
+use super::{Cpu, M68k, branch, f, insn, table};
 use crate::arch::{Architecture, AsmCtx, InsnRequest};
 use crate::lexer::{Punct, TokKind, Token};
 use crate::section::Variant;
@@ -351,122 +352,6 @@ fn breg(
     ))
 }
 
-// The prefix carries two register banks and the XOR of the second FP
-// operand and the independent result. Splitting that XOR across the bank
-// and low register fields preserves the normal 68881 two-operand opcode.
-fn fp_number(cx: &AsmCtx<'_>, p: &[Token]) -> Option<u16> {
-    let name = register_text(cx, p)?;
-    if let Some(s) = name.strip_prefix("fp") {
-        return s.parse().ok().filter(|&n| n < 8 && s.len() == 1);
-    }
-    number(&name, 'e').filter(|&n| n < 24).map(|n| n + 8)
-}
-
-fn three_operand(op: &str) -> bool {
-    matches!(
-        op,
-        "fadd"
-            | "fsub"
-            | "fmul"
-            | "fdiv"
-            | "fsadd"
-            | "fssub"
-            | "fsmul"
-            | "fsdiv"
-            | "fdadd"
-            | "fdsub"
-            | "fdmul"
-            | "fddiv"
-            | "fsglmul"
-            | "fsgldiv"
-    )
-}
-
-fn floating(
-    arch: &M68k,
-    cx: &mut AsmCtx<'_>,
-    op: &str,
-    size: &str,
-    req: &InsnRequest<'_>,
-    parts: &[&[Token]],
-) -> Option<Vec<Variant>> {
-    let mut prefix = 0x7100;
-    let (pieces, len) = match parts {
-        [_, second, dst] if three_operand(op) => {
-            let delta = fp_number(cx, second)? ^ fp_number(cx, dst)?;
-            prefix |= ((delta & 7) << 9) | ((delta >> 3) << 4);
-            (&parts[..2], req.operands.len().checked_sub(dst.len() + 1)?)
-        }
-        [_] | [_, _] => (parts, req.operands.len()),
-        _ => return None,
-    };
-    let mut tokens = req.operands[..len].to_vec();
-    let mov = matches!(op, "fmove" | "fsmove" | "fdmove");
-    let fp_format = matches!(size, "" | "x");
-    let fp_src = fp_number(cx, pieces[0]);
-    let fp_dst = pieces.get(1).and_then(|p| fp_number(cx, p));
-    if mov && !fp_format && fp_src.is_some_and(|n| n >= 8) && fp_dst.is_some_and(|n| n >= 8) {
-        return None;
-    }
-    for (i, p) in pieces.iter().enumerate() {
-        let Some(name) = register_text(cx, p) else {
-            continue;
-        };
-        let Some(n) = number(&name, 'e') else {
-            continue;
-        };
-        if n >= 24 {
-            return None;
-        }
-        let bank = 1 + (n >> 3);
-        if i == 0 {
-            prefix |= bank << 2;
-            if pieces.len() == 1 && op != "ftst" {
-                prefix |= bank;
-            }
-        } else {
-            prefix |= bank;
-        }
-        // With a non-extended format, E can instead select the banked
-        // data register in the effective address of an FP operation.
-        let as_fp = fp_format
-            || if i == 0 {
-                mov && fp_dst.is_none()
-            } else {
-                !mov || fp_src.is_none()
-            };
-        let reg = if as_fp { "fp" } else { "d" };
-        let original = p.last()?;
-        let pos = req
-            .operands
-            .iter()
-            .position(|t| std::ptr::eq(t, original))?;
-        tokens[pos].kind = TokKind::Ident(cx.interner.intern(&format!("{reg}{}", n & 7)));
-    }
-    // Do not recurse if no E register or third operand was rewritten.
-    if parts.len() < 3 && prefix == 0x7100 {
-        return None;
-    }
-    let mnemonic = if size.is_empty() {
-        let ext = if fp_src.is_some() { "x" } else { "w" };
-        cx.interner.intern(&format!("{op}.{ext}"))
-    } else {
-        req.mnemonic
-    };
-    let mut out = arch.assemble(
-        cx,
-        &InsnRequest {
-            mnemonic,
-            operands: &tokens,
-            ..*req
-        },
-    )?;
-    for v in &mut out {
-        add_prefix(v, prefix);
-    }
-    Some(out)
-}
-
 fn add_prefix(v: &mut Variant, prefix: u16) {
     v.bytes.splice(..0, prefix.to_be_bytes());
     for fix in &mut v.fixups {
@@ -576,24 +461,6 @@ fn decrement(cx: &mut AsmCtx<'_>, cpu: Cpu, cond: u8, parts: &[&[Token]]) -> Opt
     Some(out)
 }
 
-fn fp_decrement(
-    cx: &mut AsmCtx<'_>,
-    cpu: Cpu,
-    op: &str,
-    size: &str,
-    req: &InsnRequest<'_>,
-) -> Option<Vec<Variant>> {
-    if !matches!(size, "" | "w" | "l") {
-        return None;
-    }
-    let stem = if op == "fdbra" { "fdbf" } else { op };
-    let mut out = generic::assemble(cx, cpu, stem, generic::forms(stem)?, req)?;
-    for v in &mut out {
-        v.fixups.first_mut()?.kind = branch::counter_kind(size == "l");
-    }
-    Some(out)
-}
-
 pub(super) fn assemble(
     arch: &M68k,
     cx: &mut AsmCtx<'_>,
@@ -604,24 +471,19 @@ pub(super) fn assemble(
     let (op, size) = name.split_once('.').unwrap_or((name, ""));
     let parts = req.cursor().split_commas();
     let before = cx.diags.error_count();
-    // The Apollo data registers are wide enough for FMOVE.D from FP.
-    // The ordinary 68881 encoder requires memory for this direction.
-    let result = if (op, size) == ("fmove", "d")
+    let result = if matches!(op, "floadi" | "fstorei" | "fmoverz" | "fmoveurz") {
+        fpu::transfer(cx, cpu, op, size, &parts)
+    } else if op == "fmove"
+        && matches!(size, "d" | "x")
         && let [src, dst] = parts.as_slice()
-        && let Some(a) = fp_number(cx, src)
+        && let Some(a) = fpu::fp_number(cx, src)
         && let Some(b) = vector_reg(cx, dst)
-        && (a < 8 || b < 8)
+        && (b < 8 || (size == "d" && a < 8))
     {
-        let mut v = Variant::new(Vec::new());
-        if a >= 8 || b >= 8 {
-            v.bytes
-                .extend((0x7100 | (a >> 3) << 2 | (b >> 3)).to_be_bytes());
-        }
-        v.bytes.extend((0xf200 | (b & 7)).to_be_bytes());
-        v.bytes.extend((0x7400 | ((a & 7) << 7)).to_be_bytes());
-        Some(vec![v])
+        // With .x, an E destination defaults to the FP register.
+        fpu::transfer(cx, cpu, op, size, &parts)
     } else if op.starts_with("fdb") {
-        fp_decrement(cx, cpu, op, size, req)
+        fpu::decrement(cx, cpu, op, size, req)
     } else if size == "l"
         && let Some(insn::Kind::DBcc(cond)) = insn::base(op).map(|d| d.kind)
     {
@@ -681,28 +543,8 @@ pub(super) fn assemble(
                 | "max"
                 | "movex"
         );
-        let fp_op = three_operand(op)
-            || matches!(
-                op,
-                "fmove"
-                    | "fsmove"
-                    | "fdmove"
-                    | "fabs"
-                    | "fsabs"
-                    | "fdabs"
-                    | "fneg"
-                    | "fsneg"
-                    | "fdneg"
-                    | "fint"
-                    | "fintrz"
-                    | "fsqrt"
-                    | "fssqrt"
-                    | "fdsqrt"
-                    | "fcmp"
-                    | "ftst"
-            );
-        if fp_op && (parts.len() == 3 || has_reg(&parts, 'e')) {
-            floating(arch, cx, op, size, req, &parts)
+        if fpu::bankable(op) && (parts.len() == 3 || has_reg(&parts, 'e')) {
+            fpu::floating(arch, cx, op, size, req, &parts)
         } else {
             use insn::Kind::*;
             // Resolve GNU compact size spellings (e.g. addil) too.

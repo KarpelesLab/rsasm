@@ -188,7 +188,8 @@ vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
   rotates. B registers work as AMMX memory bases and with
   `movea.l`, `move.l`, `lea` and selected arithmetic and logic forms.
 * Floating-point instructions accept E registers on selected unary and
-  binary operations. `fmove.d` also accepts data-register destinations.
+  binary operations. See [floating-point conversions](apollo.md#floating-point-conversions)
+  for `fmove.d`, `fmove.x`, `floadi`, `fstorei`, `fmoverz` and `fmoveurz`.
   A separate result register is available for `fadd`, `fsub`, `fmul` and
   `fdiv`, their `fs` and `fd` variants, `fsglmul` and `fsgldiv`.
 

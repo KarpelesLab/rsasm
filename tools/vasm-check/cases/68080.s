@@ -55,3 +55,7 @@
  dbra.l d0,*
  fdbeq.l d2,*
  fdbra.w d5,*
+ floadi.w e2,e3
+ fstorei.d e2,e19
+ fmoveurz.l e9,e22
+ fmoverz.b e11,e20

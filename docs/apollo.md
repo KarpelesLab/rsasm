@@ -214,3 +214,24 @@ effective address still uses ordinary A registers as bases.
 * vasm 2.0f uses the older line-A encodings for `MOVS` and `MOVZ` and
   the earlier `MOVE2` layout from page 31. rsasm uses the revisions on
   pages 42–43 and 30 respectively.
+
+## Floating-point conversions
+
+`FMOVE` supports double and Apollo extended formats with a data register.
+In `FMOVE.X FP1,E2`, the second operand is a floating-point register.
+When both operands are E registers, use `FLOADI` or `FSTOREI` to choose
+the direction of a conversion. `FLOADI` reads data into a floating-point
+register. `FSTOREI` converts a floating-point register to data.
+
+```asm
+        floadi.w   e2,e3
+        fadd.x     fp1,e3,e12
+        fstorei.d  e12,e4
+        fmoverz.w  e12,(a0)+
+        fmoveurz.l e12,d3
+```
+
+`FMOVERZ` and `FMOVEURZ` convert to signed and unsigned integers with
+rounding toward zero. Use a byte, word or long destination in a data
+register or writable memory. These operations require a V4 core. The
+extended floating-point representation also differs between V2 and V4.
