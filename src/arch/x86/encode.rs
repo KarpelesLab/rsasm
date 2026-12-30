@@ -345,6 +345,15 @@ pub fn encode(
             d
         }));
 
+    if let Some(m) = &mem
+        && m.force_moffs
+        && roles.moffs.is_none()
+    {
+        cx.diags.warning(
+            m.span,
+            "qword address size ignored outside an absolute accumulator move",
+        );
+    }
     if prefixes.lock && (def.flags & super::insn::LOCKABLE == 0 || mem.is_none()) {
         cx.error(
             span,
@@ -465,9 +474,23 @@ pub fn encode(
         32 => def.flags & ADDR16 != 0,
         _ => def.flags & ADDR32 != 0,
     };
+    if addr_override && prefixes.addr {
+        cx.error(
+            span,
+            "the address size prefix is already implied by the operands",
+        );
+        return None;
+    }
     if let Some(m) = &mem {
         let uses_regs = m.base.is_some() || m.index.is_some();
         let native = bits / 8;
+        if uses_regs && prefixes.addr && m.addr_size == native {
+            cx.error(
+                m.span,
+                "address size prefix conflicts with the base or index register",
+            );
+            return None;
+        }
         if uses_regs && m.addr_size != native {
             if matches!((bits, m.addr_size), (64, 4) | (32, 2) | (16, 4)) {
                 addr_override = true;
@@ -482,13 +505,6 @@ pub fn encode(
                 return None;
             }
         }
-    }
-    if addr_override && prefixes.addr {
-        cx.error(
-            span,
-            "the address size prefix is already implied by the operands",
-        );
-        return None;
     }
     if addr_override || prefixes.addr {
         bytes.push(0x67);
@@ -864,7 +880,7 @@ pub fn encode(
                     rm_operand,
                     mem.as_ref(),
                     disp_scale,
-                    def.flags & SIBMEM != 0,
+                    def,
                 )?,
                 // A lone register in ModRM.reg, with r/m unused and zero, as
                 // AMX's `tilezero` is encoded.
@@ -886,7 +902,10 @@ pub fn encode(
         bytes.extend(std::iter::repeat_n(0u8, width as usize));
         if let Some(e) = m.disp {
             match cx.constant(e) {
-                Some(v) => bytes[offset..].copy_from_slice(&v.to_le_bytes()[..width as usize]),
+                Some(v) => {
+                    check_displacement(cx, m, v, width, false)?;
+                    bytes[offset..].copy_from_slice(&v.to_le_bytes()[..width as usize]);
+                }
                 None => disp_fixup = Some((offset, e, m.span, false, width)),
             }
         }
@@ -1012,6 +1031,7 @@ pub fn encode(
             // A 64-bit-mode displacement is sign-extended to the address
             // width, so the linker has to range-check it as signed.
             FixupKind::data(4)
+                .signed()
                 .with_reloc(abi.abs32_signed())
                 .with_class(RelocClass::SignExtended)
         } else if bits == 64
@@ -1567,6 +1587,31 @@ fn check_vsib(cx: &mut AsmCtx<'_>, def: &Def, mem: Option<&Mem>, span: Span) -> 
     }
 }
 
+/// A 64-bit effective address sign-extends disp32 (Intel SDM Vol. 2
+/// §2.2.1.3). With narrower address
+/// sizes the effective address wraps at the address width, so both signed
+/// and unsigned spellings of the same field are valid.
+fn check_displacement(cx: &mut AsmCtx<'_>, m: &Mem, v: i64, width: u8, signed: bool) -> Option<()> {
+    if signed && i32::try_from(v).is_err() {
+        cx.error(
+            m.span,
+            format!("displacement {v} does not fit in signed 32 bits"),
+        );
+        return None;
+    }
+    if !super::fits_unsigned_or_signed(v, width) {
+        let msg = format!("displacement {v} does not fit in {} bits", width * 8);
+        if width == 2 {
+            // Keep the truncation GNU as permits for 16-bit addresses.
+            cx.diags.warning(m.span, msg);
+        } else {
+            cx.error(m.span, msg);
+            return None;
+        }
+    }
+    Some(())
+}
+
 /// Emits the ModRM byte plus any SIB and displacement.
 #[allow(clippy::too_many_arguments)]
 fn encode_rm(
@@ -1578,8 +1623,9 @@ fn encode_rm(
     rm_operand: &Operand,
     mem: Option<&Mem>,
     disp_scale: u32,
-    force_sib: bool,
+    def: &Def,
 ) -> Option<()> {
+    let force_sib = def.flags & SIBMEM != 0;
     // Register direct.
     if let Some(r) = rm_register(rm_operand) {
         bytes.push(0xc0 | ((reg_field & 7) << 3) | (r.num & 7));
@@ -1639,15 +1685,16 @@ fn encode_rm(
         return Some(());
     }
 
-    // With 32-bit addressing a displacement that fits 32 bits is read as
-    // signed, so `-1` and `0xffffffff` are one and the same byte.
-    let disp_const = m.disp.and_then(|e| cx.constant(e)).map(|v| {
-        if m.addr_size == 4 && (-(1 << 31)..=0xffff_ffff).contains(&v) {
-            v as i32 as i64
-        } else {
-            v
+    // Check before narrowing the displacement or trying the disp8
+    // optimization. A 32-bit address (or LEA result) reads 0xffffffff as -1.
+    let mut disp_const = m.disp.and_then(|e| cx.constant(e));
+    if let Some(v) = disp_const {
+        let signed = disp_is_signed(bits, def, Some(m));
+        check_displacement(cx, m, v, m.addr_size.min(4), signed)?;
+        if !signed && m.addr_size >= 4 {
+            disp_const = Some(v as i32 as i64);
         }
-    });
+    }
     let has_disp = m.disp.is_some();
     let symbolic_disp = has_disp && disp_const.is_none();
 

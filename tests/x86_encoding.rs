@@ -93,6 +93,69 @@ fn memory_addressing_forms() {
     enc("movq 0x1000, %rax", "48 8b 04 25 00 10 00 00");
 }
 
+/// Intel SDM Vol. 2 §§2.2.1.3–4. A ModRM displacement is sign-extended,
+/// while A0–A3 always take the address size, regardless of the data size.
+#[test]
+fn absolute_addresses_use_the_whole_accumulator_address_when_needed() {
+    enc("movq 0xffffffff80000000, %rax", "48 8b 04 25 00 00 00 80");
+    enc("movq 0x80000000, %rax", "48 a1 00 00 00 80 00 00 00 00");
+    enc("movq -0x80000001, %rax", "48 a1 ff ff ff 7f ff ff ff ff");
+    enc("movq 0x100000000, %rax", "48 a1 00 00 00 00 01 00 00 00");
+    enc("movq %rax, 0x100000000", "48 a3 00 00 00 00 01 00 00 00");
+    enc("movb 0x100000000, %al", "a0 00 00 00 00 01 00 00 00");
+    enc("movw %ax, 0x100000000", "66 a3 00 00 00 00 01 00 00 00");
+    enc("movl 0x100000000, %eax", "a1 00 00 00 00 01 00 00 00");
+    enc(
+        ".intel_syntax noprefix\nmov rax, [0x100000000]",
+        "48 a1 00 00 00 00 01 00 00 00",
+    );
+    assert!(errors("{rex2} movq 0x100000000, %rax").contains("no REX2 encoding"));
+
+    // Decode both sides of the signed disp32 boundary as effective addresses.
+    for addr in [
+        0x7fff_ffffu64,
+        0x8000_0000,
+        0xffff_ffff_7fff_ffff,
+        0xffff_ffff_8000_0000,
+    ] {
+        let bytes = text(&format!("movq {addr:#x}, %rax"));
+        let effective = match bytes.as_slice() {
+            [0x48, 0x8b, 0x04, 0x25, disp @ ..] => {
+                i32::from_le_bytes(disp.try_into().unwrap()) as u64
+            }
+            [0x48, 0xa1, offset @ ..] => u64::from_le_bytes(offset.try_into().unwrap()),
+            _ => panic!("unexpected addressing mode: {bytes:x?}"),
+        };
+        assert_eq!(effective, addr);
+    }
+}
+
+#[test]
+fn displacements_must_fit_the_effective_address() {
+    enc("movq 0x7fffffff(%rax), %rbx", "48 8b 98 ff ff ff 7f");
+    enc("movq -0x80000000(%rax), %rbx", "48 8b 98 00 00 00 80");
+    enc("movq 0xffffffff(%edi), %rbx", "67 48 8b 5f ff");
+    enc("leal 0xffffffff(%rax), %eax", "8d 40 ff");
+    enc("addr32 movq 0xffffffff, %rax", "67 48 a1 ff ff ff ff");
+    enc("addr32 movq (%eax), %rax", "67 48 8b 00");
+    for src in [
+        "movq 0x80000000(%rax), %rbx",
+        "movq -0x80000001(%rax), %rbx",
+        "movq 0x100000000(%rax), %rbx",
+        "movq 0x100000000(,%rcx,4), %rbx",
+        "movq 0x80000000, %rbx",
+        "movq 0x100000000(%edi), %rbx",
+        "addr32 movq 0x100000000, %rax",
+        "leaq 0xffffffff(%rax), %rax",
+        "vmovaps 0x100000000(%rsi), %zmm2",
+    ] {
+        assert!(errors(src).contains("displacement"), "{src}");
+    }
+    // Symbolic displacements get the same range check once resolved.
+    let asm = assemble_flat("movq label, %rbx\nlabel: ret", 0x80000000);
+    assert!(asm.diags.has_errors());
+}
+
 #[test]
 fn rip_relative_addressing() {
     // A constant displacement is written literally.

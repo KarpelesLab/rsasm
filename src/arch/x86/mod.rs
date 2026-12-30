@@ -815,6 +815,14 @@ fn assemble_inner(
         return None;
     }
 
+    // For a bare address no register fixes its width. An explicit address
+    // prefix changes the displacement width, including on a moffs form.
+    let addr_size = match (bits, prefixes.addr) {
+        (32, true) => 2,
+        (_, true) => 4,
+        _ => bits / 8,
+    };
+
     // Parse the operand list. `short` and `near` are only read as the width
     // of a displacement, so they are offered to the parser for an instruction
     // that has a relative form and are an unknown name anywhere else, as they
@@ -827,7 +835,7 @@ fn assemble_inner(
         let mut p = OperandParser {
             cx,
             syntax,
-            addr_size: if bits == 64 { 8 } else { bits / 8 },
+            addr_size,
             relative: false,
         };
         if let Some(found) = p.dfv_suffix(&mut cur) {
@@ -849,7 +857,7 @@ fn assemble_inner(
         let mut p = OperandParser {
             cx,
             syntax,
-            addr_size: if bits == 64 { 8 } else { bits / 8 },
+            addr_size,
             relative,
         };
         let o = p.parse(&mut pc)?;
@@ -910,17 +918,6 @@ fn assemble_inner(
             decor: Default::default(),
             span,
         }];
-    }
-
-    // NASM moves the accumulator to or from a bare address with the one-byte
-    // `A0`-`A3` opcodes, a byte shorter than the ModRM form, which is why
-    // `mov eax, [var]` is `a1` there and `8b 05` under GNU as.
-    if cx.dialect == crate::lexer::Dialect::Nasm
-        && (mnemonic == "mov" || mnemonic == "movq")
-        && depth == 0
-        && let Some(v) = try_moffs(cx, bits, abi, &ops, req.span)
-    {
-        return Some(vec![v]);
     }
 
     // A size keyword on one operand fixes the operation width: `mov [eax],
@@ -1748,14 +1745,20 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
         Op::St => o.reg().is_some_and(|r| r.class == RegClass::St),
         Op::Moffs(w) => match &o.kind {
             OperandKind::Mem(m) => {
-                // GNU as keeps a `@GOT` load in ModRM form, which is the
-                // one a linker knows how to relax.
+                let Some(e) = m.disp else { return false };
+                // In long mode the ModRM form is shorter unless an
+                // address-size override or a full 64-bit address is needed.
+                // GNU as keeps @GOT in the form the linker can relax.
                 m.base.is_none()
                     && m.index.is_none()
                     && !m.rip_relative
-                    && m.disp
-                        .is_some_and(|e| encode::modifier(cx, e).as_deref() != Some("got"))
                     && o.size_hint.is_none_or(|h| h == w)
+                    && (cx.dialect == crate::lexer::Dialect::Nasm
+                        || encode::modifier(cx, e).as_deref() != Some("got"))
+                    && (def.flags & insn::AUTO_MOFFS == 0
+                        || m.addr_size != 8
+                        || m.force_moffs
+                        || cx.constant(e).is_some_and(|v| i32::try_from(v).is_err()))
             }
             _ => false,
         },
@@ -1967,103 +1970,6 @@ fn report_no_match(
         req.span,
         format!("no form of `{mnemonic}` accepts {}", described.join(", ")),
     );
-}
-
-/// Builds the accumulator-to-memory `mov` NASM prefers, `A0`-`A3` with the
-/// address as a `moffs` of the current address size, if the operands fit that
-/// shape: the accumulator and a bare-displacement memory operand with no base,
-/// index or RIP. Returns `None` — building nothing — otherwise, so the caller
-/// falls back to the ordinary encoding.
-fn try_moffs(
-    cx: &mut AsmCtx<'_>,
-    bits: u8,
-    abi: reloc::Abi,
-    ops: &[Operand],
-    span: Span,
-) -> Option<crate::section::Variant> {
-    use crate::section::{Fixup, FixupKind, Variant};
-    let [a, b] = ops else { return None };
-    // One operand is the accumulator, the other bare-displacement memory.
-    let acc = a.reg().or_else(|| b.reg())?;
-    if !(acc.is_gpr() && acc.num == 0) {
-        return None;
-    }
-    let (mem_op, load) = match (&a.kind, &b.kind) {
-        (OperandKind::Reg(_), OperandKind::Mem(m)) => (m, true),
-        (OperandKind::Mem(m), OperandKind::Reg(_)) => (m, false),
-        _ => return None,
-    };
-    if mem_op.base.is_some() || mem_op.index.is_some() || mem_op.rip_relative {
-        return None;
-    }
-    // In long mode NASM uses `moffs` only for a genuine 64-bit address, not
-    // for a symbol or a short constant, so the accumulator shortcut is a
-    // 16-/32-bit affair here.
-    if bits == 64 {
-        return None;
-    }
-    let disp = mem_op.disp?;
-    // moffs holds the whole address, in the mode's address size; a size
-    // override would need a ModRM form, so this only fires at the native size.
-    let addr_size = match bits {
-        64 => 8u8,
-        32 => 4,
-        _ => 2,
-    };
-    let mut bytes = Vec::new();
-    if let Some(seg) = mem_op.seg {
-        bytes.push(encode::segment_prefix(seg)?);
-    }
-    // Operand-size prefix for a 16-bit accumulator outside 16-bit mode, or a
-    // 32-bit one within it; REX.W for the 64-bit accumulator.
-    if (acc.size == 2 && bits != 16) || (acc.size == 4 && bits == 16) {
-        bytes.push(0x66);
-    }
-    if acc.size == 8 {
-        bytes.push(0x48);
-    }
-    let opcode = match (acc.size == 1, load) {
-        (true, true) => 0xa0,
-        (true, false) => 0xa2,
-        (false, true) => 0xa1,
-        (false, false) => 0xa3,
-    };
-    bytes.push(opcode);
-    let offset = bytes.len() as u32;
-    let mut fixups = Vec::new();
-    match cx.constant(disp) {
-        Some(v) => bytes.extend_from_slice(&(v as u64).to_le_bytes()[..addr_size as usize]),
-        None => {
-            bytes.extend(std::iter::repeat_n(0u8, addr_size as usize));
-            let reloc = cx
-                .find_modifier_for(disp)
-                .and_then(|m| {
-                    // A `wrt ..got`/`..sym` on the address picks its own type.
-                    let name = cx.name(m).to_string();
-                    reloc_moffs_modifier(abi, &name, addr_size)
-                })
-                .or_else(|| abi.abs(addr_size))
-                .unwrap_or(0);
-            fixups.push(Fixup {
-                offset,
-                expr: disp,
-                kind: FixupKind::data(addr_size).with_reloc(reloc),
-                span: cx.exprs.span(disp),
-            });
-        }
-    }
-    let _ = span;
-    Some(Variant { bytes, fixups })
-}
-
-/// The relocation a `wrt` modifier on a moffs address selects.
-fn reloc_moffs_modifier(abi: reloc::Abi, name: &str, size: u8) -> Option<u32> {
-    match name {
-        "got" => abi.got(size, false),
-        "gotoff" => abi.gotoff(size),
-        "sym" => abi.abs(size),
-        _ => None,
-    }
 }
 
 /// True if `name` is a register, used by the generic parser to avoid treating

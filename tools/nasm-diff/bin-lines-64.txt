@@ -5,6 +5,9 @@ mov rax, -1
 mov rax, 0x123456789
 mov eax, 1
 mov rax, [rbx]
+mov rax, [qword 0x100000000]
+mov [qword 0x123456789], rax
+mov [qword 16], al
 mov rax, [rbx+rcx*8]
 mov rax, [rbx+rcx*8+16]
 mov qword [rbx], 1

@@ -306,43 +306,25 @@ fn install_moves(t: &mut Tbl) {
 
     // mov
     {
-        // Outside long mode, a load from or store to an absolute address in
-        // the accumulator has a form without ModRM, one byte shorter. Long
-        // mode keeps those opcodes for `movabs` and its 64-bit addresses.
-        let mut defs = vec![
-            d(vec![Op::Fixed("al"), Op::Moffs(1)], &[0xa0], ModRm::None, 8).flags(NO64),
-            d(
-                vec![Op::Fixed("ax"), Op::Moffs(2)],
-                &[0xa1],
-                ModRm::None,
-                16,
-            )
-            .flags(NO64),
-            d(
-                vec![Op::Fixed("eax"), Op::Moffs(4)],
-                &[0xa1],
-                ModRm::None,
-                32,
-            )
-            .flags(NO64),
-            d(vec![Op::Moffs(1), Op::Fixed("al")], &[0xa2], ModRm::None, 8).flags(NO64),
-            d(
-                vec![Op::Moffs(2), Op::Fixed("ax")],
-                &[0xa3],
-                ModRm::None,
-                16,
-            )
-            .flags(NO64),
-            d(
-                vec![Op::Moffs(4), Op::Fixed("eax")],
-                &[0xa3],
-                ModRm::None,
-                32,
-            )
-            .flags(NO64),
-            d(vec![Op::Rm(1), Op::R(1)], &[0x88], ModRm::Reg, 8),
-            d(vec![Op::R(1), Op::Rm(1)], &[0x8a], ModRm::Reg, 8),
-        ];
+        // A0-A3 carry the entire address, independently of operand size.
+        // REX2 changes the meaning of these opcodes (A1 becomes JMPABS).
+        let moffs = |flags| {
+            [(1, "al"), (2, "ax"), (4, "eax"), (8, "rax")]
+                .into_iter()
+                .flat_map(move |(w, name)| {
+                    let acc = Op::Fixed(name);
+                    let mem = Op::Moffs(w);
+                    let load = if w == 1 { 0xa0 } else { 0xa1 };
+                    let bits = opsize_bits(w);
+                    [
+                        d(vec![acc, mem], &[load], ModRm::None, bits).flags(flags | NO_REX2),
+                        d(vec![mem, acc], &[load + 2], ModRm::None, bits).flags(flags | NO_REX2),
+                    ]
+                })
+        };
+        let mut defs: Vec<_> = moffs(super::AUTO_MOFFS).collect();
+        defs.push(d(vec![Op::Rm(1), Op::R(1)], &[0x88], ModRm::Reg, 8));
+        defs.push(d(vec![Op::R(1), Op::Rm(1)], &[0x8a], ModRm::Reg, 8));
         for w in WIDTHS {
             let bits = opsize_bits(w);
             defs.push(d(vec![Op::Rm(w), Op::R(w)], &[0x89], ModRm::Reg, bits));
@@ -392,58 +374,11 @@ fn install_moves(t: &mut Tbl) {
         }
         t.insert("mov", defs);
 
-        // `movabs` always takes the full-width immediate form.
-        t.insert(
-            "movabs",
-            // And the accumulator forms with a 64-bit address.
-            vec![
-                d(vec![Op::R(8), Op::Imm(8)], &[0xb8], ModRm::None, 64).flags(PLUSREG | IMM64),
-                d(vec![Op::Fixed("al"), Op::Moffs(1)], &[0xa0], ModRm::None, 8).flags(ONLY64),
-                d(
-                    vec![Op::Fixed("ax"), Op::Moffs(2)],
-                    &[0xa1],
-                    ModRm::None,
-                    16,
-                )
-                .flags(ONLY64),
-                d(
-                    vec![Op::Fixed("eax"), Op::Moffs(4)],
-                    &[0xa1],
-                    ModRm::None,
-                    32,
-                )
-                .flags(ONLY64),
-                d(
-                    vec![Op::Fixed("rax"), Op::Moffs(8)],
-                    &[0xa1],
-                    ModRm::None,
-                    64,
-                )
-                .flags(ONLY64),
-                d(vec![Op::Moffs(1), Op::Fixed("al")], &[0xa2], ModRm::None, 8).flags(ONLY64),
-                d(
-                    vec![Op::Moffs(2), Op::Fixed("ax")],
-                    &[0xa3],
-                    ModRm::None,
-                    16,
-                )
-                .flags(ONLY64),
-                d(
-                    vec![Op::Moffs(4), Op::Fixed("eax")],
-                    &[0xa3],
-                    ModRm::None,
-                    32,
-                )
-                .flags(ONLY64),
-                d(
-                    vec![Op::Moffs(8), Op::Fixed("rax")],
-                    &[0xa3],
-                    ModRm::None,
-                    64,
-                )
-                .flags(ONLY64),
-            ],
-        );
+        // `movabs` always takes a full-width immediate or absolute address.
+        let mut abs =
+            vec![d(vec![Op::R(8), Op::Imm(8)], &[0xb8], ModRm::None, 64).flags(PLUSREG | IMM64)];
+        abs.extend(moffs(ONLY64));
+        t.insert("movabs", abs);
     }
 
     // Sign- and zero-extending moves.

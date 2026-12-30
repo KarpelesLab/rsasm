@@ -27,6 +27,8 @@ pub struct Mem {
     pub rip_relative: bool,
     /// Address-size of the base/index registers, in bytes.
     pub addr_size: u8,
+    /// NASM's `[qword address]`, requesting a full-width absolute address.
+    pub force_moffs: bool,
     /// Written in parentheses or brackets, rather than as a bare address. A
     /// bare address can also be a direct branch target.
     pub bracketed: bool,
@@ -43,6 +45,7 @@ impl Mem {
             disp: None,
             rip_relative: false,
             addr_size: 8,
+            force_moffs: false,
             bracketed: false,
             span,
         }
@@ -800,25 +803,6 @@ impl OperandParser<'_, '_> {
         })
     }
 
-    /// Reads a `rel` or `abs` inside a memory operand, which says whether an
-    /// address with no register is RIP-relative whatever `default rel` asked
-    /// for. Anything else is left where it is.
-    fn rip_keyword(&mut self, cur: &mut Cursor<'_>, m: &mut Mem, force_abs: &mut bool) {
-        if let TokKind::Ident(n) = cur.peek().kind {
-            match self.cx.interner.get(n).to_ascii_lowercase().as_str() {
-                "rel" => {
-                    cur.advance();
-                    m.rip_relative = true;
-                }
-                "abs" => {
-                    cur.advance();
-                    *force_abs = true;
-                }
-                _ => {}
-            }
-        }
-    }
-
     /// `[ base + index*scale + disp ]`, in any order.
     fn intel_memory(
         &mut self,
@@ -837,35 +821,34 @@ impl OperandParser<'_, '_> {
         m.bracketed = true;
         m.seg = segment;
 
-        // `[rel x]` forces a RIP-relative reference, `[abs x]` an absolute one,
-        // overriding `default rel`.
+        // NASM accepts address qualifiers on either side of the segment,
+        // e.g. `[rel fs:x]`, `[fs:rel x]` or `[qword abs fs:x]`.
         let mut force_abs = false;
-        self.rip_keyword(cur, &mut m, &mut force_abs);
-
-        // A segment override written inside the brackets, `[es:eax]`, the way
-        // NASM spells it.
-        if let TokKind::Ident(n) = cur.peek().kind
-            && cur.nth(1).is_punct(Punct::Colon)
-        {
+        while let TokKind::Ident(n) = cur.peek().kind {
             let text = self.cx.interner.get(n).to_ascii_lowercase();
-            if let Some(r) = reg::lookup(&text)
-                && r.class == RegClass::Segment
-            {
-                if m.seg.is_some() {
-                    self.cx
-                        .error(cur.peek().span, "same type of prefix used twice");
-                    return None;
+            match text.as_str() {
+                "abs" | "rel" if !m.rip_relative && !force_abs => {
+                    force_abs = text == "abs";
+                    m.rip_relative = !force_abs;
                 }
-                cur.advance();
-                cur.advance();
-                m.seg = Some(r);
+                "qword" if self.cx.dialect == crate::lexer::Dialect::Nasm && !m.force_moffs => {
+                    m.force_moffs = true;
+                }
+                _ if cur.nth(1).is_punct(Punct::Colon) => {
+                    let Some(r) = reg::lookup(&text).filter(|r| r.class == RegClass::Segment)
+                    else {
+                        break;
+                    };
+                    if m.seg.replace(r).is_some() {
+                        self.cx
+                            .error(cur.peek().span, "same type of prefix used twice");
+                        return None;
+                    }
+                    cur.advance();
+                }
+                _ => break,
             }
-        }
-
-        // NASM takes the keyword on either side of a segment override, so
-        // `[ss:rel x]` reads as `[rel ss:x]` does.
-        if !m.rip_relative && !force_abs {
-            self.rip_keyword(cur, &mut m, &mut force_abs);
+            cur.advance();
         }
 
         // Terms are accumulated into a displacement expression as they are
@@ -977,6 +960,13 @@ impl OperandParser<'_, '_> {
             && m.disp.is_some_and(|e| self.disp_is_symbolic(e))
         {
             m.rip_relative = true;
+        }
+        if m.force_moffs && (self.cx.state.bits != 64 || m.base.is_some() || m.index.is_some()) {
+            self.cx.error(
+                m.span,
+                "a qword address requires a bare address in 64-bit mode",
+            );
+            return None;
         }
         Some(m)
     }

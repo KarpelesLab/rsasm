@@ -201,6 +201,37 @@ mod nasm {
     }
 
     #[test]
+    fn qword_addresses_use_the_accumulator_moffs_forms() {
+        assert_eq!(
+            flat("mov rax,[qword 0x100000000]"),
+            "48 a1 00 00 00 00 01 00 00 00"
+        );
+        assert_eq!(
+            flat("mov [qword 0x123456789],rax"),
+            "48 a3 89 67 45 23 01 00 00 00"
+        );
+        assert_eq!(flat("mov [qword 16],al"), "a2 10 00 00 00 00 00 00 00");
+        // NASM warns and truncates a large unqualified address. Preserve it.
+        assert_eq!(
+            flat("mov rax,[0x100000000]"),
+            "48 a1 00 00 00 00 01 00 00 00"
+        );
+        let asm = assemble_dialect(
+            "x86-64",
+            Nasm,
+            "extern target\nmov ax,[qword fs:target]\nmov [gs:qword target],eax\nmov [qword target wrt ..got],rax",
+        );
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let relocs: Vec<_> = asm.relocs.iter().map(|r| (r.offset, r.kind)).collect();
+        assert_eq!(relocs, [(3, 1), (13, 1), (23, 27)]);
+        assert!(errors_dialect("x86-64", Nasm, "mov rax,[qword rbx+4]").contains("bare address"));
+    }
+
+    #[test]
     fn default_rel_makes_symbols_rip_relative() {
         // With `default rel`, a bare `[sym]` is RIP-relative; `[abs sym]`
         // overrides it back to absolute.

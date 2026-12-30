@@ -286,6 +286,8 @@ pub(crate) const DISTINCT_PAIR: u32 = 1 << 27;
 pub(crate) const LOCKABLE: u32 = 1 << 28;
 /// The row accepts a REP or REPNE prefix.
 pub(crate) const REP_OK: u32 = 1 << 29;
+/// Prefer a shorter ModRM form when the absolute address fits in disp32.
+pub(crate) const AUTO_MOFFS: u32 = 1 << 30;
 /// A 64-bit form GNU as writes without REX.W although the register asked for
 /// it. `xchg rax, rax` is the one case: GNU as spells it `90`, the canonical
 /// `nop`, and NASM writes the `48 90` the operands name. Both do nothing, so
