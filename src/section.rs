@@ -136,6 +136,9 @@ pub enum LinkValue {
     /// fitted into the field by its range check and [`FieldEncoding`].
     #[default]
     Plain,
+    /// An immediate candidate that may shorten a constant or a difference
+    /// within one section, never a relocatable address (even in flat output).
+    Constant,
     /// The distance from the page holding the fixup to the target's page,
     /// with pages of `1 << n` bytes: `Page(S + A) - Page(P)`, which is
     /// AArch64's `adrp`. That needs both addresses, not just their

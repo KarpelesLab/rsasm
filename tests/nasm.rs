@@ -124,6 +124,88 @@ mod nasm {
     }
 
     #[test]
+    fn forward_immediate_sizes_preserve_register_values_and_relocations() {
+        // In long mode a 32-bit GPR write zero-extends, REX.W C7 /0
+        // sign-extends and REX.W B8+rd has an eight-byte immediate.
+        for (source, expected) in [
+            ("mov r9,len\nlen equ $-$$", "41 b9 06 00 00 00"),
+            ("mov r8,len\nlen equ $$-$", "49 c7 c0 f9 ff ff ff"),
+            ("mov rax,n\nn equ 0xffffffff", "b8 ff ff ff ff"),
+            ("mov rax,n\nn equ -0x80000000", "48 c7 c0 00 00 00 80"),
+            (
+                "mov rax,n\nn equ 0x100000000",
+                "48 b8 00 00 00 00 01 00 00 00",
+            ),
+            (
+                "mov rax,n\nn equ -0x80000001",
+                "48 b8 ff ff ff 7f ff ff ff ff",
+            ),
+            (
+                "push n\nadd eax,n\nimul rax,n\nn equ $-$$",
+                "6a 09 83 c0 09 48 6b c0 09",
+            ),
+            ("sub eax,n\nn equ -128", "83 e8 80"),
+            ("add ax,n\nn equ 127", "66 83 c0 7f"),
+            ("add rax,n\nn equ 128", "48 05 80 00 00 00"),
+            ("add ecx,n\nn equ -129", "81 c1 7f ff ff ff"),
+        ] {
+            let src = format!("bits 64\n{source}");
+            assert_eq!(flat(&src), expected, "{source}");
+            assert_eq!(sect("x86-64", &src, ".text"), expected, "{source}");
+        }
+        // An address still needs the full relocation even at a low origin.
+        assert_eq!(
+            flat("bits 64\nmov rax,target\ntarget: nop"),
+            "48 b8 0a 00 00 00 00 00 00 00 90"
+        );
+        assert_eq!(
+            flat("bits 64\njmp end1\ntimes 3-($-$$) mov rax,end1\nend1: ret"),
+            "eb 0a 48 b8 0c 00 00 00 00 00 00 00 c3"
+        );
+        let asm = assemble_dialect(
+            "x86-64",
+            Nasm,
+            "extern dest\nmov rax,dest\nmov rbx,dword dest\nadd ecx,dest\npush dest",
+        );
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(
+            asm.relocs
+                .iter()
+                .map(|r| (r.offset, r.kind))
+                .collect::<Vec<_>>(),
+            [(2, 1), (13, 11), (19, 10), (24, 11)]
+        );
+    }
+
+    #[test]
+    fn nasm_strict_pins_immediate_widths() {
+        assert_eq!(
+            flat("bits 64\nmov rax,strict qword 1\nmov rax,dword strict 1\nmov rax,dword 1"),
+            "48 b8 01 00 00 00 00 00 00 00 48 c7 c0 01 00 00 00 48 c7 c0 01 00 00 00"
+        );
+        assert_eq!(
+            flat("bits 64\nadd eax,strict byte 255\nadd eax,strict 1\nshl eax,strict byte 1"),
+            "83 c0 ff 05 01 00 00 00 c1 e0 01"
+        );
+        assert_eq!(
+            flat("bits 64\npush strict 1\npush byte 255\nimul eax,strict 1"),
+            "68 01 00 00 00 6a ff 69 c0 01 00 00 00"
+        );
+        for bad in [
+            "sub eax,strict word 1",
+            "push strict byte 256",
+            "mov rax,byte 1",
+            "mov eax,strict ebx",
+        ] {
+            assert!(!errors_dialect("x86-64", Nasm, bad).is_empty(), "{bad}");
+        }
+    }
+
+    #[test]
     fn gotpc_uses_the_section_base_except_for_rip_relative_operands() {
         // i386 psABI R_386_GOTPC and AMD64 psABI R_X86_64_GOTPC32
         // both write GOT + A - P. A includes the distance from $$ to P.

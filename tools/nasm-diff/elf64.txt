@@ -161,3 +161,15 @@ dq var wrt ..gotoff
 section .data
 dd 123
 var: dd 456
+=== shorten constants but keep address relocations
+extern dest
+mov rax,dest
+mov rbx,dword dest
+add ecx,dest
+push dest
+begin:
+mov rax,len
+push len
+imul rax,len
+add rcx,len
+len equ $-begin

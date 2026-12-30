@@ -257,6 +257,11 @@ x86 hand-written code targets. It supports these features.
   `write`, `align=`), `bits 16/32/64`, `org`, `global`/`extern`/`common`/
   `static` with `:function`/`:data` and sizes, `default rel`/`abs`, `$`/`$$`
   and `.local`/`..@` labels
+- Immediate sizes can depend on forward constants and label differences.
+  `mov rax,len` can use a 32-bit register write when `len` is a nonnegative
+  32-bit constant. `mov rax,strict qword len` keeps the eight-byte immediate,
+  while `mov rax,dword len` requests a sign-extended four-byte immediate.
+  `strict` also disables shortening for `push`, `imul` and integer arithmetic.
 - Direct far jumps and calls in 16- and 32-bit code take `segment:offset`.
   The optional `word` or `dword` specifies the offset width. For a far pointer
   in memory, use `far` explicitly, as in `jmp far [bx]` or `call far dword [eax]`.

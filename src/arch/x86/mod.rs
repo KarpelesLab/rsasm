@@ -1066,26 +1066,43 @@ fn assemble_inner(
     }
     ops.retain(|o| o.rounding().is_none());
 
-    // NASM's default optimizer loads a 64-bit register from a non-negative
-    // immediate that fits 32 bits with the `mov r32, imm32` form, which
-    // zero-extends and is two bytes shorter than the sign-extending one. GNU
-    // as leaves it as written; the difference shows only in the NASM dialect.
+    // A 32-bit register write clears the high half in long mode. NASM
+    // uses B8+rd imm32 for unsigned constants and REX.W C7 /0 imm32
+    // for negative signed ones. An address still needs a full imm64.
+    let mut deferred_mov = false;
+    let mut mov_width = None;
     if cx.dialect == crate::lexer::Dialect::Nasm
         && bits == 64
-        && (mnemonic == "mov" || mnemonic == "movq")
-        && let [dst, src] = ops.as_slice()
-        && let (OperandKind::Reg(r), OperandKind::Imm(e)) = (&dst.kind, &src.kind)
+        && matches!(mnemonic, "mov" | "movq")
+        && let [dst, src] = ops.as_mut_slice()
+        && let (OperandKind::Reg(r), OperandKind::Imm(e)) = (&mut dst.kind, &src.kind)
         && r.is_gpr()
         && r.size == 8
-        && cx
-            .constant(*e)
-            .is_some_and(|v| (0..=0xffff_ffff).contains(&v))
     {
-        ops[0].kind = OperandKind::Reg(reg::Reg { size: 4, ..*r });
-        ops[0].size_hint = Some(4);
+        match src.size_hint {
+            Some(4) => mov_width = Some(4),
+            Some(8) | None if src.decor.strict => mov_width = Some(8),
+            Some(8) | None => match cx.constant(*e) {
+                Some(0..=0xffff_ffff) => {
+                    r.size = 4;
+                    dst.size_hint = Some(4);
+                }
+                None if cx.find_modifier_for(*e).is_none() => deferred_mov = true,
+                _ => {}
+            },
+            _ => {
+                cx.error(
+                    src.span,
+                    "a 64-bit register load takes a dword or qword immediate",
+                );
+                return None;
+            }
+        }
     }
-
     let mut matches = select(cx, bits, resolved.defs, &resolved, &ops);
+    if let Some(w) = mov_width {
+        matches.retain(|d| d.ops.last() == Some(&Op::Imm(w)));
+    }
     if matches.is_empty() {
         report_no_match(cx, req, mnemonic, &resolved, &ops);
         return None;
@@ -1253,6 +1270,68 @@ fn assemble_inner(
     }
     let matches = prefer_evex_when_required(matches, &ops, rounding.is_some());
     let matches = prefer_apx_when_required(matches, &ops);
+
+    if deferred_mov {
+        // Start with a zero-extending register write. Layout promotes it
+        // through the sign-extended form to movabs if the final value
+        // demands it. In particular, a forward EQU may be a label length.
+        let zero = resolved
+            .defs
+            .iter()
+            .find(|d| d.ops == [Op::R(4), Op::Imm(4)]);
+        let signed = matches.iter().find(|d| d.ops == [Op::Rm(8), Op::Imm(4)]);
+        let full = matches.iter().find(|d| d.flags & insn::IMM64 != 0);
+        if let (Some(zero), Some(signed), Some(full)) = (zero, signed, full) {
+            let target = encode::Target { bits, abi };
+            let encode = |cx: &mut AsmCtx<'_>, def, ops: &[Operand]| {
+                encode::encode(cx, target, def, ops, prefixes, rounding, req.span)
+            };
+            let full = encode(cx, full, &ops)?;
+            let mut signed = encode(cx, signed, &ops)?;
+            if let OperandKind::Reg(r) = &mut ops[0].kind {
+                r.size = 4;
+            }
+            ops[0].size_hint = Some(4);
+            let mut zero = encode(cx, zero, &ops)?;
+            for fix in &mut zero.fixups {
+                fix.kind = fix
+                    .kind
+                    .with_limits(0, i64::from(u32::MAX))
+                    .link(crate::section::LinkValue::Constant);
+            }
+            for fix in &mut signed.fixups {
+                fix.kind.link = crate::section::LinkValue::Constant;
+            }
+            return Some(vec![zero, signed, full]);
+        }
+    }
+
+    if cx.dialect == crate::lexer::Dialect::Nasm
+        && matches[0].ops.contains(&Op::Imm8s)
+        && let Some(imm) = ops.iter().find(|o| matches!(o.kind, OperandKind::Imm(_)))
+        && let OperandKind::Imm(e) = imm.kind
+        && !imm.decor.strict
+        && cx.constant(e).is_none()
+        && let Some(wide) = matches.iter().find(|d| {
+            d.opsize == matches[0].opsize && d.ops.iter().any(|p| matches!(p, Op::Imm(2 | 4)))
+        })
+    {
+        // PUSH, IMUL and integer arithmetic have a sign-extending imm8
+        // alternative. Only shorten a placement-independent immediate.
+        // A memory operand can have a separate displacement fixup.
+        let target = encode::Target { bits, abi };
+        let mut short = encode::encode(cx, target, matches[0], &ops, prefixes, rounding, req.span)?;
+        let wide = encode::encode(cx, target, wide, &ops, prefixes, rounding, req.span)?;
+        for fix in &mut short.fixups {
+            if fix.expr == e && fix.kind.size == 1 {
+                fix.kind = fix
+                    .kind
+                    .with_limits(-128, 127)
+                    .link(crate::section::LinkValue::Constant);
+            }
+        }
+        return Some(vec![short, wide]);
+    }
 
     // A relative branch gets one variant per displacement width, smallest
     // first, so the layout pass can shorten it once addresses are known.
@@ -1776,6 +1855,12 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
             let OperandKind::Imm(e) = &o.kind else {
                 return false;
             };
+            if (o.decor.strict
+                || o.size_hint == Some(1) && cx.dialect == crate::lexer::Dialect::Nasm)
+                && o.size_hint.is_some_and(|h| h != w && h != def.opsize / 8)
+            {
+                return false;
+            }
             match cx.constant(*e) {
                 Some(v) => {
                     if w == 4 && def.opsize == 64 {
@@ -1802,23 +1887,37 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
             let OperandKind::Imm(e) = &o.kind else {
                 return false;
             };
+            if o.decor.strict || o.size_hint == Some(1) && cx.dialect == crate::lexer::Dialect::Nasm
+            {
+                return o.size_hint == Some(1)
+                    && cx
+                        .constant(*e)
+                        .is_none_or(|v| fits_unsigned_or_signed(v, 1));
+            }
+            let Some(v) = cx.constant(*e) else {
+                // NASM may learn an EQU or label difference during layout.
+                // A relocation modifier always requires the wider field.
+                return cx.dialect == crate::lexer::Dialect::Nasm
+                    && cx.find_modifier_for(*e).is_none();
+            };
             // A value that fits the operation's size is taken at that size
             // first, so a 16-bit `0xffff` is the -1 that fits a sign-extended
             // byte. GNU as also reads anything that fits 32 bits as a 32-bit
             // value, so `0xffffffff` is -1 to a 16-bit operation too.
-            cx.constant(*e).is_some_and(|v| {
-                let v = match def.opsize {
-                    16 if (0..=0xffff).contains(&v) => v as i16 as i64,
-                    16 | 32 if (0..=0xffff_ffff).contains(&v) => v as i32 as i64,
-                    _ => v,
-                };
-                (-128..=127).contains(&v)
-            })
+            let v = match def.opsize {
+                16 if (0..=0xffff).contains(&v) => v as i16 as i64,
+                16 | 32 if (0..=0xffff_ffff).contains(&v) => v as i32 as i64,
+                _ => v,
+            };
+            (-128..=127).contains(&v)
         }
         Op::One | Op::Three => {
             let OperandKind::Imm(e) = &o.kind else {
                 return false;
             };
+            if o.decor.strict && o.size_hint.is_some() {
+                return false;
+            }
             // NASM writes `int 3` as the two bytes it asks for.
             let nasm_int3 = *pat == Op::Three && cx.dialect == crate::lexer::Dialect::Nasm;
             !nasm_int3 && cx.constant(*e) == Some(if *pat == Op::One { 1 } else { 3 })

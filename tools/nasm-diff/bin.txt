@@ -302,3 +302,17 @@ bits 64
 call far [rax]
 jmp far dword [rax]
 jmp near [rax]
+=== deferred immediates and strict widths
+bits 64
+mov rax,len
+push len
+imul rax,len
+add rcx,len
+len equ $-$$
+mov r8,neglen
+neglen equ $$-$
+mov r9,strict qword 1
+mov rax,dword strict 1
+imul eax,strict 1
+push strict byte 1
+shl eax,strict byte 1

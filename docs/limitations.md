@@ -7,10 +7,9 @@ and the relevant format guide before using compiler-generated input.
 
 ## Source and object formats
 
-- in NASM source: the multi-pass immediate-size optimizer for a value known
-  only after layout, so `mov r64, len` where `len` is a label difference stays
-  the sign-extending form rather than NASM's shorter 32-bit load (a constant or
-  a symbol is optimized), and 16-bit OMF objects
+- NASM source supports flat 16-bit programs, but there is no OMF object
+  writer. A deferred `times` count requires a fixed pattern. Immediates
+  inside that pattern keep their full width when their value is still unknown.
 - in CC-RL and CC-RH source: bit symbols, `$label`/`%label` gp- and
   ep-relative references, `STARTOF`/`SIZEOF`, and CC-RL's `HIGH`/`LOWW` of a
   relocatable label (all refused with the reason)

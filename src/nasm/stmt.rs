@@ -475,6 +475,21 @@ impl Assembler {
                 return;
             };
             self.nasm_bind_positional(mark, here);
+            // A deferred count needs one fixed pattern. Use the full
+            // immediate width when the other alternatives merely optimize
+            // a constant after layout. Branches can still vary per copy.
+            if known.is_none()
+                && variants.len() > 1
+                && variants[..variants.len() - 1].iter().all(|v| {
+                    v.fixups
+                        .iter()
+                        .any(|f| matches!(f.kind.link, crate::section::LinkValue::Constant))
+                })
+            {
+                let full = variants.pop().unwrap();
+                variants.clear();
+                variants.push(full);
+            }
             if variants.len() != 1 || known.is_some() && !variants[0].fixups.is_empty() {
                 // Each instance of a branch may relax to a different size.
                 let Some(n) = known else {

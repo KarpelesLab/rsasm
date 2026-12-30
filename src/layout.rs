@@ -1481,6 +1481,10 @@ impl Assembler {
         let flat = !self.options.relocatable;
         match kind.link {
             LinkValue::Plain => {}
+            LinkValue::Constant => {
+                let value = self.eval(e).ok()?;
+                return self.fold_distance(value)?.as_abs();
+            }
             LinkValue::Split(f) => {
                 return self.plain_fixup_value(e, kind, section, fi, at).map(f);
             }

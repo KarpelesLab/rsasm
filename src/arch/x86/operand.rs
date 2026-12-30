@@ -99,9 +99,11 @@ impl RoundCtl {
     }
 }
 
-/// The `{...}` decorators AVX-512 hangs off an individual operand.
+/// Operand qualifiers, including AVX-512 decorators.
 #[derive(Copy, Clone, Default, Debug)]
 pub struct Decor {
+    /// NASM STRICT inhibits immediate shortening.
+    pub strict: bool,
     /// Writemask register from `{%k1}`. `k0` is never a writemask — it is the
     /// encoding for "unmasked" — so writing it is rejected.
     pub mask: Option<Reg>,
@@ -655,6 +657,18 @@ impl OperandParser<'_, '_> {
             return self.rounding_operand(cur);
         }
 
+        let is_strict = |cur: &Cursor<'_>| {
+            self.cx.dialect == crate::lexer::Dialect::Nasm
+                && cur
+                    .peek()
+                    .ident()
+                    .is_some_and(|n| self.cx.name(n).eq_ignore_ascii_case("strict"))
+        };
+        let mut strict = is_strict(cur);
+        if strict {
+            cur.advance();
+        }
+
         // `dword ptr [...]`, or just `dword [...]` as NASM allows.
         if let TokKind::Ident(n) = cur.peek().kind {
             let text = self.cx.interner.get(n).to_ascii_lowercase();
@@ -682,6 +696,20 @@ impl OperandParser<'_, '_> {
             }
         }
 
+        if !strict && size_hint.is_some() && is_strict(cur) {
+            cur.advance();
+            strict = true;
+        }
+        if strict
+            && (cur.check_punct(Punct::LBracket)
+                || cur.peek().ident().is_some_and(|n| {
+                    reg::lookup_in_mode(&self.cx.name(n).to_ascii_lowercase(), self.cx.state.bits)
+                        .is_some()
+                }))
+        {
+            self.cx.error(start, "`strict` requires an immediate");
+            return None;
+        }
         let mut distance_keyword = false;
         // NASM names a branch's width in front of the target instead, with
         // `short` for the one-byte displacement and `near` for the mode's
@@ -831,7 +859,10 @@ impl OperandParser<'_, '_> {
         Some(Operand {
             kind: OperandKind::Imm(e),
             size_hint,
-            decor: Decor::default(),
+            decor: Decor {
+                strict,
+                ..Decor::default()
+            },
             span: start.to(self.cx.exprs.span(e)),
         })
     }
