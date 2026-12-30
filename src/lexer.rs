@@ -185,6 +185,8 @@ pub struct LexConfig {
     /// `AF'`, the Z80's alternate register pair, is a name: a quote straight
     /// after `AF` is its prime rather than the start of a character literal.
     pub primed_af: bool,
+    /// Additional register names that can take an apostrophe, as on Rabbit.
+    pub primed_registers: &'static [&'static str],
     /// Whether `.` separates a bit number from the byte it belongs to, as it
     /// does on the MCS-51; see
     /// [`crate::arch::Architecture::bit_addressing`]. A `.` is then never
@@ -218,6 +220,7 @@ impl LexConfig {
                 at_in_idents: false,
                 dollar_in_idents: true,
                 primed_af: false,
+                primed_registers: &[],
                 bit_dot: false,
                 equates: &[],
                 mnemonic: None,
@@ -238,6 +241,7 @@ impl LexConfig {
                 at_in_idents: false,
                 dollar_in_idents: true,
                 primed_af: false,
+                primed_registers: &[],
                 bit_dot: false,
                 equates: &[],
                 mnemonic: None,
@@ -262,6 +266,7 @@ impl LexConfig {
                 at_in_idents: false,
                 dollar_in_idents: true,
                 primed_af: false,
+                primed_registers: &[],
                 bit_dot: false,
                 equates: &[],
                 mnemonic: None,
@@ -280,6 +285,7 @@ impl LexConfig {
                 at_in_idents: false,
                 dollar_in_idents: true,
                 primed_af: false,
+                primed_registers: &[],
                 bit_dot: false,
                 equates: &[],
                 mnemonic: None,
@@ -304,6 +310,7 @@ impl LexConfig {
                 at_in_idents: true,
                 dollar_in_idents: true,
                 primed_af: false,
+                primed_registers: &[],
                 bit_dot: false,
                 equates: &[],
                 mnemonic: None,
@@ -325,6 +332,7 @@ impl LexConfig {
                 at_in_idents: true,
                 dollar_in_idents: true,
                 primed_af: false,
+                primed_registers: &[],
                 bit_dot: false,
                 equates: &[],
                 mnemonic: None,
@@ -347,6 +355,7 @@ impl LexConfig {
                 at_in_idents: false,
                 dollar_in_idents: true,
                 primed_af: false,
+                primed_registers: &[],
                 bit_dot: false,
                 equates: &[],
                 mnemonic: None,
@@ -370,6 +379,7 @@ impl LexConfig {
                 at_in_idents: false,
                 dollar_in_idents: true,
                 primed_af: true,
+                primed_registers: &[],
                 bit_dot: false,
                 equates: &[],
                 mnemonic: None,
@@ -810,9 +820,13 @@ impl<'a> Lexer<'a> {
             }
             // The Z80's alternate register pair, `AF'`: a quote straight after
             // a name cannot open a character literal, so it is the prime.
-            if self.config.primed_af
-                && self.peek() == b'\''
-                && self.src[start..self.pos].eq_ignore_ascii_case("af")
+            if self.peek() == b'\''
+                && ((self.config.primed_af && self.src[start..self.pos].eq_ignore_ascii_case("af"))
+                    || self
+                        .config
+                        .primed_registers
+                        .iter()
+                        .any(|n| self.src[start..self.pos].eq_ignore_ascii_case(n)))
             {
                 self.pos += 1;
             }

@@ -1275,6 +1275,11 @@ pub trait Architecture {
         None
     }
 
+    /// Additional names allowing a prime suffix for alternate registers.
+    fn primed_registers(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Adjusts GNU-dialect lexing beyond comment characters, for targets whose
     /// GNU as port differs: RL78's accepts `10H`, m68k's comments with `|`.
     /// Only called for the GNU dialect; the vendor dialects are fixed.

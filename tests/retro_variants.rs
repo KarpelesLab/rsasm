@@ -294,3 +294,58 @@ fn game_boy_reassigned_and_unique_opcodes() {
         reject("gbz80", bad);
     }
 }
+
+#[test]
+fn rabbit_2000_system_banked_and_alternate_registers() {
+    enc(
+        "rcm2k",
+        "ipset 0\nipset 1\nipset 2\nipset 3\nipres\npush ip\npop ip\nld eir,a\nld iir,a\nld a,eir\nld a,iir\nld xpc,a\nld a,xpc",
+        "ed 46 ed 56 ed 4e ed 5e ed 5d ed 76 ed 7e ed 47 ed 4f ed 57 ed 5f ed 67 ed 77",
+    );
+    enc(
+        "rcm2",
+        "altd ioi ld a,(hl)\nioe ld (ix+5),a\nld a',b\nld bc',de\nld hl',bc\nex de',hl\nex (sp),hl",
+        "76 d3 7e db dd 77 05 76 78 ed 41 ed 69 e3 ed 54",
+    );
+    enc(
+        "rcm2000",
+        "ljp $123456\nlcall $12,$3456\nlret\nmul\nadd sp,-2\nbool ix\nand hl,de\nor iy,de\nrr hl\nrl de\nrr de",
+        "c7 56 34 12 cf 56 34 12 ed 45 f7 27 fe dd cc dc fd ec fc f3 fb",
+    );
+    enc(
+        "rcm2k",
+        "ld hl,ix\nld iy,hl\nld hl,(sp+200)\nld (sp+3),iy\nld hl,(hl-3)\nld (ix+1),hl\nldp hl,(iy)\nldp ($1234),ix",
+        "dd 7c fd 7d c4 c8 fd d4 03 dd e4 fd f4 01 fd 6c dd 65 34 12",
+    );
+    for bad in [
+        "ldisr",
+        "push su",
+        "call nz,$2000",
+        "ld a,ixh",
+        "ld i,a",
+        "rst $30",
+        "halt",
+        "daa",
+        "di",
+        "ei",
+        "ipset 4",
+        "ioi ioe ld a,(hl)",
+        "ioi add a,b",
+        "ld hl,(sp-1)",
+        "ld hl,(hl+128)",
+    ] {
+        reject("rcm2k", bad);
+    }
+    reject("z80", "ld a',b");
+}
+
+#[test]
+fn rabbit_3000a_extra_instructions() {
+    enc(
+        "rcm3k",
+        "idet\npush su\npop su\nsetusr\nsures\nsyscall\nrdmode\nldisr\nlddsr\nlsidr\nlsddr\nlsir\nlsdr\numa\nums",
+        "5b ed 66 ed 6e ed 6f ed 7d ed 75 ed 7f ed 90 ed 98 ed d0 ed d8 ed f0 ed f8 ed c0 ed c8",
+    );
+    reject("rcm3", "mulu");
+    reject("rcm3k", "ld jkhl,1");
+}

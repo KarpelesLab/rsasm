@@ -38,6 +38,7 @@
 //! could once not read; GNU as accepts both too.
 
 pub(super) mod gb;
+pub(super) mod rabbit;
 pub(super) mod z180;
 
 use super::common::{self, Enc};
