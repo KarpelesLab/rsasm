@@ -356,6 +356,12 @@ pub(crate) struct Cond {
     pub(crate) span: Span,
 }
 
+#[derive(Default)]
+struct SectionState {
+    bits: u64,
+    it_fragment: Option<u32>,
+}
+
 /// The assembler: source in, sections and relocations out.
 ///
 /// Drive it with [`Assembler::assemble_str`], [`Assembler::assemble_path`] or
@@ -499,6 +505,8 @@ pub struct Assembler {
     ///
     /// [`Request::ImplicitIt`]: crate::arch::Request::ImplicitIt
     pub(crate) implicit_it_at: Option<(SectionId, u32)>,
+    // A switch of backend starts a fresh instruction stream too.
+    suspended: HashMap<(u32, SectionId), SectionState>,
     /// The mapping symbols of the finished object; see the crate's `mapping`
     /// module. Not API.
     #[doc(hidden)]
@@ -593,6 +601,7 @@ impl Assembler {
             literal_pools: HashMap::new(),
             literal_pool_align: HashMap::new(),
             implicit_it_at: None,
+            suspended: HashMap::new(),
             mapping_symbols: Vec::new(),
             nasm: crate::nasm::State::default(),
             addrsig: crate::output::AddrSig::default(),
@@ -762,20 +771,43 @@ impl Assembler {
     /// section directive, so `.pushsection .foo` twice leaves `.previous`
     /// pointing at `.foo`, not at what came before the first one.
     pub(crate) fn set_section(&mut self, id: SectionId) {
-        if id != self.cur {
-            self.dwarf_section_switch();
-        }
         self.previous = Some(self.cur);
+        self.change_section(id);
+    }
+
+    /// Enter a section without changing the .previous or .pushsection
+    /// bookkeeping. Only open instruction blocks need storage.
+    pub(crate) fn change_section(&mut self, id: SectionId) {
+        if id == self.cur {
+            return;
+        }
+        self.dwarf_section_switch();
+        let mask = self.arch.section_state_mask();
+        if mask != 0 {
+            let bits = self.arch_state.private & mask;
+            if bits != 0 {
+                let it_fragment = self
+                    .implicit_it_at
+                    .filter(|&(s, _)| s == self.cur)
+                    .map(|(_, f)| f);
+                self.suspended.insert(
+                    (self.arch_slot, self.cur),
+                    SectionState { bits, it_fragment },
+                );
+            }
+            let saved = self
+                .suspended
+                .remove(&(self.arch_slot, id))
+                .unwrap_or_default();
+            self.arch_state.private = (self.arch_state.private & !mask) | saved.bits;
+            self.implicit_it_at = saved.it_fragment.map(|f| (id, f));
+        }
         self.cur = id;
     }
 
     pub(crate) fn swap_previous(&mut self) {
         if let Some(prev) = self.previous {
-            if prev != self.cur {
-                self.dwarf_section_switch();
-            }
-            self.previous = Some(self.cur);
-            self.cur = prev;
+            self.set_section(prev);
         }
     }
 

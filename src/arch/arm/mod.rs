@@ -328,6 +328,10 @@ impl Architecture for Arm {
         4
     }
 
+    fn section_state_mask(&self) -> u64 {
+        thumb::SECTION_STATE
+    }
+
     fn initial_state(&self) -> ArchState {
         let mut state = ArchState {
             bits: if self.thumb { THUMB_BITS } else { 32 },

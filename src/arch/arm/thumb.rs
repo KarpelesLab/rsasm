@@ -152,6 +152,10 @@ const AUTO_SHIFT: u32 = 16;
 const AUTO_BITS: u64 = 0xfff;
 const AUTO_OPEN: u64 = 0x800;
 
+/// Written and inferred IT masks describe contiguous instruction streams.
+/// A section change leaves that stream in place while another one grows.
+pub(super) const SECTION_STATE: u64 = (0xff << IT_SHIFT) | (AUTO_BITS << AUTO_SHIFT);
+
 /// An `it` block made up for a conditional instruction, as `now_pred` holds
 /// one while it is open.
 #[derive(Copy, Clone)]
@@ -440,11 +444,8 @@ fn inside_it<'o>(ins: &Insn<'o>) -> Insn<'o> {
 /// instruction is encoded as it was written, which is where the encoders
 /// refuse a condition they have no block for.
 ///
-/// A made-up block does not outlive a section switch, as GNU as's does:
-/// `now_pred` is part of each section's state there, while here it is the
-/// backend's own and the fragment the core remembers is one section's. A
-/// section left and come back to continues its block only if no block was
-/// made up in between.
+/// Section switches save the pending mask and the IT instruction's
+/// fragment together, so the next instruction can extend the right block.
 fn implicit_it(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
     let Some(block) = auto(cx.state).filter(|_| cx.implicit_it_here) else {
         if !needs_it(ins) || !cx.implicit_it.makes_thumb_block() {

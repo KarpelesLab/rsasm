@@ -111,12 +111,7 @@ impl Assembler {
             ".pushsection" => self.dir_section(&mut cur, span, true),
             ".popsection" => {
                 match self.pop_section() {
-                    Some(id) => {
-                        if id != self.cur {
-                            self.dwarf_section_switch();
-                        }
-                        self.cur = id
-                    }
+                    Some(id) => self.change_section(id),
                     // GNU as warns and carries on, which keeps a file that
                     // pops one section too many assembling.
                     None => self

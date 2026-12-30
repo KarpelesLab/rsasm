@@ -1026,3 +1026,30 @@ fn the_thread_local_operands_gnu_as_refuses() {
     let e = errors_for("arm", " bl x(tlscall) + 4\n");
     assert!(e.contains("nothing may follow"), "{e}");
 }
+
+#[test]
+fn it_blocks_resume_only_in_their_own_instruction_stream() {
+    let bytes = |src| implicit_it("thumb", ImplicitIt::Thumb, src).0;
+    // A label in another section cannot be reached in the middle of
+    // .text's IT block. The following NOP is still its second instruction.
+    assert_eq!(
+        bytes("addsgt r0, r7, r6\n.pushsection .other,\"ax\"\nthere:\n.previous\nnop\n"),
+        "c4 bf 17 eb 06 00 00 bf"
+    );
+    // An independent block in the pushed section must leave the first
+    // halfword in .text available for widening on return.
+    assert_eq!(
+        bytes(
+            "addsgt r1, r4, r6\n.pushsection .other,\"ax\"\nbne ext0\nbleq ext1\n.popsection\naddgt r8, r9, r8\n"
+        ),
+        "c4 bf 14 eb 06 01 c8 44"
+    );
+    assert_eq!(
+        bytes("ite eq\nmoveq r0,r1\n.data\nval: .byte 42\n.text\nmovne r0,r2\n"),
+        "0c bf 08 46 10 46"
+    );
+    assert_eq!(
+        bytes("it eq\n.pushsection .other,\"ax\"\nnop\n.popsection\nmoveq r0,r1\n"),
+        "08 bf 08 46"
+    );
+}

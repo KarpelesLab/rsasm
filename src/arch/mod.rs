@@ -1087,6 +1087,12 @@ pub trait Architecture {
 
     fn initial_state(&self) -> ArchState;
 
+    /// Bits of [`ArchState::private`] that belong to a section. They start
+    /// at zero in a new section and resume when its code continues.
+    fn section_state_mask(&self) -> u64 {
+        0
+    }
+
     fn supports_syntax(&self, syntax: Syntax) -> bool;
 
     /// `EM_*` value for ELF output.
