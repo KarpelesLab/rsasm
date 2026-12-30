@@ -295,6 +295,14 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             )));
         }
     };
+    // A flat-image backend may still use 32-bit pointers. A matching
+    // ELF class does not give it an ABI or a valid e_machine number.
+    if asm.target().elf_machine() == 0 {
+        return Err(OutputError::Unsupported(format!(
+            "no ELF machine for `{}`. Use `-f bin` or `-f ihex`",
+            asm.target().name()
+        )));
+    }
     if asm.diags.has_errors() {
         return Err(OutputError::Unsupported(
             "cannot write ELF after assembly errors".into(),

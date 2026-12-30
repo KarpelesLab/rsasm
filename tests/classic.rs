@@ -288,3 +288,15 @@ fn addresses_are_measured_in_cpu_units() {
         "d0 e5 d1 0a d1 35",
     );
 }
+
+#[test]
+fn flat_only_targets_cannot_emit_an_elf_with_no_machine() {
+    for cpu in ["jaguar-gpu", "jaguar-dsp", "tr3200", "unsp", "unsp11"] {
+        let mut asm = Assembler::new(arch::lookup(cpu).unwrap(), Options::new());
+        asm.assemble_str("test.s", ".long 0\n");
+        asm.finish();
+        assert!(!asm.diags.has_errors());
+        let err = rsasm::output::elf::build(&asm).unwrap_err();
+        assert!(err.to_string().contains("-f bin"), "{cpu}: {err}");
+    }
+}

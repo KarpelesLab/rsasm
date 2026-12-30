@@ -26,13 +26,13 @@ options:
   -s, --syntax <s>   initial operand syntax: att (default) or intel
   -d, --dialect <d>  source dialect: gas, nasm, motorola, renesas (CA78K0),
                      ccrl (Renesas CC-RL), ccrh (Renesas CC-RH),
-                     ccrx (Renesas CC-RX) or 8bit (6502, Z80, 8080, 8051)
+                     ccrx (Renesas CC-RX) or 8bit (e.g. 6502, Z80, 6809)
                      (default: the architecture's usual one)
-      --march=<name> ARM and AArch64: the architecture to assemble for, which
-                     decides which instructions are accepted -- `armv5te`,
-                     `armv9.5-a+sve2+nolse` -- spelled as GNU as spells it,
-                     `-march=<name>`, as well
-      --mcpu=<name>  the same for a named CPU, which wins over `--march`
+      --march=<name> select the instruction set on targets with CPU profiles
+                     (e.g. armv4t, armv9.5-a+sve2+nolse, 68040 or booke).
+                     The GNU spelling -march=<name> also works
+      --mcpu=<name>  select a processor for the current target. This takes
+                     precedence over --march
       --mfpu=<name>  ARM: the floating-point and SIMD unit, `neon-vfpv4`
       --mimplicit-it=<m>
                      ARM: when a conditional Thumb instruction with no `it`
@@ -383,6 +383,15 @@ fn run(args: Args) -> Result<ExitCode, String> {
             "`--link` cannot make a program out of {} output for {}; \
              qld links ELF and PE32+ objects for x86-64 and AArch64",
             format_name(args.format),
+            arch.name()
+        ));
+    }
+
+    // Avoid relocation diagnostics before the output writer has a chance
+    // to tell the user which image formats this backend supports.
+    if args.format == Format::Elf && arch.elf_machine() == 0 {
+        return Err(format!(
+            "no ELF machine for `{}`. Use `-f bin` or `-f ihex`",
             arch.name()
         ));
     }

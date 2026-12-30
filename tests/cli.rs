@@ -58,3 +58,14 @@ fn riscv_names_do_not_promise_unsupported_profiles() {
         assert!(rsasm::arch::lookup(&format!("rv{width}gc")).is_some());
     }
 }
+
+#[cfg(feature = "retro")]
+#[test]
+fn flat_targets_report_the_format_before_a_relocation_failure() {
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_rsasm"))
+        .args(["-a", "unsp11", "--hex", "tools/vasm-check/cases/unsp11.s"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("-f bin"));
+}
