@@ -193,10 +193,17 @@ fn instruction_prefixes() {
     enc("rep bsf %eax, %ebx", "f3 0f bc d8");
 }
 
+/// Each operation listed in the Intel SDM Vol. 2 LOCK entry must work
+/// with a memory destination, including either ordering of XCHG.
 #[test]
 fn lock_accepts_only_lockable_memory_destinations() {
     enc("lock addl $1, (%rax)", "f0 83 00 01");
+    enc("lock subq %rcx, (%rax)", "f0 48 29 08");
+    enc("lock adcq $1024, (%rax)", "f0 48 81 10 00 04 00 00");
     enc("lock sbbq %rcx, (%rax)", "f0 48 19 08");
+    enc("lock andb %cl, (%rax)", "f0 20 08");
+    enc("lock orw %cx, (%rax)", "66 f0 09 08");
+    enc("lock xorq %rcx, (%rax)", "f0 48 31 08");
     enc("lock xchgq (%rax), %rcx", "f0 48 87 08");
     enc("lock xchgq %rcx, (%rax)", "f0 48 87 08");
     enc("lock cmpxchgq %rcx, (%rax)", "f0 48 0f b1 08");
@@ -208,6 +215,7 @@ fn lock_accepts_only_lockable_memory_destinations() {
     enc("lock decl (%rax)", "f0 ff 08");
     enc("lock btsl $4, (%rax)", "f0 0f ba 28 04");
     enc("lock btrl %ecx, (%rax)", "f0 0f b3 08");
+    enc("lock btcl $1, (%rax)", "f0 0f ba 38 01");
     enc(
         ".intel_syntax noprefix\nlock add dword ptr [rax], 1",
         "f0 83 00 01",
@@ -228,6 +236,8 @@ fn lock_accepts_only_lockable_memory_destinations() {
         "testl $1, (%rbx)",
         "btl $1, (%rbx)",
         "xchgl %ebx, %eax",
+        "addq %r16, %r18",
+        "addq (%r16), %r18",
         "shll (%rax)",
         "vaddps (%rax), %xmm1, %xmm2",
     ] {

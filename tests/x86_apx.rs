@@ -342,6 +342,8 @@ fn none_of_it_exists_outside_long_mode() {
     rejects32("{nf} addl %eax, %ebx", "has no `{nf}` form");
 }
 
+/// AMD64 psABI §4.4.1, Table 4.9. The relocation number specifies the
+/// distance from the displacement to the start of the instruction.
 #[test]
 fn apx_got_and_tls_relocations_describe_the_prefix() {
     for (src, kind) in [
@@ -366,6 +368,12 @@ fn apx_got_and_tls_relocations_describe_the_prefix() {
         );
         let relocs: Vec<_> = asm.relocs.iter().map(|r| (r.kind, r.addend)).collect();
         assert_eq!(relocs, [(kind, -4)], "{src}");
+        let prefix_and_opcode = match kind {
+            43..=45 => 4,
+            49 | 50 => 6,
+            _ => unreachable!(),
+        };
+        assert_eq!(asm.relocs[0].offset, prefix_and_opcode, "{src}");
     }
 }
 

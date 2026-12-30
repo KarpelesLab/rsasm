@@ -106,6 +106,33 @@ fn movq_gpr_uses_rm_in_both_directions() {
     intel("movq xmm6, r24", "66 d5 99 6e f0");
 }
 
+/// Intel SDM Vol. 2 MOVD/MOVQ encodings A and B, and Intel APX §3.1.2.1
+/// (Figure 3.1). Decode both register identifiers for every EGPR/XMM pair.
+#[test]
+fn movq_rex2_round_trips_source_and_destination() {
+    let mut source = String::from(".intel_syntax noprefix\n");
+    for gpr in 16..32 {
+        for xmm in 0..16 {
+            source.push_str(&format!("movq r{gpr}, xmm{xmm}\nmovq xmm{xmm}, r{gpr}\n"));
+        }
+    }
+    let bytes = text(&source);
+    assert_eq!(bytes.len(), 16 * 16 * 2 * 5);
+    for (index, insn) in bytes.chunks_exact(5).enumerate() {
+        let [0x66, 0xd5, rex2, opcode, modrm] = *insn else {
+            panic!("unexpected MOVQ: {insn:x?}");
+        };
+        // Map 1, W=1. R4 and the unused index bits must stay clear.
+        assert_eq!(rex2 & 0xea, 0x88);
+        assert_eq!(modrm >> 6, 3);
+        let gpr = (rex2 & 0x10) | ((rex2 & 1) << 3) | (modrm & 7);
+        let xmm = ((rex2 & 4) << 1) | ((modrm >> 3) & 7);
+        assert_eq!(gpr as usize, 16 + index / 32);
+        assert_eq!(xmm as usize, index / 2 % 16);
+        assert_eq!(opcode, if index % 2 == 0 { 0x7e } else { 0x6e });
+    }
+}
+
 /// 3DNow! is `0F 0F /r` followed by a byte that picks the operation, in the
 /// position an immediate would take — after any displacement.
 #[test]
