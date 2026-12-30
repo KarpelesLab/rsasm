@@ -127,3 +127,10 @@ fn unsupported_fields_and_attributes_do_not_make_broken_objects() {
     #[cfg(feature = "x86")]
     assert!(vobj::build(&assemble("x86_64", " nop\n")).is_err());
 }
+
+#[test]
+fn cmos_and_commodore_variants_use_the_6502_family_header() {
+    for cpu in ["65sc02", "r65c02", "4510"] {
+        assert!(object(cpu, " jsr ext\n").starts_with(b"VOBJ\x02\x08\x026502\0"));
+    }
+}
