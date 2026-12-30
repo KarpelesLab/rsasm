@@ -53,6 +53,10 @@ ISAS = {"430": ("msp430", "-mcpu=430"), "430x": ("msp430x", "-mcpu=430x"),
 
 # Where rsasm refuses what GNU as accepts, on purpose (see src/arch/msp430).
 DEVIATIONS = [
+    # GNU as may discard tokens after a register. TI SLAU208Q §6.6.1
+    # also requires register destinations on address arithmetic.
+    (re.compile(r"(?:^|[ ,])(?:r(?:1[0-5]|[0-9])|pc|sp|sr)\+[1-3](?:$|,)", re.I), "register suffix"),
+    (re.compile(r"^\s*(?:add|sub|cmp)\.?a\s+(?:[^,]+,\s*)?(?:0x[0-9a-f]|1[0-5]|[0-9])\(", re.I), "indexed operand in address arithmetic"),
     # GNU as makes a meaningless opcode of a register count outside 1 to 16.
     (re.compile(r"^\s*(push|pop)m(\.\w)?\s+#(0|-|1[7-9]|[2-9]\d)"), "pushm count"),
     # rsasm refuses a polymorphic branch to anything but a label; GNU as drops
@@ -336,6 +340,11 @@ def run(cases, isa):
             live = list(remaining)
             for _ in range(8):
                 text, where = build([(i, cases[i]) for i in live])
+                if tool == "gas":
+                    # GNU as sees the initial 0..15 in 5*2 as a register
+                    # and drops the multiplication. Force it to parse the
+                    # complete symbolic operand, preserving the same value.
+                    text = re.sub(r"(?<=[ ,\t])(1[0-5]|[0-9])\*2(?=[,\n])", r"16-16+\1*2", text)
                 open(src, "w").write(text)
                 obj = os.path.join(d, tool + ".o")
                 if tool == "gas":

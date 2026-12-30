@@ -5,10 +5,8 @@
 //! generator) and `r3`, the second constant generator. There is no `r3`
 //! alias, since nothing reads it as a register.
 //!
-//! `check_reg` in `gas/config/tc-msp430.c` is deliberately loose, and this
-//! mirrors it: the `r` is optional, so `mov 5, r6` moves `r5`, and the name
-//! ends at the first character that is not a letter or digit, so `r4)` is
-//! `r4`.
+//! GNU source also permits bare register numbers. Match a complete
+//! identifier so a symbol such as `sp_save` keeps its own meaning.
 
 /// `r0`, the program counter.
 pub const PC: u8 = 0;
@@ -18,12 +16,6 @@ pub const SP: u8 = 1;
 pub const SR: u8 = 2;
 /// `r3`, the second constant generator.
 pub const CG: u8 = 3;
-
-/// True where a register name ends: at the end of the string, or at anything
-/// that is not a letter or a digit (GNU as's `is_regname_end`).
-fn name_end(c: Option<char>) -> bool {
-    !matches!(c, Some(c) if c.is_ascii_alphanumeric())
-}
 
 /// The register `name` denotes, or `None`.
 ///
@@ -35,17 +27,16 @@ pub fn check_reg(name: &str) -> Option<u8> {
         Some(rest) => rest,
         None => name,
     };
-    let lower = t.to_ascii_lowercase();
     for (alias, n) in [("pc", PC), ("sp", SP), ("sr", SR)] {
-        if lower.starts_with(alias) && name_end(t[2.min(t.len())..].chars().next()) {
+        if t.eq_ignore_ascii_case(alias) {
             return Some(n);
         }
     }
-    if t.starts_with('0') && name_end(t[1..].chars().next()) {
+    if t == "0" {
         return Some(PC);
     }
     let (value, rest) = strtol(t)?;
-    if !(1..=15).contains(&value) || !name_end(rest.chars().next()) {
+    if !(1..=15).contains(&value) || !rest.is_empty() {
         return None;
     }
     Some(value as u8)
@@ -104,6 +95,8 @@ mod tests {
         assert_eq!(check_reg("r16"), None);
         assert_eq!(check_reg("foo"), None);
         assert_eq!(check_reg("spam"), None);
+        assert_eq!(check_reg("sp_save"), None);
+        assert_eq!(check_reg("r5.field"), None);
         assert_eq!(check_reg("0x200"), None);
     }
 }

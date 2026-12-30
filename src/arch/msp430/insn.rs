@@ -1435,9 +1435,9 @@ fn hash_constant(c: &mut Ctx<'_, '_>, toks: &[Token], what: &str, lo: i64, hi: i
 }
 
 /// The register an operand names, for the forms that take nothing else; see
-/// [`operand::leading_reg`].
+/// [`operand::register`].
 fn single_reg(c: &Ctx<'_, '_>, toks: &[Token]) -> Option<u8> {
-    operand::leading_reg(c.cx, toks)
+    operand::register(c.cx, toks)
 }
 
 /// Parses a whole operand as one expression.

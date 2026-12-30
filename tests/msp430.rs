@@ -130,18 +130,38 @@ fn push_of_four_and_eight_is_long_on_the_430_only() {
 }
 
 #[test]
-fn a_register_starts_an_operand_that_only_needs_one() {
-    // GNU as reads a register name with `check_reg`, which stops at the first
-    // character that is not a letter or a digit, so it takes `0x5(r4)` for
-    // `r5` and `r4+1` for `r4` where a register is all it looks for.
+fn registers_consume_the_whole_operand() {
+    // TI SLAU208Q §6.6.1: CMPA has either a register or an immediate
+    // source and a four-bit destination register, with no indexed form.
+    // GNU as 2.47 can silently discard trailing operand tokens here.
+    for src in [
+        "cmpa r4, 0x5(r4)",
+        "cmp.a r9+1, 02h(r1)",
+        "cmpa r9, 2(r1)",
+        "adda 0(r6),r5",
+        "suba #1,sp+1",
+        "mov r4+1, r5",
+        "mov @r4+1,r5",
+        "mov @r4++,r5",
+        "mov 2(r4+1),r5",
+        "mov @,r4",
+        "mov @+,r4",
+        "pushm #1,3(r6)",
+        "rrcm #1,r4+2",
+    ] {
+        assert!(try_text_for("msp430x", src).is_err(), "accepted {src}");
+    }
     check(
         "msp430x",
         &[
-            ("cmpa r4, 0x5(r4)", "d5 04"),
-            ("mov r4+1, r5", "05 44"),
-            ("mov 5, r6", "06 45"),
+            ("cmpa r4,r5", "d5 04"),
+            ("mov 5,r6", "06 45"),
+            ("mov @r4+,r5", "35 44"),
+            ("mov 5*2,r6", "16 40 0a 00"),
         ],
     );
+    let asm = assemble_for("msp430x", "mov sp_save,r5\nmov r4.field,r6\n");
+    assert_eq!(asm.relocs.len(), 2);
 }
 
 // ---- objects ----------------------------------------------------------------
