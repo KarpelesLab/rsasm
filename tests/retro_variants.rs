@@ -349,3 +349,73 @@ fn rabbit_3000a_extra_instructions() {
     reject("rcm3", "mulu");
     reject("rcm3k", "ld jkhl,1");
 }
+
+#[test]
+fn rabbit_4000_native_mode_and_alu() {
+    enc(
+        "rcm3k",
+        "ld b,c\nld a,b\nld a,a\nadd a,e\nxor (hl)",
+        "41 78 7f 83 ae",
+    );
+    enc(
+        "rcm4k",
+        "ld b,c\nld a,b\nld a,a\nadd a,e\nxor (hl)\nld (hl),c\nld a,(iy+1)\nld b',c",
+        "7f 41 78 7f 7f 7f 83 7f ae 71 fd 7e 01 76 7f 41",
+    );
+    enc(
+        "rcm4",
+        "rl hl\nrl bc\nrr bc\nrlc de\nrrc bc\nclr hl\nneg hl\ntest bcde\ntest iy\ncp hl,-1\ncp hl,de\nsub hl,jk\nxor hl,de",
+        "42 62 63 50 61 bf 4d dd 5c fd 4c 48 ff ed 48 45 54",
+    );
+    enc(
+        "rcm4000",
+        "mul\nmulu\nsbox a\nibox a\ncbm $81\ncopy\ncopyr\nexp\nfsyscall\nsysret\nsetsysp $1234\nsetusrp $4567",
+        "f7 a7 ed 02 ed 12 ed 00 81 ed 80 ed 88 ed d9 ed 55 ed 83 ed b1 34 12 ed b5 67 45",
+    );
+    enc(
+        "rcm4k",
+        "add jkhl,bcde\nsub jkhl,bcde\nand jkhl,bcde\nor jkhl,bcde\nxor jkhl,bcde\ncp jkhl,bcde\nex jkhl,bcde\nex bc',hl\nex jk',hl",
+        "ed c6 ed d6 ed e6 ed f6 ed ee ed 58 b4 ed 74 ed 7c",
+    );
+    enc(
+        "rcm4k",
+        "rlc 1,bcde\nrrc 8,jkhl\nrl 2,bcde\nrr 4,jkhl\nsla 1,bcde\nsra 2,jkhl\nsll 4,bcde\nsrl 1,jkhl\nrlb a,bcde\nrrb a,jkhl",
+        "dd 48 fd 5f dd 69 fd 7b dd 88 fd 99 dd ab fd b8 dd 6f fd 7f",
+    );
+}
+
+#[test]
+fn rabbit_4000_addresses_and_control_flow() {
+    enc(
+        "rcm4k",
+        "ld pw,$12345678\nld px,py+ix\nld px,py+hl\nld px,(py+hl)\nldl py,ix\nld (px+hl),bcde\nld px,(sp+3)\nldf px,($123456)\nld jkhl,(py+4)\nld hl,(pz+bc)",
+        "ed 0c 78 56 34 12 6d 64 6d 6e 6d 6a dd ac dd 1d ed 14 03 ed 18 56 34 12 fd 2e 04 ed 36",
+    );
+    enc(
+        "rcm4k",
+        "ld hl,(sp+hl)\nld jkhl,(sp+hl)\nld bcde,(ix-1)\nld bcde,-4\nld (pz-2),de\nld de,(px+hl)\nld a,(ix+a)\nld a,(pw+hl)\nldf bcde,($123456)\nldf ($456789),iy",
+        "ed fe fd fe dd ce ff a3 fc 6d 71 fe 6d 52 dd 06 8b dd 0a 56 34 12 ed 3b 89 67 45",
+    );
+    enc(
+        "rcm4k",
+        "push pw\npop pz\npush bcde\npop jkhl\npush $1234\nconvc px\nconvd py\nldl pz,(sp+5)",
+        "ed c5 ed f1 dd f5 fd f1 ed a5 34 12 ed 1e ed 2f ed 33 05",
+    );
+    enc(
+        "rcm4k",
+        "top: jre top\njre nz,top\njr gtu,top\ndwjnz top\njp lt,$1234\nflag gt,hl\ncall (ix)\nllcall (jkhl)\nlljp $1122,$3344\nllcall $12345678\nlljp c,$89ab,$cdef\nllret",
+        "98 fd ff ed c3 f9 ff a8 f7 ed 10 f4 b2 34 12 ed a4 dd ea ed fa 87 44 33 22 11 8f 78 56 34 12 ed da ef cd ab 89 ed 8b",
+    );
+    for bad in [
+        "ld bcde,128",
+        "ld pw,(sp-1)",
+        "ldf a,($1000000)",
+        "ld px,(pz-129)",
+        "rlc 3,bcde",
+        "sll a",
+        "ld jkhl,pw+hl",
+        "call z,10",
+    ] {
+        reject("rcm4k", bad);
+    }
+}

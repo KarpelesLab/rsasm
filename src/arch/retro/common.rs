@@ -75,7 +75,12 @@ impl Enc {
         self.field(1, e, FixupKind::pcrel(1, 1), span);
     }
 
-    /// A W65C816 long address.
+    /// A Rabbit 4000 pointer or extended address.
+    pub fn imm32(&mut self, e: ExprRef, span: Span) {
+        self.field(4, e, FixupKind::data(4), span);
+    }
+
+    /// A W65C816 or Rabbit long address.
     pub fn addr24(&mut self, e: ExprRef, span: Span) {
         self.field(3, e, FixupKind::data(3).with_limits(0, 0xffffff), span);
     }

@@ -6,6 +6,8 @@ use super::super::Retro::{self, *};
 use super::*;
 use crate::lexer::TokKind;
 
+mod r4;
+
 pub(crate) const PRIMED: &[&str] = &[
     "a", "b", "c", "d", "e", "h", "l", "bc", "de", "hl", "jk", "bcde", "jkhl", "pw", "px", "py",
     "pz",
@@ -30,6 +32,14 @@ fn fixed(cpu: Retro, m: &str) -> Option<&'static [u8]> {
         "lsdr" => &[0xed, 0xf8],
         "uma" => &[0xed, 0xc0],
         "ums" => &[0xed, 0xc8],
+        _ if cpu != R4 => return None,
+        "copy" => &[0xed, 0x80],
+        "copyr" => &[0xed, 0x88],
+        "exp" => &[0xed, 0xd9],
+        "fsyscall" | "scall" => &[0xed, 0x55],
+        "sysret" | "sret" => &[0xed, 0x83],
+        "llret" => &[0xed, 0x8b],
+        "mulu" => &[0xa7],
         _ => return None,
     })
 }
@@ -39,6 +49,7 @@ pub(crate) fn is_mnemonic(cpu: Retro, m: &str) -> bool {
         m,
         "altd" | "ioi" | "ioe" | "bool" | "ipset" | "ljp" | "lcall" | "ldp"
     ) || fixed(cpu, m).is_some()
+        || (cpu == R4 && r4::extra(m))
         || (super::is_mnemonic(m)
             && !matches!(
                 m,
@@ -297,6 +308,14 @@ fn encode_rabbit(
         }
         return Enc::op(bytes).done();
     }
+    if cpu == R4 {
+        if let Some(enc) = r4::encode(cx, m, args) {
+            return enc.done();
+        }
+        if r4::extra(m) {
+            return bad(cx);
+        }
+    }
     let first = args.first().map_or("", Op::reg);
     let last = args.last().map_or("", Op::reg);
     match (m, args) {
@@ -461,7 +480,18 @@ fn encode_rabbit(
     {
         return bad(cx);
     }
-    super::assemble(cx, insn, m)
+    let mut result = super::assemble(cx, insn, m)?;
+    if cpu == R4 {
+        for v in &mut result {
+            if r4::moved(v.bytes[0]) {
+                v.bytes.insert(0, 0x7f);
+                for f in &mut v.fixups {
+                    f.offset += 1;
+                }
+            }
+        }
+    }
+    Some(result)
 }
 
 // The manual writes page,address. A single packed address is convenient for

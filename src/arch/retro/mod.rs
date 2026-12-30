@@ -71,6 +71,7 @@ targets! {
     Z180 => "z180" | "64180" | "hd64180",
     R2 => "rcm2k" | "rcm2" | "rcm2000" | "r2k" | "rabbit2000",
     R3 => "rcm3k" | "rcm3" | "rcm3000" | "r3k" | "rabbit3000",
+    R4 => "rcm4k" | "rcm4" | "rcm4000" | "r4k" | "rabbit4000",
     Mos6502 => "6502" | "mos6502" | "m6502",
     C02 => "65c02" | "wdc02" | "w65c02" | "r65c02",
     Ce02 => "65ce02" | "csg65ce02",
@@ -145,7 +146,7 @@ impl Architecture for Retro {
         // Padding inside a code section has to be executable, so it is the
         // machine's real no-op rather than zero. On the 6502 zero is `BRK`.
         let nop = match self {
-            Z80 | Gb | Z180 | R2 | R3 | I8080 | I8085 | Mcs51 => 0x00,
+            Z80 | Gb | Z180 | R2 | R3 | R4 | I8080 | I8085 | Mcs51 => 0x00,
             Mos6502 | C02 | Ce02 | Mega65 | Dtv | HuC6280 | W802 | W816 => 0xea,
         };
         vec![nop; len as usize]
@@ -157,7 +158,7 @@ impl Architecture for Retro {
             // first column, where it is also a C preprocessor line marker.
             // The 8051 is the same shape: `;` comments, and `#` is the
             // immediate marker everywhere but the first column.
-            Z80 | Gb | Z180 | R2 | R3 | Mcs51 => CommentSyntax {
+            Z80 | Gb | Z180 | R2 | R3 | R4 | Mcs51 => CommentSyntax {
                 anywhere: &[";"],
                 line_start: &["#"],
             },
@@ -169,10 +170,10 @@ impl Architecture for Retro {
         // GNU as for the Z80 also reads `$12` and `%1010`, `12H`-style
         // suffixes, and `AF'`; a lowercase `b` after digits stays a local
         // label reference, as it does there.
-        if let Z80 | Gb | Z180 | R2 | R3 | Mcs51 = self {
+        if let Z80 | Gb | Z180 | R2 | R3 | R4 | Mcs51 = self {
             cfg.radix_suffix = true;
             cfg.number_prefixes = vec![('$', 16), ('%', 2)];
-            cfg.primed_af = matches!(self, Z80 | Gb | Z180 | R2 | R3);
+            cfg.primed_af = matches!(self, Z80 | Gb | Z180 | R2 | R3 | R4);
         }
     }
 
@@ -188,6 +189,7 @@ impl Architecture for Retro {
             Gb => z80::gb::is_mnemonic,
             R2 => |n| z80::rabbit::is_mnemonic(R2, n),
             R3 => |n| z80::rabbit::is_mnemonic(R3, n),
+            R4 => |n| z80::rabbit::is_mnemonic(R4, n),
             Z180 => z80::z180::is_mnemonic,
             I8085 => i8080::is_8085_mnemonic,
             Mos6502 => mos6502::is_mnemonic,
@@ -204,7 +206,7 @@ impl Architecture for Retro {
 
     fn primed_registers(&self) -> &'static [&'static str] {
         match self {
-            R2 | R3 => z80::rabbit::PRIMED,
+            R2 | R3 | R4 => z80::rabbit::PRIMED,
             _ => &[],
         }
     }
@@ -252,7 +254,7 @@ impl Architecture for Retro {
         match self {
             Z80 => z80::assemble(cx, insn, &mnemonic),
             Gb => z80::gb::assemble(cx, insn, &mnemonic),
-            R2 | R3 => z80::rabbit::assemble(*self, cx, insn, &mnemonic),
+            R2 | R3 | R4 => z80::rabbit::assemble(*self, cx, insn, &mnemonic),
             Z180 => z80::z180::assemble(cx, insn, &mnemonic),
             I8085 => i8080::assemble_8085(cx, insn, &mnemonic),
             Mos6502 | C02 | Ce02 | Mega65 | Dtv | HuC6280 | W802 | W816 => {
