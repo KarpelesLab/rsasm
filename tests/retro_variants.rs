@@ -22,6 +22,40 @@ fn reject(cpu: &str, src: &str) {
 }
 
 #[test]
+fn cmos_manufacturers_have_distinct_opcode_sets() {
+    for cpu in ["65sc02", "r65c02"] {
+        enc(
+            cpu,
+            "lda ($12)\nstz $12\nphx\nbra *",
+            "b2 12 64 12 da 80 fe",
+        );
+        reject(cpu, "wai");
+        reject(cpu, "stp");
+    }
+    for line in ["rmb0 $10", "smb 3,$10", "bbr0 $10,*", "bbs 4,$10,*"] {
+        reject("65sc02", line);
+    }
+    enc(
+        "r65c02",
+        "rmb0 $10\nsmb 3,$10\nbbr0 $10,*\nbbs 4,$10,*",
+        "07 10 b7 10 0f 10 fd cf 10 fd",
+    );
+    enc(
+        "csg4510",
+        "map\neom\nlda ($12),z\nbsr *",
+        "5c ea b2 12 63 fe ff",
+    );
+    for line in ["aug", "ldq ($12)", "lda [$12],z", "wai"] {
+        reject("4510", line);
+    }
+    enc(
+        "6502",
+        ".psc02\nstz 4\n.setcpu \"R65C02\"\nsmb1 $20\n.p4510\nmap\n.pc02\nwai",
+        "64 04 97 20 5c cb",
+    );
+}
+
+#[test]
 fn wdc_cmos_additions() {
     enc(
         "65c02",
@@ -199,7 +233,7 @@ fn commodore_65ce02_opcodes_and_branch_sizes() {
 
 #[test]
 fn commodore_branch_and_quad_aliases_share_their_canonical_encodings() {
-    for cpu in ["65ce02", "45gs02"] {
+    for cpu in ["65ce02", "4510", "45gs02"] {
         for (name, op) in [
             ("bpl", 0x13),
             ("bmi", 0x33),
@@ -657,6 +691,9 @@ fn all_sm83_opcodes() {
 // the respective CPU maps. An empty cell has no documented instruction.
 fn cmos_sample(cpu: &str, op: usize, wdc: &str) -> String {
     if op & 7 == 7 {
+        if cpu == "65sc02" {
+            return String::new();
+        }
         let bit = op >> 4 & 7;
         let arg = if cpu == "huc6280" { "$2020" } else { "$20" };
         return match op & 0x88 {
@@ -669,7 +706,7 @@ fn cmos_sample(cpu: &str, op: usize, wdc: &str) -> String {
     if op == 0 {
         return "brk".into();
     }
-    if matches!(cpu, "65ce02" | "45gs02") {
+    if matches!(cpu, "65ce02" | "4510" | "45gs02") {
         if op & 0x1f == 0x12 {
             return format!("{wdc},z");
         }
@@ -732,7 +769,7 @@ fn cmos_sample(cpu: &str, op: usize, wdc: &str) -> String {
         _ if op & 7 == 3 => "",
         _ => wdc,
     };
-    if cpu == "65c02" {
+    if matches!(cpu, "65sc02" | "r65c02" | "65c02") {
         return base.into();
     }
     match op {
@@ -769,11 +806,14 @@ fn cmos_sample(cpu: &str, op: usize, wdc: &str) -> String {
 
 #[test]
 fn complete_cmos_primary_opcode_maps() {
-    // Image lengths from vasm for WDC/Hudson and 64tass for Commodore.
-    // The 45GS02's MAP occupies three fewer bytes than AUG.
+    // Image lengths from vasm for WDC/Hudson and 64tass for the
+    // other CMOS and Commodore parts. MAP is three bytes shorter than AUG.
     for (cpu, expected, size) in [
+        ("65sc02", 178, 375),
+        ("r65c02", 210, 455),
         ("65c02", 212, 457),
         ("65ce02", 256, 556),
+        ("4510", 256, 553),
         ("45gs02", 256, 553),
         ("huc6280", 234, 525),
     ] {

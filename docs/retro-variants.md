@@ -19,8 +19,11 @@ the first column can define a label on one CPU and be an instruction on another.
 |---|---|---|
 | `6502` | `mos6502`, `m6502` | The 151 documented NMOS opcodes |
 | `6502dtv` | `dtv`, `dtv02`, `65dtv02` | C64 DTV `BRA`, `SAC #n` and `SIR #n` and the [DTV subset of undocumented 6510 operations](https://cc65.github.io/doc/cpus.html#ss2.3) |
-| `65c02` | `w65c02`, `wdc02`, `r65c02` | WDC CMOS set with Rockwell bit operations, `STP` and `WAI` |
+| `65sc02` | | Basic CMOS additions such as `PHX`, `BRA` and `STZ` |
+| `r65c02` | | Rockwell CMOS set including `BBR`, `BBS`, `RMB` and `SMB` |
+| `65c02` | `w65c02`, `wdc02` | WDC CMOS set with Rockwell bit operations, `STP` and `WAI` |
 | `65ce02` | `csg65ce02` | Commodore Z register, stack-relative modes, word operations and long branches |
+| `4510` | `csg4510` | CSG 4510 with `MAP` in the 65CE02’s `AUG` slot and `EOM` |
 | `45gs02` | `mega65` | MEGA65 `MAP`, `EOM`, Q operations and 32-bit indirect addressing |
 | `huc6280` | `hu6280`, `6280` | Hudson Soft memory mapping, block transfers, VDC stores and mask tests |
 | `65802`, `65816` | `65c802`, `65c816`, `w65c802`, `w65c816` | WDC register-width modes, banked addressing, stack-relative addressing and block moves |
@@ -48,7 +51,7 @@ for a masked indexed test. The block transfers `TII`, `TDD`, `TIN`, `TIA` and
 
 ### Commodore and MEGA65
 
-On the 65CE02 and 45GS02, use `lda ($20),z` for Z-indexed indirection
+On the 65CE02, 4510 and 45GS02, use `lda ($20),z` for Z-indexed indirection
 and `sta (4,sp),y` for a stack-relative store. A branch that exceeds the
 signed byte range grows to the native three-byte form. Use `lbne label`
 or `bne.w label` to force a wide branch. The processor measures both
@@ -188,9 +191,9 @@ synthesize calls to runtime helpers for missing Z80 operations.
 
 [Variant tests](../tests/retro_variants.rs) and
 [Rabbit tests](../tests/rabbit.rs) cover CPU selection, addressing
-and range checks. The tests walk all 212 documented W65C02 opcodes, 234
-HuC6280 opcodes, the complete 256-entry primary pages of the 65CE02,
-45GS02, 65802 and 65816, and all 500 SM83 operations across both pages.
+and range checks. The tests walk all 178 documented 65SC02 opcodes, 210
+R65C02 opcodes, 212 W65C02 opcodes, 234 HuC6280 opcodes, the complete
+256-entry primary pages of the 65CE02, 4510, 45GS02, 65802 and 65816, and all 500 SM83 operations across both pages.
 
 The [Rabbit opcode tests](../tests/rabbit/maps.rs) cover 252 primary-page
 entries each on the 2000 and 3000, plus 1,299 native 4000 encodings across
@@ -205,6 +208,7 @@ separate regression tests.
 | Source | rsasm bytes | Reason |
 |---|---|---|
 | `65ce02` `here: bsr here` | `63 fe ff` | The wide displacement is relative to PC + 2. vasm 2.0f rejects this form. |
+| `4510` `jsr ($1234,x)` | `23 34 12` | ca65 and 64tass agree on the indexed indirect form. vasm 2.0f rejects it. |
 | `gbz80` `stop` | `10 00` | SM83 STOP has a padding byte. vasm emits only the opcode. |
 | `gbz80` `ld hl,sp+5` | `f8 05` | This is an SP-relative load. The spelling `ldhl sp,5` also works with vasm. |
 | `rcm2k` `ipres` | `ed 5d` | Digi assigns `ed 54`, the vasm result, to `ex (sp),hl`. |

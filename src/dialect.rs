@@ -209,7 +209,7 @@ pub(crate) fn lookup_dotted(dialect: Dialect, word: &str) -> Option<Alias> {
         "bankbytes" => ByteOf(16),
         "export" | "exportzp" | "globalzp" => Gas(".globl"),
         "import" | "importzp" => Extern,
-        "setcpu" | "p02" | "pc02" | "p816" => SetCpu,
+        "setcpu" | "p02" | "psc02" | "pc02" | "p4510" | "p816" => SetCpu,
         _ => return lookup(dialect, word),
     })
 }
@@ -457,6 +457,8 @@ impl Assembler {
             .unwrap_or_default();
         let name = match word.as_str() {
             ".p02" => "6502".into(),
+            ".psc02" => "65sc02".into(),
+            ".p4510" => "4510".into(),
             ".pc02" => "65c02".into(),
             ".p816" => "65816".into(),
             _ => {
@@ -474,7 +476,17 @@ impl Assembler {
         let mos = |cpu: &str| {
             matches!(
                 cpu,
-                "6502" | "65c02" | "65ce02" | "6502dtv" | "45gs02" | "huc6280" | "65802" | "65816"
+                "6502"
+                    | "65c02"
+                    | "65sc02"
+                    | "r65c02"
+                    | "65ce02"
+                    | "4510"
+                    | "6502dtv"
+                    | "45gs02"
+                    | "huc6280"
+                    | "65802"
+                    | "65816"
             )
         };
         match crate::arch::lookup(&name) {

@@ -10,7 +10,7 @@ availability and processor-specific differences.
 
 | Family | Example target names | Guide |
 |---|---|---|
-| MOS, Commodore, Hudson and WDC | `6502`, `65c02`, `65ce02`, `6502dtv`, `45gs02`, `huc6280`, `65802`, `65816` | [6502 variants](retro-variants.md#6502-family) |
+| MOS, Commodore, Hudson and WDC | `6502`, `65sc02`, `r65c02`, `65c02`, `65ce02`, `6502dtv`, `4510`, `45gs02`, `huc6280`, `65802`, `65816` | [6502 variants](retro-variants.md#6502-family) |
 | Zilog, Intel, Sharp and Rabbit | `z80`, `i8080`, `i8085`, `gbz80`, `z180`, `rcm2k`, `rcm3k`, `rcm4k` | [Z80 variants](retro-variants.md) |
 | Motorola, Hitachi, Turbo9 and Konami | `6800`, `6801`, `6803`, `68hc11`, `6809`, `6309`, `turbo9`, `konami2`, `konami2ext`, `68hc12` | [Motorola processors](motorola.md) |
 | Atari Jaguar | `jaguar-gpu`, `jaguar-dsp` | [GPU and DSP](classic.md#atari-jaguar) |

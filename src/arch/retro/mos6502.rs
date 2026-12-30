@@ -363,13 +363,16 @@ fn build_index(cpu: Retro) -> OpcodeIndex {
             }
             return out;
         }
+        // WDC adds WAI and STP. The Rockwell bit instructions are
+        // handled separately by bit_operation.
+        Sc02 | Rc02 => {}
         C02 | W802 | W816 => {
             add(&[("wai", Imp, 0xcb), ("stp", Imp, 0xdb)]);
             if cpu != C02 {
                 add(wdc::ROWS);
             }
         }
-        Ce02 | Mega65 => {
+        Ce02 | Csg4510 | Mega65 => {
             add(commodore::ROWS);
             if cpu == Ce02 {
                 add(&[("aug", Long, 0x5c)]);
@@ -420,13 +423,13 @@ fn build_index(cpu: Retro) -> OpcodeIndex {
         ("phx", Imp, 0xda),
         ("plx", Imp, 0xfa),
     ]);
-    if matches!(cpu, Ce02 | Mega65) {
+    if matches!(cpu, Ce02 | Csg4510 | Mega65) {
         add(commodore::BRANCHES);
     }
     for (row, name) in G1_OPS.into_iter().enumerate() {
         let modes = out.entry(name).or_default();
         let base = (row as u8) << 5;
-        if matches!(cpu, Ce02 | Mega65) {
+        if matches!(cpu, Ce02 | Csg4510 | Mega65) {
             modes.push((IndZ, 0x12 | base));
             if cpu == Mega65 {
                 modes.push((LongIndZ, 0x12 | base));
@@ -1016,7 +1019,7 @@ fn page_offset(cx: &mut AsmCtx<'_>, e: ExprRef, span: Span) -> ExprRef {
 // Rockwell bit numbers occupy opcode bits 4..6. Accept both "bbr3 zp,to"
 // and "bbr 3,zp,to", but never assign these slots to a W65C816.
 fn bit_operation(cpu: Retro, name: &str) -> Option<(u8, Option<u8>)> {
-    if !matches!(cpu, C02 | Ce02 | Mega65 | HuC6280) {
+    if !matches!(cpu, C02 | Rc02 | Ce02 | Csg4510 | Mega65 | HuC6280) {
         return None;
     }
     let (name, bit) = name.split_at_checked(3)?;

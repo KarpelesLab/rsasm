@@ -70,8 +70,11 @@ targets! {
     R3 => "rcm3k" | "rcm3" | "rcm3000" | "rcm3000a" | "r3k" | "rabbit3000",
     R4 => "rcm4k" | "rcm4" | "rcm4000" | "r4k" | "rabbit4000",
     Mos6502 => "6502" | "mos6502" | "m6502",
-    C02 => "65c02" | "wdc02" | "w65c02" | "r65c02",
+    Sc02 => "65sc02",
+    Rc02 => "r65c02",
+    C02 => "65c02" | "wdc02" | "w65c02",
     Ce02 => "65ce02" | "csg65ce02",
+    Csg4510 => "4510" | "csg4510",
     Mega65 => "45gs02" | "mega65",
     Dtv => "6502dtv" | "dtv" | "dtv02" | "65dtv02",
     HuC6280 => "huc6280" | "hu6280" | "6280",
@@ -140,7 +143,9 @@ impl Architecture for Retro {
         // machine's real no-op rather than zero. On the 6502 zero is `BRK`.
         let nop = match self {
             Z80 | Gb | Z180 | R2 | R3 | R4 | I8080 | I8085 | Mcs51 => 0x00,
-            Mos6502 | C02 | Ce02 | Mega65 | Dtv | HuC6280 | W802 | W816 => 0xea,
+            Mos6502 | Sc02 | Rc02 | C02 | Ce02 | Csg4510 | Mega65 | Dtv | HuC6280 | W802 | W816 => {
+                0xea
+            }
         };
         vec![nop; len as usize]
     }
@@ -186,8 +191,11 @@ impl Architecture for Retro {
             Z180 => z80::z180::is_mnemonic,
             I8085 => i8080::is_8085_mnemonic,
             Mos6502 => mos6502::is_mnemonic,
+            Sc02 => |n| mos6502::has_mnemonic(Sc02, n),
+            Rc02 => |n| mos6502::has_mnemonic(Rc02, n),
             C02 => |n| mos6502::has_mnemonic(C02, n),
             Ce02 => |n| mos6502::has_mnemonic(Ce02, n),
+            Csg4510 => |n| mos6502::has_mnemonic(Csg4510, n),
             Mega65 => |n| mos6502::has_mnemonic(Mega65, n),
             Dtv => |n| mos6502::has_mnemonic(Dtv, n),
             HuC6280 => |n| mos6502::has_mnemonic(HuC6280, n),
@@ -250,7 +258,7 @@ impl Architecture for Retro {
             R2 | R3 | R4 => z80::rabbit::assemble(*self, cx, insn, &mnemonic),
             Z180 => z80::z180::assemble(cx, insn, &mnemonic),
             I8085 => i8080::assemble_8085(cx, insn, &mnemonic),
-            Mos6502 | C02 | Ce02 | Mega65 | Dtv | HuC6280 | W802 | W816 => {
+            Mos6502 | Sc02 | Rc02 | C02 | Ce02 | Csg4510 | Mega65 | Dtv | HuC6280 | W802 | W816 => {
                 mos6502::assemble_for(*self, cx, insn, &mnemonic)
             }
             Retro::I8080 => i8080::assemble(cx, insn, &mnemonic),

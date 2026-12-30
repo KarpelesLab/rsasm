@@ -69,8 +69,9 @@ vasm and GNU as `--mri`. Four rules in it catch people out:
 ## The 8-bit dialect
 
 For the 6502 family, `.setcpu "65C02"` changes the instruction set from
-that point in the file. The short forms `.p02`, `.pc02` and `.p816` select
-6502, 65C02 and 65816 respectively. Switching resets direct-page and
+that point in the file. The short forms `.p02`, `.psc02`, `.pc02`, `.p4510` and
+`.p816` select 6502, 65SC02, 65C02, 4510 and 65816 respectively.
+Switching resets direct-page and
 immediate-width declarations. Use `.arch` for changes between families.
 See [6502 and Z80 variants](retro-variants.md), [Motorola processors](motorola.md)
 and [SPC700 and SWEET16](classic.md) for target-specific rules.
