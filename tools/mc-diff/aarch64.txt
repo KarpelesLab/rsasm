@@ -824,7 +824,25 @@ smstart za
 smstop
 smstop sm
 smstop za
+psel p15,p14,p13.b[w15,15]
+psel pn3,pn4,p5.h[w12,7]
+psel p3,p4,p5.s[w14,2]
+psel p3,p4,p5.d[w12,1]
+pext p0.d,pn9[3]
+pext {p15.s,p0.s},pn15[1]
+ptrue pn11.h
+pfalse pn5.b
+mov pn1.b,pn5.b
+ldr pn6,[x9,#-8,mul vl]
+str pn15,[sp,#255,mul vl]
+cntp x0,pn1.d,vlx4
+whilelo pn8.d,xzr,x1,vlx2
+whilege {p4.b,p5.b},x17,x25
 zero {za}
+zero {za1.h}
+zero {za0.s,za3.s}
+zero {za1.d,za3.d,za5.d}
+zero {zt0}
 
 # ---- SIMD and SVE written as people write them ----
 # The aarch64-*-words.txt corpora spell every form as llvm-mc prints it;

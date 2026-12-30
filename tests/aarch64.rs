@@ -2408,3 +2408,71 @@ fn gicv5_branch_record_and_r_profile_system_instructions() {
     rejects(".arch armv8-a\nbrb iall", &["brbe"]);
     rejects(".arch armv8-a\ndfb", &["dfb"]);
 }
+
+#[test]
+fn scalable_predicate_counters_and_selection() {
+    check(&[
+        ("psel p15,p14,p13.b[w15,15]", "af 79 ff 25"),
+        ("psel pn3,p4,p5.h[w12,7]", "a3 50 f8 25"),
+        ("psel p3,pn4,p5.s[w14,2]", "a3 50 b2 25"),
+        ("psel p3,p4,p5.d[w12,1]", "a3 50 e0 25"),
+        ("pext p0.d,pn9[3]", "30 73 e0 25"),
+        ("pext {p15.s,p0.s},pn15[1]", "ff 75 a0 25"),
+        ("ptrue pn11.h", "13 78 60 25"),
+        ("pfalse pn5.b", "05 e4 18 25"),
+        ("mov pn1.b,pn5.b", "a1 54 85 25"),
+        ("ldr pn6,[x9,#-8,mul vl]", "26 01 bf 85"),
+        ("str pn15,[sp,#255,mul vl]", "ef 1f 9f e5"),
+        ("cntp x0,pn1.d,vlx4", "20 86 e0 25"),
+        ("whilelo pn8.d,xzr,x1,vlx2", "f0 4f e1 25"),
+        ("whilege {p4.b-p5.b},x17,x25", "34 52 39 25"),
+    ]);
+    for src in [
+        "whilege {p1.b,p2.b},x0,x1",
+        "whilegt pn7.s,x0,x1,vlx2",
+        "whilelt pn8.s,w0,w1,vlx4",
+        "pext p0.h,pn8[4]",
+        "pext {p2.h,p3.h},pn8[2]",
+        "pext {p1.h,p3.h},pn8[1]",
+        "pext {p3.h,p4.b},pn8[1]",
+        "pext p0.h,pn7[2]",
+        "psel p0,p1,p2.d[w11,1]",
+        "psel p0,p1,p2.s[w12,4]",
+        "psel p0,p1,pn2.s[w12,0]",
+        "cntp x0,pn1.b,vlx8",
+        "ptrue pn8.q",
+        "ptrue pn7.d",
+        "str pn2,[sp,#256,mul vl]",
+    ] {
+        rejects(src, &["invalid"]);
+    }
+    check(&[
+        (".arch armv9-a+sme\npsel p3,p4,p5.d[w12,1]", "a3 50 e0 25"),
+        (".arch armv9-a+sve2p1\npext p0.d,pn9[3]", "30 73 e0 25"),
+    ]);
+    rejects(".arch armv9-a+sme\npext p0.d,pn9[3]", &["+sme2"]);
+    rejects(".arch armv8-a\nptrue pn8.d", &["+sve2p1"]);
+}
+
+#[test]
+fn matrix_tile_masks_and_lookup_table_zeroing() {
+    check(&[
+        ("zero {}", "00 00 08 c0"),
+        ("zero {za0.b}", "ff 00 08 c0"),
+        ("zero {za1.h}", "aa 00 08 c0"),
+        ("zero {za0.s,za3.s}", "99 00 08 c0"),
+        ("zero {za1.d,za3.d,za5.d}", "2a 00 08 c0"),
+        ("zero {zt0}", "01 00 48 c0"),
+    ]);
+    for src in [
+        "zero {za1.b}",
+        "zero {za4.s}",
+        "zero {za1.h,za3.d}",
+        "zero {za0.q}",
+        "zero {zt1}",
+    ] {
+        rejects(src, &["invalid"]);
+    }
+    rejects(".arch armv9-a\nzero {za}", &["+sme"]);
+    rejects(".arch armv9-a+sme\nzero {zt0}", &["+sme2"]);
+}

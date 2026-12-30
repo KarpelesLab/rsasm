@@ -592,7 +592,7 @@ fn float(cx: &AsmCtx<'_>, toks: &[Token]) -> Option<f64> {
 }
 
 /// An expression that has to be known now.
-fn constant(cx: &mut AsmCtx<'_>, toks: &[Token], what: &str) -> Option<i64> {
+pub(super) fn constant(cx: &mut AsmCtx<'_>, toks: &[Token], what: &str) -> Option<i64> {
     let span = span_of(toks);
     if toks.is_empty() {
         cx.error(span, format!("expected {what}"));

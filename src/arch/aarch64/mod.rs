@@ -34,6 +34,7 @@ pub mod insn;
 pub mod operand;
 pub mod reg;
 pub mod reloc;
+mod sme;
 pub mod sysreg;
 // Not public API: the generated tables and the table's matcher are
 // internals, and `sysreg_data`, `table_data` and `table_names` are generated
@@ -490,11 +491,8 @@ impl Architecture for AArch64 {
         // v1.8b, v2.8b` and `add d0, d1, d2` are not, and `ldr d0, [x0]` is
         // handwritten again, since loads and stores take the scalar SIMD
         // registers themselves.
-        // The one SME instruction beyond `smstart`/`smstop`, whose `{za}` the
-        // operand grammar has no other use for.
-        if mnemonic == "zero" {
-            has_mnemonic(cx, req.mnemonic_span, &mnemonic).then_some(())?;
-            return insn::sme_zero(cx, req);
+        if sme::owns(cx, &mnemonic, req.operands) {
+            return sme::assemble(cx, req, &mnemonic);
         }
         // FEAT_MOPS, whose operands are an address written back with no
         // offset (`[x0]!`) and a register written back with no brackets

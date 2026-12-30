@@ -43,12 +43,9 @@ and the relevant format guide before using compiler-generated input.
   no diagnostic. Use `.i16` or `.i32` on `vshrnb` and `vshrnt`. On unsigned
   suffixes rsasm and LLVM encode a plain narrowing shift, while GNU as
   2.47 can emit a rounding shift.
-- AArch64: SME beyond `smstart`, `smstop` and `zero {za}` — the ZA array and
-  its tiles, `zt0`, the multi-vector and strided register lists, predicates as
-  counters and `psel`. That operand grammar is unlike anything else in the
-  backend, and the few SVE2.2 and SVE2.3 forms written with a piece of it wait
-  on it: `pext`, which indexes a predicate-as-counter, and the multi-vector
-  `aesemc` and `aesdimc`, which name two register lists in one instruction.
+- [AArch64 SME](aarch64-sme.md) lacks ZA arithmetic, transfers and memory
+  operands, lookup table operations beyond `zero {zt0}`, and multi-vector
+  and strided register lists including SVE `aesemc` and `aesdimc`.
   `movprfx` is assembled but its sequence is not checked, where llvm-mc
   refuses an instruction that does not use the prefixed register and GNU as
   warns
@@ -132,13 +129,10 @@ and the relevant format guide before using compiler-generated input.
   Baseline's own rule, that a `mov` may take its 32-bit encoding although the
   architecture has no Thumb-2, is not modelled either, so a wide `mov` under
   `armv8-m.base` is refused where GNU as takes it
-- AArch64: a mnemonic `insn.rs` encodes by hand carries the bits every row of
-  its name needs, which is all a name alone can say, so one whose rows belong
-  to different extensions -- `zero {za}`, which SME, SME2 and SME2.1 each
-  have a form of -- is not gated at all; the forms of the generated table
-  carry a set apiece and are. GNU as does not gate the `mrs`/`msr` register
-  names or the PSTATE fields: its tables say which extension each belongs to
-  and nothing ever turns that check on, so neither does rsasm
+- AArch64 checks the shared requirements of a mnemonic for some
+  handwritten encodings. Generated encodings and matrix instructions
+  check the specific form. System register names and PSTATE fields do
+  not yet have individual extension checks.
 
 ## 8-bit targets, m68k and AVR
 

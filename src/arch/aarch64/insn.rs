@@ -403,7 +403,6 @@ pub(crate) fn handwritten(mnemonic: &str) -> bool {
                 | "msr"
                 | "smstart"
                 | "smstop"
-                | "zero"
                 | "bfc"
                 | "ctz"
                 | "rmif"
@@ -3363,26 +3362,6 @@ fn sme_mode(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
     };
     let start = u32::from(i.mnemonic == "smstart");
     one(0xd503_407f | field(which << 1 | start, 8, 4))
-}
-
-/// `zero {za}`, which clears SME's ZA storage. The list is the whole
-/// operand: the older per-tile spellings and SME2's `zt0` are not taken.
-pub(crate) fn sme_zero(cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
-    let toks = req.operands;
-    let za = match toks {
-        [open, name, close] if open.is_punct(Punct::LBrace) && close.is_punct(Punct::RBrace) => {
-            matches!(name.kind, TokKind::Ident(n) if cx.name(n).eq_ignore_ascii_case("za"))
-        }
-        _ => false,
-    };
-    if !za {
-        let span = toks
-            .first()
-            .map_or(req.span, |t| t.span.to(toks[toks.len() - 1].span));
-        cx.error(span, "`zero` takes `{za}`");
-        return None;
-    }
-    one(0xc008_00ff)
 }
 
 fn msr(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
