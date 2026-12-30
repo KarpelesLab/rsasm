@@ -138,6 +138,15 @@ registers, ED instructions and tests for sign or parity are unavailable.
 Use `ALTD` or a prime on a destination register to address the alternate
 register set. `IOI` and `IOE` select internal and external I/O. The native
 `LD dd',BC` and `LD dd',DE` instructions use their own encodings.
+For example, `altd ld de,bc` and `ld de',bc` both select `ed 59`.
+The destination may come second, as in `set 3,a'` or `ex de,hl'`.
+Use an explicit `ALTD` to redirect only the flags in `altd bit 3,a`
+or `altd cp b`. A prime on a source register cannot do this.
+
+`IOI` and `IOE` apply to normal memory accesses and the Rabbit block
+transfer instructions. They also redirect the I/O write in the Rabbit
+4000 `CBM` instruction. Stack and physical pointer accesses stay in memory.
+
 `LJP` and `LCALL` accept either `page,address` or a packed 24-bit address.
 The opcode chart’s `IOIP`, `IOEP`, `IP` and `IPRET` spellings are aliases
 for `IOI`, `IOE`, `IPSET` and `IPRES`.

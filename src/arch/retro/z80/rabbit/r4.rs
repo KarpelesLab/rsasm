@@ -29,7 +29,7 @@ pub(super) fn extra(m: &str) -> bool {
     )
 }
 
-fn ptr(reg: &str) -> Option<u8> {
+pub(super) fn ptr(reg: &str) -> Option<u8> {
     position(&["pw", "px", "py", "pz"], reg)
 }
 

@@ -4,7 +4,6 @@
 
 use super::super::Retro::{self, *};
 use super::*;
-use crate::lexer::TokKind;
 
 mod r4;
 
@@ -44,21 +43,19 @@ fn fixed(cpu: Retro, m: &str) -> Option<&'static [u8]> {
     })
 }
 
+fn prefix(name: &str) -> Option<u8> {
+    match name {
+        "altd" => Some(0x76),
+        "ioi" | "ioip" => Some(0xd3),
+        "ioe" | "ioep" => Some(0xdb),
+        _ => None,
+    }
+}
+
 pub(crate) fn is_mnemonic(cpu: Retro, m: &str) -> bool {
-    matches!(
-        m,
-        "altd"
-            | "ioi"
-            | "ioe"
-            | "ioip"
-            | "ioep"
-            | "bool"
-            | "ipset"
-            | "ip"
-            | "ljp"
-            | "lcall"
-            | "ldp"
-    ) || fixed(cpu, m).is_some()
+    matches!(m, "bool" | "ipset" | "ip" | "ljp" | "lcall" | "ldp")
+        || prefix(m).is_some()
+        || fixed(cpu, m).is_some()
         || (cpu == R4 && r4::extra(m))
         || (super::is_mnemonic(m)
             && !matches!(
@@ -89,6 +86,34 @@ pub(crate) fn is_mnemonic(cpu: Retro, m: &str) -> bool {
                     | "sli"
                     | "sl1"
             ))
+}
+
+fn reserved(name: &str) -> bool {
+    is_reserved(name)
+        || matches!(
+            name,
+            "ip" | "su"
+                | "xpc"
+                | "iir"
+                | "eir"
+                | "htr"
+                | "lxpc"
+                | "jk"
+                | "jkhl"
+                | "bcde"
+                | "pw"
+                | "px"
+                | "py"
+                | "pz"
+                | "lz"
+                | "lo"
+                | "v"
+                | "nv"
+                | "gt"
+                | "lt"
+                | "gtu"
+        )
+        || name.ends_with('\'')
 }
 
 // Rabbit operands extend Z80 syntax with register offsets (including inside
@@ -135,31 +160,7 @@ impl Op {
         };
         if let [first, rest @ ..] = inner
             && let Some(name) = first.ident().map(|n| cx.name(n).to_ascii_lowercase())
-            && (is_reserved(&name)
-                || matches!(
-                    name.as_str(),
-                    "ip" | "su"
-                        | "xpc"
-                        | "iir"
-                        | "eir"
-                        | "htr"
-                        | "lxpc"
-                        | "jk"
-                        | "jkhl"
-                        | "bcde"
-                        | "pw"
-                        | "px"
-                        | "py"
-                        | "pz"
-                        | "lz"
-                        | "lo"
-                        | "v"
-                        | "nv"
-                        | "gt"
-                        | "lt"
-                        | "gtu"
-                )
-                || name.ends_with('\''))
+            && reserved(&name)
         {
             op.base = name;
             if let [sign, offset @ ..] = rest {
@@ -167,10 +168,13 @@ impl Op {
                     cx.error(span, "expected a register offset");
                     return None;
                 }
-                if sign.is_punct(Punct::Plus)
-                    && let Some(r) = common::sole_ident(cx, offset)
-                    && is_reserved(&r)
+                if let Some(r) = common::sole_ident(cx, offset)
+                    && reserved(&r)
                 {
+                    if sign.is_punct(Punct::Minus) {
+                        cx.error(span, "expected a positive register offset");
+                        return None;
+                    }
                     op.index = r;
                 } else {
                     op.value = Some(common::expr_of(cx, rest, span)?);
@@ -180,6 +184,35 @@ impl Op {
             op.value = Some(common::expr_of(cx, inner, span)?);
         }
         Some(op)
+    }
+
+    // Translate the shared subset directly. Reparsing the tokens as Z80
+    // syntax could turn an unsupported register offset into a symbol.
+    fn into_z80(self) -> Option<Arg> {
+        if !self.index.is_empty()
+            || (!self.base.is_empty() && !is_reserved(&self.base))
+            || matches!(
+                self.base.as_str(),
+                "ixh" | "ixl" | "iyh" | "iyl" | "i" | "r"
+            )
+        {
+            return None;
+        }
+        let span = self.span;
+        let (name, mem, expr) = match (self.memory, self.base.is_empty(), self.value) {
+            (false, true, Some(e)) => (None, None, Some(e)),
+            (false, false, None) => (Some(self.base), None, None),
+            (true, true, Some(e)) => (None, Some(Mem::Addr(e)), None),
+            (true, false, None) => (None, Some(Mem::Reg(self.base)), None),
+            (true, false, Some(e)) => (None, Some(Mem::Idx(index_prefix(&self.base)?, e)), None),
+            _ => return None,
+        };
+        Some(Arg {
+            name,
+            mem,
+            expr,
+            span,
+        })
     }
 
     fn offset(&self, enc: &mut Enc, signed: bool) {
@@ -201,20 +234,15 @@ pub(crate) fn assemble(
     insn: &InsnRequest<'_>,
     name: &str,
 ) -> Option<Vec<Variant>> {
-    let mut m = name.to_string();
+    let mut m = name;
+    let mut next_mnemonic;
     let mut rest = insn.operands;
     let mut alt = false;
     let mut io = None;
-    while matches!(m.as_str(), "altd" | "ioi" | "ioe" | "ioip" | "ioep") {
-        match m.as_str() {
-            "altd" if !alt => alt = true,
-            "ioi" | "ioe" | "ioip" | "ioep" if io.is_none() => {
-                io = Some(if matches!(m.as_str(), "ioi" | "ioip") {
-                    0xd3
-                } else {
-                    0xdb
-                });
-            }
+    while let Some(p) = prefix(m) {
+        match p {
+            0x76 if !alt => alt = true,
+            0xd3 | 0xdb if io.is_none() => io = Some(p),
             _ => {
                 cx.error(insn.span, "conflicting Rabbit prefixes");
                 return None;
@@ -233,10 +261,10 @@ pub(crate) fn assemble(
         let Some(n) = next.ident() else {
             return common::bad_operands(cx, insn.span, name);
         };
-        m = cx.name(n).to_ascii_lowercase();
+        next_mnemonic = cx.name(n).to_ascii_lowercase();
+        m = &next_mnemonic;
         rest = tail;
     }
-    let m = m.as_str();
     if !is_mnemonic(cpu, m) {
         return common::unknown(cx, insn.mnemonic_span, cpu.identity().0, m);
     }
@@ -244,54 +272,75 @@ pub(crate) fn assemble(
         .into_iter()
         .map(|t| Op::parse(cx, t, insn.span))
         .collect::<Option<Vec<_>>>()?;
-    let mut rewritten = rest.to_vec();
-    // LD dd',BC/DE and EX DE',HL have their own opcodes. Other primed
-    // destinations are shorthand for the ALTD prefix.
-    let special = matches!(args.as_slice(), [dst,src] if m == "ld" && matches!(dst.reg(),"bc'"|"de'"|"hl'") && matches!(src.reg(),"bc"|"de"));
-    if m != "ex"
-        && !special
-        && let Some(dst) = args.first_mut()
-        && let Some(reg) = dst.reg().strip_suffix('\'')
+    if let Some(dst) = destination(m, &mut args)
+        && dst.reg().ends_with('\'')
     {
         alt = true;
-        rewritten[0].kind = TokKind::Ident(cx.interner.intern(reg));
         dst.base.pop();
     }
-    if args
-        .iter()
-        .any(|a| matches!(a.base.as_str(), "ixh" | "ixl" | "iyh" | "iyl" | "i" | "r"))
-    {
+    if (io.is_some() && !io_applies(m, &args)) || (alt && !alternate_applies(cx, m, &args)) {
         return common::bad_operands(cx, insn.span, m);
     }
-    if (io.is_some() && !io_applies(m, &args)) || (alt && !alternate_applies(m, &args)) {
-        return common::bad_operands(cx, insn.span, m);
-    }
-    let request = InsnRequest {
-        operands: &rewritten,
-        ..*insn
-    };
-    let mut result = encode_rabbit(cpu, cx, &request, m, &args)?;
-    let mut prefix = Vec::new();
-    if alt {
-        prefix.push(0x76);
-    }
-    if let Some(io) = io {
-        prefix.push(io);
-    }
-    for v in &mut result {
-        for f in &mut v.fixups {
-            f.offset += prefix.len() as u32;
+    // These transfers have dedicated opcodes. The manual explicitly
+    // equates ALTD LD DE,BC and LD DE',BC (page 28).
+    if alt && let ("ld", [d, s]) = (m, args.as_slice()) {
+        if let Some(i) = position(&["bc", "de", "hl"], d.reg())
+            && matches!(s.reg(), "bc" | "de")
+        {
+            return Enc::op(&[0xed, 0x41 | i << 4 | u8::from(s.reg() == "bc") << 3]).done();
         }
-        v.bytes.splice(..0, prefix.iter().copied());
+        if d.reg() == "e" && s.reg() == "e" {
+            // ALTD suppresses the special IDET behavior of 5B (page 83).
+            return Enc::op(&[0x76, 0x5b]).done();
+        }
+    }
+    let mut result = encode_rabbit(cpu, cx, insn, m, args)?;
+    if alt || io.is_some() {
+        let len = u32::from(alt) + u32::from(io.is_some());
+        for v in &mut result {
+            for f in &mut v.fixups {
+                f.offset += len;
+            }
+            v.bytes
+                .splice(..0, alt.then_some(0x76).into_iter().chain(io));
+        }
     }
     Some(result)
+}
+
+// A prime selects a destination. ALTD can also redirect flag results, but
+// that does not allow a primed input register in BIT, CP or TEST.
+fn destination<'a>(m: &str, args: &'a mut [Op]) -> Option<&'a mut Op> {
+    match m {
+        "ex" => args.last_mut().filter(|a| a.reg() == "hl'"),
+        "set" | "res" => args.get_mut(1),
+        "ld" | "ldl" | "ldf" | "pop" | "inc" | "dec" | "bool" | "neg" | "sbox" | "ibox" | "clr" => {
+            args.first_mut()
+        }
+        _ if ALU.contains(&m) && m != "cp" && args.len() == 2 => args.first_mut(),
+        _ if ROT.contains(&m) => args.last_mut(),
+        _ => None,
+    }
 }
 
 // The I/O prefixes redirect a data access. Indirect control transfers,
 // stack-relative operations and accesses through physical pointers do not
 // transfer through that bus.
 fn io_applies(m: &str, args: &[Op]) -> bool {
-    if matches!(m, "ldi" | "ldir" | "ldd" | "lddr") {
+    if matches!(
+        m,
+        "ldi"
+            | "ldir"
+            | "ldd"
+            | "lddr"
+            | "ldisr"
+            | "lddsr"
+            | "lsidr"
+            | "lsddr"
+            | "lsir"
+            | "lsdr"
+            | "cbm"
+    ) {
         return true;
     }
     let memory_op = m == "ld"
@@ -304,41 +353,31 @@ fn io_applies(m: &str, args: &[Op]) -> bool {
             .any(|a| a.memory && matches!(a.base.as_str(), "" | "hl" | "bc" | "de" | "ix" | "iy"))
 }
 
-// ALTD can redirect the result, the flags, or both. A store with no flag
-// result and a jump have neither.
-fn alternate_applies(m: &str, args: &[Op]) -> bool {
+// ALTD may redirect the result, the flags or both. In particular, ADD
+// IX,ss and ADD SP,d have an alternate carry even though IX and SP have
+// no alternate register. See the F/R/SP columns in chapter 3.
+fn alternate_applies(cx: &AsmCtx<'_>, m: &str, args: &[Op]) -> bool {
     let first = args.first().map_or("", Op::reg);
     if ALU.contains(&m) {
-        return !matches!(first, "ix" | "iy" | "sp");
-    }
-    if ROT.contains(&m) || ACC_OPS.contains(&m) {
         return true;
     }
+    if ACC_OPS.contains(&m) {
+        return args.is_empty();
+    }
+    if ROT.contains(&m) {
+        // The whole-byte rotates have no alternate result (pp 312, 328).
+        return !matches!(args, [n, _] if n.imm().and_then(|e| cx.constant(e)) == Some(8));
+    }
     match m {
-        "ld" | "ldl" | "ldf" | "pop" => matches!(
-            first,
-            "a" | "b"
-                | "c"
-                | "d"
-                | "e"
-                | "h"
-                | "l"
-                | "af"
-                | "bc"
-                | "de"
-                | "hl"
-                | "jk"
-                | "bcde"
-                | "jkhl"
-                | "pw"
-                | "px"
-                | "py"
-                | "pz"
-        ),
+        "ld" if r4::ptr(first).is_some() => {
+            matches!(args, [_, src] if r4::ptr(&src.base).is_some() && (src.memory || src.value.is_none()))
+        }
+        "ld" | "ldl" | "ldf" | "pop" => first == "af" || PRIMED.contains(&first),
         "ex" => args.last().is_some_and(|a| a.reg() == "hl"),
-        "inc" | "dec" | "bool" => !matches!(first, "ix" | "iy" | "sp"),
+        "inc" | "dec" => !matches!(first, "ix" | "iy" | "sp"),
         "set" | "res" => args.last().is_some_and(|a| !a.memory),
-        "bit" | "neg" | "test" | "sbox" | "ibox" | "rlb" | "rrb" | "clr" => true,
+        "bit" | "neg" | "test" | "sbox" | "ibox" | "clr" | "bool" | "idet" | "djnz" | "dwjnz"
+        | "fsyscall" | "scall" => true,
         _ => false,
     }
 }
@@ -356,8 +395,9 @@ fn encode_rabbit(
     cx: &mut AsmCtx<'_>,
     insn: &InsnRequest<'_>,
     m: &str,
-    args: &[Op],
+    ops: Vec<Op>,
 ) -> Option<Vec<Variant>> {
+    let args = ops.as_slice();
     let span = insn.span;
     let bad = |cx: &mut AsmCtx<'_>| common::bad_operands(cx, span, m);
     if let Some(bytes) = fixed(cpu, m) {
@@ -444,11 +484,6 @@ fn encode_rabbit(
                 _ => None,
             } {
                 return Enc::op(&[0xed, op]).done();
-            }
-            if let Some(i) = position(&["bc'", "de'", "hl'"], first)
-                && matches!(last, "bc" | "de")
-            {
-                return Enc::op(&[0xed, 0x41 | i << 4 | u8::from(last == "bc") << 3]).done();
             }
             if let Some(p) = index_prefix(last)
                 && first == "hl"
@@ -537,14 +572,21 @@ fn encode_rabbit(
         }
         _ => {}
     }
-    // Z80 uses several Rabbit register spellings as ordinary symbols.
-    if args
-        .iter()
-        .any(|a| !a.base.is_empty() && !is_reserved(&a.base))
-    {
-        return bad(cx);
+    if let Some(bytes) = nullary(m) {
+        return if args.is_empty() {
+            Enc::op(&bytes).done()
+        } else {
+            bad(cx)
+        };
     }
-    let mut result = super::assemble_common(cx, insn, m, false)?;
+    let Some(args) = ops
+        .into_iter()
+        .map(Op::into_z80)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return bad(cx);
+    };
+    let mut result = super::encode(cx, insn, m, &args, false)?;
     if cpu == R4 {
         for v in &mut result {
             if r4::moved(v.bytes[0]) {
