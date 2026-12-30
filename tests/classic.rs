@@ -67,3 +67,30 @@ fn sweet16_register_nibbles_and_relative_control_flow() {
         ],
     );
 }
+
+#[test]
+fn tr3200_registers_literals_stores_and_pc() {
+    check(
+        "tr3200",
+        "sleep\nret\nrfi\nadd %r7,%r6,%r5\nmov %r10,%sp\nstore %r1,1024,%r7\nstoreb 0xff0b0000,%r10\n",
+        "00 00 00 00 00 00 00 01 00 00 00 02 05 80 1d 84 0d 00 28 40 00 44 9c 96 00 00 e8 4a 00 00 0b ff",
+    );
+    check(
+        "tr3200",
+        "a: xor %r1,%r2,-8192\nand %r1,%r2,8192\nrjmp b\nrcall a\nb: call 0x400\n",
+        "00 a0 84 82 00 80 c4 80 00 20 00 00 01 00 80 27 fb ff bf 28 00 01 80 26",
+    );
+    check("tr3200", "rjmp 0x1000000\n", "00 00 c0 27 f8 ff ff 00");
+    reject(
+        "tr3200",
+        &[
+            "mov %r16,1",
+            "pop 2",
+            "swp %r0,1",
+            "jmp 3",
+            "add %bp,%y,%r16",
+            "add %r0,1,2",
+            "mov %r1,0x100000000",
+        ],
+    );
+}

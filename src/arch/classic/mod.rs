@@ -1,6 +1,7 @@
 //! Flat image backends. Operand expressions, including forward references,
 //! pass through the normal layout and fixup machinery.
 mod sweet16;
+mod tr3200;
 
 use super::retro::common::{bad_operands, expr_of, operands, sole_ident, span_of};
 use super::{ArchState, Architecture, AsmCtx, CommentSyntax, Endian, InsnRequest, Syntax};
@@ -23,15 +24,26 @@ pub(super) struct Target {
     mnemonic: Option<fn(&str) -> bool>,
 }
 
-pub(super) const TARGETS: &[Target] = &[Target {
-    name: "sweet16",
-    aliases: &["sweet-16"],
-    endian: Endian::Little,
-    bytes: 2,
-    padding: &[0x01, 0],
-    encode: sweet16::encode,
-    mnemonic: Some(sweet16::known),
-}];
+pub(super) const TARGETS: &[Target] = &[
+    Target {
+        name: "tr3200",
+        aliases: &[],
+        endian: Endian::Little,
+        bytes: 4,
+        padding: &[0, 0, 0, 0],
+        encode: tr3200::encode,
+        mnemonic: None,
+    },
+    Target {
+        name: "sweet16",
+        aliases: &["sweet-16"],
+        endian: Endian::Little,
+        bytes: 2,
+        padding: &[0x01, 0],
+        encode: sweet16::encode,
+        mnemonic: Some(sweet16::known),
+    },
+];
 
 pub(super) fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
     let t = TARGETS
