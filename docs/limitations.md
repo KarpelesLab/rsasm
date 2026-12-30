@@ -154,6 +154,9 @@ and the relevant format guide before using compiler-generated input.
   `vadd.f32` under `-mcpu=arm7tdmi` until an `.fpu` or `-mfpu=` names a
   unit, rsasm assembles it. A unit that means none, `softfpa` or `softvfp`,
   takes it away in both
+- With a D16 floating-point unit, rsasm rejects `d16` through `d31` even
+  on transfers between D registers and core registers. GNU as 2.47
+  accepts some of these transfers despite the missing registers.
 - ARM's M profile: `.arch armv7-m`, `armv6-m` and the ARMv8-M names select
   the feature set GNU as gives them, and a core with no ARM state starts in
   Thumb as GNU as's `-mcpu` does, but the instructions this backend has are

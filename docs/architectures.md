@@ -425,3 +425,16 @@ binary32 bits such as `#0x3f800000` for the same value. Use the older
 `fconsts s0, #0x70` or `fconstd d0, #0x70` spelling to specify the encoded
 eight-bit field directly. For other constants, load the bit pattern from
 a literal pool with `vldr s0, =0x3dcccccd`.
+
+### Register banks and literal loads
+
+A D16 unit such as `.fpu vfpv3-d16` provides `s0` through `s31` and
+`d0` through `d15`. A D32 unit also has `d16` through `d31`. Register
+lists in `vldm`, `vstm`, `vpush` and `vpop` can transfer up to 32 S
+registers or 16 D registers. A list of Q registers denotes consecutive
+pairs of D registers, so `vpush {q0-q7}` and `vpush {d0-d15}` are equivalent.
+
+A `vldr` with an `=expr` operand uses a move instruction when the selected
+unit can encode the value directly. This requires NEON for `vmov.i64` and
+VFPv3 or later for a scalar floating-point move. Otherwise the load uses
+a literal pool. A target with `.fpu softvfp` rejects both forms of `vldr`.

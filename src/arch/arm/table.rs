@@ -207,7 +207,9 @@ pub static SPELLINGS: &[(&str, &str)] = &[
     ("swi", "svc"),
     ("vcmp.f", "vcmp.f32"),
     ("vcmpe.f", "vcmpe.f32"),
+    ("vldm", "vldmia"),
     ("vmov.f", "vmov.f32"),
+    ("vstm", "vstmia"),
 ];
 
 /// Every form, sorted by name.
@@ -15045,7 +15047,7 @@ pub static FORMS: &[Form] = &[
             Op::Vfp(1, &[(0, 4), (5, 1)]),
         ],
         &[],
-        (1, 36),
+        (1, 35),
     ),
     f(
         "vmov",
@@ -15153,7 +15155,7 @@ pub static FORMS: &[Form] = &[
             Op::Vfp(1, &[(0, 4), (5, 1)]),
         ],
         &[],
-        (14, 36),
+        (14, 35),
     ),
     f(
         "vmov",

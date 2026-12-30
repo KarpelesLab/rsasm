@@ -1017,7 +1017,8 @@ ALIASES = [
     ("srs", "srsia"), ("srsea", "srsia"), ("srsed", "srsda"),
     ("srsfa", "srsib"), ("srsfd", "srsdb"),
     ("swi", "svc"),
-    ("vcmp.f", "vcmp.f32"), ("vcmpe.f", "vcmpe.f32"), ("vmov.f", "vmov.f32"),
+    ("vcmp.f", "vcmp.f32"), ("vcmpe.f", "vcmpe.f32"),
+    ("vldm", "vldmia"), ("vmov.f", "vmov.f32"), ("vstm", "vstmia"),
 ]
 
 
@@ -1296,6 +1297,12 @@ def build(entries, insns):
     for form in forms:
         if form["set"] in STREX.get(form["name"], ()):
             form["ops"] = tuple(form["ops"]) + (("FirstDistinct",),)
+        # The disassembler only lists VFPv2 for moving a pair of core
+        # registers to a D register. The reverse transfer is also available
+        # on single-precision VFPv2+ units, including fpv4-sp-d16.
+        if (form["name"] == "vmov" and form["word"] & 0x0fffffff == 0x0c500b10
+                and "FPU_VFP_EXT_V1" in form["feats"]):
+            form["feats"] = frozenset(["FPU_VFP_EXT_V2"])
     forms += derived(forms)
     for name, which, word, cond, ops in EXTRA:
         forms.append({"name": name, "set": which, "word": word, "cond": cond,
@@ -1890,6 +1897,10 @@ def render_cpu(forms):
     for name in ("V1", "V4T", "V5", "V6", "V6K", "V6T2", "V6_DSP", "V8", "VIRT"):
         out.append("pub const %s: Set = %s;\n"
                    % (name, rust_set(feats.of_names(["ARM_EXT_" + name]))))
+    out.append("\n// Register file size and the constant moves available to VLDR.\n")
+    for name, bit in (("D32", "FPU_VFP_EXT_D32"), ("NEON", "FPU_NEON_EXT_V1"),
+                      ("VFP3_SINGLE", "FPU_VFP_EXT_V3xD"), ("VFP3_DOUBLE", "FPU_VFP_EXT_V3")):
+        out.append("pub const %s: Set = %s;\n" % (name, rust_set(feats.of_names([bit]))))
     out.append("\n/// The features GNU as's `known_t32_only_insn` reads as\n"
                "/// saying a mnemonic's Thumb encoding is 32 bits wide and\n"
                "/// always has been, so that it needs no Thumb-2.\n")

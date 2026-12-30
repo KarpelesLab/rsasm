@@ -46,11 +46,23 @@ pub fn forms(name: &str) -> Option<&'static [Form]> {
 /// Assembles `ins` from its table forms, or reports why none of them fit.
 pub fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<Vec<Variant>> {
     let name = table::FORMS[at as usize].name;
-    // `vldr sN, =expr` loads from the literal pool, which no form in the
-    // table describes; see [`super::vfp`].
-    if name == "vldr" && super::vfp::is_literal_load(ins) {
-        return super::vfp::literal_load(cx, ins);
+    if (name.starts_with('v') || name.starts_with("fconst"))
+        && !super::cpu::has(cx.state, super::cpu_data::D32)
+    {
+        for op in ins.ops {
+            if let Some((kind, n)) = op.high_vector_register() {
+                cx.error(
+                    op.span,
+                    format!(
+                        "`{}{n}` exceeds the selected FPU's d0-d15 register bank",
+                        kind.letter()
+                    ),
+                );
+                return None;
+            }
+        }
     }
+    let literal = name == "vldr" && super::vfp::is_literal_load(ins);
     let thumb = cx.state.bits == THUMB_BITS;
     // Two things GNU as's own encoders settle that no row of either table
     // says, and that a target older than this backend's own reaches.
@@ -116,6 +128,11 @@ pub fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<Vec<Vari
                 form.feats
             }));
             continue;
+        }
+        // A literal uses the same CPU, FPU and width checks as an ordinary
+        // load. Only its address and choice of move need special handling.
+        if literal {
+            return super::vfp::literal_load(cx, ins);
         }
         match encode(cx, ins, form, false) {
             Ok((word, fixups)) => return Some(emit(form, word, fixups)),
@@ -1647,8 +1664,18 @@ fn vfp_list(w: &mut Walk<'_, '_, '_>, kind: u8, first: Field, count: Field) -> O
         let what = op.describe();
         return w.fail(|| format!("expected a vector register list, found {what}"));
     };
-    if degenerate {
+    // A Q register in a VFP transfer list spells two consecutive D
+    // registers. Even {q0-q0} thus denotes a nonempty interval.
+    let (got, reg, n) = if got == VecKind::Q {
+        (VecKind::D, reg * 2, n * 2)
+    } else {
+        (got, reg, n)
+    };
+    if degenerate && n == 1 {
         return w.fail(|| "a register range runs from one register to another".into());
+    }
+    if got == VecKind::D && n > 16 {
+        return w.fail(|| "this list can transfer at most 16 double-precision registers".into());
     }
     let want = if kind == 0 { VecKind::S } else { VecKind::D };
     if got != want {

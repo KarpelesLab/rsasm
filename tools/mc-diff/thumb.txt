@@ -600,6 +600,10 @@ vldr s0, [r1]
 vstr s0, [r1, 1020]
 vstr d3, [r2]
 vldmia r0!, {s0-s3}
+vldm r0!, {q8-q15}
+vstm r1!, {s0-s31}
+vpop {q1, q2}
+vpush {q0-q7}
 vldmia r0, {d0-d3}
 vldmdb r0!, {s0-s3}
 vstmia r0!, {d0-d1}

@@ -27,7 +27,7 @@
 use super::generic::{cmode_for_move, invert_size};
 use super::insn::AL;
 use super::operand::{OperandKind, VecKind};
-use super::{Insn, THUMB_BITS};
+use super::{Insn, THUMB_BITS, cpu, cpu_data};
 use crate::arch::{AsmCtx, Literal};
 use crate::section::{Fixup, FixupKind, Variant};
 
@@ -210,7 +210,7 @@ pub(super) fn literal_load(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Va
     // and only for a `d` register; the VFP immediate after it, for either
     // width.
     if let Some(value) = cx.constant(folded) {
-        if !single {
+        if !single && cpu::has(cx.state, cpu_data::NEON) {
             let mut lo = value as u32;
             let mut hi = (value as u64 >> 32) as u32;
             let mut neon_op = 0;
@@ -236,12 +236,15 @@ pub(super) fn literal_load(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Va
                 return Some(vec![Variant::new(bytes(thumb, word))]);
             }
         }
-        let quarter = if single {
-            quarter_float(value as u32).then(|| qfloat_bits(value as u32))
+        let quarter = if single && cpu::has(cx.state, cpu_data::VFP3_SINGLE) {
+            float_immediate(value as u32)
+        } else if !single
+            && cpu::has(cx.state, cpu_data::VFP3_DOUBLE)
+            && double_is_single(value as u64)
+        {
+            float_immediate(double_to_single(value as u64))
         } else {
-            let wide = value as u64;
-            (double_is_single(wide) && quarter_float(double_to_single(wide)))
-                .then(|| qfloat_bits(double_to_single(wide)))
+            None
         };
         if let Some(imm) = quarter {
             let base = if single { 0x0eb0_0a00 } else { 0x0eb0_0b00 };

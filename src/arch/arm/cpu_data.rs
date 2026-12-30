@@ -3738,6 +3738,12 @@ pub const V6_DSP: Set = [0x4000000, 0x0];
 pub const V8: Set = [0x4000, 0x0];
 pub const VIRT: Set = [0x80000000, 0x0];
 
+// Register file size and the constant moves available to VLDR.
+pub const D32: Set = [0x0, 0x20000000000000];
+pub const NEON: Set = [0x0, 0x40000000000000];
+pub const VFP3_SINGLE: Set = [0x0, 0x100000000000000];
+pub const VFP3_DOUBLE: Set = [0x0, 0x80000000000000];
+
 /// The features GNU as's `known_t32_only_insn` reads as
 /// saying a mnemonic's Thumb encoding is 32 bits wide and
 /// always has been, so that it needs no Thumb-2.

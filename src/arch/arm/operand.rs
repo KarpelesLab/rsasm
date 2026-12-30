@@ -7,10 +7,7 @@
 //! parsing the operand list as a whole with a little lookahead, rather than
 //! splitting on commas first the way the x86 backend can.
 //!
-//! Note on `#`: GAS-dialect lexing treats `#` as a line comment, so in this
-//! assembler an ARM immediate is written bare (`add r0, r1, 1`). A `#` is
-//! accepted where the lexer ever delivers one, so sources keep working if the
-//! core learns the ARM comment character.
+//! ARM uses `@` for line comments. The immediate prefix `#` is optional.
 
 use super::reg::{self, Reg};
 use crate::arch::AsmCtx;
@@ -252,6 +249,27 @@ pub struct Operand {
 }
 
 impl Operand {
+    /// A D16 unit still has all 32 S registers. Each Q register spans
+    /// two D registers, so q8 starts at d16.
+    pub(super) fn high_vector_register(&self) -> Option<(VecKind, u8)> {
+        let (kind, last) = match self.kind {
+            OperandKind::Vec(v) => (v.kind, v.n),
+            OperandKind::VecList {
+                kind,
+                first,
+                count,
+                spaced,
+                ..
+            } => (kind, first + (count - 1) * if spaced { 2 } else { 1 }),
+            _ => return None,
+        };
+        match kind {
+            VecKind::D if last >= 16 => Some((kind, last)),
+            VecKind::Q if last >= 8 => Some((kind, last)),
+            _ => None,
+        }
+    }
+
     /// The vector register this operand is, if it is one. Not API.
     #[doc(hidden)]
     pub fn vec(&self) -> Option<VecReg> {
