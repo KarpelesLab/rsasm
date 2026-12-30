@@ -30,6 +30,10 @@ and checked against it.
 - `powerpc.py` reads binutils' `opcodes/ppc-opc.c` and writes
   `src/arch/powerpc/vector.rs` and the generated blocks of the PowerPC
   corpora; see its own `--help`.
+- `powerpc_classic.py` reads the processor flags in binutils' `ppc-dis.c`
+  and `include/opcode/ppc.h` and the instruction definitions in `ppc-opc.c`.
+  Run `tools/tables/powerpc_classic.py check` to verify
+  `src/arch/powerpc/classic_table.rs` or use `table` to regenerate it.
 - `aarch64.py` measures the AArch64 SIMD, floating-point and SVE instruction
   set against llvm-mc and writes `src/arch/aarch64/table_data.rs`,
   `table_names.rs` and the corpora `tools/mc-diff/aarch64-simd-words.txt` and

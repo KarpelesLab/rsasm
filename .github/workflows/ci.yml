@@ -278,7 +278,8 @@ jobs:
       # minutes, so the install is cached, keyed on the build script: that is
       # where the versions and checksums live, so bumping a reference rebuilds.
       # AS uses the 8051 headers in share/. The fuzzers also read opcode
-      # and operand tables directly from the extracted source trees.
+      # and operand tables directly from the extracted source trees. The
+      # PowerPC profile generator also reads the ISA flags in ppc.h.
       - &reference-cache
         name: Cache reference assemblers and fuzzer tables
         id: oracles
@@ -288,9 +289,10 @@ jobs:
             ${{ github.workspace }}/../oracles/bin
             ${{ github.workspace }}/../oracles/share
             ${{ github.workspace }}/../oracles/src/binutils-*/opcodes
+            ${{ github.workspace }}/../oracles/src/binutils-*/include/opcode/ppc.h
             ${{ github.workspace }}/../oracles/src/binutils-*/gas/config
             ${{ github.workspace }}/../oracles/src/vasm/cpus/m68k/opcodes.h
-          key: oracles-${{ runner.os }}-${{ hashFiles('tools/oracles/build.sh', 'tools/vasm-check/cases/*.args') }}
+          key: oracles-v2-${{ runner.os }}-${{ hashFiles('tools/oracles/build.sh', 'tools/vasm-check/cases/*.args') }}
 
       # The archives the build unpacks, kept apart from what it builds. A
       # cache of binaries is evicted after a week of disuse and a rebuild then
@@ -305,7 +307,7 @@ jobs:
           path: |
             ${{ github.workspace }}/../oracles/src/*.tar.*
             ${{ github.workspace }}/../oracles/src/*.zip
-          key: oracle-src-${{ hashFiles('tools/oracles/build.sh', 'tools/vasm-check/cases/*.args') }}
+          key: oracle-src-${{ hashFiles('tools/oracles/build.sh') }}
           restore-keys: oracle-src-
 
       - &build-references
@@ -343,6 +345,11 @@ jobs:
           grep -q "skipping\|no pinned" gas-diff.log \
             && { echo "::error::gas-diff did not use the pinned GNU as, or skipped its object corpora"; exit 1; }
           exit $status
+
+      - name: Check the m68k and classic PowerPC instruction tables
+        run: |
+          python3 tools/tables/m68k.py check
+          python3 tools/tables/powerpc_classic.py check
 
       - name: Compare flat images against vasm
         run: tools/vasm-check/run.sh
