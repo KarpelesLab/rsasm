@@ -63,7 +63,7 @@ What the source can say:
   descriptions at once, `.seh_*` for the Windows unwinder and `.cfi_*` for a
   DWARF one, as it can in the mingw assembler
 - [CodeView](#codeview) source mappings, inline call sites and variable
-  locations for MSVC-compatible tools.
+  locations, plus i386 frame data for MSVC-compatible tools.
 
 Backends choose relocations as ELF numbers, the one numbering all of them
 share, and name in a `reloc::RelocClass` what a number cannot say;
@@ -281,3 +281,37 @@ ordered, non-overlapping ranges in one section per directive.
 
 The numbers are absolute expressions. Register numbers and flags fit 16 bits,
 and offsets fit 32 bits.
+
+### i386 frame data
+
+For an i386 frame, place each prologue directive immediately after the
+instruction it describes. The number after the function name is the
+parameter size in bytes.
+
+```asm
+        .text
+_f:
+        .cv_fpo_proc _f 8
+        pushl %ebp
+        .cv_fpo_pushreg %ebp
+        movl %esp, %ebp
+        .cv_fpo_setframe %ebp
+        subl $16, %esp
+        .cv_fpo_stackalloc 16
+        .cv_fpo_endprologue
+        leave
+        ret
+        .cv_fpo_endproc
+        .section .debug$S,"dr"
+        .long 4
+        .cv_fpo_data _f
+        .cv_stringtable
+```
+
+Use `.cv_fpo_stackalign 16` after an instruction aligning ESP to 16 bytes.
+Alignment requires a frame register and a positive power of two. Procedures
+that omit a frame pointer can use `.cv_fpo_pushreg` and
+`.cv_fpo_stackalloc` on their own. `.cv_fpo_data` emits a
+`DEBUG_S_FRAMEDATA` subsection with the function's RVA, the span of each
+unwind program and the byte counts for locals, parameters and saved
+registers. The programs share the CodeView string table.

@@ -17,7 +17,6 @@ and the relevant format guide before using compiler-generated input.
   string functions, `SIZEOF`/`TOPOF`, `__PID_REG`, big-endian sections, and
   bit length specifiers that ask for a longer form than the shortest (all
   refused with the reason)
-- in PE/COFF objects, the `.cv_fpo_*` family for i386 frame data.
 
 ## ISA extensions and debugging
 

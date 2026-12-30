@@ -985,3 +985,107 @@ fn inline_records_check_parents_files_and_function_bounds() {
         assert!(msg.contains(want), "{src}\n{msg}");
     }
 }
+
+#[test]
+fn i386_frame_data_tracks_stack_allocations_and_saved_registers() {
+    let b = codeview_case("i386", "frame pointer omission with stack allocations");
+    let (s, rel) = codeview_stream(&b);
+    assert_eq!(u32at(s, 4), 0xf5);
+    assert_eq!(u32at(s, 8), 4 + 4 * 32);
+    assert_eq!(rel.len(), 1);
+    assert_eq!(u32at(&rel[0], 0), 12);
+    assert_eq!(u16at(&rel[0], 8), 7); // DIR32NB against .text
+    assert_eq!(u32at(s, 12), 1); // Lfoo at .text+1
+    for (i, (start, locals, saved, recipe)) in
+        [(0, 0, 0, 1), (3, 12, 0, 1), (4, 12, 4, 46), (7, 44, 4, 46)]
+            .iter()
+            .enumerate()
+    {
+        let row = &s[16 + i * 32..];
+        assert_eq!(u32at(row, 0), *start);
+        assert_eq!(u32at(row, 4), 9 - start);
+        assert_eq!(u32at(row, 8), *locals);
+        assert_eq!(u32at(row, 12), 12);
+        assert_eq!(u32at(row, 16), 0);
+        assert_eq!(u32at(row, 20), *recipe);
+        assert_eq!(u16at(row, 24), 7 - *start as u16);
+        assert_eq!(u16at(row, 26), *saved);
+        assert_eq!(u32at(row, 28), if i == 0 { 4 } else { 0 });
+    }
+    assert_eq!(u32at(s, 144), 0xf3);
+    assert!(
+        s[152 + 46..]
+            .starts_with(b"$T0 .raSearch = $eip $T0 ^ = $esp $T0 4 + = $ebx $T0 16 - ^ = \0")
+    );
+}
+
+#[test]
+fn i386_frame_programs_handle_realignment_and_share_strings() {
+    let b = codeview_case("i386", "aligned stack under a frame pointer");
+    let (s, _) = codeview_stream(&b);
+    // Stack allocation after setting EBP leaves the final program valid.
+    assert_eq!(u32at(s, 8), 4 + 5 * 32);
+    let last = &s[16 + 4 * 32..];
+    assert_eq!(u32at(last, 0), 7);
+    assert_eq!(u16at(last, 24), 3);
+    assert_eq!(u16at(last, 26), 8);
+    let offset = u32at(last, 20) as usize;
+    assert!(
+        s[16 + 5 * 32 + 8 + offset..].starts_with(
+            concat!(
+                "$T1 $ebp 4 + = $T0 $T1 8 - 16 @ = $eip $T1 ^ = $esp $T1 4 + = ",
+                "$ebp $T1 4 - ^ = $ebx $T1 8 - ^ = \0",
+            )
+            .as_bytes()
+        )
+    );
+
+    let b = codeview_case("i386", "two frame descriptions sharing a string table");
+    let (s, rel) = codeview_stream(&b);
+    assert_eq!(rel.len(), 2);
+    assert_eq!(u32at(s, 4), 0xf3);
+    assert_eq!(u32at(s, 8), 48);
+    for offset in [60, 104] {
+        assert_eq!(u32at(s, offset), 0xf5);
+        assert_eq!(u32at(s, offset + 12 + 20), 1);
+    }
+}
+
+#[test]
+fn i386_frame_data_requires_a_consistent_procedure() {
+    for (src, want) in [
+        (".cv_fpo_endproc", "preceding"),
+        (".cv_fpo_data foo", "no completed FPO"),
+        (".cv_fpo_proc f 0", "missing `.cv_fpo_endproc`"),
+        (".cv_fpo_proc f 0\n.cv_fpo_proc g 4", "opening a new"),
+        (
+            ".cv_fpo_proc f 0\n.cv_fpo_pushreg %ebx\n.cv_fpo_endproc",
+            "missing `.cv_fpo_endprologue`",
+        ),
+        (
+            ".cv_fpo_proc f 0\n.cv_fpo_endprologue\n.cv_fpo_setframe %ebp",
+            "must precede",
+        ),
+        (".cv_fpo_proc f 0\n.cv_fpo_pushreg %rbp", "32-bit i386"),
+        (".cv_fpo_proc f 0\n.cv_fpo_stackalign 8", "frame register"),
+        (
+            ".cv_fpo_proc f 0\n.cv_fpo_setframe %ebp\n.cv_fpo_stackalign 12",
+            "power of two",
+        ),
+        (".cv_fpo_proc f 4294967296", "out of range"),
+        (
+            ".cv_fpo_proc f 0\n.data\n.cv_fpo_endproc",
+            "procedure's section",
+        ),
+        (
+            concat!(
+                "f: .cv_fpo_proc f 0\n.cv_fpo_stackalloc 4294967295\n.cv_fpo_pushreg %ebx\n",
+                ".cv_fpo_endprologue\n.cv_fpo_endproc\n.cv_fpo_data f"
+            ),
+            "frame size exceeds",
+        ),
+    ] {
+        let e = errors("i386", Format::Coff, &format!("{src}\n"));
+        assert!(e.contains(want), "{src}\n{e}");
+    }
+}

@@ -33,6 +33,7 @@
 //! once layout has assigned instruction addresses.
 
 mod def_range;
+mod fpo;
 mod inline;
 
 use crate::assembler::Assembler;
@@ -142,6 +143,7 @@ pub(crate) struct State {
     locs: Vec<(u32, Loc)>,
     inline_tables: Vec<inline::Table>,
     ranges: Vec<def_range::DefRange>,
+    fpo: fpo::Frames,
     /// The fragment `.cv_stringtable` reserved for the table itself.
     strings_at: Option<Pos>,
     /// How many files `.cv_filechecksums` wrote, or `None` where it has not
@@ -163,6 +165,7 @@ impl Default for State {
             locs: Vec::new(),
             inline_tables: Vec::new(),
             ranges: Vec::new(),
+            fpo: fpo::Frames::default(),
             strings_at: None,
             checksums: None,
             offset_used: None,
@@ -229,13 +232,9 @@ impl Assembler {
             ".cv_inline_linetable" => {
                 self.cv_inline_linetable(cur, span);
             }
-            _ if name.starts_with(".cv_fpo_") => self.diags.error(
-                span,
-                format!(
-                    "`{name}` describes an i386 frame, which rsasm does not write yet: the \
-                     `.cv_fpo_*` family becomes a `DEBUG_S_FRAMEDATA` subsection of its own"
-                ),
-            ),
+            _ if name.starts_with(".cv_fpo_") => {
+                self.cv_fpo(name, cur, span);
+            }
             _ => self
                 .diags
                 .error(span, format!("`{name}` is not a directive rsasm knows")),
@@ -625,6 +624,7 @@ impl Assembler {
     /// could give a number to. Called once the source has been read, before
     /// anything has been laid out.
     pub(crate) fn finish_codeview(&mut self) {
+        self.finish_cv_fpo();
         if let Some((num, span)) = self.coff.cv.offset_used {
             match self.coff.cv.checksums {
                 Some(n) if n >= num => {}
@@ -824,6 +824,17 @@ impl Assembler {
         };
         cur.advance();
         Some(v as i64)
+    }
+
+    fn cv_number(&mut self, cur: &mut Cursor<'_>, what: &str) -> Option<u32> {
+        let span = cur.peek().span;
+        let n = self.cv_int(cur, what)?;
+        u32::try_from(n)
+            .map_err(|_| {
+                self.diags
+                    .error(span, format!("CodeView {what} out of range"));
+            })
+            .ok()
     }
 
     /// A function id. `UINT_MAX` is not one: llvm-mc stores an inline site's

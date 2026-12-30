@@ -50,3 +50,61 @@ Lbegin:
 Lend:
         .section .debug$S,"dr"
         .cv_def_range Lbegin Lend, frame_ptr_rel, -12
+=== frame pointer omission with stack allocations
+        .text
+        nop
+Lfoo:
+        .cv_fpo_proc Lfoo 12
+        subl $12, %esp
+        .cv_fpo_stackalloc 12
+        pushl %ebx
+        .cv_fpo_pushreg %ebx
+        subl $32, %esp
+        .cv_fpo_stackalloc 32
+        .cv_fpo_endprologue
+        nop
+        ret
+        .cv_fpo_endproc
+        .section .debug$S,"dr"
+        .long 4
+        .cv_fpo_data Lfoo
+        .cv_stringtable
+=== aligned stack under a frame pointer
+        .text
+        .globl _f
+_f:
+        .cv_fpo_proc _f 4
+        pushl %ebp
+        .cv_fpo_pushreg %ebp
+        movl %esp, %ebp
+        .cv_fpo_setframe %ebp
+        pushl %ebx
+        .cv_fpo_pushreg ebx
+        andl $-16, %esp
+        .cv_fpo_stackalign 16
+        subl $64, %esp
+        .cv_fpo_stackalloc 64
+        .cv_fpo_endprologue
+        leave
+        ret
+        .cv_fpo_endproc
+        .section .debug$S,"dr"
+        .long 4
+        .cv_fpo_data _f
+        .cv_stringtable
+=== two frame descriptions sharing a string table
+        .text
+_f:
+        .cv_fpo_proc _f 8
+        ret
+        .cv_fpo_endproc
+_g:
+        .cv_fpo_proc _g 4
+        .cv_fpo_endprologue
+        ret
+        .cv_fpo_endproc
+        .section .debug$S,"dr"
+        .long 4
+        .cv_stringtable
+        .cv_fpo_data _f
+        .cv_fpo_data _g

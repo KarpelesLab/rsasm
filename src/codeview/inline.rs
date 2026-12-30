@@ -83,15 +83,15 @@ impl Assembler {
             return None;
         }
         self.cv_inline_keyword(cur, "inlined_at")?;
-        let file = self.cv_inline_number(cur, "file number")?;
+        let file = self.cv_number(cur, "file number")?;
         if !self.coff.cv.files.contains_key(&file) {
             self.diags
                 .error(span, "unassigned file number in `.cv_inline_site_id`");
             return None;
         }
-        let line = self.cv_inline_number(cur, "line number")?;
+        let line = self.cv_number(cur, "line number")?;
         let column = if matches!(cur.peek().kind, TokKind::Int(_)) {
-            self.cv_inline_number(cur, "column number")? as u16
+            self.cv_number(cur, "column number")? as u16
         } else {
             0
         };
@@ -117,24 +117,13 @@ impl Assembler {
         Some(())
     }
 
-    fn cv_inline_number(&mut self, cur: &mut Cursor<'_>, what: &str) -> Option<u32> {
-        let span = cur.peek().span;
-        let n = self.cv_int(cur, what)?;
-        u32::try_from(n)
-            .map_err(|_| {
-                self.diags
-                    .error(span, format!("CodeView {what} out of range"));
-            })
-            .ok()
-    }
-
     /// `.cv_inline_linetable id file line start end`. The starting source
     /// position is the inlinee's definition, and the code interval is the
     /// entire containing function. Both can be declared later in the file.
     pub(super) fn cv_inline_linetable(&mut self, cur: &mut Cursor<'_>, span: Span) -> Option<()> {
         let id = self.cv_func_number(cur, span)?;
-        let file = self.cv_inline_number(cur, "file number")?;
-        let line = self.cv_inline_number(cur, "line number")?;
+        let file = self.cv_number(cur, "file number")?;
+        let line = self.cv_number(cur, "line number")?;
         let start = self.cv_symbol(cur)?;
         let end = self.cv_symbol(cur)?;
         let sec = self.cv_section(span)?;
