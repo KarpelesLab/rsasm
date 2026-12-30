@@ -38,7 +38,7 @@ for the ISA and ABI checks and [limitations](limitations.md) for known gaps.
 |---|---|---|---|
 | x86-64, i386, i8086, with x87, MMX, 3DNow!, SSE–SSE4.2, AVX, AVX2, AVX-512 with every subset and FP16, AVX10.2, FMA4, XOP, BMI, AMX, CET, Key Locker, APX | `x86-64` `i386` `i8086` | GNU as, llvm-mc | 24860 |
 | AArch64, with AdvSIMD (NEON), the cryptographic extensions, SVE and SVE2 up to SVE2.3, the exclusives and the LSE atomics, the floating-point atomics, pointer authentication, memory tagging, the CRC32 checksums, the unprivileged and unscaled accesses, the acquire-release pair, the condition-flag instructions, the memory copies and sets, compare-and-branch, the 64-byte accesses, the guarded call stack, transactional memory, the system instructions and literal pools | `aarch64` | llvm-mc, GNU as | 24822 |
-| ARM A32 / Thumb, with the floating-point unit (VFPv4) and NEON | `arm` `thumb` | llvm-mc, GNU as | 3252 |
+| ARM A32 / Thumb, with VFPv4, NEON and [ARMv8 extensions](#armv8-extensions) | `arm` `thumb` | llvm-mc, GNU as | 3252 |
 | RISC-V RV32/RV64 IMAFDC | `riscv32` `riscv64` | llvm-mc | 582 |
 | PowerPC 32-bit big-endian and 64-bit in both byte orders, with AltiVec, VSX and POWER8–10 | `powerpc` `powerpc64` `powerpc64le` | llvm-mc, GNU as | 9545 |
 | MIPS 32/64, both endians | `mips` `mipsel` `mips64` `mips64el` | llvm-mc | 880 |
@@ -438,3 +438,28 @@ A `vldr` with an `=expr` operand uses a move instruction when the selected
 unit can encode the value directly. This requires NEON for `vmov.i64` and
 VFPv3 or later for a scalar floating-point move. Otherwise the load uses
 a literal pool. A target with `.fpu softvfp` rejects both forms of `vldr`.
+
+## ARMv8 extensions
+
+The `arm` and `thumb` targets start with ARMv7VE and `neon-vfpv4`.
+Select features separately for the core and floating-point unit.
+
+```asm
+.arch armv8-a
+.arch_extension crc
+.fpu neon-fp-armv8
+crc32w r0, r1, r2
+vrintn.f32 q0, q1
+vcvta.s32.f64 s0, d1
+vselge.f32 s0, s1, s2
+```
+
+The command-line equivalent is `-march=armv8-a+crc -mfpu=neon-fp-armv8`.
+The CRC extension provides `crc32b`, `crc32h`, `crc32w` and their Castagnoli
+variants. An ARMv8 floating-point unit adds `vrint*`, `vcvta`, `vcvtn`,
+`vcvtp`, `vcvtm`, `vmaxnm`, `vminnm` and the scalar select instructions
+`vseleq`, `vselvs`, `vselge` and `vselgt`. The single-precision
+`fpv5-sp-d16` unit supports the scalar single-precision forms. Use
+`fp-armv8` for double precision and `neon-fp-armv8` for SIMD forms.
+The `crypto-neon-fp-armv8` unit also accepts the ARMv8 AES, SHA and
+`vmull.p64` instructions.

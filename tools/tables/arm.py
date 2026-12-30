@@ -76,13 +76,13 @@ ENTRY = re.compile(
     r'((?:"(?:[^"\\]|\\.)*"\s*)+)\}'
 )
 
-# The extensions an ARMv7-A/R/M core can have, which is what this backend
-# claims. `-march=armv7ve` turns on all of them at once, and that is what
-# tools/xas-diff checks the instructions gated behind SEC, VIRT and DIV
-# against. Everything else -- the ARMv8 additions, ARMv8-M's security
-# extension, ARMv8.1-M's low-overhead loops and MVE, and ARMv8.1-M PACBTI --
-# is out of scope, and docs/limitations.md says so.
-FEATURES = {
+# ARMv7-A/R/M and VFPv4 form the default instruction set. ARMv8
+# extensions are available when selected by the core and unit options.
+ARMV8_FEATURES = {
+    "ARM_EXT2_CRC", "FPU_VFP_EXT_ARMV8", "FPU_NEON_EXT_ARMV8",
+    "FPU_VFP_EXT_ARMV8xD", "FPU_CRYPTO_EXT_ARMV8",
+}
+FEATURES = ARMV8_FEATURES | {
     "ARM_EXT_V1", "ARM_EXT_V2", "ARM_EXT_V2S", "ARM_EXT_V3", "ARM_EXT_V3M",
     "ARM_EXT_V4", "ARM_EXT_V4T", "ARM_EXT_V5", "ARM_EXT_V5T", "ARM_EXT_V5E",
     "ARM_EXT_V5ExP", "ARM_EXT_V5J", "ARM_EXT_V6", "ARM_EXT_V6K",
@@ -162,6 +162,9 @@ OVERRIDE = {
                       ("Width", ((16, 5),))),
     # The halfword saturations take a four-bit position, which the T32 rows
     # print out of the five-bit field their word-sized siblings use.
+    # The CRC32H row says %9-11R. The instruction and its own mask
+    # use bits 8-11 like the other five checksum operations.
+    ("crc32h", "T32"): (("Reg", 8, 4), ("Reg", 16, 4), ("Reg", 0, 4)),
     ("ssat16", "T32"): (("Reg", 8, 4), ("Imm", ((0, 4),), 1, 1), ("Reg", 16, 4)),
     ("usat16", "T32"): (("Reg", 8, 4), ("Imm", ((0, 4),), 1, 0), ("Reg", 16, 4)),
 }
@@ -310,6 +313,10 @@ def expand_mnemonic(mnem, val, mask=0):
             out = [(n + mnem[i], v, c, m) for n, v, c, m in out]
             i += 1
             continue
+        if mnem[i:i + 2] == "%u":
+            # Unconditional A32 encoding. Thumb predication is handled by IT.
+            i += 2
+            continue
         if mnem[i:i + 2] == "%c":
             out = [(n, v, True, m) for n, v, _, m in out]
             i += 2
@@ -429,6 +436,12 @@ def expand_mnemonic(mnem, val, mask=0):
                     nxt.append((n + str(base << value), v | (value << lo), c,
                                 m | ones))
             out = nxt
+        elif code == "c" and mnem.startswith("vsel"):
+            # VSEL compares the flags as part of the operation. Its two
+            # selector bits are separate from A32 instruction predication.
+            out = [(n + cc, v | (value << lo), False, m | (3 << lo))
+                   for n, v, c, m in out
+                   for value, cc in enumerate(("eq", "vs", "ge", "gt"))]
         elif code == "c":
             # A condition in a field of its own, which the mnemonic carries
             # as a suffix either way.
@@ -437,7 +450,7 @@ def expand_mnemonic(mnem, val, mask=0):
             raise Unsupported("mnemonic %r" % mnem)
     return [
         (n.replace(".w", "").replace(".n", "").strip(), v, c)
-        for n, v, c, _ in out
+        for n, v, c, _ in out if "?" not in n  # reserved field value
     ]
 
 
@@ -907,6 +920,9 @@ def reg_classes(name, ops, thumb, insns):
     if kinds is None:
         return None
     reading = reading_ops(ops)
+    # CRC32 permits SP in Thumb. PC is unpredictable in either state.
+    if name.startswith("crc32"):
+        return [1] * len(reading)
     out = []
     which = "T32" if thumb else "Arm"
     least = CLASS_FIX.get((name, which),
@@ -1032,6 +1048,12 @@ def derived(forms):
         name, ops = f["name"], f["ops"]
         stem, _, size = name.partition(".")
         kinds = tuple(o[0] for o in ops)
+        if name.startswith("crc32") and kinds == ("Reg", "Reg", "Reg"):
+            # The two-register spelling repeats the second register.
+            out.append(dict(f, ops=(ops[0], ("RegTwice", ops[1][1], ops[2][1]))))
+        if (stem.startswith("vrint") or stem in ("vcvta", "vcvtn", "vcvtp", "vcvtm")) and (
+                kinds == ("Vfp", "Vfp") and ops[0][1] == ops[1][1]):
+            out.append(dict(f, ops=(("VfpTwice", ops[0][1], ops[0][2], ops[1][2]),)))
         # `vcle` is `vcge` with its sources the other way round, and so are
         # `vclt`, `vacle` and `vaclt`. GNU as swaps the operands and the
         # disassembler prints the instruction it made.
@@ -1177,9 +1199,11 @@ def vector_operands(forms, insns):
 # The element sizes a NEON type has, which a row of the disassembler's table
 # does not say: its two fields are independent there, so the rows spell
 # `vneg.f8` and `vmul.p16` as readily as `vneg.f32` and `vmul.p8`. Within
-# this backend's scope a NEON float is 32 bits (16-bit floats need the
-# half-precision extension) and a polynomial is 8 (`p64` is ARMv8 crypto).
+# this backend's scope a NEON float is 32 bits and a polynomial is 8,
+# except for ARMv8 polynomial multiplication with 64-bit elements.
 def bad_type(name):
+    if name == "vmull.p64":
+        return False
     m = re.fullmatch(r"[a-z0-9]+\.([fp])(\d+)", name)
     if m:
         return m.group(2) != {"f": "32", "p": "8"}[m.group(1)]
@@ -1297,6 +1321,11 @@ def build(entries, insns):
     for form in forms:
         if form["set"] in STREX.get(form["name"], ()):
             form["ops"] = tuple(form["ops"]) + (("FirstDistinct",),)
+        # ARMv8 single-precision units implement the scalar .f32 forms.
+        # The disassembler groups them with their .f64 counterparts.
+        if (form["name"].endswith(".f32")
+                and "FPU_VFP_EXT_ARMV8" in form["feats"]):
+            form["feats"] = frozenset(["FPU_VFP_EXT_ARMV8xD"])
         # The disassembler only lists VFPv2 for moving a pair of core
         # registers to a D register. The reverse transfer is also available
         # on single-precision VFPv2+ units, including fpv4-sp-d16.
@@ -1411,6 +1440,8 @@ BIT_WORDS = {
     "ARM_EXT2_V8_3A": "ARMv8.3-A or later",
     "FPU_CRYPTO_EXT_ARMV8": "the ARMv8 cryptographic extension",
     "FPU_NEON_EXT_DOTPROD": "the NEON dot product extension",
+    "FPU_VFP_EXT_ARMV8": "double-precision ARMv8 floating point",
+    "FPU_NEON_EXT_ARMV8": "ARMv8 NEON",
     "FPU_VFP_EXT_ARMV8xD": "single-precision ARMv8 floating point",
     "ARM_CEXT_XSCALE": "an XScale coprocessor",
     "ARM_CEXT_IWMMXT": "Intel Wireless MMX",
@@ -1795,16 +1826,26 @@ def render_cpu(forms):
         return order[set_]
 
     feat_index = {}
-    # Give the UAL forms their usual indices before adding older aliases.
-    # An alias near the start of the alphabet would renumber the whole table.
-    for form in sorted(forms, key=lambda f: f.get("legacy", False)):
+    def index_form(form):
         primary, unit = form_feats(form, variants, feats)
         feat_index[(form["name"], form["set"], form["feats"])] = (
             index(primary), index(unit))
+
+    # Keep the default ISA's feature indices stable as later extensions
+    # and aliases are added near the start of the alphabet.
+    later = []
+    for form in forms:
+        if form.get("legacy") or form["feats"] & ARMV8_FEATURES:
+            later.append(form)
+        else:
+            index_form(form)
     mnemonics = []
     for name in sorted(variants):
         arm, thumb = variants[name]
         mnemonics.append((name, index(arm or NO_FEATS), index(thumb or NO_FEATS)))
+
+    for form in later:
+        index_form(form)
 
     out = [CPU_HEADER]
     out.append("/// Every feature bit, in `arm.h`'s own order, and how a\n"

@@ -22,11 +22,9 @@
 //! the target every ARM corpus here was measured against. GNU as's own
 //! default for `arm-none-eabi` is not that: with no `-march` it allows every
 //! core instruction it knows, up to ARMv9, and with no `-mfpu` no
-//! floating-point instruction at all. Neither half of that would suit this
-//! backend, whose instructions are an ARMv7VE core's with a VFPv4 and NEON
-//! unit: a `crc32b` is an unknown instruction here either way, and refusing
-//! `vadd.f32` until a `.fpu` said so would refuse what these corpora
-//! assemble.
+//! floating-point instruction at all. Here ARMv8 instructions such as
+//! `crc32b` require their extensions to be selected. Ordinary VFPv4 and
+//! NEON instructions are available without a directive.
 //!
 //! # Where the numbers come from
 //!

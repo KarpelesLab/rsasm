@@ -91,3 +91,27 @@ back:   .word   0x12345678
         ldc2    p1, c4, back
         vldr    s5, fwd
 fwd:    bx      lr
+=== ARMv8 floating-point, CRC and Advanced SIMD extensions
+.arch armv8-a
+.arch_extension crc
+.fpu crypto-neon-fp-armv8
+crc32h r12,r1,r9
+vselvs.f32 s31,s18,s11
+vselgt.f64 d31,d18,d11
+vmaxnm.f32 q15,q8,q5
+vminnm.f32 s1,s2,s3
+vmaxnm.f64 d1,d2,d3
+vcvta.u32.f32 q15,q8
+vcvtn.s32.f64 s31,d18
+vcvtp.s32.f32 d31,d18
+vcvtm.u32.f32 s1,s2
+vrintx.f64 d31,d18
+vrintr.f32 s31,s18
+vrinta.f32 q15,q8
+vrintz.f32 d31,d18
+vcvtb.f64.f16 d0,s1
+vcvtt.f16.f64 s1,d1
+vmrs r0,mvfr2
+aese.8 q15,q8
+sha256h.32 q15,q8,q5
+vmull.p64 q15,d18,d11

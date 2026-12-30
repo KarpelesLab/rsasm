@@ -107,8 +107,11 @@ pub static NAMES: &[(Set, &str)] = &[
     ([0x0, 0x10000000000000], "the half-precision VFP extension"),
     ([0x0, 0x8000000000000], "the NEON fused multiply-add"),
     ([0x0, 0x4000000000000], "the VFP fused multiply-add"),
-    ([0x0, 0x2000000000000], "FPU_VFP_EXT_ARMV8"),
-    ([0x0, 0x1000000000000], "FPU_NEON_EXT_ARMV8"),
+    (
+        [0x0, 0x2000000000000],
+        "double-precision ARMv8 floating point",
+    ),
+    ([0x0, 0x1000000000000], "ARMv8 NEON"),
     ([0x0, 0x800000000000], "the ARMv8 cryptographic extension"),
     (
         [0x0, 0x200000000000],
@@ -189,6 +192,8 @@ pub static FEATS: &[Set] = &[
     [0x4000000000, 0x0],
     [0x0, 0x80000000000],
     [0x4000000000000, 0x0],
+    [0x0, 0x1000000000000],
+    [0x0, 0x2000000000000],
 ];
 
 /// One architecture's or CPU's own extensions.
