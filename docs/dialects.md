@@ -13,7 +13,7 @@ source is normally written in.
 | `ccrl` | `.DB "A",1`, `$IF`, `0x10` or `10H` (Renesas CC-RL) | — |
 | `ccrh` | `.dw #label`, `$IF`, `0x10` (Renesas CC-RH) | — |
 | `ccrx` | `.SECTION P,CODE`, `.LWORD 10H`, `#1:8` (Renesas CC-RX) | — |
-| `8bit` | `lda #$12`, `ld a,(ix+5)`, `MVI A,12H`, `SETB P1.3`, `DB 1`, `; comment` | 6502, Z80, 8080, 8051 |
+| `8bit` | `lda #$12`, `ld a,(ix+5)`, `MVI A,12H`, `SETB P1.3`, `DB 1`, `; comment` | 6502, Z80, 8080, 8051, Motorola 8-bit families, SPC700 and SWEET16 |
 | `nasm` | `db 1`, `; comment`, `mov eax, [rel x]`, `%macro`, `0FFh` | — |
 
 ## GNU as
@@ -67,6 +67,13 @@ vasm and GNU as `--mri`. Four rules in it catch people out:
   shortest encoding of the instruction you wrote.
 
 ## The 8-bit dialect
+
+For the 6502 family, `.setcpu "65C02"` changes the instruction set from
+that point in the file. The short forms `.p02`, `.pc02` and `.p816` select
+6502, 65C02 and 65816 respectively. Switching resets direct-page and
+immediate-width declarations. Use `.arch` for changes between families.
+See [6502 and Z80 variants](retro-variants.md), [Motorola processors](motorola.md)
+and [SPC700 and SWEET16](classic.md) for target-specific rules.
 
 `8bit` reads the source people have for the 6502, the Z80, the 8080 and the
 8051: ca65's for the 6502, Zilog's as GNU as and vasm read it, and Intel's as

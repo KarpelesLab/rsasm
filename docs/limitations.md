@@ -190,7 +190,13 @@ and the relevant format guide before using compiler-generated input.
 
 ## 8-bit targets, m68k and AVR
 
-- 6502: the 65C02 and later instruction sets; in ca65 source, cheap local
+- The [flat-image targets](classic.md) require locally resolved symbols.
+  μnSP uses mnemonic syntax and covers ISA 1.0 and 1.1. PDP-11 includes
+  EIS and FIS but lacks the later FP11 extension.
+- The [Motorola 8-bit targets](motorola.md) omit vasm's `DIRECT` declaration
+  and optional optimizer switches. Short branches crossing the 64 KiB wrap
+  can be diagnosed as out of range. HC12 uses the original CPU12 move rules.
+- [6502 variants](retro-variants.md) lack ca65's cheap local
   (`@loop`) and unnamed (`:`, `:-`) labels, `.proc`/`.scope`, `.struct`, and
   the `ZEROPAGE` segment's zero-page addressing for labels defined in it
 - 8080: Intel's word operators (`AND`, `SHR`, `HIGH`, `MOD`), which AS does
@@ -199,13 +205,14 @@ and the relevant format guide before using compiler-generated input.
   80251 and the rest); address spaces for `DATA`, `BIT`, `CODE` and the other
   defining words, which define plain values; and ASM51's controls
   (`$MOD51`, `$NOMOD51`), segments and relocatable output
-- m68k: the ColdFire MAC and EMAC units; the suppressed registers `zpc`,
+- [Apollo 68080](classic-variants.md#apollo-ac68080) has selected AMMX, banked
+  register and floating-point forms. Check the guide for the current subset.
+- The m68k backend lacks the suppressed registers `zpc`,
   `za0`-`za7` and `zd0`-`zd7`, and FPU coprocessor numbers other than 1
   (`.fopt id=`); vasm's `MACHINE`, `FPU` and `CHIP` directives (use `.arch`);
   vasm's sized `fbcc.w`, which GNU as does not take either (`fbcc` is 16
-  bits, `fbcc.l` 32); CPU32's `tbl*` table lookups, for which no reference
-  here has an encoding; and a size GNU as reads and throws away, which rsasm
-  refuses: one on an operand whose width the instruction itself settles
+  bits, `fbcc.l` 32). rsasm rejects a size on an operand whose width the
+  instruction itself settles
   (`move.l #x:w,%d0`, `bra x:b`), one written in front of a suffix rather
   than after it (`x:w@GOT`, where `x@GOT:w` is the ordinary spelling), and
   one wider than the field the CPU has, which on a 68000 is a `:w` or `:l`
@@ -213,9 +220,8 @@ and the relevant format guide before using compiler-generated input.
   instruction as written that the core dropped is refused where GNU as
   substitutes one it kept (`addil #5,%a0@`, which GNU as writes as `addql`),
   since rsasm substitutes nothing
-- Z80: the `DD CB d op,r` forms that also write a register, which vasm
-  refuses; and in the GNU dialect, GNU as's `db`/`dw`/`ds` pseudo-ops (use
-  `.byte`, `.word` and `.space`, or the 8-bit dialect)
+- In the Z80 GNU dialect, use `.byte`, `.word` and `.space`. The 8-bit dialect
+  also accepts `db`, `dw` and `ds`.
 
 - AVR: the `__gcc_isr` pseudo-instruction (`-mgcc-isr`), and Atmel's own
   AVRASM2 syntax, for which there is no free assembler to check against;

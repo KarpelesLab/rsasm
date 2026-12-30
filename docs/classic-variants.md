@@ -135,9 +135,11 @@ and `isac`. Options include `mac`, `emac`, `div`, `usp` and `float`.
 
 Use an EMAC part for the four accumulators and their extension registers.
 For GNU syntax the half-register suffix attaches directly to its name,
-for example `macw %d1u,%a2l,(%a4),%d5,%acc3`. Some parallel load encodings
-and the V4e divide option differ between reference assemblers. rsasm uses
-the GNU encodings and processor flags.
+for example `macw %d1u,%a2l,(%a4),%d5,%acc3`. The [ColdFire Programmer’s Reference Manual](https://www.nxp.com/docs/en/reference-manual/CFPRM.pdf),
+revision 3, pages 6-6 and 6-7, specifies that parallel loads invert the
+low accumulator-select bit in the opcode. Bits 7 and 6 in the extension
+word select register halves for word operands. rsasm clears both for
+long operands. For V4e, select `no-div` to disable hardware divide.
 
 ### Apollo AC68080
 

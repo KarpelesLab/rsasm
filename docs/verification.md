@@ -54,12 +54,18 @@ $ tools/mc-diff/run.sh      # needs llvm-mc and llvm-objcopy
 $ tools/link-diff/run.sh    # needs cross binutils with ld
 $ tools/flat-diff/run.sh    # needs cross binutils with ld, and llvm-mc
 $ tools/xas-diff/run.sh     # needs tools/oracles/build.sh
+$ tools/vasm-check/run.sh   # needs tools/oracles/build.sh vasm-all
 $ tools/nasm-diff/run.sh    # needs NASM from tools/oracles/build.sh
 $ tools/multiarch-diff/run.sh  # needs all of the above
 $ tools/dwarf-diff/run.sh   # needs llvm-mc and tools/oracles/build.sh
 $ tools/coff-diff/run.sh    # needs llvm-mc and tools/oracles/build.sh
 $ tools/macho-diff/run.sh   # needs llvm-mc, llvm-readobj and llvm-objdump
 ```
+
+The [vasm comparisons](../tools/vasm-check) assemble complete programs
+for the classic CPU profiles and compare non-empty binary images. The
+[Rust tests](../tests/classic.rs) check instruction fields independently,
+including places where vasm and the manual disagree.
 
 For cross tools, see [the build script](../tools/oracles/build.sh).
 The CI workflow cancels superseded runs for the same branch or pull

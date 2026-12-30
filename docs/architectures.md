@@ -2,8 +2,35 @@
 
 [Documentation](README.md) · [Project overview](../README.md)
 
-Run `rsasm --list-arch` to see which targets your build includes. The table
-counts cases in the instruction comparison suites at the time of the survey.
+## Processor selection
+
+Run `rsasm --list-arch` to see the targets in your build. Pass a target
+name to `-a`. The guides below cover aliases, source syntax, instruction
+availability and processor-specific differences.
+
+| Family | Example target names | Guide |
+|---|---|---|
+| MOS, Commodore, Hudson and WDC | `6502`, `65c02`, `65ce02`, `6502dtv`, `45gs02`, `huc6280`, `65802`, `65816` | [6502 variants](retro-variants.md#6502-family) |
+| Zilog, Intel, Sharp and Rabbit | `z80`, `i8080`, `i8085`, `gbz80`, `z180`, `rcm2k`, `rcm3k`, `rcm4k` | [Z80 variants](retro-variants.md) |
+| Motorola, Hitachi, Turbo9 and Konami | `6800`, `6801`, `6803`, `68hc11`, `6809`, `6309`, `turbo9`, `konami2`, `konami2ext`, `68hc12` | [Motorola processors](motorola.md) |
+| Atari Jaguar | `jaguar-gpu`, `jaguar-dsp` | [GPU and DSP](classic.md#atari-jaguar) |
+| DEC | `pdp11` with EIS and FIS | [PDP-11](classic.md#dec-pdp-11) |
+| Sony and SunPlus | `spc700`, `unsp`, `unsp11` | [SPC700](classic.md#sony-spc700) and [μnSP](classic.md#sunplus-μnsp) |
+| Virtual processors | `sweet16`, `tr3200` | [SWEET16](classic.md#apple-ii-sweet16) and [TR3200](classic.md#trillek-tr3200) |
+| IA-32 and early Arm | `ia32`, `8086`, `80386`, `armv1` through `armv4`, `armv4t`, `thumbv4t` | [Processor profiles](classic-variants.md) |
+| Motorola 68k and ColdFire | `68000` through `68060`, `68020,68881,68851`, `cpu32`, `68080`, `cfv2`, `cfv3`, `cfv4`, `cfv4e`, `mcf5475` | [Processor profiles](classic-variants.md) and [ColdFire models](../tools/vasm-check/coldfire.txt) |
+| IBM POWER and PowerPC | `power`, `ppc403`, `ppc405`, `ppc440`, `ppc460`, `ppc601`, `ppc750`, `ppc7400`, `ppc860`, `booke`, `e300`, `e500` | [Processor profiles](classic-variants.md) |
+
+The first seven rows use the `retro` Cargo feature and produce
+[flat binary or Intel HEX](usage.md#flat-images) output. See the
+[vasm comparison programs](../tools/vasm-check) for runnable examples.
+A CPU profile selects a set of encodings. It does not simulate hardware or
+infer changes in runtime processor state.
+
+## Instruction suite survey
+
+The following counts cover the earlier comparison suites. The separate
+processor-profile programs above are excluded from these counts.
 One case can exercise several instructions. See [verification](verification.md)
 for the ISA and ABI checks and [limitations](limitations.md) for known gaps.
 

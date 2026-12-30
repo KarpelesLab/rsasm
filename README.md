@@ -44,8 +44,9 @@ rsasm -a x86-64 -d nasm -f bin --hex answer.asm
 ## Targets and formats
 
 `rsasm --list-arch` shows the targets in your build. The default includes
-16 backends covering x86, Arm, AArch64, RISC-V, PowerPC, MIPS, SPARC, m68k,
-SuperH and several embedded and 8-bit families.
+x86, Arm, AArch64, RISC-V, POWER and PowerPC, MIPS, SPARC, m68k, ColdFire,
+SuperH and [embedded and retro processors](docs/architectures.md#processor-selection).
+Use `-f bin` or `-f ihex` for the flat-image targets.
 
 | To produce | Use |
 |---|---|
