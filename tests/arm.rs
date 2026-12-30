@@ -782,6 +782,21 @@ fn thumb_32_bit_loads_and_stores() {
     tenc("tbh [r0, r1, lsl 1]", "d0 e8 11 f0");
 }
 
+/// Arm ARM LDM/STM T1 have no high base or high register list.
+/// A single transfer via SP can use LDR/STR T2 only for R0-R7.
+#[test]
+fn narrow_sp_transfer_preserves_the_register_and_direction() {
+    tenc("ldm.n sp, {r2}", "00 9a");
+    tenc("stm.n r13, {r5}", "00 95");
+    for op in ["ldm", "stm", "ldmia", "stmia"] {
+        for rt in [8, 9, 10, 11, 12, 14] {
+            let src = format!("{op}.n r13, {{r{rt}}}");
+            let err = errors_for("thumb", &src);
+            assert!(err.contains("16-bit instruction"), "{src}: {err}");
+        }
+    }
+}
+
 /// `cbz` and `cbnz` reach 4 to 130 bytes forward and have no relocation, so
 /// a target further off is an error rather than a wider instruction.
 #[test]

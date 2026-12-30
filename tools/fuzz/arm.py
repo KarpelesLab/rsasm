@@ -22,8 +22,8 @@ SHAPES below instead, written out by hand.
     agree       all three assemblers produced the same result.
     rsasm       GNU as and llvm-mc agree and rsasm does not (or rsasm
                 panicked). These are the findings.
-    deviation   the references agree and rsasm differs on purpose, as a
-                rule in DEVIATIONS explains.
+    deviation   an independently checked rule in DEVIATIONS explains
+                why rsasm differs from one or both references.
     split       the references disagree. Listed with the one rsasm
                 follows (gas, mc or neither). Where a rule in
                 KNOWN_SPLITS explains the disagreement and rsasm follows
@@ -1269,7 +1269,29 @@ def rsasm_subtracts_from_the_program_counter(g, m, r, ctx):
             and g[0] == "ok" and m[0] == "ok" and r[0] == "ok")
 
 
+def thumb_high_register_narrow_sp_transfer(g, m, r, ctx):
+    """Arm ARM LDM/STM T1 require a low base and low register list.
+    A single SP-relative LDR/STR T2 also has only three Rt bits. GNU as
+    lets bit 3 spill into the opcode, while llvm-mc ignores .n entirely.
+    Recognize only these two encodings and a width diagnostic.
+    """
+    if not (ctx["thumb"] and g[0] == m[0] == "ok" and r[0] == "err"
+            and "cannot be encoded in Thumb as a 16-bit instruction" in r[1]):
+        return False
+    match = re.fullmatch(r"(ldm|stm)(?:ia)?\.n\s+(?:sp|r13),\s*\{r(8|9|1[0-2]|14)\}",
+                         ctx["text"], re.IGNORECASE)
+    if not match:
+        return False
+    load = match[1].lower() == "ldm"
+    rt = int(match[2])
+    narrow = (0x9800 if load else 0x9000) | (rt << 8)
+    wide = (0xe89d if load else 0xe88d).to_bytes(2, "little") + (1 << rt).to_bytes(2, "little")
+    return (g[1][0] == narrow.to_bytes(2, "little") and m[1][0] == wide
+            and not g[1][1] and not m[1][1])
+
+
 DEVIATIONS = [
+    ("thumb-high-register-narrow-sp-transfer", thumb_high_register_narrow_sp_transfer),
     ("subtracts-from-the-program-counter", rsasm_subtracts_from_the_program_counter),
     ("a-negated-thumb-immediate-narrowed", rsasm_narrows_a_negated_immediate),
     ("a-condition-on-vaddl-or-vsubl",
