@@ -564,7 +564,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     let (syms, sym_index) = collect_symbols(asm, &secs, &sec_number, nasm);
     if asm.addrsig.emit {
         let i = sec_number[&addrsig_id] as usize - 1;
-        secs[i].data = asm.addrsig.bytes(&sym_index);
+        secs[i].data = asm.addrsig.bytes(|id| sym_index.get(&id).copied());
     }
 
     // ---- lay the file out -------------------------------------------------

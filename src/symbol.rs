@@ -103,7 +103,9 @@ impl Symbol {
 #[non_exhaustive]
 pub struct SymbolTable {
     syms: Vec<Symbol>,
-    by_name: HashMap<Name, SymbolId>,
+    // The interner assigns dense indices. Using them directly keeps
+    // repeated symbol references out of a second hash table.
+    by_name: Vec<Option<SymbolId>>,
     /// For each numeric local label `N`, the synthetic symbols created for it,
     /// in definition order.
     locals: HashMap<u32, LocalSlots>,
@@ -152,14 +154,14 @@ impl SymbolTable {
     }
 
     pub fn lookup(&self, name: Name) -> Option<SymbolId> {
-        self.by_name.get(&name).copied()
+        self.by_name.get(name.index()).copied().flatten()
     }
 
     /// Finds `name`, creating an undefined entry if it is new.
     /// Not API.
     #[doc(hidden)]
     pub fn intern(&mut self, name: Name, span: Span) -> SymbolId {
-        if let Some(&id) = self.by_name.get(&name) {
+        if let Some(id) = self.lookup(name) {
             return id;
         }
         let id = self.push(Symbol {
@@ -181,7 +183,10 @@ impl SymbolTable {
             declared_local: false,
             zero_page: false,
         });
-        self.by_name.insert(name, id);
+        if name.index() >= self.by_name.len() {
+            self.by_name.resize(name.index() + 1, None);
+        }
+        self.by_name[name.index()] = Some(id);
         id
     }
 

@@ -25,10 +25,10 @@ pub(crate) struct AddrSig {
 }
 
 impl AddrSig {
-    fn bytes(&self, indices: &std::collections::HashMap<crate::symbol::SymbolId, u32>) -> Vec<u8> {
+    fn bytes(&self, index_of: impl Fn(crate::symbol::SymbolId) -> Option<u32>) -> Vec<u8> {
         let mut bytes = Vec::new();
         for id in &self.symbols {
-            if let Some(&index) = indices.get(id) {
+            if let Some(index) = index_of(*id) {
                 crate::dwarf::push_uleb(&mut bytes, u64::from(index));
             }
         }

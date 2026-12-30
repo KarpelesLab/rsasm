@@ -445,12 +445,14 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
 
     // ---- build the symbol table ------------------------------------------
     let (syms, first_global) = collect_symbols(asm, &sec_index, &mut strtab, &groups);
-    let sym_index: HashMap<SymbolId, u32> = syms
-        .iter()
-        .enumerate()
-        // +1 for the reserved null entry.
-        .filter_map(|(i, s)| Some((s.id?, i as u32 + 1)))
-        .collect();
+    // Symbol ids are dense. ELF index zero is reserved for STN_UNDEF,
+    // so it doubles as the marker for a symbol omitted from the object.
+    let mut sym_index = vec![0u32; asm.symbols.len()];
+    for (i, sym) in syms.iter().enumerate() {
+        if let Some(id) = sym.id {
+            sym_index[id.0 as usize] = i as u32 + 1;
+        }
+    }
 
     // Relocation sections, one per section that needs them.
     let mut relocs_by_section: HashMap<SectionId, Vec<&crate::assembler::Relocation>> =
@@ -566,7 +568,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     for group in groups {
         let sh = &mut shdrs[group.index as usize];
         sh.link = u32::from(symtab_idx);
-        sh.info = sym_index[&group.signature];
+        sh.info = sym_index[group.signature.0 as usize];
         buf.pad_to(4);
         sh.offset = buf.len();
         buf.u32(if group.comdat { GRP_COMDAT } else { 0 });
@@ -599,10 +601,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         buf.pad_to(class.table_align());
         shdrs[*idx as usize].offset = buf.len();
         for r in &relocs_by_section[sid] {
-            let sym = r
-                .symbol
-                .and_then(|s| sym_index.get(&s).copied())
-                .unwrap_or(0);
+            let sym = r.symbol.map_or(0, |id| sym_index[id.0 as usize]);
             buf.addr(r.offset);
             match class {
                 // ELF32 packs the symbol index into the top 24 bits and the
@@ -633,7 +632,10 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         let sh = &mut shdrs[idx];
         sh.link = u32::from(symtab_idx);
         sh.offset = buf.len();
-        buf.out.extend(asm.addrsig.bytes(&sym_index));
+        buf.out.extend(asm.addrsig.bytes(|id| {
+            let i = sym_index[id.0 as usize];
+            (i != 0).then_some(i)
+        }));
         sh.size = buf.len() - sh.offset;
     }
 
@@ -765,8 +767,10 @@ fn collect_symbols(
     // Relocations normally name a local label's section instead, but some
     // have to name the label itself (see `RelocSymbol`), and those labels
     // have to be written even when the assembler made them up.
-    let named: std::collections::HashSet<SymbolId> =
-        asm.relocs.iter().filter_map(|r| r.symbol).collect();
+    let mut named = vec![false; asm.symbols.len()];
+    for id in asm.relocs.iter().filter_map(|r| r.symbol) {
+        named[id.0 as usize] = true;
+    }
     let mut temps = 0;
 
     for (id, sym) in asm.symbols.iter() {
@@ -778,7 +782,7 @@ fn collect_symbols(
         // llvm-mc's style.
         let temp_name;
         let raw = if sym.local_number.is_some() || is_synthetic {
-            if !named.contains(&id) {
+            if !named[id.0 as usize] {
                 continue;
             }
             temp_name = format!(".Ltmp{temps}");
@@ -811,7 +815,7 @@ fn collect_symbols(
         if raw.starts_with(".L")
             && sym.binding == Binding::Local
             && sym.is_defined()
-            && !named.contains(&id)
+            && !named[id.0 as usize]
         {
             continue;
         }

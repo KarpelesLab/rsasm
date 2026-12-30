@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 /// An interned string. Cheap to copy, compare and hash.
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -24,8 +25,10 @@ impl fmt::Debug for Name {
 
 #[derive(Default)]
 pub struct Interner {
-    map: HashMap<Box<str>, Name>,
-    strings: Vec<Box<str>>,
+    // Both directions share one allocation per spelling. Keep the
+    // interner Send + Sync for callers assembling in worker threads.
+    map: HashMap<Arc<str>, Name>,
+    strings: Vec<Arc<str>>,
 }
 
 impl Interner {
@@ -38,9 +41,9 @@ impl Interner {
             return n;
         }
         let n = Name(self.strings.len() as u32);
-        let boxed: Box<str> = s.into();
-        self.strings.push(boxed.clone());
-        self.map.insert(boxed, n);
+        let spelling: Arc<str> = s.into();
+        self.strings.push(Arc::clone(&spelling));
+        self.map.insert(spelling, n);
         n
     }
 
