@@ -111,6 +111,59 @@ scope. The named scopes must already exist. The final symbol can be defined
 later. For a closed procedure or named scope that emits code or data in one
 section, `.sizeof(name)` gives its byte count after layout.
 
+### ca65 structures and unions
+
+Use `.struct` and `.union` to define field offsets without emitting bytes.
+A structure lays out its fields consecutively. Union fields share a starting
+offset and the largest field determines the union size.
+
+```asm
+.struct Point
+        left    .word
+        top     .word
+.endstruct
+
+.struct Line
+        ink     .byte
+        points  .tag Point 2
+.endstruct
+
+lines:  .tag Line, 2
+        lda lines + Line::points + Point::top
+        .byte .sizeof(Line), .sizeof(lines)
+```
+
+Here `Line::points` is 1 and `Point::top` is 2. Each line occupies nine
+bytes, so `.tag Line, 2` reserves 18 bytes. Inside a declaration the count
+follows the type without a comma. Embedding a type with `.tag` allocates
+its size. Use the embedded type’s own name to look up its fields.
+
+| Allocator | Bytes per element |
+|---|---|
+| `.byte`, `.res` | 1 |
+| `.word`, `.addr`, `.dbyt`, `.dbyte` | 2 |
+| `.faraddr` | 3 |
+| `.dword` | 4 |
+| `.tag Type` | `.sizeof(Type)` |
+
+Only `.res` requires a count. Use a positive constant for the count.
+ca65 2.19 spells the double-byte allocator `.dbyt`. The spelling `.dbyte`
+in its manual also works inside declarations.
+
+Named nested declarations start at offset 0 in a new scope. Anonymous
+declarations share the enclosing scope and inherit its current offset.
+Inside a declaration, `.org` changes the next field’s offset without
+adding padding. For example, this register block has a size of three
+bytes and `Port::data` equals `$2001`.
+
+```asm
+.struct Port
+        .org $2000
+        status .byte
+        data   .word
+.endstruct
+```
+
 ### Commodore and MEGA65
 
 On the 65CE02, 4510 and 45GS02, use `lda ($20),z` for Z-indexed indirection

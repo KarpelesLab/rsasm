@@ -1,6 +1,8 @@
 //! ca65 lexical scopes, including forward references to names which
 //! shadow a symbol in an enclosing scope.
 
+mod records;
+
 use std::collections::{HashMap, HashSet};
 
 use crate::assembler::Assembler;
@@ -57,14 +59,27 @@ pub(crate) fn join_names(
 }
 
 pub(super) fn directive(name: &str) -> bool {
-    matches!(name, ".scope" | ".proc" | ".endscope" | ".endproc")
+    matches!(
+        name,
+        ".scope"
+            | ".proc"
+            | ".endscope"
+            | ".endproc"
+            | ".struct"
+            | ".union"
+            | ".endstruct"
+            | ".endunion"
+            | ".tag"
+    )
 }
 
 #[derive(Default)]
 pub(crate) struct Scopes {
     stack: Vec<Frame>,
     known: HashSet<String>,
-    sizes: HashMap<String, Name>,
+    sizes: HashMap<String, TokKind>,
+    records: Vec<records::Record>,
+    types: HashMap<String, i64>,
     // Search paths for unqualified forward references. An explicit
     // definition of foo::bar may appear even after foo has closed.
     fallbacks: HashMap<Name, (Name, Name)>,
@@ -86,6 +101,9 @@ impl Scopes {
         for frame in &self.stack {
             diags.error(frame.span, format!("unclosed `{}`", frame.directive));
         }
+        for record in &self.records {
+            diags.error(record.span, format!("unclosed `{}`", record.directive));
+        }
         if !self.fallbacks.is_empty() {
             for node in &mut exprs.nodes {
                 if let ExprKind::Sym(name) = &mut node.kind {
@@ -103,14 +121,15 @@ impl Scopes {
     }
 
     fn prefix(&self) -> &str {
-        self.stack.last().map_or("", |frame| frame.prefix.as_str())
+        self.prefixes().next().unwrap()
     }
 
     fn prefixes(&self) -> impl Iterator<Item = &str> {
-        self.stack
+        self.records
             .iter()
             .rev()
-            .map(|frame| frame.prefix.as_str())
+            .filter_map(|record| record.prefix.as_deref())
+            .chain(self.stack.iter().rev().map(|frame| frame.prefix.as_str()))
             .chain(std::iter::once(""))
     }
 
@@ -141,7 +160,7 @@ impl Scopes {
         let text = asm.interner.get(name);
         if text.contains("::") {
             self.explicit(asm, name, span)
-        } else if self.stack.is_empty() || text.contains('\0') {
+        } else if self.prefix().is_empty() || text.contains('\0') {
             name
         } else {
             asm.interner.intern(&format!("{}{text}", self.prefix()))
@@ -161,6 +180,9 @@ impl Scopes {
         }
         if text.contains("::") {
             return self.explicit(asm, name, span);
+        }
+        if !self.records.is_empty() {
+            return self.definition(asm, name, span);
         }
         if self.stack.is_empty() || text.starts_with('.') {
             return name;
@@ -300,7 +322,7 @@ impl Scopes {
                 let path = frame.prefix.trim_end_matches("::");
                 let name = asm.interner.intern(&format!(".L\0size.{path}"));
                 asm.set_symbol(name, size, span);
-                self.sizes.insert(path.to_owned(), name);
+                self.sizes.insert(path.to_owned(), TokKind::Ident(name));
             }
         }
         for (key, (local, name)) in frame.pending {
@@ -340,7 +362,7 @@ impl Scopes {
                         .find_map(|prefix| self.sizes.get(&format!("{prefix}{raw}")))
                 };
                 let kind = if let Some(&size) = value {
-                    TokKind::Ident(size)
+                    size
                 } else {
                     asm.diags.error(span, format!("size of `{raw}` is unknown"));
                     TokKind::Int(0)
@@ -355,6 +377,9 @@ impl Scopes {
     }
 
     pub(crate) fn process(&mut self, asm: &mut Assembler, stmt: &mut Statement) {
+        if self.record_statement(asm, stmt) {
+            return;
+        }
         for label in &mut stmt.labels {
             if let LabelDef::Named(name, span) = label {
                 *name = self.definition(asm, *name, *span);
@@ -367,6 +392,11 @@ impl Scopes {
             Some(Body::Directive { name, .. }) => {
                 let word = asm.interner.get(name);
                 match word {
+                    ".tag" => {
+                        self.sizes(asm, stmt);
+                        self.allocate_tag(asm, stmt);
+                        return;
+                    }
                     ".proc" | ".scope" => {
                         self.open(asm, stmt, word == ".proc");
                         stmt.body = None;
