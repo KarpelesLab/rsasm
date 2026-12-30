@@ -1291,10 +1291,20 @@ impl Assembler {
         Some(n)
     }
 
+    /// An object can only use numbers and differences within one section
+    /// as constants. Flat images already know the addresses of all sections.
+    fn resolve_absolute(&self, v: Value) -> Option<i64> {
+        if self.options.relocatable {
+            self.fold_distance(v)?.as_abs()
+        } else {
+            self.resolve_value(v)
+        }
+    }
+
     /// Evaluates an expression, ignoring errors (the caller reports its own).
     fn eval_absolute_quiet(&mut self, e: ExprRef) -> Option<i64> {
         match self.eval(e) {
-            Ok(v) => self.resolve_value(v),
+            Ok(v) => self.resolve_absolute(v),
             Err(_) => self.placement_free_value(e),
         }
     }
@@ -1899,6 +1909,70 @@ impl Assembler {
 
     // ---- writing ----------------------------------------------------------
 
+    /// Turn a settled space into bytes before applying fixups. A symbolic
+    /// fill needs the same fixup as a `.byte` at each offset. Keep a single
+    /// copy of that fixup here, even for a long run.
+    fn space_fixup(
+        &mut self,
+        si: usize,
+        fi: usize,
+        fill: ExprRef,
+        count: u64,
+    ) -> Option<(u32, FixupKind)> {
+        let span = self.exprs.span(fill);
+        if count == 0 {
+            return None;
+        }
+        let value = match self.eval(fill) {
+            Ok(v) => {
+                if !self.options.relocatable
+                    && let Some(id) = v
+                        .plus
+                        .into_iter()
+                        .chain(v.minus)
+                        .find(|&id| self.symbol_addr(id).is_none())
+                {
+                    let name = self.display_name(id);
+                    self.diags
+                        .error(span, format!("undefined symbol `{name}` in `.space` fill"));
+                    return None;
+                }
+                self.resolve_absolute(v)
+            }
+            Err(err) => match self.placement_free_value(fill) {
+                Some(n) => Some(n),
+                None => {
+                    self.diags.emit(err.into_diagnostic());
+                    return None;
+                }
+            },
+        };
+        if self.sections[si].kind == SectionKind::Nobits {
+            if value != Some(0) {
+                self.diags
+                    .warning(span, "ignoring fill value in a section with no file space");
+            }
+            return None;
+        }
+        let (byte, fixup) = match value {
+            Some(n) => (n as u8, None),
+            None => {
+                let Ok(n) = u32::try_from(count) else {
+                    self.diags
+                        .error(span, "too many byte relocations in `.space`");
+                    return None;
+                };
+                let reloc = self.frag_arch(si, fi).0.data_reloc(1, false).unwrap_or(0);
+                (0, Some((n, FixupKind::data(1).with_reloc(reloc))))
+            }
+        };
+        self.sections[si].frags[fi].kind = FragKind::Bytes {
+            variants: vec![crate::section::Variant::new(vec![byte; count as usize])],
+            chosen: 0,
+        };
+        fixup
+    }
+
     fn apply_fixups(&mut self) {
         let mut relocs = Vec::new();
         // Under a REL psABI the addend lives in the field being relocated
@@ -1923,6 +1997,7 @@ impl Assembler {
             let id = SectionId(si as u32);
             for fi in 0..self.sections[si].frags.len() {
                 let frag_off = self.sections[si].frags[fi].offset;
+                let mut repeat = 1;
                 let list: Vec<(u32, ExprRef, FixupKind, Span)> =
                     match &self.sections[si].frags[fi].kind {
                         FragKind::Bytes { variants, chosen } => variants[*chosen]
@@ -1930,6 +2005,14 @@ impl Assembler {
                             .iter()
                             .map(|f| (f.offset, f.expr, f.kind, f.span))
                             .collect(),
+                        FragKind::Space { fill, resolved, .. } => {
+                            let fill = *fill;
+                            let Some((n, kind)) = self.space_fixup(si, fi, fill, *resolved) else {
+                                continue;
+                            };
+                            repeat = n;
+                            vec![(0, fill, kind, self.exprs.span(fill))]
+                        }
                         FragKind::Leb128 {
                             value,
                             signed: false,
@@ -1950,7 +2033,10 @@ impl Assembler {
                         }
                         _ => continue,
                     };
-                for (off, e, mut kind, span) in list {
+                let fields = list.into_iter().flat_map(|(off, e, kind, span)| {
+                    (0..repeat).map(move |i| (off + i, e, kind, span))
+                });
+                for (off, e, mut kind, span) in fields {
                     let at = frag_off + off as u64;
                     // A branch that becomes another instruction is rewritten
                     // before its field is filled in, and filled in as the new
@@ -2948,7 +3034,7 @@ impl Assembler {
         sym
     }
 
-    /// Turns alignment, `.org` and `.space` fragments into real bytes so the
+    /// Turns alignment, `.org` and LEB128 fragments into real bytes so the
     /// output writers only ever see byte runs.
     fn materialize(&mut self) {
         for si in 0..self.sections.len() {
@@ -2982,10 +3068,8 @@ impl Assembler {
                         }
                     }
                     FragKind::Org { fill, .. } => vec![*fill; size],
-                    FragKind::Space { fill, .. } => {
-                        let byte = self.eval_absolute_quiet(*fill).unwrap_or(0) as u8;
-                        vec![byte; size]
-                    }
+                    // Space fills were handled alongside byte fixups above.
+                    FragKind::Space { .. } => continue,
                     FragKind::Leb128 { encoded, .. } => encoded.clone(),
                 };
                 debug_assert_eq!(bytes.len(), size, "materialized fragment changed size");

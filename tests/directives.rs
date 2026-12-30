@@ -80,6 +80,21 @@ fn space_fill_and_zero() {
 }
 
 #[test]
+fn space_requires_an_absolute_size_and_a_resolvable_fill() {
+    assert!(errors(".byte 7\nlab: .space lab").contains("absolute"));
+    assert!(errors("a: nop\n.data\nb: .space b-a").contains("absolute"));
+    assert_eq!(text("a: .short 7\nb: .space b-a,b-a"), [7, 0, 2, 2]);
+    for src in [".space 3,missing", ".space 3,4/0"] {
+        let asm = assemble_flat(src, 0);
+        assert!(asm.diags.has_errors(), "{src}");
+    }
+    assert!(errors(".space 3,4/0").contains("division by zero"));
+    let asm = assemble_flat("a: .space 3,a", 42);
+    assert!(!asm.diags.has_errors());
+    assert_eq!(section(&asm, ".text"), [42; 3]);
+}
+
+#[test]
 fn alignment() {
     // An explicit fill byte is honoured.
     assert_eq!(

@@ -48,6 +48,21 @@ fn align(asm: &Assembler, name: &str) -> u64 {
 
 #[cfg(feature = "x86")]
 #[test]
+fn gas_space_relocates_each_symbolic_fill_byte() {
+    for (arch, kind, addend, byte) in [("x86-64", 14, 1, 0), ("i386", 22, 1, 1)] {
+        let asm = assemble_for(arch, ".byte 7\n.space 3,missing+1");
+        assert_eq!(
+            relocs(&asm),
+            (1..=3)
+                .map(|off| reloc(off, kind, "missing", addend))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(section(&asm, ".text"), [7, byte, byte, byte]);
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn gas_relocations_keep_the_addend_from_the_time_of_use() {
     let asm = assemble(".set n,1\n.long target+n\n.set n,3\ntarget: ret");
     assert_eq!(relocs(&asm), vec![reloc(0, 10, ".text", 5)]);
