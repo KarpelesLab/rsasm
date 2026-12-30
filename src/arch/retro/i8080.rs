@@ -109,7 +109,7 @@ impl Arg {
 
 fn parse_args(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>) -> Option<Vec<Arg>> {
     let mut out = Vec::new();
-    for part in common::operands(insn.operands) {
+    for part in insn.cursor().comma_slices() {
         let span = common::span_of(part, insn.span);
         let name = common::sole_ident(cx, part);
         // Register names are reserved, so `mvi a,b` is an error rather than

@@ -101,28 +101,56 @@ impl<'a> Cursor<'a> {
     /// inside `()`, `[]` or `{}`. Used to break an operand list apart before
     /// handing each piece to an architecture's operand parser.
     pub fn split_commas(&self) -> Vec<&'a [Token]> {
+        self.comma_slices().collect()
+    }
+
+    /// The same split for callers which consume the operands only once.
+    /// An empty list has no entries. A trailing comma has an empty entry.
+    pub(crate) fn comma_slices(&self) -> impl Iterator<Item = &'a [Token]> + use<'a> {
         let rest = self.rest();
-        let mut out = Vec::new();
         let mut depth = 0i32;
-        let mut start = 0usize;
-        let mut saw_any = false;
-        for (i, t) in rest.iter().enumerate() {
+        rest.split(move |t| {
             match t.kind {
                 TokKind::Punct(Punct::LParen | Punct::LBracket | Punct::LBrace) => depth += 1,
                 TokKind::Punct(Punct::RParen | Punct::RBracket | Punct::RBrace) => depth -= 1,
-                TokKind::Punct(Punct::Comma) if depth <= 0 => {
-                    out.push(&rest[start..i]);
-                    start = i + 1;
-                    saw_any = true;
-                    continue;
-                }
+                TokKind::Punct(Punct::Comma) if depth <= 0 => return true,
                 _ => {}
             }
-            saw_any = true;
-        }
-        if saw_any || start < rest.len() {
-            out.push(&rest[start..]);
-        }
-        out
+            false
+        })
+        .filter(move |_| !rest.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commas_keep_missing_operands_and_nested_groups() {
+        use Punct::*;
+        let lengths = |punctuation: &[Punct]| {
+            let tokens: Vec<_> = punctuation
+                .iter()
+                .map(|&p| Token {
+                    kind: TokKind::Punct(p),
+                    span: Span::DUMMY,
+                    preceded_by_space: false,
+                })
+                .collect();
+            Cursor::new(&tokens)
+                .comma_slices()
+                .map(<[Token]>::len)
+                .collect::<Vec<_>>()
+        };
+        assert!(lengths(&[]).is_empty());
+        assert_eq!(lengths(&[Comma, Comma]), [0, 0, 0]);
+        assert_eq!(
+            lengths(&[
+                Plus, Comma, LParen, LBracket, Comma, RBracket, RParen, Comma, LBrace, Comma,
+                RBrace, Comma
+            ]),
+            [1, 5, 3, 0]
+        );
     }
 }

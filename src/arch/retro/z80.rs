@@ -336,7 +336,7 @@ fn emit_slot(enc: &mut Enc, slot: &Slot, opcode: u8) {
 }
 
 fn parse_args(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>) -> Option<Vec<Arg>> {
-    parse_parts(cx, &common::operands(insn.operands), insn.span, false)
+    parse_parts(cx, insn.cursor().comma_slices(), insn.span, false)
 }
 
 // RGBDS permits brackets around an entire memory operand. Recognise them
@@ -347,14 +347,14 @@ fn memory_operand(part: &[Token], brackets: bool) -> bool {
             && matches!(part, [l, .., r] if l.is_punct(Punct::LBracket) && r.is_punct(Punct::RBracket)))
 }
 
-fn parse_parts(
+fn parse_parts<'t>(
     cx: &mut AsmCtx<'_>,
-    parts: &[&[Token]],
+    parts: impl IntoIterator<Item = &'t [Token]>,
     fallback: Span,
     brackets: bool,
 ) -> Option<Vec<Arg>> {
-    let mut out = Vec::with_capacity(parts.len());
-    for &part in parts {
+    let mut out = Vec::new();
+    for part in parts {
         let span = common::span_of(part, fallback);
         if part.is_empty() {
             cx.error(span, "expected an operand");

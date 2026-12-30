@@ -475,9 +475,12 @@ enum Arg {
 }
 
 fn parse_index(cx: &AsmCtx<'_>, toks: &[crate::lexer::Token]) -> Option<Index> {
-    match common::sole_ident(cx, toks)?.as_str() {
-        "x" => Some(Index::X),
-        "y" => Some(Index::Y),
+    let [token] = toks else {
+        return None;
+    };
+    match cx.name(token.ident()?) {
+        "x" | "X" => Some(Index::X),
+        "y" | "Y" => Some(Index::Y),
         _ => None,
     }
 }
@@ -533,12 +536,11 @@ fn brackets(tokens: &[crate::lexer::Token]) -> Option<&[crate::lexer::Token]> {
 }
 
 fn parse_operand(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, forms: &[(Mode, u8)]) -> Option<Arg> {
-    let parts = common::operands(insn.operands);
+    let mut parts = insn.cursor().comma_slices();
     let whole = insn.span;
-    match parts.as_slice() {
-        [] => Some(Arg::Implied),
-        [part] => {
-            let part = *part;
+    match (parts.next(), parts.next(), parts.next()) {
+        (None, _, _) => Some(Arg::Implied),
+        (Some(part), None, _) => {
             let span = common::span_of(part, whole);
             let Some((first, after)) = part.split_first() else {
                 cx.error(span, "expected an operand");
@@ -574,9 +576,10 @@ fn parse_operand(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, forms: &[(Mode, u8
             }
             if common::parenthesised(part) {
                 let inner = common::inside_parens(part);
-                match Cursor::new(inner).split_commas().as_slice() {
-                    [_] | [] => {}
-                    [base, index] => {
+                let mut items = Cursor::new(inner).comma_slices();
+                match (items.next(), items.next(), items.next()) {
+                    (_, None, _) => {}
+                    (Some(base), Some(index), None) => {
                         if parse_index(cx, index) != Some(Index::X) {
                             cx.error(span, "expected `x` in an indexed indirect operand");
                             return None;
@@ -623,8 +626,7 @@ fn parse_operand(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, forms: &[(Mode, u8
             let e = common::expr_of(cx, part, span)?;
             Some(Arg::Direct(e, None, size, span))
         }
-        [base, idx] => {
-            let (base, idx) = (*base, *idx);
+        (Some(base), Some(idx), None) => {
             let span = common::span_of(base, whole).to(common::span_of(idx, whole));
             if opcode_for(forms, IndZ).is_some()
                 && common::sole_ident(cx, idx).as_deref() == Some("z")
@@ -670,7 +672,8 @@ fn parse_operand(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, forms: &[(Mode, u8
                     return None;
                 }
                 let inner = common::inside_parens(base);
-                if let [disp, reg] = common::operands(inner).as_slice()
+                let mut items = Cursor::new(inner).comma_slices();
+                if let (Some(disp), Some(reg), None) = (items.next(), items.next(), items.next())
                     && matches!(common::sole_ident(cx, reg).as_deref(), Some("s" | "sp"))
                 {
                     return Some(Arg::Indirect(

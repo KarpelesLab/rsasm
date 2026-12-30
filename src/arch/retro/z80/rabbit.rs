@@ -268,8 +268,8 @@ pub(crate) fn assemble(
     if !is_mnemonic(cpu, m) {
         return common::unknown(cx, insn.mnemonic_span, cpu.identity().0, m);
     }
-    let mut args = common::operands(rest)
-        .into_iter()
+    let mut args = crate::cursor::Cursor::new(rest)
+        .comma_slices()
         .map(|t| Op::parse(cx, t, insn.span))
         .collect::<Option<Vec<_>>>()?;
     if let Some(dst) = destination(m, &mut args)

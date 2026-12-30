@@ -295,9 +295,8 @@ impl Enc {
 }
 
 pub fn assemble(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, m: &str) -> Option<Vec<Variant>> {
-    let parts = common::operands(insn.operands);
-    let mut args = Vec::with_capacity(parts.len());
-    for part in &parts {
+    let mut args = Vec::new();
+    for part in insn.cursor().comma_slices() {
         args.push(parse_operand(cx, part, insn.span)?);
     }
     encode(cx, insn, m, &args)

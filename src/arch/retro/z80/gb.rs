@@ -125,7 +125,7 @@ pub(crate) fn assemble(
     if matches!(m, "ldi" | "ldd" | "ldhl") {
         return common::bad_operands(cx, span, m);
     }
-    let args = parse_parts(cx, &parts, span, true)?;
+    let args = parse_parts(cx, parts, span, true)?;
     if m == "swap" {
         if let [a] = args.as_slice()
             && let Some(slot) = slot_of(a)
