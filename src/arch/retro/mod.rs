@@ -69,6 +69,8 @@ targets! {
     Z80 => "z80" | "zilog-z80",
     Mos6502 => "6502" | "mos6502" | "m6502",
     C02 => "65c02" | "wdc02" | "w65c02" | "r65c02",
+    Ce02 => "65ce02" | "csg65ce02",
+    Mega65 => "45gs02" | "mega65",
     Dtv => "6502dtv" | "dtv" | "dtv02" | "65dtv02",
     HuC6280 => "huc6280" | "hu6280" | "6280",
     W802 => "65802" | "65c802" | "w65c802" | "802",
@@ -139,7 +141,7 @@ impl Architecture for Retro {
         // machine's real no-op rather than zero. On the 6502 zero is `BRK`.
         let nop = match self {
             Retro::Z80 | Retro::I8080 | Retro::Mcs51 => 0x00,
-            Mos6502 | C02 | Dtv | HuC6280 | W802 | W816 => 0xea,
+            Mos6502 | C02 | Ce02 | Mega65 | Dtv | HuC6280 | W802 | W816 => 0xea,
         };
         vec![nop; len as usize]
     }
@@ -180,6 +182,8 @@ impl Architecture for Retro {
             Retro::Z80 => z80::is_mnemonic,
             Mos6502 => mos6502::is_mnemonic,
             C02 => |n| mos6502::has_mnemonic(C02, n),
+            Ce02 => |n| mos6502::has_mnemonic(Ce02, n),
+            Mega65 => |n| mos6502::has_mnemonic(Mega65, n),
             Dtv => |n| mos6502::has_mnemonic(Dtv, n),
             HuC6280 => |n| mos6502::has_mnemonic(HuC6280, n),
             W802 | W816 => |n| mos6502::has_mnemonic(W816, n),
@@ -230,7 +234,7 @@ impl Architecture for Retro {
         let mnemonic = cx.name(insn.mnemonic).to_ascii_lowercase();
         match self {
             Retro::Z80 => z80::assemble(cx, insn, &mnemonic),
-            Mos6502 | C02 | Dtv | HuC6280 | W802 | W816 => {
+            Mos6502 | C02 | Ce02 | Mega65 | Dtv | HuC6280 | W802 | W816 => {
                 mos6502::assemble_for(*self, cx, insn, &mnemonic)
             }
             Retro::I8080 => i8080::assemble(cx, insn, &mnemonic),

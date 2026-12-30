@@ -153,3 +153,62 @@ fn wdc_register_widths_banks_and_long_branches() {
         reject("65816", s);
     }
 }
+
+#[test]
+fn commodore_65ce02_opcodes_and_branch_sizes() {
+    enc(
+        "65ce02",
+        "cle\nsee\ntsy\ntys\ninz\ndez\nneg\nasr\nasr $34\nasr $34,x\ntaz\ntza\ntab\ntba\nphz\nplz",
+        "02 03 0b 2b 1b 3b 42 43 44 34 54 34 4b 6b 5b 7b db fb",
+    );
+    enc(
+        "65ce02",
+        "ldz #1\nldz $12\nldz $2345,x\ncpz #1\ncpz $12\ncpz $2345\nstx $2345,y\nsty $2345,x",
+        "a3 01 ab 12 00 bb 45 23 c2 01 d4 12 dc 45 23 9b 45 23 8b 45 23",
+    );
+    enc(
+        "65ce02",
+        "jsr ($1234)\njsr ($1234,x)\nrts #4\nlda (1,sp),y\nsta (1,s),y\nadc (2),z\nphw #$1234\nphw $1234\naug $123456",
+        "22 34 12 23 34 12 62 04 e2 01 82 01 72 02 f4 34 12 fc 34 12 5c 56 34 12",
+    );
+    enc(
+        "65ce02",
+        "inw $34\ndew $34\nasw $1234\nrow $1234\nsmb0 1\nrmb7 2",
+        "e3 34 c3 34 cb 34 12 eb 34 12 87 01 77 02",
+    );
+    // The base address is PC+2 even when the instruction occupies three bytes.
+    enc(
+        "65ce02",
+        "top: bsr top\nlbra top\nbne top\nbne.w top\nbpl $300",
+        "63 fe ff 83 fb ff d0 f8 d3 f6 ff 13 f3 02",
+    );
+    let bytes = text_dialect("65ce02", EightBit, "bcs endlabel\n.res 128\nendlabel:");
+    assert_eq!(&bytes[..3], &[0xb3, 0x81, 0]);
+    reject("65ce02", "lda [$22],z");
+    reject("65ce02", "stp");
+    reject("65ce02", "lda ($23)");
+}
+
+#[test]
+fn mega65_extended_addresses_and_q_register() {
+    enc(
+        "45gs02",
+        "map\neom\nlda [$23],z\nsta ($12),z\nldq ($42)\nstq [$34]\nadcq $12\nsbcq $1234",
+        "5c ea ea b2 23 92 12 42 42 b2 42 42 42 ea 92 34 42 42 65 12 42 42 ed 34 12",
+    );
+    enc(
+        "mega65",
+        "orq $12\nandq $12\neorq $12\ncpq $12\nbitq $12\ninq q\ndeq\nasrq $12,x\nrorq $1234,x",
+        "42 42 05 12 42 42 25 12 42 42 45 12 42 42 c5 12 42 42 24 12 42 42 1a 42 42 3a 42 42 54 12 42 42 7e 34 12",
+    );
+    for bad in [
+        "ldq #1",
+        "bitq $1234,x",
+        "stq $34,x",
+        "lda [$12],y",
+        "ldq [$100]",
+        "aug $123456",
+    ] {
+        reject("45gs02", bad);
+    }
+}

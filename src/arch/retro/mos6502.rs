@@ -78,6 +78,10 @@ pub enum Mode {
     IndY,
     Rel,
     Rel16,
+    CeRel16,
+    IndZ,
+    LongIndZ,
+    Quad,
     Stack,
     StackY,
     Long,
@@ -87,6 +91,7 @@ pub enum Mode {
     AbsLongInd,
 }
 
+mod commodore;
 pub(super) mod wdc;
 
 use Mode::*;
@@ -95,10 +100,10 @@ impl Mode {
     /// Operand bytes after the opcode.
     pub fn operand_len(self) -> usize {
         match self {
-            Imp | Acc => 0,
-            Imm | Zp | ZpX | ZpY | ZpInd | IndX | IndY | Rel | Stack | StackY | LongInd
-            | LongIndY => 1,
-            Abs | AbsX | AbsY | Ind | AbsIndX | Rel16 | AbsLongInd => 2,
+            Imp | Acc | Quad => 0,
+            IndZ | LongIndZ | Imm | Zp | ZpX | ZpY | ZpInd | IndX | IndY | Rel | Stack | StackY
+            | LongInd | LongIndY => 1,
+            Abs | AbsX | AbsY | Ind | AbsIndX | Rel16 | CeRel16 | AbsLongInd => 2,
             Long | LongX => 3,
         }
     }
@@ -121,7 +126,10 @@ impl Mode {
             IndX => "(indirect,X)",
             IndY => "(indirect),Y",
             Rel => "relative",
-            Rel16 => "long relative",
+            Rel16 | CeRel16 => "long relative",
+            IndZ => "(indirect),Z",
+            LongIndZ => "[indirect],Z",
+            Quad => "Q register",
             Stack => "stack relative",
             StackY => "(stack relative),Y",
             Long => "long",
@@ -316,6 +324,11 @@ pub(super) fn has_mnemonic(cpu: Retro, name: &str) -> bool {
 /// Every (mode, opcode) pair `mnemonic` has. Empty when the mnemonic is not a
 /// 6502 instruction at all.
 fn forms(cpu: Retro, mnemonic: &str) -> Vec<(Mode, u8)> {
+    if cpu == Mega65
+        && let Some(base) = commodore::quad(mnemonic)
+    {
+        return commodore::quad_forms(base);
+    }
     let mut out = Vec::new();
     for_each_opcode(|name, mode, opcode| {
         if name == mnemonic {
@@ -339,6 +352,14 @@ fn forms(cpu: Retro, mnemonic: &str) -> Vec<(Mode, u8)> {
             add(&[("wai", Imp, 0xcb), ("stp", Imp, 0xdb)]);
             if cpu != C02 {
                 add(wdc::ROWS);
+            }
+        }
+        Ce02 | Mega65 => {
+            add(commodore::ROWS);
+            if cpu == Ce02 {
+                add(&[("aug", Long, 0x5c)]);
+            } else {
+                add(&[("map", Imp, 0x5c), ("eom", Imp, 0xea)]);
             }
         }
         HuC6280 => add(&[
@@ -384,9 +405,19 @@ fn forms(cpu: Retro, mnemonic: &str) -> Vec<(Mode, u8)> {
         ("phx", Imp, 0xda),
         ("plx", Imp, 0xfa),
     ]);
+    if matches!(cpu, Ce02 | Mega65) {
+        commodore::branch(mnemonic, &mut out);
+    }
     if let Some(row) = G1_OPS.iter().position(|n| *n == mnemonic) {
         let base = (row as u8) << 5;
-        out.push((ZpInd, 0x12 | base));
+        if matches!(cpu, Ce02 | Mega65) {
+            out.push((IndZ, 0x12 | base));
+            if cpu == Mega65 {
+                out.push((LongIndZ, 0x12 | base));
+            }
+        } else {
+            out.push((ZpInd, 0x12 | base));
+        }
         if matches!(cpu, W802 | W816) {
             out.extend([
                 (Stack, base | 3),
@@ -457,7 +488,10 @@ fn size_prefix<'t>(
         Some("f" | "far") => Size::Far,
         _ => return (None, toks),
     };
-    if forms.iter().any(|(m, _)| matches!(m, Rel | Rel16)) {
+    if forms
+        .iter()
+        .any(|(m, _)| matches!(m, Rel | Rel16 | CeRel16))
+    {
         cx.error(span, "a branch target has no address size to name");
         return (None, rest);
     }
@@ -489,6 +523,11 @@ fn parse_operand(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, forms: &[(Mode, u8
             // stays an ordinary symbol name everywhere else.
             if opcode_for(forms, Acc).is_some()
                 && common::sole_ident(cx, part).as_deref() == Some("a")
+            {
+                return Some(Arg::Acc);
+            }
+            if opcode_for(forms, Quad).is_some()
+                && common::sole_ident(cx, part).as_deref() == Some("q")
             {
                 return Some(Arg::Acc);
             }
@@ -533,6 +572,10 @@ fn parse_operand(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, forms: &[(Mode, u8
                 // `(expr)` is an indirect operand only where the instruction
                 // has one; for everything else the parentheses are just
                 // grouping, as in `lda (base+2)`.
+                if opcode_for(forms, IndZ).is_some() {
+                    cx.error(span, "indirect address requires a Y or Z index");
+                    return None;
+                }
                 if let Some(mode) = [Ind, ZpInd]
                     .into_iter()
                     .find(|&m| opcode_for(forms, m).is_some())
@@ -558,6 +601,19 @@ fn parse_operand(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, forms: &[(Mode, u8
         [base, idx] => {
             let (base, idx) = (*base, *idx);
             let span = common::span_of(base, whole).to(common::span_of(idx, whole));
+            if opcode_for(forms, IndZ).is_some()
+                && common::sole_ident(cx, idx).as_deref() == Some("z")
+            {
+                let (arg, mode) = if let Some(inner) = brackets(base) {
+                    (inner, LongIndZ)
+                } else if common::parenthesised(base) {
+                    (common::inside_parens(base), IndZ)
+                } else {
+                    cx.error(span, "expected an indirect operand before Z");
+                    return None;
+                };
+                return Some(Arg::Indirect(common::expr_of(cx, arg, span)?, mode, span));
+            }
             if opcode_for(forms, Stack).is_some()
                 && matches!(common::sole_ident(cx, idx).as_deref(), Some("s" | "sp"))
             {
@@ -660,12 +716,41 @@ pub(super) fn assemble_for(
         return None;
     }
     let arg = parse_operand(cx, insn, &forms)?;
+    if let Arg::Direct(e, None, None, span) = arg
+        && let Some(op) = opcode_for(&forms, CeRel16)
+    {
+        let mut variants = vec![];
+        if let Some(short) = opcode_for(&forms, Rel) {
+            let mut enc = Enc::op(&[short]);
+            enc.rel8(e, span);
+            variants.push(enc.into_variant());
+        }
+        let mut enc = Enc::op(&[op]);
+        enc.rel16(e, span, 1);
+        variants.push(enc.into_variant());
+        return Some(variants);
+    }
 
-    match arg {
+    let prefix = if cpu == Mega65 {
+        match (
+            commodore::quad(mnemonic).is_some(),
+            matches!(arg, Arg::Indirect(_, LongInd | LongIndZ, _)),
+        ) {
+            (true, true) => &[0x42, 0x42, 0xea][..],
+            (true, false) => &[0x42, 0x42],
+            (false, true) => &[0xea],
+            _ => &[],
+        }
+    } else {
+        &[]
+    };
+    let mut result = match arg {
         Arg::Implied => {
             // A shift written without an operand means the accumulator, which
             // is how most 6502 sources spell it.
-            let op = opcode_for(&forms, Imp).or_else(|| opcode_for(&forms, Acc));
+            let op = opcode_for(&forms, Imp)
+                .or_else(|| opcode_for(&forms, Acc))
+                .or_else(|| opcode_for(&forms, Quad));
             match op {
                 Some(op) => Enc::op(&[op]).done(),
                 None => {
@@ -674,14 +759,14 @@ pub(super) fn assemble_for(
                 }
             }
         }
-        Arg::Acc => match opcode_for(&forms, Acc) {
+        Arg::Acc => match opcode_for(&forms, Acc).or_else(|| opcode_for(&forms, Quad)) {
             Some(op) => Enc::op(&[op]).done(),
             None => common::bad_operands(cx, insn.span, mnemonic),
         },
         Arg::Imm(e, span) => match opcode_for(&forms, Imm) {
             Some(op) => {
                 let mut enc = Enc::op(&[op]);
-                if matches!(cpu, W802 | W816) && wdc::wide(cx, mnemonic) {
+                if mnemonic == "phw" || (matches!(cpu, W802 | W816) && wdc::wide(cx, mnemonic)) {
                     enc.imm16(e, span);
                 } else {
                     enc.imm8(e, span);
@@ -716,7 +801,16 @@ pub(super) fn assemble_for(
         Arg::Direct(e, index, size, span) => {
             direct(cx, mnemonic, &forms, e, index, size, span)?.done()
         }
+    }?;
+    if !prefix.is_empty() {
+        for v in &mut result {
+            v.bytes.splice(..0, prefix.iter().copied());
+            for f in &mut v.fixups {
+                f.offset += prefix.len() as u32;
+            }
+        }
     }
+    Some(result)
 }
 
 /// Encodes a `expr` / `expr,x` / `expr,y` operand, choosing between the zero
@@ -882,7 +976,7 @@ fn page_offset(cx: &mut AsmCtx<'_>, e: ExprRef, span: Span) -> ExprRef {
 // Rockwell bit numbers occupy opcode bits 4..6. Accept both "bbr3 zp,to"
 // and "bbr 3,zp,to", but never assign these slots to a W65C816.
 fn bit_operation(cpu: Retro, name: &str) -> Option<(u8, Option<u8>)> {
-    if !matches!(cpu, C02 | HuC6280) {
+    if !matches!(cpu, C02 | Ce02 | Mega65 | HuC6280) {
         return None;
     }
     let (name, bit) = name.split_at_checked(3)?;
