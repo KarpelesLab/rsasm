@@ -1,0 +1,285 @@
+  nop
+  tcall 0
+  set1 0x11.0
+  bbs 0x11.0,t03
+t03:
+  or a,0x11
+  or a,0x1234
+  or a,(x)
+  or a,[0x11+x]
+  or a,#0x42
+  or 0x11,0x22
+  or1 c,0x1234.3
+  asl 0x11
+  asl 0x1234
+  push psw
+  tset1 0x1234
+  brk
+  bpl t10
+t10:
+  tcall 1
+  clr1 0x11.0
+  bbc 0x11.0,t13
+t13:
+  or a,0x11+x
+  or a,0x1234+x
+  or a,0x1234+y
+  or a,[0x11]+y
+  or 0x11,#0x42
+  or (x),(y)
+  decw 0x11
+  asl 0x11+x
+  asl a
+  dec x
+  cmp x,0x1234
+  jmp [0x1234+x]
+  clrp
+  tcall 2
+  set1 0x11.1
+  bbs 0x11.1,t23
+t23:
+  and a,0x11
+  and a,0x1234
+  and a,(x)
+  and a,[0x11+x]
+  and a,#0x42
+  and 0x11,0x22
+  or1 c,/0x1234.3
+  rol 0x11
+  rol 0x1234
+  push a
+  cbne 0x11,t2e
+t2e:
+  bra t2f
+t2f:
+  bmi t30
+t30:
+  tcall 3
+  clr1 0x11.1
+  bbc 0x11.1,t33
+t33:
+  and a,0x11+x
+  and a,0x1234+x
+  and a,0x1234+y
+  and a,[0x11]+y
+  and 0x11,#0x42
+  and (x),(y)
+  incw 0x11
+  rol 0x11+x
+  rol a
+  inc x
+  cmp x,0x11
+  call 0x1234
+  setp
+  tcall 4
+  set1 0x11.2
+  bbs 0x11.2,t43
+t43:
+  eor a,0x11
+  eor a,0x1234
+  eor a,(x)
+  eor a,[0x11+x]
+  eor a,#0x42
+  eor 0x11,0x22
+  and1 c,0x1234.3
+  lsr 0x11
+  lsr 0x1234
+  push x
+  tclr1 0x1234
+  pcall 4
+  bvc t50
+t50:
+  tcall 5
+  clr1 0x11.2
+  bbc 0x11.2,t53
+t53:
+  eor a,0x11+x
+  eor a,0x1234+x
+  eor a,0x1234+y
+  eor a,[0x11]+y
+  eor 0x11,#0x42
+  eor (x),(y)
+  cmpw ya,0x11
+  lsr 0x11+x
+  lsr a
+  mov x,a
+  cmp y,0x1234
+  jmp 0x1234
+  clrc
+  tcall 6
+  set1 0x11.3
+  bbs 0x11.3,t63
+t63:
+  cmp a,0x11
+  cmp a,0x1234
+  cmp a,(x)
+  cmp a,[0x11+x]
+  cmp a,#0x42
+  cmp 0x11,0x22
+  and1 c,/0x1234.3
+  ror 0x11
+  ror 0x1234
+  push y
+  dbnz 0x11,t6e
+t6e:
+  ret
+  bvs t70
+t70:
+  tcall 7
+  clr1 0x11.3
+  bbc 0x11.3,t73
+t73:
+  cmp a,0x11+x
+  cmp a,0x1234+x
+  cmp a,0x1234+y
+  cmp a,[0x11]+y
+  cmp 0x11,#0x42
+  cmp (x),(y)
+  addw ya,0x11
+  ror 0x11+x
+  ror a
+  mov a,x
+  cmp y,0x11
+  reti
+  setc
+  tcall 8
+  set1 0x11.4
+  bbs 0x11.4,t83
+t83:
+  adc a,0x11
+  adc a,0x1234
+  adc a,(x)
+  adc a,[0x11+x]
+  adc a,#0x42
+  adc 0x11,0x22
+  eor1 c,0x1234.3
+  dec 0x11
+  dec 0x1234
+  mov y,#0x42
+  pop psw
+  mov 0x11,#0x42
+  bcc t90
+t90:
+  tcall 9
+  clr1 0x11.4
+  bbc 0x11.4,t93
+t93:
+  adc a,0x11+x
+  adc a,0x1234+x
+  adc a,0x1234+y
+  adc a,[0x11]+y
+  adc 0x11,#0x42
+  adc (x),(y)
+  subw ya,0x11
+  dec 0x11+x
+  dec a
+  mov x,sp
+  div ya,x
+  xcn a
+  ei
+  tcall 10
+  set1 0x11.5
+  bbs 0x11.5,ta3
+ta3:
+  sbc a,0x11
+  sbc a,0x1234
+  sbc a,(x)
+  sbc a,[0x11+x]
+  sbc a,#0x42
+  sbc 0x11,0x22
+  mov1 c,0x1234.3
+  inc 0x11
+  inc 0x1234
+  cmp y,#0x42
+  pop a
+  mov (x)+,a
+  bcs tb0
+tb0:
+  tcall 11
+  clr1 0x11.5
+  bbc 0x11.5,tb3
+tb3:
+  sbc a,0x11+x
+  sbc a,0x1234+x
+  sbc a,0x1234+y
+  sbc a,[0x11]+y
+  sbc 0x11,#0x42
+  sbc (x),(y)
+  movw ya,0x11
+  inc 0x11+x
+  inc a
+  mov sp,x
+  das a
+  mov a,(x)+
+  di
+  tcall 12
+  set1 0x11.6
+  bbs 0x11.6,tc3
+tc3:
+  mov 0x11,a
+  mov 0x1234,a
+  mov (x),a
+  mov [0x11+x],a
+  cmp x,#0x42
+  mov 0x1234,x
+  mov1 0x1234.3,c
+  mov 0x11,y
+  mov 0x1234,y
+  mov x,#0x42
+  pop x
+  mul ya
+  bne td0
+td0:
+  tcall 13
+  clr1 0x11.6
+  bbc 0x11.6,td3
+td3:
+  mov 0x11+x,a
+  mov 0x1234+x,a
+  mov 0x1234+y,a
+  mov [0x11]+y,a
+  mov 0x11,x
+  mov 0x11+y,x
+  movw 0x11,ya
+  mov 0x11+x,y
+  dec y
+  mov a,y
+  cbne 0x11+x,tde
+tde:
+  daa a
+  clrv
+  tcall 14
+  set1 0x11.7
+  bbs 0x11.7,te3
+te3:
+  mov a,0x11
+  mov a,0x1234
+  mov a,(x)
+  mov a,[0x11+x]
+  mov a,#0x42
+  mov x,0x1234
+  not1 0x1234.3
+  mov y,0x11
+  mov y,0x1234
+  notc
+  pop y
+  sleep
+  beq tf0
+tf0:
+  tcall 15
+  clr1 0x11.7
+  bbc 0x11.7,tf3
+tf3:
+  mov a,0x11+x
+  mov a,0x1234+x
+  mov a,0x1234+y
+  mov a,[0x11]+y
+  mov x,0x11
+  mov x,0x11+y
+  mov 0x11,0x22
+  mov y,0x11+x
+  inc y
+  mov y,a
+  dbnz y,tfe
+tfe:
+  stop

@@ -168,3 +168,66 @@ fn pdp11_mode_fields_extensions_and_eis_fis() {
         ],
     );
 }
+
+#[test]
+fn spc700_memory_order_bit_fields_and_direct_pages() {
+    check(
+        "spc700",
+        r#"  mov a,#0x42
+  mov 0x11,0x22
+  mov a,[0x12+x]
+  mov a,[0x12]+y
+  mov (x)+,a
+  or1 c,/0x1234.3
+  set1 0x12.7
+  bbs 0x12.4,done
+  mov1 0x1234.7,c
+  tcall 7
+  pcall 4
+done:
+  stop
+"#,
+        "e8 42 fa 22 11 e7 12 f7 12 af 2a 34 72 e2 12 83 12 06 ca 34 f2 71 4f 04 ff",
+    );
+    check(
+        "spc700",
+        "mov a,here\nmov a,!$10\nmov $11,#$ff\nhere: mov x,$10+y\nmov a,$1234+x\n.p1\nmov $112,a\nmov a,$80\np0\nmov a,$00\n",
+        "e4 08 e5 10 00 8f ff 11 f9 10 f5 34 12 c4 12 e5 80 00 e4 00",
+    );
+    reject(
+        "spc700",
+        &[
+            "mov a,#256",
+            "mov x,(x)",
+            "set1 1.8",
+            "mov1 c,$2000.1",
+            "tcall 16",
+            "bbc $33.7,131",
+            "mov a,[256+x]",
+            "movw ya,!$10",
+        ],
+    );
+}
+
+// One instruction per opcode in numerical order. A branch names the
+// following label so each example can also be assembled in isolation.
+#[test]
+fn spc700_all_256_opcode_slots() {
+    let mut count = 0;
+    let mut lines = include_str!("../tools/vasm-check/cases/spc700.s")
+        .lines()
+        .peekable();
+    while let Some(line) = lines.next() {
+        let label = lines.next_if(|s| s.ends_with(':')).unwrap_or("");
+        let asm = assemble("spc700", &format!("{line}\n{label}\n"));
+        assert!(
+            !asm.diags.has_errors(),
+            "{line}: {}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let bytes = asm.section_bytes(SectionId(0));
+        assert_eq!(bytes[0] as usize, count, "{line}");
+        count += 1;
+    }
+    assert_eq!(count, 256);
+}

@@ -2,6 +2,7 @@
 //! pass through the normal layout and fixup machinery.
 mod jaguar;
 mod pdp11;
+mod spc700;
 mod sweet16;
 mod tr3200;
 
@@ -27,6 +28,15 @@ pub(super) struct Target {
 }
 
 pub(super) const TARGETS: &[Target] = &[
+    Target {
+        name: "spc700",
+        aliases: &["spc-700", "sony-spc700", "smp"],
+        endian: Endian::Little,
+        bytes: 2,
+        padding: &[0],
+        encode: spc700::encode,
+        mnemonic: Some(spc700::known),
+    },
     Target {
         name: "pdp11",
         aliases: &["pdp-11", "dec-pdp11"],
@@ -134,6 +144,21 @@ impl Architecture for Target {
     }
     fn mnemonics(&self) -> Option<fn(&str) -> bool> {
         self.mnemonic
+    }
+    fn bit_addressing(&self) -> bool {
+        self.name == "spc700"
+    }
+    fn directive(
+        &self,
+        cx: &mut AsmCtx<'_>,
+        name: &str,
+        _: &mut crate::cursor::Cursor<'_>,
+    ) -> bool {
+        if self.name == "spc700" && matches!(name, ".p0" | ".p1") {
+            cx.state.private = u64::from(name == ".p1");
+            return true;
+        }
+        false
     }
     fn comments(&self) -> CommentSyntax {
         CommentSyntax {
