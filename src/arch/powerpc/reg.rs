@@ -39,6 +39,22 @@ pub const SPR_XER: u16 = 1;
 pub const SPR_LR: u16 = 8;
 pub const SPR_CTR: u16 = 9;
 
+/// Most names arrive in lowercase. Even a mixed-case register name
+/// occupies at most four ASCII bytes, so it can be folded on the stack.
+pub(super) fn parse(name: &str) -> Option<Reg> {
+    if name.len() > 4 || !name.is_ascii() {
+        return None;
+    }
+    if !name.bytes().any(|b| b.is_ascii_uppercase()) {
+        return lookup(name);
+    }
+    let mut buf = [0; 4];
+    let folded = &mut buf[..name.len()];
+    folded.copy_from_slice(name.as_bytes());
+    folded.make_ascii_lowercase();
+    lookup(std::str::from_utf8(folded).ok()?)
+}
+
 /// Parses a lowercase register name.
 pub fn lookup(name: &str) -> Option<Reg> {
     let named = |class, num| Some(Reg { class, num });

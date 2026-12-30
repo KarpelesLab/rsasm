@@ -4,6 +4,8 @@
 use super::classic_table::{BASE, FORMS, MODELS};
 use super::insn::{self, Resolved};
 use crate::arch::ArchState;
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// Family names choose the original or baseline member. A 460 uses the
 /// 440 Book E dialect (the same one binutils calls 464).
@@ -48,6 +50,29 @@ pub(super) fn supports_extra_sprg(state: &ArchState) -> bool {
     )
 }
 
+/// Group the per-CPU forms and the ordinary table's availability once.
+/// The generated arrays remain sorted and borrowable without duplicating
+/// the definitions or searching each table for every instruction.
+#[derive(Default)]
+struct Entry {
+    base: u32,
+    forms: &'static [(u32, insn::Def)],
+}
+
+fn index() -> &'static HashMap<&'static str, Entry> {
+    static INDEX: OnceLock<HashMap<&'static str, Entry>> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut map = HashMap::with_capacity(BASE.len() + FORMS.len());
+        for &(name, base) in BASE {
+            map.insert(name, Entry { base, forms: &[] });
+        }
+        for forms in FORMS.chunk_by(|a, b| a.1.name == b.1.name) {
+            map.entry(forms[0].1.name).or_default().forms = forms;
+        }
+        map
+    })
+}
+
 pub(super) fn lookup(state: &ArchState, name: &str, count: usize) -> Option<Resolved> {
     let chosen = state.cpu_features[0] as u32;
     if chosen == 0
@@ -63,12 +88,9 @@ pub(super) fn lookup(state: &ArchState, name: &str, count: usize) -> Option<Reso
     } else {
         chosen
     };
-    let start = FORMS.partition_point(|(_, d)| d.name < name);
+    let entry = index().get(name)?;
     let mut fallback = None;
-    for (models, def) in &FORMS[start..] {
-        if def.name != name {
-            break;
-        }
+    for (models, def) in entry.forms {
         if mask & models == 0 {
             continue;
         }
@@ -85,8 +107,7 @@ pub(super) fn lookup(state: &ArchState, name: &str, count: usize) -> Option<Reso
     if fallback.is_some() {
         return fallback;
     }
-    let i = BASE.binary_search_by_key(&name, |(s, _)| *s).ok()?;
-    if BASE[i].1 & mask != 0 {
+    if entry.base & mask != 0 {
         insn::lookup(name)
     } else {
         None
@@ -94,5 +115,5 @@ pub(super) fn lookup(state: &ArchState, name: &str, count: usize) -> Option<Reso
 }
 
 pub(super) fn known(name: &str) -> bool {
-    insn::lookup(name).is_some() || FORMS.binary_search_by_key(&name, |(_, d)| d.name).is_ok()
+    index().contains_key(name) || insn::lookup(name).is_some()
 }

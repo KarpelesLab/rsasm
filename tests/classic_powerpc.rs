@@ -259,3 +259,21 @@ fn prediction_relocations_keep_the_instruction_bits() {
         [(0, 11), (4, 11), (8, 7)]
     );
 }
+
+#[test]
+fn ordinary_numbers_and_expressions_share_the_operand_grammar() {
+    // Bare register numbers can bypass the expression arena. A following
+    // operator, modifier or memory base still belongs to the same operand.
+    let exprs = ".set n,3\nadd n,2+2,10/2\nlwz 4,2*4(3+2)\nli 5,0x1234ffff@l\n";
+    let plain = "add 3,4,5\nlwz 4,8(5)\nli 5,-1\n";
+    assert_eq!(text_for("ppc603", exprs), text_for("ppc603", plain));
+    for src in [
+        "add 3,,5",
+        "add 3,4,",
+        "add ,4,5",
+        "lwz 3,4(5,6)",
+        "add 3,4 5",
+    ] {
+        errors_for("ppc603", &format!("{src}\n"));
+    }
+}

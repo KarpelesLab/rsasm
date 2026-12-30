@@ -26,10 +26,13 @@ pub struct Mem {
     pub base_span: Span,
 }
 
-/// The two things an operand position can hold before a form gives it meaning.
+/// Bare numbers usually name PowerPC registers. Keep them inline until
+/// the form asks for an expression, so register-only instructions add no
+/// nodes to the expression arena.
 #[derive(Copy, Clone, Debug)]
 pub enum Value {
     Reg(Reg),
+    Number(u32),
     Expr(ExprRef),
 }
 
@@ -49,7 +52,7 @@ impl Operand {
     pub fn describe(&self) -> String {
         match self.kind {
             OperandKind::Value(Value::Reg(r)) => format!("register `{}`", reg::describe(r)),
-            OperandKind::Value(Value::Expr(_)) => "an expression".into(),
+            OperandKind::Value(Value::Expr(_) | Value::Number(_)) => "an expression".into(),
             OperandKind::Mem(_) => "a memory operand".into(),
         }
     }
@@ -60,20 +63,23 @@ pub fn parse_list(cx: &mut AsmCtx<'_>, cur: &Cursor<'_>) -> Option<Vec<Operand>>
     if cur.at_end() {
         return Some(Vec::new());
     }
-    let pieces = cur.split_commas();
-    let mut out = Vec::with_capacity(pieces.len());
-    for piece in pieces {
-        let mut pc = Cursor::new(piece);
-        if pc.at_end() {
-            cx.error(cur.remaining_span(), "empty operand");
+    // The expression and memory parsers already stop at a top-level
+    // comma. Consume it here to avoid a second scan and a vector of slices.
+    let mut pc = cur.clone();
+    let mut out = Vec::with_capacity(cur.rest().len().div_ceil(2).min(5));
+    loop {
+        if pc.at_end() || pc.check_punct(Punct::Comma) {
+            cx.error(pc.peek().span, "empty operand");
             return None;
         }
-        let op = parse_one(cx, &mut pc)?;
-        if !pc.at_end() && !pc.is_empty() {
+        out.push(parse_one(cx, &mut pc)?);
+        if pc.at_end() {
+            break;
+        }
+        if pc.eat_punct(Punct::Comma).is_none() {
             cx.error(pc.peek().span, "unexpected token after operand");
             return None;
         }
-        out.push(op);
     }
     Some(out)
 }
@@ -81,6 +87,19 @@ pub fn parse_list(cx: &mut AsmCtx<'_>, cur: &Cursor<'_>) -> Option<Vec<Operand>>
 fn parse_one(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>) -> Option<Operand> {
     let start = cur.peek().span;
 
+    if let TokKind::Int(n) = cur.peek().kind
+        && let Ok(n) = u32::try_from(n)
+        && matches!(
+            cur.nth(1).kind,
+            TokKind::Eol | TokKind::Eof | TokKind::Punct(Punct::Comma)
+        )
+    {
+        cur.advance();
+        return Some(Operand {
+            kind: OperandKind::Value(Value::Number(n)),
+            span: start,
+        });
+    }
     if let Some(r) = try_register(cx, cur) {
         return Some(Operand {
             kind: OperandKind::Value(Value::Reg(r)),
@@ -136,7 +155,7 @@ fn looks_like_base(cx: &AsmCtx<'_>, cur: &Cursor<'_>, n: usize) -> bool {
     let closes = cur.nth(n + 1).is_punct(Punct::RParen);
     match cur.nth(n).kind {
         TokKind::Int(_) => closes,
-        TokKind::Ident(name) => closes && reg::is_register(&cx.name(name).to_ascii_lowercase()),
+        TokKind::Ident(name) => closes && reg::parse(cx.name(name)).is_some(),
         TokKind::Punct(Punct::Percent) => true,
         _ => false,
     }
@@ -147,12 +166,16 @@ fn looks_like_base(cx: &AsmCtx<'_>, cur: &Cursor<'_>, n: usize) -> bool {
 fn parse_base(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>) -> Option<(Value, Span, Span)> {
     let open = cur.advance();
     let base_start = cur.peek().span;
-    let base = match try_register(cx, cur) {
-        Some(r) => Value::Reg(r),
-        None => {
-            let mut p = cx.expr_parser();
-            Value::Expr(p.parse(cur)?)
-        }
+    let base = if let TokKind::Int(n) = cur.peek().kind
+        && let Ok(n) = u32::try_from(n)
+        && cur.nth(1).is_punct(Punct::RParen)
+    {
+        cur.advance();
+        Value::Number(n)
+    } else if let Some(r) = try_register(cx, cur) {
+        Value::Reg(r)
+    } else {
+        Value::Expr(cx.expr_parser().parse(cur)?)
     };
     let base_span = base_start.to(cur.nth(0).span.shrink_to_lo());
     let close = cur.peek();
@@ -172,7 +195,7 @@ fn try_register(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>) -> Option<Reg> {
     let save = cur.pos();
     cur.eat_punct(Punct::Percent);
     if let TokKind::Ident(n) = cur.peek().kind
-        && let Some(r) = reg::lookup(&cx.name(n).to_ascii_lowercase())
+        && let Some(r) = reg::parse(cx.name(n))
     {
         cur.advance();
         return Some(r);

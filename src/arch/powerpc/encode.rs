@@ -115,10 +115,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
             self.word |= OE_BIT;
         }
 
-        let groups = self.split_operands(r.def, ops, span)?;
-        for (f, group) in groups {
-            self.field(f, group);
-        }
+        self.encode_operands(r.def, ops, span)?;
         if !self.failed && (self.prediction.is_some() || r.def.ops.first() == Some(&F::Bo)) {
             self.branch_options(span)?;
         }
@@ -164,12 +161,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
 
     /// Hands each pattern field the operands it consumes, honouring the forms
     /// whose first or last operand may be left out.
-    fn split_operands<'o>(
-        &mut self,
-        def: &Def,
-        ops: &'o [Operand],
-        span: Span,
-    ) -> Option<Vec<(F, &'o [Operand])>> {
+    fn encode_operands(&mut self, def: &Def, ops: &[Operand], span: Span) -> Option<()> {
         let full: usize = def.ops.iter().copied().map(arity).sum();
         let short = full.saturating_sub(1);
         let pat = if ops.len() == full {
@@ -203,19 +195,18 @@ impl<'c, 'a> Encoder<'c, 'a> {
             return None;
         };
 
-        let mut out = Vec::with_capacity(pat.len());
         let mut rest = ops;
         for f in pat {
             let (group, tail) = rest.split_at(arity(*f).min(rest.len()));
-            out.push((*f, group));
+            self.field(*f, group);
             rest = tail;
         }
-        Some(out)
+        Some(())
     }
 
     fn field(&mut self, f: F, group: &[Operand]) {
         let Some(op) = group.first() else {
-            // `split_operands` guarantees the counts line up.
+            // `encode_operands` guarantees the counts line up.
             return;
         };
         match f {
@@ -681,6 +672,23 @@ impl<'c, 'a> Encoder<'c, 'a> {
         }
     }
 
+    /// Only fields with possible fixups need an expression reference.
+    fn expression(&mut self, op: &Operand) -> Option<ExprRef> {
+        match Self::plain(op)? {
+            Value::Number(n) => Some(self.cx.exprs.int(u64::from(n), op.span)),
+            Value::Expr(e) => Some(e),
+            Value::Reg(_) => None,
+        }
+    }
+
+    fn number(&self, value: Value) -> Option<i64> {
+        match value {
+            Value::Number(n) => Some(i64::from(n)),
+            Value::Expr(e) => self.cx.constant(e),
+            Value::Reg(_) => None,
+        }
+    }
+
     /// A register operand, written either as a name of `class` or as the bare
     /// number that PowerPC assembly usually uses.
     fn reg_in(&mut self, op: &Operand, class: RegClass, what: &str) -> Option<u32> {
@@ -691,7 +699,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
                 self.reject(op, format!("`{name}` is not {what}"));
                 None
             }
-            Some(Value::Expr(e)) => match self.cx.constant(e) {
+            Some(v) => match self.number(v) {
                 Some(v) if (0..=31).contains(&v) => Some(v as u32),
                 Some(v) => {
                     self.reject(
@@ -729,7 +737,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
     fn vsr(&mut self, op: &Operand) -> Option<u32> {
         match Self::plain(op) {
             Some(Value::Reg(r)) if r.class == RegClass::Vsr => Some(r.num as u32),
-            Some(Value::Expr(e)) => match self.cx.constant(e) {
+            Some(v) => match self.number(v) {
                 Some(v) if (0..=63).contains(&v) => Some(v as u32),
                 Some(v) => {
                     self.reject(
@@ -754,7 +762,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
     fn crf(&mut self, op: &Operand) -> Option<u32> {
         match Self::plain(op) {
             Some(Value::Reg(r)) if r.class == RegClass::Cr => Some(r.num as u32),
-            Some(Value::Expr(e)) => match self.cx.constant(e) {
+            Some(v) => match self.number(v) {
                 Some(v) if (0..=7).contains(&v) => Some(v as u32),
                 Some(v) => {
                     self.reject(
@@ -779,7 +787,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
     fn spr(&mut self, op: &Operand) -> Option<u32> {
         match Self::plain(op) {
             Some(Value::Reg(r)) if r.class == RegClass::Spr => Some(r.num as u32),
-            Some(Value::Expr(e)) => match self.cx.constant(e) {
+            Some(v) => match self.number(v) {
                 Some(v) if (0..=1023).contains(&v) => Some(v as u32),
                 Some(v) => {
                     self.reject(
@@ -817,6 +825,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
 
     fn constant(&mut self, op: &Operand, what: &str) -> Option<i64> {
         match Self::plain(op) {
+            Some(Value::Number(n)) => Some(i64::from(n)),
             Some(Value::Expr(e)) => match self.halfword_value(op, e) {
                 Folded::Plain(v) | Folded::Truncated(v) => Some(v),
                 Folded::Invalid => None,
@@ -836,7 +845,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
 
     /// A 16-bit immediate in bits 16:31, resolved now or left to a fixup.
     fn imm16(&mut self, op: &Operand, range: Range16) {
-        let Some(Value::Expr(e)) = Self::plain(op) else {
+        let Some(e) = self.expression(op) else {
             self.expected(op, "an immediate");
             return;
         };
@@ -951,7 +960,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
 
     /// A 34-bit immediate, as `pli` and `paddi` take it.
     fn imm34(&mut self, op: &Operand, neg: bool) {
-        let Some(Value::Expr(e)) = Self::plain(op) else {
+        let Some(e) = self.expression(op) else {
             self.expected(op, "an immediate");
             return;
         };
@@ -1311,6 +1320,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
     fn branch(&mut self, op: &Operand, bits: u8, pcrel: bool) {
         let e = match op.kind {
             OperandKind::Value(Value::Expr(e)) => e,
+            OperandKind::Value(Value::Number(n)) => self.cx.exprs.int(u64::from(n), op.span),
             // `bl __tls_get_addr(x@tlsgd)` reads as a memory operand.
             OperandKind::Mem(Mem {
                 disp: Some(target),

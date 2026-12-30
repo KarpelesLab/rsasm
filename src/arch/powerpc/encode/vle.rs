@@ -137,7 +137,7 @@ impl Encoder<'_, '_> {
         reloc: u32,
         write: fn(u64, i64) -> u64,
     ) {
-        let Some(Value::Expr(e)) = Self::plain(op) else {
+        let Some(e) = self.expression(op) else {
             return self.expected(op, "a branch target");
         };
         if self.modifier(e).is_some() {
@@ -168,7 +168,7 @@ impl Encoder<'_, '_> {
     }
 
     fn vle_split(&mut self, op: &Operand, field: VleField) {
-        let Some(Value::Expr(e)) = Self::plain(op) else {
+        let Some(e) = self.expression(op) else {
             return self.expected(op, "an immediate");
         };
         let (min, max, write): (i64, i64, fn(u64, i64) -> u64) = match field {
