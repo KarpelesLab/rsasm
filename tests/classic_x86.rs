@@ -89,6 +89,20 @@ fn test_register_moves() {
     for target in ["i586", "x86-64", "80286"] {
         errors_for(target, "movl %tr6,%eax");
     }
+    for n in 0..8 {
+        let read = format!("movl %tr{n},%eax");
+        let write = format!("movl %eax,%tr{n}");
+        for (target, first) in [("80386", 6), ("80486", 3)] {
+            if n < first {
+                errors_for(target, &read);
+                errors_for(target, &write);
+            } else {
+                let modrm = 0xc0 | (n << 3);
+                assert_eq!(text_for(target, &read), [0x0f, 0x24, modrm]);
+                assert_eq!(text_for(target, &write), [0x0f, 0x26, modrm]);
+            }
+        }
+    }
     errors_for("80386", "movw %tr6,%ax");
     errors_for("80486", "movl %tr8,%eax");
 }

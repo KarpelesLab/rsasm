@@ -76,7 +76,14 @@ pub(super) fn accepts(state: &ArchState, def: &Def, ops: &[Operand], prefixes: &
         [0x0f, 0x80..=0x8f] if matches!(def.ops.as_slice(), [Op::Rel(_)]) => I8086,
         [0x0f, 0x01] if def.modrm == ModRm::Ext(7) => I486,
         [0x0f, 0x00..=0x03 | 0x06] => I286,
-        [0x0f, 0x24 | 0x26] => return matches!(cpu, I386 | I486),
+        // Intel 80386 PRM fig. 10-4 and i486 PRM figs. 10-4 and 10-6.
+        // Both have TLB registers TR6/TR7. The 486 adds TR3..TR5
+        // for the on-chip cache. Other ModRM.reg values are reserved.
+        [0x0f, 0x24 | 0x26] => {
+            return ops.iter().filter_map(Operand::reg).any(|r| {
+                r.class == RegClass::Test && matches!((cpu, r.num), (I386, 6..=7) | (I486, 3..=7))
+            });
+        }
         [
             0x0f,
             0x20..=0x23

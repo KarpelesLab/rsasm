@@ -24,7 +24,7 @@ pub enum RegClass {
     Mmx,
     Control,
     Debug,
-    /// The 386 and 486 test registers TR0-TR7.
+    /// Test register field, narrowed to the implemented registers by CPU profiles.
     Test,
     /// x87 stack registers.
     St,

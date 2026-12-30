@@ -49,9 +49,11 @@ target, including when assembling on a 64-bit host.
 On the pre-386 processors a conditional branch beyond short range becomes
 an inverted short branch over a near jump. An external destination gets a
 16-bit PC-relative relocation on the jump. The 386 and 486 profiles accept
-`movl %tr6,%eax` and `movl %ebx,%tr7`. The profiles check instruction
-families. They do not track individual chip steppings, optional external
-math coprocessors or reserved test-register numbers. Use the generic modes
+`movl %tr6,%eax` and `movl %ebx,%tr7`. The [80386](https://datasheets.chipdb.org/Intel/x86/386/manuals/386intel.pdf#page=188)
+has TR6 and TR7. The [80486](https://bitsavers.trailing-edge.com/components/intel/80486/i486_Processor_Programmers_Reference_Manual_1990.pdf)
+adds TR3 through TR5 for cache tests. The numbered profiles reject other test
+registers. They do not track individual chip steppings or optional external
+math coprocessors. Use the generic modes
 for MMX and later vector extensions.
 
 ## ARMv1 through ARMv4T
