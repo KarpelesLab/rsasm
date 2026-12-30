@@ -481,3 +481,100 @@ fn ca65_segment_address_size_and_symbol_declarations() {
     errors("6502", ".zeropage\nptr: .res 1\n.code\nlda ptr+256");
     errors("6502", ".zeropage\nptr: .res 1\n.code\nlda ptr\n.res 256");
 }
+
+#[test]
+fn ca65_cheap_local_and_unnamed_labels() {
+    check(
+        "6502",
+        &[
+            Case {
+                name: "cheap locals may be reused after the next global label",
+                reference: "ca65",
+                src: "main: ldx #3\n@loop: dex\n bne @loop\nother: ldx #1\n@loop: dex\n bne @loop",
+                bytes: "a2 03 ca d0 fd a2 01 ca d0 fd",
+            },
+            Case {
+                name: "forward cheap local",
+                reference: "ca65",
+                src: "main: bne @next\n@back: nop\n@next: dex\n bne @back",
+                bytes: "d0 01 ea ca d0 fc",
+            },
+            Case {
+                name: "non-local assignment reads the previous scope",
+                reference: "ca65",
+                src: "main: nop\n@loop: dex\nnext=@loop-main\n.byte next",
+                bytes: "ea ca 01",
+            },
+            Case {
+                name: "cheap local assignment keeps the same scope",
+                reference: "ca65",
+                src: "main: nop\n@value=5\n@tmp: ldy #@value\n bne @tmp",
+                bytes: "ea a0 05 d0 fc",
+            },
+            Case {
+                name: "relative references count matching unnamed labels",
+                reference: "ca65",
+                src: "main: bne :++\n: nop\n: nop\n bne :--\n beq :-+1",
+                bytes: "d0 01 ea ea d0 fc f0 fc",
+            },
+            Case {
+                name: "the current unnamed label is a backward reference",
+                reference: "ca65",
+                src: ": nop\n: nop\n: bne :---\n bne :-",
+                bytes: "ea ea d0 fc d0 fc",
+            },
+            Case {
+                name: "skipped definitions do not advance either counter",
+                reference: "ca65",
+                src: "main: bne :+\n@here: nop\n.if 0\n: nop\nfoo: nop\n.endif\n: bne @here",
+                bytes: "d0 01 ea d0 fd",
+            },
+            Case {
+                name: "repeated labels belong to the expansion",
+                reference: "ca65",
+                src: "main: bne :+\n.repeat 2\n: bne :-\n.endrepeat\n bne :--",
+                bytes: "d0 00 d0 fe d0 fe d0 fa",
+            },
+            Case {
+                name: "unnamed labels in data and selector expressions",
+                reference: "ca65",
+                src: "main: bne :+\n: .word :+, :-\n: .byte <:--",
+                bytes: "d0 00 06 00 02 00 02",
+            },
+            Case {
+                name: "each macro execution can define an unnamed label",
+                reference: "ca65",
+                src: "main: nop\n.macro step\n: dex\n bne :-\n.endmacro\n step\n step\n bne :--",
+                bytes: "ea ca d0 fd ca d0 fd d0 f8",
+            },
+        ],
+    );
+}
+
+#[test]
+fn ca65_labels_have_local_visibility_and_require_definitions() {
+    for src in [
+        "main: nop\n@loop: dex\nnext=1\nbne @loop",
+        "main: bne :+",
+        "main: bne :--",
+        "main: bne @missing",
+        "@first: nop",
+        "main: nop\n@: nop",
+        "main: nop\n@loop: nop\n@loop: nop",
+    ] {
+        let report = errors("6502", src);
+        assert!(!report.contains('\0'), "{report}");
+    }
+    errors("z80", "main: nop\n@loop: jr @loop");
+    errors("z80", ": nop\n jr :-");
+    for src in ["main: bne :+", "main: bne @missing"] {
+        let mut asm = Assembler::new(
+            arch::lookup("6502").unwrap(),
+            Options::new().with_dialect(rsasm::lexer::Dialect::EightBit),
+        );
+        asm.assemble_str("missing.s", src);
+        assert!(!asm.finish());
+        let report = asm.diags.render(&asm.sm, false);
+        assert!(report.contains("undefined local label"), "{report}");
+    }
+}

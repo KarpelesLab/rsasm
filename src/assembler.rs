@@ -425,6 +425,7 @@ pub struct Assembler {
     pub(crate) here_sym: Option<SymbolId>,
     /// The labels written on the current statement's own line.
     stmt_labels: Vec<SymbolId>,
+    ca65_labels: dialect::ca65::Labels,
     cond: Vec<Cond>,
     /// Guards against runaway `.include` recursion.
     include_depth: u32,
@@ -578,6 +579,7 @@ impl Assembler {
             lex_epoch: 0,
             here_sym: None,
             stmt_labels: Vec::new(),
+            ca65_labels: dialect::ca65::Labels::default(),
             cond: Vec::new(),
             include_depth: 0,
             macros: HashMap::new(),
@@ -911,6 +913,9 @@ impl Assembler {
             Some(n) => format!("{n}"),
             None => {
                 let raw = self.interner.get(s.name);
+                if let Some(name) = dialect::ca65::local_name(raw) {
+                    return name.to_string();
+                }
                 match raw.split('\u{0}').next() {
                     Some(prefix) if raw.contains('\u{0}') => format!("{prefix}(anonymous)"),
                     _ => raw.to_string(),
@@ -998,6 +1003,7 @@ impl Assembler {
             }
         }
         if self.options.dialect == Dialect::EightBit {
+            config.ca65_labels = dialect::ca65::mos(self.arch.name());
             config.mnemonic = self.arch.mnemonics();
             config.equates = self.arch.equates();
         }
@@ -1036,7 +1042,11 @@ impl Assembler {
             self.run_nasm(reader);
             return;
         }
-        while let Some(stmt) = self.next_statement(reader) {
+        while let Some(mut stmt) = self.next_statement(reader) {
+            if reader.parser.config_mut().ca65_labels && self.cond_active() {
+                self.ca65_labels
+                    .resolve(&mut stmt, &mut self.interner, &mut self.diags);
+            }
             let more = self.run_statement(&stmt, reader);
             // Reusing the token buffer keeps an allocation and a free per
             // statement from interleaving with the fragments this one made,
@@ -2372,6 +2382,22 @@ impl Assembler {
     /// Not API.
     #[doc(hidden)]
     pub fn report_undefined_locals(&mut self) {
+        // Unlike ordinary undefined references, a local ca65 label cannot
+        // be supplied by another object. Flat fixups diagnose these already.
+        if self.options.relocatable && self.ca65_labels.used {
+            for node in &self.exprs.nodes {
+                if let ExprKind::Sym(n) = node.kind
+                    && let Some(local) = dialect::ca65::local_name(self.interner.get(n))
+                    && !self
+                        .symbols
+                        .lookup(n)
+                        .is_some_and(|id| self.symbols.get(id).is_defined())
+                {
+                    self.diags
+                        .error(node.span, format!("undefined local label `{local}`"));
+                }
+            }
+        }
         let missing: Vec<(SymbolId, u32)> = self.symbols.undefined_locals().collect();
         for (id, n) in missing {
             let span = self.symbols.get(id).first_use;

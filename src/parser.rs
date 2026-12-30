@@ -164,6 +164,7 @@ impl Parser {
         self.offset = lexer.offset();
         let mnemonic = lexer.config.mnemonic;
         let equates = lexer.config.equates;
+        let ca65_labels = lexer.config.ca65_labels;
         self.config = Some(lexer.config);
         if toks.is_empty() {
             self.spare = toks;
@@ -175,6 +176,7 @@ impl Parser {
                 dialect,
                 mnemonic,
                 equates,
+                ca65_labels,
             }
             .build(toks, interner, diags),
         )
@@ -199,12 +201,14 @@ pub fn build_statement(
         dialect,
         mnemonic: None,
         equates: &[],
+        ca65_labels: false,
     }
     .build(toks, interner, diags)
 }
 
 struct Builder {
     dialect: Dialect,
+    ca65_labels: bool,
     /// See [`LexConfig::mnemonic`].
     mnemonic: Option<fn(&str) -> bool>,
     /// See [`LexConfig::equates`].
@@ -258,6 +262,13 @@ impl Builder {
         {
             labels.push(LabelDef::Named(n, t.span));
             i = 1;
+        }
+
+        // Bare `:` defines a ca65 unnamed label. Execution assigns it an
+        // ordinal so that macro expansions receive fresh labels.
+        if self.ca65_labels && i == 0 && toks.first().is_some_and(|t| t.is_punct(Punct::Colon)) {
+            labels.push(LabelDef::Named(interner.intern(":"), toks[0].span));
+            i += 1;
         }
 
         // Leading labels. A label is an identifier or a plain integer followed

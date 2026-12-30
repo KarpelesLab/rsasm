@@ -178,6 +178,8 @@ pub struct LexConfig {
     /// `@` may start or continue an identifier, as the CC-RL and CC-RH symbol
     /// rules allow (CC-RL §5.1.2 (3)(b), page 428; CC-RH §5.1.12, page 423).
     pub at_in_idents: bool,
+    /// Recognize ca65's `@name`, `:`, `:+` and `:-` on MOS targets only.
+    pub ca65_labels: bool,
     /// `$` may continue an identifier, as GNU as's default character table
     /// has it. AVR's port takes it out (`LEX_DOLLAR 0`), since there `$`
     /// separates statements.
@@ -218,6 +220,7 @@ impl LexConfig {
                 octal_leading_zero: true,
                 number_prefixes: vec![],
                 at_in_idents: false,
+                ca65_labels: false,
                 dollar_in_idents: true,
                 primed_af: false,
                 primed_registers: &[],
@@ -239,6 +242,7 @@ impl LexConfig {
                 octal_leading_zero: false,
                 number_prefixes: vec![],
                 at_in_idents: false,
+                ca65_labels: false,
                 dollar_in_idents: true,
                 primed_af: false,
                 primed_registers: &[],
@@ -264,6 +268,7 @@ impl LexConfig {
                 octal_leading_zero: false,
                 number_prefixes: vec![('$', 16), ('%', 2), ('@', 8)],
                 at_in_idents: false,
+                ca65_labels: false,
                 dollar_in_idents: true,
                 primed_af: false,
                 primed_registers: &[],
@@ -283,6 +288,7 @@ impl LexConfig {
                 octal_leading_zero: false,
                 number_prefixes: vec![],
                 at_in_idents: false,
+                ca65_labels: false,
                 dollar_in_idents: true,
                 primed_af: false,
                 primed_registers: &[],
@@ -308,6 +314,7 @@ impl LexConfig {
                 octal_leading_zero: true,
                 number_prefixes: vec![],
                 at_in_idents: true,
+                ca65_labels: false,
                 dollar_in_idents: true,
                 primed_af: false,
                 primed_registers: &[],
@@ -330,6 +337,7 @@ impl LexConfig {
                 octal_leading_zero: true,
                 number_prefixes: vec![],
                 at_in_idents: true,
+                ca65_labels: false,
                 dollar_in_idents: true,
                 primed_af: false,
                 primed_registers: &[],
@@ -353,6 +361,7 @@ impl LexConfig {
                 octal_leading_zero: false,
                 number_prefixes: vec![],
                 at_in_idents: false,
+                ca65_labels: false,
                 dollar_in_idents: true,
                 primed_af: false,
                 primed_registers: &[],
@@ -377,6 +386,7 @@ impl LexConfig {
                 octal_leading_zero: false,
                 number_prefixes: vec![('$', 16), ('%', 2)],
                 at_in_idents: false,
+                ca65_labels: false,
                 dollar_in_idents: true,
                 primed_af: true,
                 primed_registers: &[],
@@ -793,7 +803,20 @@ impl<'a> Lexer<'a> {
             return tok;
         }
 
-        let at = self.config.at_in_idents;
+        // Keep a whole run of signs as one token. Otherwise the parser
+        // would see a leading label definition in `bne :++`.
+        if c == b':' && self.config.ca65_labels && matches!(self.peek_at(1), b'+' | b'-') {
+            self.pos += 1;
+            let sign = self.peek();
+            while self.peek() == sign {
+                self.pos += 1;
+            }
+            return mk(
+                TokKind::Ident(interner.intern(&self.src[start..self.pos])),
+                self,
+            );
+        }
+        let at = self.config.at_in_idents || self.config.ca65_labels;
         let dollar = self.config.dollar_in_idents;
         let dots = !self.config.bit_dot;
         let cont = |b: u8| {

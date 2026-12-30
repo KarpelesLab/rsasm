@@ -48,6 +48,8 @@
 //!   `.rodata`, `.bss`, `.zeropage` and `.segment "NAME"` do; the bare word
 //!   `data` is vasm's byte directive in other assemblers and is not one here.
 
+pub(crate) mod ca65;
+
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
 use crate::dialect_cc::CcDirective;
@@ -505,24 +507,8 @@ impl Assembler {
                 String::from_utf8_lossy(self.pool.get(i)).into_owned()
             }
         };
-        let mos = |cpu: &str| {
-            matches!(
-                cpu,
-                "6502"
-                    | "65c02"
-                    | "65sc02"
-                    | "r65c02"
-                    | "65ce02"
-                    | "4510"
-                    | "6502dtv"
-                    | "45gs02"
-                    | "huc6280"
-                    | "65802"
-                    | "65816"
-            )
-        };
         match crate::arch::lookup(&name) {
-            Some(a) if mos(self.arch.name()) && mos(a.name()) => self.switch_arch(a),
+            Some(a) if ca65::mos(self.arch.name()) && ca65::mos(a.name()) => self.switch_arch(a),
             _ => self.diags.error(
                 stmt.span,
                 format!("CPU selection `{name}` is not supported here"),

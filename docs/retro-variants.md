@@ -36,6 +36,21 @@ to absolute when the instruction has an absolute form. Force the width with
 address. The byte selectors `<`, `>` and `^` extract the low, high and bank
 bytes respectively. Prefixes follow the ca65 convention.
 
+In the 8-bit dialect, a cheap local name such as `@loop` belongs to the
+preceding non-local symbol. A new non-local label or assignment allows
+the same cheap name to be used again. An unnamed `:` label is independent
+of those scopes. Refer to the next or previous unnamed label with `:+`
+or `:-`, and repeat the sign to go farther, as in `:--`.
+
+```asm
+start:  ldx #3
+@loop:  dex
+        bne @loop
+        beq :+
+        nop
+:       rts
+```
+
 Use `.zeropage`, `.segment "ZEROPAGE"` or `.segment "VARS": zeropage` to
 declare zero-page variables. The custom segment qualifier also accepts
 `zp` and `direct`. References to these labels use short addressing even
