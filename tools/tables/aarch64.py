@@ -2098,6 +2098,18 @@ def resolve(forms):
     return out
 
 
+def distinct_load_pair(line):
+    """Arm ARM Unpredictable_LDPOVERLAP applies even when both operands
+    spell the zero register. Keep the boundary value of the first register
+    and move the second to a neighboring register in positive samples."""
+    pair = re.fullmatch(r"(lda?xp) ([wx])(zr|[0-9]+), \2\3, (.*)", line)
+    if not pair:
+        return line
+    mn, bank, n, addr = pair.groups()
+    other = 30 if n == "zr" else int(n) ^ 1
+    return f"{mn} {bank}{n}, {bank}{other}, {addr}"
+
+
 def write_corpus(forms, directory):
     """Three lines of each form, split into the SVE forms, the
     general-purpose groups and the rest."""
@@ -2111,7 +2123,7 @@ def write_corpus(forms, directory):
             line = line.replace("\t", " ").strip()
             sve = re.search(r"\b[zp]\d+\b|\b[zp]\d+[./]", line)
             name = "gp" if gp_group(f["mn"]) else "sve" if sve else "simd"
-            files[name].add(line)
+            files[name].add(distinct_load_pair(line))
     about = {
         "simd": "AdvSIMD (NEON), floating point and the cryptographic extensions",
         "sve": "SVE and SVE2",
@@ -2127,13 +2139,11 @@ def write_corpus(forms, directory):
               "#\n"
               "# GNU as takes the zero register in either half of the 128-bit value a\n"
               "# FEAT_THE `rcw<op>p` names (`rcwswpp xzr, x1, [x2]`) and llvm-mc does\n"
-              "# not; rsasm follows llvm-mc, as it does for every AArch64 encoding.\n"
+              "# not. The positive samples use forms accepted by both.\n"
               "#\n"
-              "# The other way round, GNU as assembles two things with a warning that\n"
-              "# llvm-mc refuses outright, and rsasm assembles them too: a\n"
-              "# store-exclusive whose status register is also one of its sources\n"
-              "# (`stxr w0, x0, [x1]`), and an `ldraa` or `ldrab` that writes back the\n"
-              "# register it loads into. Neither is a line this corpus can hold.\n"
+              "# Arm ARM constrains overlapping registers in exclusive accesses and\n"
+              "# writeback loads. tests/aarch64.rs covers rejection, including identical\n"
+              "# LDXP and LDAXP destinations that LLVM 22 accepts.\n"
               "#\n",
     }
     for name, lines in files.items():

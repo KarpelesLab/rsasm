@@ -23,6 +23,8 @@ for another — so that what rsasm refuses is checked too.
 A case's result is its instruction word, or ERROR. Classes:
 
     agree       all three agree.
+    arm-rule    rsasm diagnosed a constrained unpredictable register pair
+                that the architecture permits a tool to encode.
     rsasm       llvm-mc and GNU as agree and rsasm does not. These are the
                 findings; the exit status is 1 when there are any.
     mc-only     GNU as refuses or encodes differently, and rsasm matches
@@ -325,8 +327,14 @@ def same(a, b):
         (a[0] != "ok" and b[0] != "ok")
 
 
-def classify(mc, gas, rs):
+def classify(line, mc, gas, rs):
     if rs[0] == "crash":
+        return "rsasm"
+    # Arm ARM Unpredictable_LDPOVERLAP. Check the register identities
+    # independently, since both tools can assemble these pairs.
+    if re.fullmatch(r"lda?xp\s+([wx](?:[0-9]|[12][0-9]|30|zr)),\s*\1,\s*\[(?:x(?:[0-9]|[12][0-9]|30)|sp)\]", line):
+        if rs[0] == "err" and "unpredictable" in rs[1]:
+            return "arm-rule"
         return "rsasm"
     if same(mc, gas):
         return "agree" if same(rs, mc) else "rsasm"
@@ -358,13 +366,13 @@ def report(results, tags, limit, out_path):
     groups = collections.defaultdict(list)
     counts = collections.Counter()
     for (line, mc, gas, rs), tag in zip(results, tags):
-        cls = classify(mc, gas, rs)
+        cls = classify(line, mc, gas, rs)
         counts[cls] += 1
         if cls != "agree":
             mn = line.split()[0]
             groups[(cls, mn, tag)].append((line, mc, gas, rs))
     print("cases: %d  " % len(results) + "  ".join("%s: %d" % kv for kv in counts.most_common()))
-    order = ["rsasm", "neither", "gas-only", "mc-only"]
+    order = ["rsasm", "neither", "gas-only", "mc-only", "arm-rule"]
     for cls in order:
         items = sorted(((k, v) for k, v in groups.items() if k[0] == cls),
                        key=lambda kv: -len(kv[1]))
@@ -378,7 +386,7 @@ def report(results, tags, limit, out_path):
     if out_path:
         with open(out_path, "w") as fh:
             for (line, mc, gas, rs), tag in zip(results, tags):
-                cls = classify(mc, gas, rs)
+                cls = classify(line, mc, gas, rs)
                 if cls != "agree":
                     fh.write("\t".join([cls, tag, line, fmt(mc), fmt(gas), fmt(rs)]) + "\n")
     # The last line is the one tools/fuzz/run.sh reads.

@@ -2293,6 +2293,8 @@ fn unpredictable_load_store_overlaps_are_diagnosed() {
         "stlxrb w1,w2,[x1]",
         "stxp w2,x1,x2,[sp]",
         "ldxp x1,x1,[x0]",
+        "ldraa x2,[x2,#8]!",
+        "ldrab x3,[x3,#16]!",
     ] {
         rejects(src, &["unpredictable"]);
     }
@@ -2302,4 +2304,21 @@ fn unpredictable_load_store_overlaps_are_diagnosed() {
         ("ldr xzr,[sp],#8", "ff 87 40 f8"),
         ("ldp x0,x1,[sp],#16", "e0 07 c1 a8"),
     ]);
+}
+
+// Arm ARM, LDXP and LDAXP shared decode, Unpredictable_LDPOVERLAP.
+// LLVM 22 accepts these encodings, but the destination is architecturally
+// unknown, or the instruction can be undefined or treated as a NOP.
+#[test]
+fn exclusive_load_pair_destinations_must_differ_including_zr() {
+    for mn in ["ldxp", "ldaxp"] {
+        for pair in [
+            "w0, w0, [x0]",
+            "wzr, wzr, [sp]",
+            "x0, x0, [x0]",
+            "xzr, xzr, [sp]",
+        ] {
+            rejects(&format!("{mn} {pair}"), &["unpredictable"]);
+        }
+    }
 }

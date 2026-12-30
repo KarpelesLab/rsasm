@@ -1146,11 +1146,18 @@ pub fn has_simd_operand(cx: &AsmCtx<'_>, toks: &[Token], scalar: bool) -> bool {
     })
 }
 
-fn exclusive_overlap(mnemonic: &str, atoms: &[(Atom, Span)]) -> Option<&'static str> {
+fn memory_overlap(mnemonic: &str, atoms: &[(Atom, Span)]) -> Option<&'static str> {
     let [(Atom::Gpr(first, _, _), _), rest @ ..] = atoms else {
         return None;
     };
     match mnemonic {
+        "ldraa" | "ldrab"
+            if matches!(rest, [
+            (Atom::Open, _), (Atom::Gpr(n, _, false), _), .., (Atom::CloseWb, _)
+        ] if n == first) =>
+        {
+            return Some("unpredictable writeback to the data register");
+        }
         "stxr" | "stxrb" | "stxrh" | "stlxr" | "stlxrb" | "stlxrh" | "stxp" | "stlxp" => {
             // WZR and SP both encode 31 but denote distinct registers.
             if rest
@@ -1203,9 +1210,9 @@ pub fn assemble(
         }
         match encode(form, shape, &atoms) {
             Ok(w) => {
-                // The table checks each operand separately. Exclusive
-                // accesses also constrain the registers used together.
-                if let Some(why) = exclusive_overlap(mnemonic, &atoms) {
+                // The table checks each operand separately. Some memory
+                // instructions also constrain the registers used together.
+                if let Some(why) = memory_overlap(mnemonic, &atoms) {
                     cx.error(mnemonic_span, why);
                     return None;
                 }
