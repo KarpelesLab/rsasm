@@ -962,9 +962,22 @@ impl Section {
     /// Not API.
     #[doc(hidden)]
     pub fn emit_fixup(&mut self, size: u8, expr: ExprRef, kind: FixupKind, span: Span) {
+        self.emit_fixup_at(size, 0, expr, kind, span);
+    }
+
+    /// Reserve a data item with a relocation inside it.
+    pub(crate) fn emit_fixup_at(
+        &mut self,
+        size: u8,
+        offset: u8,
+        expr: ExprRef,
+        kind: FixupKind,
+        span: Span,
+    ) {
+        debug_assert!(offset <= size);
         let run = self.data_run(span);
         run.fixups.push(Fixup {
-            offset: run.bytes.len() as u32,
+            offset: run.bytes.len() as u32 + u32::from(offset),
             expr,
             kind,
             span,

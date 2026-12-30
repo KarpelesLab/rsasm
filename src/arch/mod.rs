@@ -1151,6 +1151,13 @@ pub trait Architecture {
         None
     }
 
+    /// Width of a modified field within a data directive. A smaller
+    /// relocation covers the least significant bytes and the remaining
+    /// bytes are zero, as in an ELF32 PowerPC `.quad x@tprel`.
+    fn data_modifier_width(&self, _name: &str, size: u8) -> u8 {
+        size
+    }
+
     /// The data directives whose values carry a relocation modifier at all,
     /// spelled as the source spells them: with the dot for one of GNU as's
     /// own, without for one a dialect reads (`dc.l`).

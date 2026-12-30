@@ -278,13 +278,20 @@ impl Architecture for PowerPc {
         reloc::data(size, pcrel, self.bits() == 64)
     }
 
-    /// Only the three thread-local data relocations; every other modifier
-    /// in a data directive is refused. GNU as also puts a halfword
-    /// relocation two bytes into a `.long x@tprel@l`, and a marker on a
-    /// `.long x@tls`, and llvm-mc writes a plain address for both, so no
-    /// answer would agree with the two.
+    fn data_modifier_width(&self, name: &str, size: u8) -> u8 {
+        match name {
+            "dtpmod" | "tprel" | "dtprel" => size.min(self.bits() / 8),
+            _ if self.modifier_symbols(name).tls => size.min(2),
+            _ => size,
+        }
+    }
+
     fn modifier_reloc(&self, name: &str, size: u8, pcrel: bool) -> Option<u32> {
-        reloc::tls_data(name, size, pcrel, self.bits() == 64)
+        let wide = self.bits() == 64;
+        if !pcrel && size == 2 && name.contains('@') {
+            return encode::tls_halfword_reloc(name, wide);
+        }
+        reloc::tls_data(name, size, pcrel, wide)
     }
 
     /// An instruction's relocation is always the one its encoder chose, from

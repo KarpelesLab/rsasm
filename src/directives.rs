@@ -666,6 +666,7 @@ impl Assembler {
         }
         self.bind_here_to_item(e);
         let mut reloc = self.arch.data_reloc(size, false).unwrap_or(0);
+        let mut field_offset = 0;
         let mut kind = if size == 1
             && self.options.dialect == Dialect::EightBit
             && self.arch.intel_word_operators()
@@ -721,9 +722,16 @@ impl Assembler {
                 );
                 return;
             }
-            match self.arch.modifier_reloc(&name, size, false) {
+            let width = self.arch.data_modifier_width(&name, size).min(size);
+            match self.arch.modifier_reloc(&name, width, false) {
                 Some(r) => {
                     reloc = r;
+                    if width < size {
+                        kind = crate::section::FixupKind::data(width);
+                        if self.arch.endian() == crate::arch::Endian::Big {
+                            field_offset = size - width;
+                        }
+                    }
                     // A thread-local model names a variable, whose offset
                     // only the linker lays out; a number has none. llvm-mc
                     // refuses one, and GNU as refuses it or, for PowerPC,
@@ -794,13 +802,16 @@ impl Assembler {
                 return;
             }
             let mut bytes = vec![0; size as usize];
-            kind.write(self.arch.endian(), &mut bytes, v);
+            let offset = usize::from(field_offset);
+            let field = &mut bytes[offset..offset + usize::from(kind.size)];
+            kind.write(self.arch.endian(), field, v);
             self.cur_section().emit_bytes(&bytes, span);
             return;
         }
         let kind = kind.with_reloc(reloc);
         let espan = self.exprs.span(e);
-        self.cur_section().emit_fixup(size, e, kind, espan);
+        self.cur_section()
+            .emit_fixup_at(size, field_offset, e, kind, espan);
     }
 
     fn dir_ascii(&mut self, cur: &mut Cursor<'_>, terminate: bool, span: Span) -> bool {

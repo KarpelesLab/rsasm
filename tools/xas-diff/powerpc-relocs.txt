@@ -154,3 +154,14 @@ wdef:   .long   wref
 === refused: a modifier the backend does not know, in data
         .data
         .long   x@foobar
+=== ELF32 TLS words and halfwords in wider data directives
+        .text
+        .p2align 2
+        nop
+        .data
+        .quad tv@dtpmod, tv@tprel, ext@dtprel
+        .long tv@tprel@l
+        .quad tv@dtprel@ha
+        .short tv@got@tlsgd@l
+        .section .tbss,"awT",@nobits
+tv:     .space 8

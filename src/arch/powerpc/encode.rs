@@ -714,10 +714,9 @@ impl<'c, 'a> Encoder<'c, 'a> {
             );
             self.failed = true;
         } else if r
-            && self
-                .fixups
-                .iter()
-                .any(|f| matches!(f.kind.reloc, reloc::TPREL34 | reloc::DTPREL34))
+            && self.fixups.iter().any(|f| {
+                !f.kind.pcrel && matches!(f.kind.link, LinkValue::LinkerOnly(TP | DTP | TLS_GOT))
+            })
         {
             // The mirror image, which llvm-mc refuses and GNU as does not: a
             // thread-local offset is added to a register, never to the
@@ -1117,13 +1116,14 @@ impl<'c, 'a> Encoder<'c, 'a> {
     /// relocation. Its top 18 bits live in the prefix word and the rest in the
     /// suffix, so nothing about it is contiguous.
     fn imm34_value(&mut self, op: &Operand, e: ExprRef, neg: bool) {
-        let Some(v) = self.cx.constant(e) else {
-            return self.imm34_fixup(e, op.span, neg);
+        let v = match self.halfword_value(op, e) {
+            Folded::Invalid => return,
+            Folded::Symbolic => return self.imm34_fixup(e, op.span, neg),
+            Folded::Plain(v) => v,
+            // GNU constant expressions use 16-bit extraction operators
+            // even in a prefixed instruction. The field is signed.
+            Folded::Truncated(v) => i64::from(v as i16),
         };
-        if self.modifier(e).is_some() {
-            self.reject(op, "a relocation modifier must apply to a symbol here");
-            return;
-        }
         // Check the source range before negating it. The parser can
         // represent i64::MIN, whose positive counterpart is out of range.
         let (lo, hi) = if neg {
@@ -1159,12 +1159,13 @@ impl<'c, 'a> Encoder<'c, 'a> {
             self.failed = true;
             return;
         }
-        // The thread-local halves (`@tprel@l`) take no 34-bit relocation:
-        // GNU as writes a halfword relocation on the suffix's low half.
-        // llvm-mc writes bytes that change from run to run.
         let (reloc, pcrel) = match self.modifier(e).as_deref() {
             None => (reloc::D34, false),
+            Some("l") => (reloc::D34_LO, false),
+            Some("h") => (reloc::D34_HI30, false),
+            Some("ha") => (reloc::D34_HA30, false),
             Some("pcrel") => (reloc::PCREL34, true),
+            Some("plt@pcrel") => (reloc::PLT_PCREL34, true),
             Some("got@pcrel") => (reloc::GOT_PCREL34, true),
             Some("tprel") => (reloc::TPREL34, false),
             Some("dtprel") => (reloc::DTPREL34, false),
@@ -1172,14 +1173,8 @@ impl<'c, 'a> Encoder<'c, 'a> {
             Some("got@tlsld@pcrel") => (reloc::GOT_TLSLD_PCREL34, true),
             Some("got@tprel@pcrel") => (reloc::GOT_TPREL_PCREL34, true),
             Some("got@dtprel@pcrel") => (reloc::GOT_DTPREL_PCREL34, true),
-            Some(other) => {
-                self.cx.error(
-                    span,
-                    format!("relocation modifier `@{other}` is not supported here"),
-                );
-                self.failed = true;
-                return;
-            }
+            // Other modifiers use a halfword relocation on the suffix.
+            Some(_) => return self.halfword_fixup(e, span, Disp::D34),
         };
         // llvm-mc leaves a PC-relative prefixed reference to the linker even
         // where it could resolve it, since the linker may rewrite the
@@ -1198,6 +1193,14 @@ impl<'c, 'a> Encoder<'c, 'a> {
                 d34_scatter_le
             });
         kind = match reloc {
+            // ELFv2 splits an address at bit 34. HA30 adds the carry from
+            // a sign-extended low part before taking the top 30 bits.
+            reloc::D34_LO => kind.link(LinkValue::Split(|v| (v << 30) >> 30)),
+            reloc::D34_HI30 => kind.link(LinkValue::Split(|v| (v as u64 >> 34) as i64)),
+            reloc::D34_HA30 => kind.link(LinkValue::Split(|v| {
+                ((v as u64).wrapping_add(1 << 33) >> 34) as i64
+            })),
+            reloc::PLT_PCREL34 => kind.link(LinkValue::LinkerOnly(PLT)),
             reloc::GOT_PCREL34 => kind.link(LinkValue::LinkerOnly(GOT)),
             reloc::TPREL34 => kind.link(LinkValue::LinkerOnly(TP)).linker_only(),
             reloc::DTPREL34 => kind.link(LinkValue::LinkerOnly(DTP)).linker_only(),
@@ -1280,7 +1283,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
         // The DS relocations exist only for 64-bit objects; GNU as writes the
         // plain halfword ones in 32-bit code, where llvm-mc writes numbers
         // `R_PPC_*` does not define.
-        let split = disp != Disp::D && self.cx.state.bits == 64;
+        let split = matches!(disp, Disp::Ds | Disp::Dq) && self.cx.state.bits == 64;
         let name = self.modifier(e);
         if matches!(self.mnemonic, "e_add16i" | "e_la")
             && matches!(name.as_deref(), Some("sda21" | "sda21@l"))
@@ -1373,12 +1376,16 @@ impl<'c, 'a> Encoder<'c, 'a> {
             Disp::Ds => kind = kind.with_field(16, 4).scatter(ds_field),
             Disp::Dq => kind = kind.with_field(16, 16).scatter(dq_field),
         }
+        // A prefixed instruction consists of two *separately* ordered
+        // words. The low halfword of its suffix is at +6 BE or +4 LE.
+        let suffix = if disp == Disp::D34 { 4 } else { 0 };
+        let low = if !whole_word && self.endian == Endian::Big {
+            2
+        } else {
+            0
+        };
         self.fixups.push(Fixup {
-            offset: if !whole_word && self.endian == Endian::Big {
-                2
-            } else {
-                0
-            },
+            offset: suffix + low,
             expr: e,
             kind,
             span,
@@ -1935,6 +1942,13 @@ enum Linked {
     Tls(&'static str),
 }
 
+/// TLS data halves and instruction halves share the same ABI numbers.
+pub(super) fn tls_halfword_reloc(name: &str, wide: bool) -> Option<u32> {
+    let half = halfword_modifier(Some(name))?;
+    let reloc = if wide { half.ppc64 } else { half.ppc32 };
+    (matches!(half.link, Linked::Tls(_)) && reloc != 0).then_some(reloc)
+}
+
 /// The table of modifiers a 16-bit field takes, or `None` for a spelling
 /// neither reference reads there.
 ///
@@ -1999,6 +2013,14 @@ fn halfword_modifier(name: Option<&str>) -> Option<Half> {
         "highera" => half(0, ADDR16_HIGHERA, 0, HIGHERA),
         "highest" => half(0, ADDR16_HIGHEST, 0, HIGHEST),
         "highesta" => half(0, ADDR16_HIGHESTA, 0, HIGHESTA),
+        "higher34" => half(0, ADDR16_HIGHER34, 0, |v| (v >> 34) & 0xffff),
+        "highera34" => half(0, ADDR16_HIGHERA34, 0, |v| {
+            (v.wrapping_add(1 << 33) >> 34) & 0xffff
+        }),
+        "highest34" => half(0, ADDR16_HIGHEST34, 0, |v| (v as u64 >> 50) as i64),
+        "highesta34" => half(0, ADDR16_HIGHESTA34, 0, |v| {
+            ((v as u64).wrapping_add(1 << 33) >> 50) as i64
+        }),
         "got" => linked(GOT16, GOT16, GOT16_DS, GOT),
         "got@l" => linked(GOT16_LO, GOT16_LO, GOT16_LO_DS, GOT),
         "got@h" => linked(GOT16_HI, GOT16_HI, 0, GOT),

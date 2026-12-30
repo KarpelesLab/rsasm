@@ -154,8 +154,16 @@ pub const REL24_P9NOTOC: u32 = 124;
 /// the instruction (`@pcrel`), and the address of a GOT entry relative to the
 /// instruction (`@got@pcrel`).
 pub const D34: u32 = 128;
+pub const D34_LO: u32 = 129;
+pub const D34_HI30: u32 = 130;
+pub const D34_HA30: u32 = 131;
 pub const PCREL34: u32 = 132;
 pub const GOT_PCREL34: u32 = 133;
+pub const PLT_PCREL34: u32 = 134;
+pub const ADDR16_HIGHER34: u32 = 136;
+pub const ADDR16_HIGHERA34: u32 = 137;
+pub const ADDR16_HIGHEST34: u32 = 138;
+pub const ADDR16_HIGHESTA34: u32 = 139;
 /// The thread-local forms of the 34-bit field: the two offsets, which are
 /// relative to nothing the instruction knows, and the GOT entries of
 /// the models that go through one, relative to the instruction.
@@ -188,8 +196,8 @@ pub const VLE_SDAREL_HA16D: u32 = 232;
 
 /// The relocation a thread-local modifier on a `size`-byte data reference
 /// selects: `.long sym@dtpmod` in a 32-bit object, `.quad` in a 64-bit one.
-/// The three exist only at the width of a pointer, and GNU as refuses any
-/// other width, as it refuses a difference.
+/// The three exist only at pointer width. A larger data item carries
+/// the relocation in its low word, selected by `data_modifier_width`.
 pub fn tls_data(name: &str, size: u8, pcrel: bool, bits64: bool) -> Option<u32> {
     if pcrel || size != if bits64 { 8 } else { 4 } {
         return None;

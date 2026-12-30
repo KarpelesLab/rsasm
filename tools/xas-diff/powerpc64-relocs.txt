@@ -138,3 +138,28 @@ wdef:   .quad   wref
 === refused: a modifier the backend does not know, in data
         .data
         .quad   x@foobar
+=== Split 34-bit addresses and TLS halves in wider data directives
+        .text
+        paddi 3,4,ext@l
+        paddi 4,5,ext@h
+        paddi 5,6,ext@ha
+        pld 6,ext@plt@pcrel(0),1
+        lis 6,ext@highera34
+        li 7,ext@highest34
+        li 8,ext@highesta34
+        .data
+        .quad tv@tprel, tv@dtprel@higher
+        .long tv@got@tprel@l
+        .short tv@tprel@ha
+        .section .tbss,"awT",@nobits
+tv:     .space 8
+=== Halfword relocations on the suffix of a prefixed instruction
+        .text
+        paddi 3,13,tv@tprel@l
+        pld 4,tv@dtprel@ha(5)
+        paddi 5,13,tv@tprel@higher
+        pstd 4,tv@got@dtprel@l(13)
+        paddi 3,4,ext@toc@l
+        paddi 4,5,ext@higher
+        .section .tbss,"awT",@nobits
+tv:     .space 8

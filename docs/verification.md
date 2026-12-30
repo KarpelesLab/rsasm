@@ -268,6 +268,20 @@ to check operand restrictions and the ordering of fields.
   operands. Execution requires appropriate processor and privilege levels.
   [Classic profiles](classic-variants.md) have separate encodings for
   instructions such as `wait` on e500mc.
+* PowerPC ELF32 uses a four-byte relocation even in `.quad x@tprel`.
+  The data item has four leading zero bytes. An explicit TLS halfword,
+  such as `.long x@dtprel@ha`, likewise occupies the low two bytes.
+* A prefixed instruction always emits the prefix first. A halfword
+  relocation on the suffix, such as `paddi 3,13,x@tprel@l`, starts at
+  offset 6 in big-endian code and offset 4 in little-endian code.
+  GNU as 2.47 uses offset 0 for the latter, which changes the prefix
+  when linked. The little-endian Rust test checks the suffix directly.
+  A plain `x@tprel` instead requests the full 34-bit field, with the
+  relocation at the start of the instruction.
+* For a symbolic address in a prefixed instruction, `@l`, `@h` and
+  `@ha` select `D34_LO`, `D34_HI30` and `D34_HA30`. The adjusted high
+  part includes a carry from bit 33. On literal constants the suffixes
+  retain GNU as's signed 16-bit extraction rules.
 * The decimal floating-point instructions in Book I chapter 5 operate on
   FPRs. A decimal128 operand uses an even-odd pair. Some instructions mix
   widths, as in `drrndq f6,f3,f30,3` where only `f6` and `f30` name pairs.

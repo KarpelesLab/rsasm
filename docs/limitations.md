@@ -54,8 +54,6 @@ and the relevant format guide before using compiler-generated input.
   `movprfx` is assembled but its sequence is not checked, where llvm-mc
   refuses an instruction that does not use the prefixed register and GNU as
   warns
-- PowerPC rejects halfword thread-local modifiers on prefixed instructions
-  and thread-local modifiers on eight-byte words in ELF32
 - MSP430: the large memory model (`-ml`), the interrupt-state `NOP`
   warnings and insertion, the silicon errata options, assembly-time
   relaxation (`-mQ`), and `.profiler`, `.refsym` and `.cpu`

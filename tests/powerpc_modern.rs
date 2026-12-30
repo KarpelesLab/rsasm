@@ -290,3 +290,106 @@ fn atomic_functions_reservations_and_transactions() {
         ("tabortwci. 15,7,-17", "-16 to 15"),
     ]);
 }
+
+#[test]
+fn thread_local_data_uses_the_low_abi_field() {
+    let data = ".data\n.quad x@tprel,y@dtprel,z@dtpmod\n.long x@tprel@l\n.quad y@dtprel@ha\n.short z@got@tlsgd@l\n";
+    for (arch, offsets) in [
+        ("powerpc", [4, 12, 20, 26, 34, 36]),
+        ("powerpc64", [0, 8, 16, 26, 34, 36]),
+        ("powerpc64le", [0, 8, 16, 24, 28, 36]),
+    ] {
+        let asm = assemble_for(arch, data);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(section(&asm, ".data"), vec![0; 38]);
+        let relocations: Vec<_> = asm.relocs.iter().map(|r| (r.offset, r.kind)).collect();
+        let expected: Vec<_> = offsets.into_iter().zip([73, 78, 68, 70, 77, 80]).collect();
+        assert_eq!(relocations, expected, "{arch}");
+    }
+    // A narrower container still cannot hold the ABI relocation.
+    reject(&[
+        (".long x@tprel", "4-byte data field"),
+        (".short x@dtprel", "2-byte data field"),
+        (".byte x@tprel@l", "1-byte data field"),
+        (".long 2@tprel@l", "needs a symbol"),
+    ]);
+    assert!(errors_for("powerpc", ".quad 2@tprel\n").contains("needs a symbol"));
+    assert!(errors_for("powerpc", ".quad x@tprel@higher\n").contains("8-byte data field"));
+}
+
+#[test]
+fn prefixed_halfword_relocations_cover_the_suffix_in_either_byte_order() {
+    let source = "\
+        paddi 3,13,x@tprel@l\n\
+        pld 4,x@dtprel@ha(5)\n\
+        paddi 5,13,x@tprel@higher\n\
+        pstd 4,x@got@dtprel@l(13)\n\
+        paddi 3,4,y@toc@l\n\
+        paddi 4,5,y@higher\n\
+        paddi 5,13,x@tprel\n";
+    for (arch, low) in [("powerpc64", 6), ("powerpc64le", 4)] {
+        let asm = assemble_for(arch, source);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let relocations: Vec<_> = asm.relocs.iter().map(|r| (r.offset, r.kind)).collect();
+        assert_eq!(
+            relocations,
+            [
+                (low, 70),
+                (8 + low, 77),
+                (16 + low, 97),
+                (24 + low, 92),
+                (32 + low, 48),
+                (40 + low, 39),
+                (48, 146),
+            ],
+            "{arch}"
+        );
+    }
+    reject(&[
+        ("paddi 3,0,x@tprel@l,1", "must be 0"),
+        ("pld 3,x@got@dtprel@ha(0),1", "must be 0"),
+        ("paddi 3,13,1@tprel@l", "needs a symbol"),
+        ("paddi 3,13,x@tprel@wrong", "not supported here"),
+    ]);
+}
+
+#[test]
+fn prefixed_address_parts_split_at_bit_34() {
+    let src = "here:\npli 3,here@l\npli 3,here@h\npli 3,here@ha\n";
+    for arch in ["powerpc64", "powerpc64le"] {
+        let asm = assemble_for(arch, src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(
+            asm.relocs
+                .iter()
+                .map(|r| (r.offset, r.kind))
+                .collect::<Vec<_>>(),
+            [(0, 129), (8, 130), (16, 131)]
+        );
+        let linked = assemble_flat_for(arch, src, 0x6_0000_1240);
+        assert!(
+            !linked.diags.has_errors(),
+            "{}",
+            linked.diags.render(&linked.sm, false)
+        );
+        let expected = text_for(arch, "pli 3,-8589929920\npli 3,1\npli 3,2\n");
+        assert_eq!(section(&linked, ".text"), expected);
+    }
+    words(&[
+        ("paddi 3,13,0x123456789abcdef0@l", "0603ffff386ddef0"),
+        ("paddi 3,13,0x123456789abcdef0@h", "0603ffff386d9abc"),
+        ("paddi 3,13,0x123456789abcdef0@ha", "0603ffff386d9abd"),
+    ]);
+}

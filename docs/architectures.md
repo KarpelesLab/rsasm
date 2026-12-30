@@ -40,7 +40,7 @@ for the ISA and ABI checks and [limitations](limitations.md) for known gaps.
 | AArch64, with AdvSIMD (NEON), the cryptographic extensions, SVE and SVE2 up to SVE2.3, the exclusives and the LSE atomics, the floating-point atomics, pointer authentication, memory tagging, the CRC32 checksums, the unprivileged and unscaled accesses, the acquire-release pair, the condition-flag instructions, the memory copies and sets, compare-and-branch, the 64-byte accesses, the guarded call stack, transactional memory, the system instructions and literal pools | `aarch64` | llvm-mc, GNU as | 24822 |
 | ARM A32 / Thumb, with VFPv4, NEON and [ARMv8 extensions](#armv8-extensions) | `arm` `thumb` | llvm-mc, GNU as | 3252 |
 | RISC-V RV32/RV64 IMAFDC | `riscv32` `riscv64` | llvm-mc | 582 |
-| PowerPC 32-bit big-endian and 64-bit in both byte orders, with AltiVec, VSX, decimal floating point, [POWER8–10 system instructions, MMA and VSX AES](verification.md#powerpc) | `powerpc` `powerpc64` `powerpc64le` | llvm-mc, GNU as | 9545 |
+| PowerPC 32-bit big-endian and 64-bit in both byte orders, with AltiVec, VSX, decimal floating point, [POWER8–10 system instructions, MMA and VSX AES](verification.md#powerpc) | `powerpc` `powerpc64` `powerpc64le` | llvm-mc, GNU as | 13008 |
 | MIPS 32/64, both endians | `mips` `mipsel` `mips64` `mips64el` | llvm-mc | 880 |
 | SPARC V8 / V9 | `sparc` `sparcv9` | llvm-mc | 344 |
 | m68k: 68000–68060, CPU32, 68881/68882, 68851, ColdFire, GNU and Motorola syntax | `m68k` `68000` … `68060` `cpu32` `5475` … | GNU as, vasm | 3791 |
@@ -141,9 +141,10 @@ form by form and in random whole programs as well.
   with every half the object has (`@l`, `@ha`, `@higher`…), their DS forms
   and, on POWER10, the 34-bit field; the GOT entries `@got@tprel`,
   `@got@dtprel`, `@got@tlsgd` and `@got@tlsld` and their halves, with the
-  prefixed `@got@…@pcrel` forms; `@dtpmod`, `@tprel` and `@dtprel` in a
-  pointer-sized data word; and the markers that cover no field, `add rD, rA,
-  sym@tls` (and `@tls@pcrel`) on the instructions that take it and the
+  prefixed `@got@…@pcrel` forms. Data directives accept `@dtpmod`, `@tprel`
+  and `@dtprel` in a pointer-sized or wider field. A wider field has zero
+  padding above the relocation. The markers that cover no field include
+  `add rD, rA, sym@tls` (and `@tls@pcrel`) on the instructions that take it and the
   `(sym@tlsgd)` or `(sym@tlsld)` argument of `bl __tls_get_addr`, which comes
   out as a relocation ahead of the call's own. RISC-V has the four models the
   psABI names, in RV32 and RV64: local exec (`%tprel_hi`, `%tprel_lo` and the
