@@ -3,7 +3,7 @@
 //! Only `ET_REL` is produced: rsasm is an assembler, so linking is somebody
 //! else's job.
 //!
-//! The class follows the target's pointer width, and it changes more than the
+//! The class follows the target ABI (see [`class_bytes`]) and changes more than the
 //! field widths: `Elf32_Sym` orders its members differently from `Elf64_Sym`,
 //! and `r_info` packs the symbol index into 24 bits rather than 32. The
 //! relocation *format* also varies by architecture rather than by class —
@@ -137,9 +137,22 @@ impl Class {
 #[doc(hidden)]
 pub fn uses_rela(machine: u16, elf64: bool) -> bool {
     match machine {
-        3 | 40 => false, // EM_386, EM_ARM
-        8 => elf64,      // EM_MIPS
+        3 | 40 | 53 | 70 => false, // EM_386, EM_ARM, EM_68HC12, EM_68HC11
+        8 => elf64,                // EM_MIPS
         _ => true,
+    }
+}
+
+/// Width of the ELF container, in bytes. The GNU ABIs for Z80, 68HC11,
+/// 68HC12 and 16-bit i386 code use ELF32 with narrower memory addresses.
+#[doc(hidden)]
+pub fn class_bytes(arch: &dyn crate::arch::Architecture) -> u8 {
+    match (
+        arch.pointer_bytes(&arch.initial_state()),
+        arch.elf_machine(),
+    ) {
+        (2, 3 | 53 | 70 | 220) => 4,
+        (n, _) => n,
     }
 }
 
@@ -285,7 +298,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     // object, and writing ELF32 with EM_X86_64 would instead claim the x32
     // ABI. A target's initial state is its object class. Nor does `.arch`
     // change it: the object is for the target the assembler started with.
-    let class = match asm.target().pointer_bytes(&asm.target().initial_state()) {
+    let class = match class_bytes(asm.target()) {
         8 => Class::Elf64,
         4 => Class::Elf32,
         n => {

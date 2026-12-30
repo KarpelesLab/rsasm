@@ -1,0 +1,21 @@
+=== 16-bit near calls and address operands in i386 ELF
+--- a.s
+        .code16
+        .text
+        .globl _start
+_start:
+        call worker
+        movw $worker+2, %ax
+        movw value, %bx
+        .word worker
+--- b.s
+        .code16
+        .text
+        .globl worker
+worker:
+        call _start
+        ret
+        .data
+        .globl value
+value:
+        .word worker-1

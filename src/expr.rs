@@ -1060,6 +1060,7 @@ impl<'a> ExprParser<'a> {
                     ".hibyte" => Some(UnOp::High),
                     ".bankbyte" => Some(UnOp::Bank),
                     ".loword" => Some(UnOp::LowW),
+                    ".hiword" => Some(UnOp::HighW),
                     _ => None,
                 };
                 cur.advance();

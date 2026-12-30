@@ -124,12 +124,59 @@ impl Architecture for Retro {
     }
 
     fn elf_machine(&self) -> u16 {
-        // This backend supplies VOBJ fields independently of ELF.
-        0
+        match self {
+            Z80 | Z180 | Gb => 220, // EM_Z80
+            _ => 0,
+        }
     }
 
-    fn data_reloc(&self, _size: u8, _pcrel: bool) -> Option<u32> {
-        None
+    // GNU Z80 ELF ABI, include/elf/z80.h. The low byte of e_flags
+    // identifies the ISA. Rabbit and Intel have no defined subtype.
+    fn elf_flags(&self, _: &ArchState) -> u32 {
+        match self {
+            Z80 => 1,
+            Z180 => 2,
+            Gb => 5,
+            _ => 0,
+        }
+    }
+
+    fn data_reloc(&self, size: u8, pcrel: bool) -> Option<u32> {
+        if self.elf_machine() == 0 {
+            return None;
+        }
+        Some(match (size, pcrel) {
+            (1, false) => 1, // R_Z80_8
+            (1, true) => 3,  // R_Z80_8_PCREL
+            (2, false) => 4,
+            (3, false) => 5,
+            (4, false) => 6,
+            _ => return None,
+        })
+    }
+
+    fn implicit_reloc(
+        &self,
+        k: &crate::section::FixupKind,
+        selector: Option<crate::expr::UnOp>,
+    ) -> Option<u32> {
+        use crate::expr::UnOp::*;
+        if self.elf_machine() == 0
+            || k.accepts.is_some()
+            || !matches!(k.encoding, crate::section::FieldEncoding::Whole)
+        {
+            return None;
+        }
+        match (k.size, k.pcrel, selector) {
+            (1, false, None) if k.signed => Some(2), // R_Z80_8_DIS
+            (1, false, Some(Low)) => Some(7),
+            (1, false, Some(High)) => Some(8),
+            (1, false, Some(Bank)) => Some(9),
+            (2, false, Some(LowW)) => Some(11),
+            (2, false, Some(HighW)) => Some(12),
+            (_, _, None) => self.data_reloc(k.size, k.pcrel),
+            _ => None,
+        }
     }
 
     /// `JR 110H` jumps to address 0x110: with no object for a number to be

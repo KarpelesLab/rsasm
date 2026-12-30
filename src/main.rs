@@ -366,7 +366,11 @@ fn run(args: Args) -> Result<ExitCode, String> {
     };
 
     if let Some(bits) = args.format_bits {
-        let width = arch.pointer_bytes(&arch.initial_state()) * 8;
+        let width = if args.format == Format::Elf {
+            output::elf::class_bytes(&*arch) * 8
+        } else {
+            arch.pointer_bytes(&arch.initial_state()) * 8
+        };
         if width != bits {
             return Err(format!(
                 "{} is a {width}-bit target, incompatible with the requested {bits}-bit output",
@@ -389,7 +393,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
 
     // Avoid relocation diagnostics before the output writer has a chance
     // to tell the user which image formats this backend supports.
-    if args.format == Format::Elf && (arch.elf_machine() == 0 || output::vobj::supports(&*arch)) {
+    if args.format == Format::Elf && arch.elf_machine() == 0 {
         return Err(format!(
             "no ELF machine for `{}`. Use `-f bin`, `-f ihex` or `-f vobj`",
             arch.name()

@@ -1,0 +1,32 @@
+=== absolute and relative control transfers in both directions
+--- a.s
+        .text
+        .globl _start
+_start:
+        ld hl,worker+1
+        call worker
+        jr nz,worker
+        jp worker
+--- b.s
+        .text
+        .globl worker
+worker:
+        ld de,_start+3
+        jr z,_start
+        djnz _start
+        ret
+
+=== references between text and data
+--- a.s
+        .text
+        .globl entry
+entry:
+        ld hl,(table)
+        ld (table+2),hl
+        .word table-1
+--- b.s
+        .data
+        .globl table
+table:
+        .word entry,entry+2
+        .long entry+3

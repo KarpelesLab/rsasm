@@ -117,7 +117,7 @@ bin="${RSASM_ORACLES:-$root/target/oracles}/bin"
 # thread-local sequence reads.
 #
 # There is no MIPS64 row: the MIPS GNU ld among the oracles emulates only
-# o32. There is no Z80 row: rsasm writes no ELF for the 8-bit targets.
+# o32.
 #
 # The last two rows are PE/COFF (`-f coff`), linked into an image by GNU ld
 # for mingw. Their reference is llvm-mc rather than the mingw GNU as, which
@@ -128,6 +128,10 @@ bin="${RSASM_ORACLES:-$root/target/oracles}/bin"
 TARGETS="
 x86-64|x86-64|x86-64|x86_64-elf-as|--64|x86_64-elf-ld|-m elf_x86_64|0x401000|
 i386|i386|i386|x86_64-elf-as|--32|x86_64-elf-ld|-m elf_i386|0x8048000|
+i8086|i8086|i8086|x86_64-elf-as|--32|x86_64-elf-ld|-m elf_i386|0x2000|
+z80|z80|z80|z80-elf-as||z80-elf-ld||0x8000|
+68hc11|m68hc|68hc11|m68hc11-elf-as|-m68hc11|m68hc11-elf-ld|-m m68hc11elf|0x8000|
+68hc12|m68hc|68hc12|m68hc11-elf-as|-m68hc12|m68hc11-elf-ld|-m m68hc12elf|0x8000|
 aarch64|aarch64|aarch64|aarch64-elf-as||aarch64-elf-ld||0x400000|
 arm|arm|arm|arm-none-eabi-as|-march=armv7-a|arm-none-eabi-ld||0x8000|
 thumb|thumb|thumb|arm-none-eabi-as|-march=armv7-a -mthumb|arm-none-eabi-ld||0x8000|

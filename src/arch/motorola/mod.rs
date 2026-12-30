@@ -101,16 +101,43 @@ impl Architecture for Cpu {
         syntax == Syntax::Att
     }
     fn elf_machine(&self) -> u16 {
-        // Flat images only. The HC ELF machine numbers also distinguish
-        // these cores in mixed-target diagnostics.
         match self {
             Hc11 => 70,
             Hc12 => 53,
             _ => 0,
         }
     }
-    fn data_reloc(&self, _: u8, _: bool) -> Option<u32> {
-        None
+    fn elf_flags(&self, _: &ArchState) -> u32 {
+        // GNU's 16-bit int and 64-bit double ABI (E_M68HC11_F64).
+        if matches!(self, Hc11 | Hc12) { 2 } else { 0 }
+    }
+    // Both processors share the definitions in include/elf/m68hc11.h.
+    fn data_reloc(&self, size: u8, pcrel: bool) -> Option<u32> {
+        if !matches!(self, Hc11 | Hc12) {
+            return None;
+        }
+        Some(match (size, pcrel) {
+            (1, false) => 1,
+            (1, true) => 4,
+            (2, false) => 5,
+            (4, false) => 6,
+            (2, true) => 8,
+            _ => return None,
+        })
+    }
+    fn implicit_reloc(
+        &self,
+        k: &crate::section::FixupKind,
+        selector: Option<crate::expr::UnOp>,
+    ) -> Option<u32> {
+        if selector.is_some()
+            || k.accepts.is_some()
+            || !matches!(k.encoding, crate::section::FieldEncoding::Whole)
+            || matches!(k.limits, Some((lo, _)) if !k.pcrel && lo > 0)
+        {
+            return None;
+        }
+        self.data_reloc(k.size, k.pcrel)
     }
     fn pcrel_number_is_address(&self) -> bool {
         true

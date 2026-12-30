@@ -1,0 +1,16 @@
+=== extended addressing, big-endian references and operands
+--- a.s
+        .text
+        .globl start
+start:
+        jsr worker
+        ldx #worker+1
+        .word worker-1
+        .long worker
+--- b.s
+        .text
+        .globl worker
+worker:
+        ldx #start
+        jmp start
+        rts

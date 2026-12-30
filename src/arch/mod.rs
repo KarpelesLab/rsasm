@@ -1103,6 +1103,17 @@ pub trait Architecture {
     /// reference of that width an error).
     fn data_reloc(&self, size: u8, pcrel: bool) -> Option<u32>;
 
+    /// Pick an ELF relocation for a field whose encoder supplies only
+    /// a layout, or a byte/word selector on its expression. Returning None
+    /// leaves the field and expression intact.
+    fn implicit_reloc(
+        &self,
+        _field: &crate::section::FixupKind,
+        _selector: Option<crate::expr::UnOp>,
+    ) -> Option<u32> {
+        None
+    }
+
     /// Relocation type selected by a source-level `@` modifier such as
     /// `foo@PLT`. `None` means the modifier is not recognised.
     fn modifier_reloc(&self, _name: &str, _size: u8, _pcrel: bool) -> Option<u32> {

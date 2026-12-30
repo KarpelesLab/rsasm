@@ -8,6 +8,35 @@ table and relocations with `readelf -WSsr hello.o`. The architecture
 selected at startup determines the ELF class and machine number. Later
 mode changes such as `.code32` affect instruction encoding.
 
+## ELF32 for 16-bit code
+
+Use `-f elf32` with any of the following targets. The object stores
+32-bit section offsets and symbol values. Instructions still use their
+native address widths.
+
+| Target | ELF machine | Relocations |
+|---|---|---|
+| `i8086`, `8086` and other x86 profiles in 16-bit mode | `EM_386` | i386 REL, including `R_386_16` and `R_386_PC16` |
+| `z80`, `z180`, `gbz80` | `EM_Z80` | RELA with ISA flags 1, 2 or 5 |
+| `68hc11`, `68hc12` | `EM_68HC11`, `EM_68HC12` | Big-endian REL with the 16-bit int and 64-bit double ABI |
+
+Z80 supports external addresses, relative branches, signed index
+displacements, `<`, `>` and `^` byte selection, and `.loword()` and
+`.hiword()`. Game Boy high-page operands must resolve during assembly.
+The Intel 8080, 8085 and Rabbit targets use [VOBJ](vobj.md) for separate
+modules because they have no Z80 ELF subtype.
+
+68HC11 and 68HC12 support whole-field 8-, 16- and 32-bit addresses
+and 8- or 16-bit PC-relative fields. Choose a branch whose destination
+will be within range after linking. The writer does not request linker
+relaxation or emit paged-address and split indexed relocations.
+
+For example, when a short `bra ext` follows a three-byte `jsr ext`,
+the displacement byte is at offset 4 and the next PC is at 5. The
+`R_M68HC11_PCREL_8` field holds an addend of -1. Linking `ext` at offset
+10 gives a displacement of 5. GNU as 2.47 with `-S` writes -5 in this case,
+making GNU ld subtract the field offset twice.
+
 ## Sections and groups
 
 Explicit declarations survive even if a section is empty. For example,

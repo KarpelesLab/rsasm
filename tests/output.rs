@@ -538,11 +538,11 @@ fn x86_64_still_uses_rela_with_a_clean_field() {
 }
 
 #[test]
-// Needs a target narrower than 32 bits, which only the retro backend has.
+// This target has no defined ABI for an ELF container.
 #[cfg(feature = "retro")]
 fn a_target_narrower_than_elf_allows_is_refused_clearly() {
-    let asm = assemble_for("z80", "");
-    let e = output::elf::build(&asm).expect_err("z80 has no ELF class");
+    let asm = assemble_for("6502", "");
+    let e = output::elf::build(&asm).expect_err("6502 has no ELF ABI");
     assert!(e.to_string().contains("-f bin"), "{e}");
 }
 

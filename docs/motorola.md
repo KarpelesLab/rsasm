@@ -3,6 +3,7 @@
 Build with the default features or `--no-default-features --features retro`.
 Select the processor with `-a` and use `-f bin` or `-f ihex` for big-endian
 flat images, or [VOBJ](vobj.md) for relocatable objects.
+`68hc11` and `68hc12` also support [ELF32](elf.md#elf32-for-16-bit-code).
 
 | Target | Also accepts | Instruction set |
 |---|---|---|

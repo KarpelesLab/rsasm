@@ -2457,6 +2457,33 @@ impl Assembler {
         span: Span,
     ) -> Vec<Relocation> {
         let si = section.0 as usize;
+        // An address selector applies to the final linked address. Peel
+        // it only if the backend can encode it in a relocation. The same
+        // hook supplies numbers for instruction fields shared with flat
+        // encoders, once we know they really need a relocation.
+        let (e, inferred) =
+            if self.options.format == crate::output::Format::Elf && self.options.relocatable {
+                let (inner, selector) = match self.exprs.get(e).kind {
+                    ExprKind::Unary(
+                        op @ (expr::UnOp::Low
+                        | expr::UnOp::High
+                        | expr::UnOp::Bank
+                        | expr::UnOp::HighW
+                        | expr::UnOp::LowW),
+                        sub,
+                    ) => (sub, Some(op)),
+                    _ => (e, None),
+                };
+                if (kind.reloc == 0 || selector.is_some())
+                    && let Some(r) = self.frag_arch(si, fi).0.implicit_reloc(kind, selector)
+                {
+                    (inner, Some(r))
+                } else {
+                    (e, None)
+                }
+            } else {
+                (e, None)
+            };
         // A modifier can imply a symbol of its own, which GNU as creates as it
         // reads the modifier, before the target's.
         let effects = self
@@ -2530,6 +2557,9 @@ impl Assembler {
             return Vec::new();
         }
         let mut kind = *kind;
+        if let Some(reloc) = inferred {
+            kind.reloc = reloc;
+        }
         let mut v = v;
         // The subtrahend's half of a relocation pair, for a target that
         // relocates a difference that way.
