@@ -1047,6 +1047,7 @@ impl Assembler {
             reader.epoch = self.lex_epoch;
         }
         reader.parser.next_statement(
+            self.options.format.is_coff(),
             &self.sm,
             &mut self.interner,
             &mut self.pool,
@@ -2109,11 +2110,13 @@ impl Assembler {
         if self.exprs.len() == mark {
             return;
         }
-        // A symbol exists from its first mention, not only from when an
-        // expression naming it is first evaluated. Only a Mach-O object can
-        // tell the difference: it lists its local symbols in the order they
-        // came to exist, as llvm-mc does.
-        if self.options.format == crate::output::Format::MachO {
+        // LLVM creates a symbol at its first mention, even for a forward
+        // reference whose expression will only be evaluated after layout.
+        // This determines Mach-O local ordering and COFF symbol indices
+        // in .llvm_addrsig, .sxdata and explicit .symidx records.
+        if self.options.format == crate::output::Format::MachO
+            || (self.options.format.is_coff() && self.options.dialect == Dialect::Gas)
+        {
             for i in mark..self.exprs.len() {
                 if let ExprKind::Sym(name) = self.exprs.nodes[i].kind {
                     let span = self.exprs.nodes[i].span;
@@ -2185,6 +2188,7 @@ impl Assembler {
             intel_words: self.options.dialect == Dialect::EightBit
                 && self.arch.intel_word_operators(),
             strings: Some(&self.pool),
+            quoted_symbols: self.options.format.is_coff() && self.options.dialect == Dialect::Gas,
             paren_modifiers: suffixes,
             upper_modifiers: self.arch.uppercase_modifiers(),
         };

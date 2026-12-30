@@ -472,6 +472,19 @@ impl Assembler {
 
     pub(crate) fn expect_name(&mut self, cur: &mut Cursor<'_>) -> Option<(Name, Span)> {
         let tok = cur.peek();
+        if let TokKind::Str(i) = tok.kind
+            && self.options.format.is_coff()
+            && self.options.dialect == crate::lexer::Dialect::Gas
+        {
+            cur.advance();
+            let name = crate::coff::quoted_name(
+                self.pool.get(i),
+                tok.span,
+                &mut self.interner,
+                &mut self.diags,
+            )?;
+            return Some((name, tok.span));
+        }
         match tok.ident() {
             Some(n) => {
                 cur.advance();

@@ -141,6 +141,7 @@ impl Parser {
     /// with it, by the rules it was written for.
     pub fn next_statement(
         &mut self,
+        coff: bool,
         sm: &SourceMap,
         interner: &mut Interner,
         pool: &mut LitPool,
@@ -171,6 +172,29 @@ impl Parser {
             return None;
         }
         let dialect = self.dialect();
+        // A leading quoted COFF name can define a label or an equate.
+        // Leave strings in the operand list to the consumer. Only an
+        // expression or a directive expecting a name gives them meaning
+        // as symbols, and a quoted name can itself contain `@IMGREL`.
+        if coff && dialect == Dialect::Gas {
+            let mut i = 0;
+            while let Some(Token {
+                kind: TokKind::Punct(p @ (Punct::Colon | Punct::Eq)),
+                ..
+            }) = toks.get(i + 1).copied()
+            {
+                if let TokKind::Str(k) = toks[i].kind
+                    && let Some(name) =
+                        crate::coff::quoted_name(pool.get(k), toks[i].span, interner, diags)
+                {
+                    toks[i].kind = TokKind::Ident(name);
+                }
+                if p == Punct::Eq {
+                    break;
+                }
+                i += 2;
+            }
+        }
         Some(
             Builder {
                 dialect,
@@ -601,7 +625,8 @@ mod tests {
         let mut out = Vec::new();
         {
             let mut p = Parser::new(f, LexConfig::for_dialect(Dialect::Gas));
-            while let Some(s) = p.next_statement(&h.sm, &mut h.interner, &mut h.pool, &mut h.diags)
+            while let Some(s) =
+                p.next_statement(false, &h.sm, &mut h.interner, &mut h.pool, &mut h.diags)
             {
                 out.push(s);
             }

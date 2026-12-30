@@ -713,3 +713,54 @@ fn bss_size_is_a_32_bit_length_without_file_bytes() {
     let err = output::coff::build(&asm).unwrap_err().to_string();
     assert!(err.contains("size of COFF section"), "{err}");
 }
+
+#[test]
+fn quoted_coff_symbols_preserve_names_modifiers_and_reference_order() {
+    let src = r#"
+.def "@feat.00"
+.scl 3
+.type 0
+.endef
+.globl "@feat.00"
+"@feat.00" = 1
+.globl "?fun@@YAHXZ"
+"?fun@@YAHXZ":
+.long "?other@@YAHXZ"@IMGREL
+.long "sym@IMGREL"
+.long "?fun@@YAHXZ"
+.data
+.asciz "sym@IMGREL"
+later:
+.symidx "?other@@YAHXZ"
+.symidx later
+"#;
+    for (arch, abs, rva) in [("x86-64", 2, 3), ("i386", 6, 7)] {
+        let b = coff(arch, src);
+        let rel = u32at(&b, 20 + 24) as usize;
+        for (i, (index, kind)) in [(8, rva), (9, abs), (7, abs)].iter().enumerate() {
+            assert_eq!(u32at(&b, rel + 10 * i + 4), *index);
+            assert_eq!(u16at(&b, rel + 10 * i + 8), *kind);
+        }
+        let data = u32at(&b, 60 + 20) as usize;
+        assert_eq!(&b[data..data + 11], b"sym@IMGREL\0");
+        assert_eq!(u32at(&b, data + 11), 8);
+        assert_eq!(u32at(&b, data + 15), 10);
+        let syms = u32at(&b, 8) as usize;
+        assert_eq!(&b[syms + 108..syms + 116], b"@feat.00");
+        assert_eq!(u32at(&b, syms + 116), 1);
+        assert!(b.ends_with(b"?other@@YAHXZ\0?fun@@YAHXZ\0sym@IMGREL\0"));
+    }
+    for src in [r#".globl """#, r#".long "x\0y""#, r#""\xff":"#] {
+        assert!(errors("x86-64", Format::Coff, src).contains("symbol name"));
+    }
+}
+
+#[test]
+fn long_coff_names_share_string_table_suffixes() {
+    let b = coff("x86-64", "long_suffix:\nlong_long_suffix:\n");
+    let syms = u32at(&b, 8) as usize;
+    let strings = syms + 18 * u32at(&b, 12) as usize;
+    assert_eq!(&b[strings + 4..], b"long_long_suffix\0");
+    assert_eq!(u32at(&b, syms + 6 * 18 + 4), 9);
+    assert_eq!(u32at(&b, syms + 7 * 18 + 4), 4);
+}

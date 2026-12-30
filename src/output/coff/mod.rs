@@ -364,26 +364,29 @@ struct StrTab<'a> {
 }
 
 impl<'a> StrTab<'a> {
-    fn new() -> Self {
-        // The first four bytes are the table's own size.
-        StrTab {
-            bytes: vec![0, 0, 0, 0],
-            seen: HashMap::new(),
+    fn build(mut names: Vec<&'a str>, nasm: bool) -> Self {
+        // LLVM places names with a common suffix together, longest first,
+        // so a reference can point into the tail of a preceding string.
+        // NASM keeps first-mention order and shares only exact matches.
+        if !nasm {
+            names.sort_unstable_by(|a, b| b.bytes().rev().cmp(a.bytes().rev()));
         }
-    }
-
-    fn add(&mut self, s: &'a str) {
-        self.seen.entry(s).or_insert_with(|| {
-            let off = self.bytes.len() as u32;
-            self.bytes.extend_from_slice(s.as_bytes());
-            self.bytes.push(0);
-            off
-        });
-    }
-
-    fn finish(&mut self) {
-        let size = self.bytes.len() as u32;
-        self.bytes[..4].copy_from_slice(&size.to_le_bytes());
+        let mut bytes = vec![0; 4];
+        let mut seen = HashMap::new();
+        let mut previous = "";
+        for name in names {
+            seen.entry(name).or_insert_with(|| {
+                if nasm || !previous.ends_with(name) {
+                    bytes.extend_from_slice(name.as_bytes());
+                    bytes.push(0);
+                    previous = name;
+                }
+                (bytes.len() - name.len() - 1) as u32
+            });
+        }
+        let size = bytes.len() as u32;
+        bytes[..4].copy_from_slice(&size.to_le_bytes());
+        StrTab { bytes, seen }
     }
 }
 
@@ -619,7 +622,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     let symbol_table_at = offset(end)?;
     // Each section also has a symbol. This pass therefore collects
     // every long name the section headers and symbol records will use.
-    let mut strtab = StrTab::new();
+    let mut names = Vec::new();
     let mut nsyms = 0u32;
     for s in &syms {
         let aux_count = u8::try_from(s.aux.as_ref().map_or(0, Aux::count)).map_err(|_| {
@@ -630,11 +633,11 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         })?;
         nsyms += 1 + u32::from(aux_count);
         if s.name.len() > 8 {
-            strtab.add(&s.name);
+            names.push(s.name.as_ref());
         }
     }
+    let strtab = StrTab::build(names, nasm);
     let length = offset(end + 18 * u64::from(nsyms) + strtab.bytes.len() as u64)? as usize;
-    strtab.finish();
     let mut buf = Buf::default();
     buf.out
         .try_reserve_exact(length)

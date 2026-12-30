@@ -316,3 +316,26 @@ f:      nop
         .symidx target
 target: ret
         .symidx target
+=== quoted symbols in compiler output and relocation modifiers
+.text
+.def "@feat.00"
+.scl 3
+.type 0
+.endef
+.globl "@feat.00"
+"@feat.00" = 1
+.globl "?fun@@YAHXZ"
+"?fun@@YAHXZ":
+.long "?other@@YAHXZ"@IMGREL
+.long "sym@IMGREL"
+.long "?fun@@YAHXZ"
+.data
+.asciz "sym@IMGREL"
+later:
+.symidx "?other@@YAHXZ"
+.symidx later
+        .section .text$cpp,"xr",discard,"?fun2@@YAHXZ"
+        .globl "?fun2@@YAHXZ"
+"?fun2@@YAHXZ":
+        call "?other@@YAHXZ"
+        ret

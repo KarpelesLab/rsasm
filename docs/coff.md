@@ -27,8 +27,11 @@ What the source can say:
   by auxiliary records.
 - symbols: `.def`/`.scl`/`.type`/`.endef`, `.weak` as a weak external,
   `.comm` (with its alignment as a power of two) and `.lcomm` (into `.bss`),
-  absolute and `.set` symbols, `.file`, and names with `@` in them, such as
-  MSVC's mangled ones
+  absolute and `.set` symbols, `.file`, and names with `@` in them.
+  With GNU syntax, double quotes preserve punctuation in names such as
+  `"@feat.00"` and `"?fun@@YAHXZ"`. Write a relocation suffix outside the
+  quotes, as in `.long "?fun@@YAHXZ"@IMGREL`. In `.long "sym@IMGREL"`
+  the whole quoted string names a symbol.
 - relocations for all three machines, with COFF's convention of keeping the
   addend in the relocated bytes: `IMAGE_REL_AMD64_ADDR64`, `ADDR32`,
   `ADDR32NB`, `REL32`, `SECTION` and `SECREL`; `IMAGE_REL_I386_DIR32`,

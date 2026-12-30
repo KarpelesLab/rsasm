@@ -196,6 +196,7 @@ impl Assembler {
         let file = self.sm.add(name, text.to_string());
         let mut parser = Parser::new(file, self.lex_config());
         while let Some(stmt) = parser.next_statement(
+            false,
             &self.sm,
             &mut self.interner,
             &mut self.pool,

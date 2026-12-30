@@ -727,6 +727,8 @@ pub struct ExprParser<'a> {
     /// The string literals, where a quoted string can stand for a number: in
     /// NASM, `'ab'` is `0x6261`.
     pub strings: Option<&'a crate::lexer::LitPool>,
+    /// Quoted symbol names in Windows assembly, including names with `@`.
+    pub quoted_symbols: bool,
     /// Relocation modifiers written as a suffix in parentheses after the term
     /// they apply to, `sym(GOT)`, which is how ARM's GNU as spells what the
     /// rest of the GNU syntax spells `sym@GOT`. Empty everywhere the caller
@@ -1076,6 +1078,33 @@ impl<'a> ExprParser<'a> {
                 cur.advance();
                 Some(self.arena.alloc(ExprKind::Int(v), tok.span))
             }
+            TokKind::Str(i) if self.quoted_symbols => {
+                cur.advance();
+                let name = crate::coff::quoted_name(
+                    self.strings?.get(i),
+                    tok.span,
+                    self.interner,
+                    self.diags,
+                )?;
+                let sym = self.arena.alloc(ExprKind::Sym(name), tok.span);
+                // The lexer keeps `@` in COFF identifiers. A modifier
+                // outside the quotes comes as its own identifier.
+                let next = cur.peek();
+                if let Some(suffix) = next
+                    .ident()
+                    .and_then(|n| self.interner.get(n).strip_prefix('@'))
+                    && !next.preceded_by_space
+                {
+                    let suffix = suffix.to_ascii_lowercase();
+                    cur.advance();
+                    let modifier = self.interner.intern(&suffix);
+                    return Some(
+                        self.arena
+                            .alloc(ExprKind::Modifier(modifier, sym), tok.span.to(next.span)),
+                    );
+                }
+                Some(sym)
+            }
             // A NASM string used as a number packs its first eight bytes
             // little-endian, so `'ab'` is 0x6261.
             TokKind::Str(i) if self.dialect == Dialect::Nasm && self.strings.is_some() => {
@@ -1379,6 +1408,7 @@ mod tests {
                 bit_dot: false,
                 intel_words: false,
                 strings: None,
+                quoted_symbols: false,
                 paren_modifiers: &[],
                 upper_modifiers: false,
             };

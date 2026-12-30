@@ -214,6 +214,26 @@ fn seh_register(name: &str) -> Option<u8> {
         .filter(|n| *n < 16)
 }
 
+/// A COFF name may need quotes around punctuation that the lexer uses
+/// for other purposes, including the initial question mark of a C++ name.
+/// Quotation is only significant in a position that takes a name.
+pub(crate) fn quoted_name(
+    bytes: &[u8],
+    span: Span,
+    interner: &mut crate::intern::Interner,
+    diags: &mut crate::diag::DiagBag,
+) -> Option<crate::intern::Name> {
+    let Ok(name) = std::str::from_utf8(bytes) else {
+        diags.error(span, "expected a UTF-8 symbol name");
+        return None;
+    };
+    if name.is_empty() || name.contains('\0') {
+        diags.error(span, "expected a nonempty symbol name without NUL");
+        return None;
+    }
+    Some(interner.intern(name))
+}
+
 /// Whether a symbol reaches the COFF symbol table.
 ///
 /// The assembler's own labels — numeric locals, the anonymous ones standing
@@ -324,26 +344,10 @@ impl Assembler {
             self.diags.error(span, "`.safeseh` requires i386 PE/COFF");
             return;
         }
-        let token = cur.peek();
-        let name = if let TokKind::Str(i) = token.kind {
-            cur.advance();
-            let Ok(name) = std::str::from_utf8(self.pool.get(i)) else {
-                self.diags.error(token.span, "expected a UTF-8 symbol name");
-                return;
-            };
-            if name.is_empty() || name.contains('\0') {
-                self.diags
-                    .error(token.span, "expected a nonempty symbol name without NUL");
-                return;
-            }
-            self.interner.intern(name)
-        } else {
-            let Some((name, _)) = self.expect_name(cur) else {
-                return;
-            };
-            name
+        let Some((name, at)) = self.expect_name(cur) else {
+            return;
         };
-        let symbol = self.symbols.intern(name, token.span);
+        let symbol = self.symbols.intern(name, at);
         self.symbols.get_mut(symbol).used = true;
         let def = self.coff.defs.entry(symbol).or_default();
         def.indexed = true;
@@ -658,9 +662,7 @@ impl Assembler {
     }
 
     fn seh_proc(&mut self, cur: &mut Cursor<'_>, span: Span) {
-        if matches!(cur.peek().kind, TokKind::Str(_)) {
-            cur.advance();
-        } else if self.expect_name(cur).is_none() {
+        if self.expect_name(cur).is_none() {
             return;
         }
         if self.coff.open.is_some() {
