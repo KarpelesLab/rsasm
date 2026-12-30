@@ -24,6 +24,11 @@ VASM_URL="https://slackware.uk/sbosrcarch/by-name/development/vasm/vasm2_0f.tar.
 VASM_MIRROR="https://todi.se/brew/vasm/2.0f/vasm.tar.gz"
 VASM_SHA256=c84b2de1cbb87831795fe64a85c5d9a7002a766e3a7c30b0a2d7d5e99d878f49
 
+# vlink 0.17a reads VOBJ v1, including targets that address 16-bit words.
+VLINK_REV=d78459de313df5fd850f4c240aad8b00b65526ac
+VLINK_URL="https://codeload.github.com/Leffmann/vlink/tar.gz/$VLINK_REV"
+VLINK_SHA256=13e167bcfee7de80c496c3671068a3052ce17dc5ba4914d60bbc4109393dff82
+
 # cc65's ca65, the most widely used 6502 assembler today, with ld65 to lay the
 # object out as a flat binary. 2.19 is the latest tagged release.
 CC65_VERSION=2.19
@@ -90,7 +95,7 @@ jobs=$(nproc 2>/dev/null || echo 4)
 
 # Check the smaller upstream archives before spending minutes building
 # every binutils target on a cold cache.
-wanted="${*:-vasm-all cc65 asl sdas nasm $BINUTILS_TARGETS}"
+wanted="${*:-vasm-all vlink cc65 asl sdas nasm $BINUTILS_TARGETS}"
 
 fetch() { # url dest sha256 [mirror]
   local dest=$2 expected=$3 mirror=${4:-https://web.archive.org/web/2026id_/$1}
@@ -161,6 +166,18 @@ build_vasm() { # cpu syntax
     || { echo "vasm build failed; see $b/vasm/make.log" >&2; return 1; }
   cp "$b/vasm/$exe" "$out/bin/"
   echo "built $exe"
+}
+
+build_vlink() {
+  if [ -x "$out/bin/vlink" ]; then echo "vlink already built"; return; fi
+  local b="$out/build/vlink" archive="$src/vlink-$VLINK_REV.tar.gz"
+  fetch "$VLINK_URL" "$archive" "$VLINK_SHA256"
+  rm -rf "$b" && mkdir -p "$b/objects"
+  tar -xzf "$archive" --strip-components=1 -C "$b"
+  (cd "$b" && make -j"$jobs" > make.log 2>&1) \
+    || { echo "vlink build failed; see $b/make.log" >&2; return 1; }
+  cp "$b/vlink" "$out/bin/"
+  echo "built vlink"
 }
 
 build_cc65() {
@@ -271,6 +288,7 @@ for w in $wanted; do
         build_vasm "$cpu" "$syntax"
       done
       ;;
+    vlink) build_vlink ;;
     vasm) build_vasm m68k mot ;;
     vasm-6502) build_vasm 6502 oldstyle ;;
     vasm-z80) build_vasm z80 oldstyle ;;
