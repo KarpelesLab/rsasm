@@ -1,0 +1,17 @@
+ move.l d1,e3
+ move.l e23,4(a7)
+ abs.l d1,d2
+ movex.w (a1),d2
+ mov3q.l #7,d2
+ perm #$123,d1,d2
+ moviw.l #42,8(a0)
+ addiw.l #1,d1
+ cmpiw.l #5,d2
+ load.q (a0)+,e0
+ paddw e0,e1,e2
+ paddb e8,e9,e10
+ peor d1,d2,e7
+ paddusb.w #5,e1,d0
+ pmull e10,e5,d3
+ store.q e2,(a1)+
+ vperm #$12345678,e8,e9,e10

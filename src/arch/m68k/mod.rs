@@ -24,6 +24,7 @@
 //! no instruction substitution ([`ops`]), Motorola's word-sized default index
 //! ([`operand`]), and extended-precision float immediates (`float`).
 
+mod apollo;
 pub mod branch;
 pub mod encode;
 pub(crate) mod float;
@@ -188,7 +189,10 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
 }
 
 fn definitions() -> impl Iterator<Item = &'static table::CpuDef> {
-    table::M68K_ARCHS.iter().chain(table::M68K_CPUS)
+    table::M68K_ARCHS
+        .iter()
+        .chain(table::M68K_CPUS)
+        .chain([&apollo::MODEL])
 }
 
 fn resolve_cpu(name: &str) -> Option<Cpu> {
@@ -201,6 +205,7 @@ fn resolve_cpu(name: &str) -> Option<Cpu> {
         // V2 and V3 have multiple parts with different optional units.
         // Use the 5206 and 5329 as the family defaults.
         let base = match base {
+            "ac68080" | "apollo68080" => "68080",
             "cfv2" => "5206",
             "cfv3" => "5329",
             _ => base
@@ -292,8 +297,8 @@ impl Architecture for M68k {
 
     fn aliases(&self) -> &'static [&'static str] {
         &[
-            "68000", "68010", "68020", "68030", "68040", "68060", "cpu32", "fidoa", "isaa",
-            "isaaplus", "isab", "isac", "cfv2", "cfv3", "cfv4", "cfv4e",
+            "68000", "68010", "68020", "68030", "68040", "68060", "68080", "cpu32", "fidoa",
+            "isaa", "isaaplus", "isab", "isac", "cfv2", "cfv3", "cfv4", "cfv4e",
         ]
     }
 
@@ -568,6 +573,11 @@ impl Architecture for M68k {
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
         let name = cx.name(req.mnemonic).to_ascii_lowercase();
         let cpu = self.selected(cx.state);
+        if cpu.name == apollo::MODEL.name
+            && let Some(result) = apollo::assemble(self, cx, cpu, &name, req)
+        {
+            return result;
+        }
         if mac::handles(cx, cpu, &name, req) {
             return mac::assemble(cx, cpu, &name, req);
         }

@@ -464,6 +464,8 @@ def render(src):
     for key in sorted(ctrl):
         if not any(c == key for rows in cpu_tables.values() for _, _, c in rows):
             continue
+        if key == "m68060_ctrl":
+            out("pub(super) ")
         out(
             "const %s: &[u16] = &[%s];\n"
             % (key.upper(), ", ".join(str(regs[r]) for r in ctrl[key]))
