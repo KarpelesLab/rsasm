@@ -652,3 +652,236 @@ fn intel_words_are_scoped_to_the_intel_8bit_dialect() {
     asm.finish();
     assert!(asm.diags.has_errors());
 }
+
+#[test]
+fn ca65_lexical_scopes_and_procedures() {
+    let programs = &[
+        Case {
+            name: "repeatable procedure labels and sizes",
+            reference: "ca65 2.19 and ld65",
+            src: r#"        jsr Read
+        jsr Write
+.proc Read
+loop:   lda $2000
+        bne loop
+        rts
+.endproc
+.proc Write
+loop:   sta $2000
+        bne loop
+        rts
+.endproc
+        .word Read::loop,Write::loop
+        .byte .sizeof(Read),.sizeof(Write)
+"#,
+            bytes: "20 06 00 20 0c 00 ad 00 20 d0 fb 60 8d 00 20 d0 fb 60 06 00 0c 00 06 06",
+        },
+        Case {
+            name: "nested namespaces, sibling and root selectors",
+            reference: "ca65 2.19 and ld65",
+            src: r#"value = 7
+.scope io
+value = 8
+.scope read
+port = 9
+.endscope
+.scope write
+        .byte value,read::port,::value
+.endscope
+.endscope
+        .byte io :: read :: port, ::io::value
+"#,
+            bytes: "08 09 07 09 08",
+        },
+        Case {
+            name: "local forward shadowing and implicit parent lookup",
+            reference: "ca65 2.19 and ld65",
+            src: r#"color = $1234
+.scope outer
+.scope inner
+        lda color,x
+        .byte color
+        .word next
+color = $34
+.endscope
+next = $1234
+.endscope
+        lda color,x
+"#,
+            bytes: "bd 34 00 34 34 12 bd 34 12",
+        },
+        Case {
+            name: "an outer name can set the addressing width",
+            reference: "ca65 2.19 and ld65",
+            src: r#"small = $20
+.scope either
+        lda small,x
+small = $21
+.endscope
+.scope abs_only
+        lda a:small,x
+small = $1122
+.endscope
+"#,
+            bytes: "b5 21 bd 22 11",
+        },
+        Case {
+            name: "anonymous scopes, conditionals and cheap locals",
+            reference: "ca65 2.19 and ld65",
+            src: r#".if 0
+.proc ignored
+.endif
+.scope
+temp=3
+        lda #temp
+.endscope
+.scope
+temp=4
+        lda #temp
+.endscope
+.proc Count
+@again: dey
+        bne @again
+.endproc
+"#,
+            bytes: "a9 03 a9 04 88 d0 fd",
+        },
+        Case {
+            name: "nearest previously declared scope wins",
+            reference: "ca65 2.19 and ld65",
+            src: r#".scope foo
+bar=3
+.endscope
+.scope outer
+        lda #foo::bar
+.scope foo
+bar=2
+.endscope
+        lda #foo::bar
+        lda #::foo::bar
+.endscope
+"#,
+            bytes: "a9 03 a9 02 a9 03",
+        },
+        Case {
+            name: "qualified forward and external assignment",
+            reference: "ca65 2.19 and ld65",
+            src: r#".scope regs
+        .word regs::code
+.endscope
+regs::code = $abcd
+        .word regs::code
+"#,
+            bytes: "cd ab cd ab",
+        },
+        Case {
+            name: "root jumps and nested procedure lengths",
+            reference: "ca65 2.19 and ld65",
+            src: r#"entry:  nop
+.proc top
+        jmp ::entry
+.proc sub
+        jsr ::entry
+        rts
+.endproc
+        jsr sub
+        .byte .sizeof(sub)
+.endproc
+        .byte .sizeof(top),.sizeof(top::sub)
+"#,
+            bytes: "ea 4c 00 00 20 00 00 60 20 04 00 04 0b 04",
+        },
+        Case {
+            name: "outside references and parent procedures",
+            reference: "ca65 2.19 and ld65",
+            src: r#".proc outer
+.proc inner
+        jsr helper
+        jsr outer
+.endproc
+helper: rts
+.endproc
+        .word outer,outer::inner,outer::helper
+"#,
+            bytes: "20 06 00 20 00 00 60 00 00 00 00 06 00",
+        },
+        Case {
+            name: "nonlocal constants",
+            reference: "ca65 2.19 and ld65",
+            src: r#"base=$1234
+.scope outer
+        .word base
+        .word ::base
+        .ifdef base
+        .byte 1
+        .endif
+.endscope
+"#,
+            bytes: "34 12 34 12",
+        },
+        Case {
+            name: "read across scope before its definition",
+            reference: "ca65 2.19 and ld65",
+            src: r#".scope foo
+        .byte bar
+.endscope
+foo::bar=5
+"#,
+            bytes: "05",
+        },
+        Case {
+            name: "constant shadowing after earlier use",
+            reference: "ca65 2.19 and ld65",
+            src: r#"val = 3
+.scope outer
+        .byte val
+val = 4
+        .byte val
+.endscope
+"#,
+            bytes: "04 04",
+        },
+    ];
+    for cpu in ["6502", "65c02", "65816", "45gs02"] {
+        check(cpu, programs);
+    }
+}
+
+#[test]
+fn ca65_scopes_validate_paths_and_nesting() {
+    for (src, message) in [
+        (".proc\n", "expected a name"),
+        (".proc Foo\n.endscope\n", "no open `.scope`"),
+        (".scope Foo\n.endproc\n", "no open `.proc`"),
+        (".proc missing\n", "unclosed `.proc`"),
+        (".scope\n", "unclosed `.scope`"),
+        (".scope Foo\n.endscope extra\n", "unexpected tokens"),
+        (
+            ".scope Foo\n.endscope\n.proc Foo\n.endproc\n",
+            "duplicate scope",
+        ),
+        (".scope Foo\nn=1\nn=2\n.endscope\n", "already defined"),
+        (
+            ".word future::target\n.scope future\ntarget: nop\n.endscope\n",
+            "no such scope",
+        ),
+        (
+            ".scope Foo\nn=3\n.endscope\n.byte .sizeof(Foo)\n",
+            "size of",
+        ),
+        (".scope Foo\nn=3\n.endscope\n.byte n\n", "undefined"),
+        (".scope Foo:far\n.endscope\n", "invalid scope address size"),
+        (
+            ".scope Foo\n.scope child\nv=3\n.endscope\n.endscope\n.scope outer\n.scope Foo\n.endscope\n.byte Foo::child::v\n.endscope\n",
+            "no such scope",
+        ),
+        (
+            "small=$20\n.scope Foo\n lda small,x\nsmall=$1234\n.endscope\n",
+            "out of range",
+        ),
+    ] {
+        let err = errors("6502", src);
+        assert!(err.contains(message), "{src}: {err}");
+    }
+    errors("z80", ".scope Foo\n.endscope\n");
+}

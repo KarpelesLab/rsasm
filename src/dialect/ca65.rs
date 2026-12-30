@@ -1,6 +1,9 @@
 //! The ca65 local label rules are applied to executed statements. A skipped
 //! conditional or an unexpanded macro body cannot advance either counter.
 
+mod scopes;
+pub(crate) use scopes::{Scopes, join_names};
+
 use crate::diag::DiagBag;
 use crate::intern::{Interner, Name};
 use crate::lexer::TokKind;
@@ -35,6 +38,7 @@ pub(crate) struct Labels {
     scope: u64,
     unnamed: u64,
     pub(crate) used: bool,
+    pub(crate) scopes: Option<Box<Scopes>>,
 }
 
 impl Labels {
@@ -43,9 +47,12 @@ impl Labels {
         stmt: &mut Statement,
         names: &mut Interner,
         diags: &mut DiagBag,
-    ) {
+    ) -> bool {
+        let mut scoped = self.scopes.is_some()
+            || matches!(stmt.body, Some(Body::Directive { name, .. }) if scopes::directive(names.get(name)));
         for label in &mut stmt.labels {
             if let LabelDef::Named(name, span) = label {
+                scoped |= names.get(*name).contains("::");
                 self.define(name, *span, names, diags);
             }
         }
@@ -53,6 +60,7 @@ impl Labels {
         // on its right-hand side. Its own scope starts afterwards.
         let mut new_scope = false;
         if let Some(Body::Assign { name, span }) = &mut stmt.body {
+            scoped |= names.get(*name).contains("::");
             if names.get(*name).starts_with('@') {
                 self.cheap(name, *span, names, diags);
             } else {
@@ -64,7 +72,9 @@ impl Labels {
                 continue;
             };
             let text = names.get(*name);
-            if text.starts_with('@') {
+            if text.contains("::") || text.eq_ignore_ascii_case(".sizeof") {
+                scoped = true;
+            } else if text.starts_with('@') {
                 self.cheap(name, tok.span, names, diags);
             } else if let Some(signs) = text.strip_prefix(':') {
                 // :+ counts from the next label, :- from the current one.
@@ -84,6 +94,7 @@ impl Labels {
         if new_scope {
             self.scope += 1;
         }
+        scoped
     }
 
     fn define(&mut self, name: &mut Name, span: Span, names: &mut Interner, diags: &mut DiagBag) {

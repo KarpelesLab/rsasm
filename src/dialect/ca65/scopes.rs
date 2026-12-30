@@ -1,0 +1,439 @@
+//! ca65 lexical scopes, including forward references to names which
+//! shadow a symbol in an enclosing scope.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::assembler::Assembler;
+use crate::diag::DiagBag;
+use crate::expr::{BinOp, ExprArena, ExprKind};
+use crate::intern::{Interner, Name};
+use crate::lexer::{Punct, TokKind, Token};
+use crate::parser::{Body, LabelDef, Statement};
+use crate::source::Span;
+use crate::symbol::{SymbolId, SymbolTable, SymbolValue};
+
+/// Turn a namespace path into one identifier before the statement parser
+/// consumes the colons. Both `foo :: bar` and `::foo::bar` are legal.
+pub(crate) fn join_names(
+    toks: &mut Vec<Token>,
+    names: &mut Interner,
+    keyword: impl Fn(&str) -> bool,
+) {
+    let mut i = 0;
+    let mut end = 0;
+    while i < toks.len() {
+        if let [a, b, tok, ..] = &toks[i..]
+            && a.is_punct(Punct::Colon)
+            && b.is_punct(Punct::Colon)
+            && let Some(next) = tok.ident()
+        {
+            let mut start = a.span;
+            let mut spaced = a.preceded_by_space;
+            let mut name = String::new();
+            if end != 0
+                && let Some(prev) = toks[end - 1].ident()
+                && !(a.preceded_by_space && keyword(names.get(prev)))
+            {
+                end -= 1;
+                name.push_str(names.get(prev));
+                start = toks[end].span;
+                spaced = toks[end].preceded_by_space;
+            }
+            name.push_str("::");
+            name.push_str(names.get(next));
+            toks[end] = Token {
+                kind: TokKind::Ident(names.intern(&name)),
+                span: start.to(tok.span),
+                preceded_by_space: spaced,
+            };
+            i += 3;
+        } else {
+            toks[end] = toks[i];
+            i += 1;
+        }
+        end += 1;
+    }
+    toks.truncate(end);
+}
+
+pub(super) fn directive(name: &str) -> bool {
+    matches!(name, ".scope" | ".proc" | ".endscope" | ".endproc")
+}
+
+#[derive(Default)]
+pub(crate) struct Scopes {
+    stack: Vec<Frame>,
+    known: HashSet<String>,
+    sizes: HashMap<String, Name>,
+    // Search paths for unqualified forward references. An explicit
+    // definition of foo::bar may appear even after foo has closed.
+    fallbacks: HashMap<Name, (Name, Name)>,
+    next: u32,
+}
+
+struct Frame {
+    prefix: String,
+    directive: &'static str,
+    span: Span,
+    start: Option<SymbolId>,
+    // A plain reference can bind to an enclosing scope if no local
+    // definition appears. Explicitly qualified names never fall back.
+    pending: HashMap<Name, (Name, Name)>,
+}
+
+impl Scopes {
+    pub(crate) fn finish(&self, diags: &mut DiagBag, exprs: &mut ExprArena, symbols: &SymbolTable) {
+        for frame in &self.stack {
+            diags.error(frame.span, format!("unclosed `{}`", frame.directive));
+        }
+        if !self.fallbacks.is_empty() {
+            for node in &mut exprs.nodes {
+                if let ExprKind::Sym(name) = &mut node.kind {
+                    // Each step goes strictly outwards by one lexical level.
+                    while let Some(&(local, parent)) = self.fallbacks.get(name) {
+                        if symbols.lookup(local).is_some() {
+                            *name = local;
+                            break;
+                        }
+                        *name = parent;
+                    }
+                }
+            }
+        }
+    }
+
+    fn prefix(&self) -> &str {
+        self.stack.last().map_or("", |frame| frame.prefix.as_str())
+    }
+
+    fn prefixes(&self) -> impl Iterator<Item = &str> {
+        self.stack
+            .iter()
+            .rev()
+            .map(|frame| frame.prefix.as_str())
+            .chain(std::iter::once(""))
+    }
+
+    fn explicit(&self, asm: &mut Assembler, name: Name, span: Span) -> Name {
+        let raw = asm.interner.get(name);
+        let path = raw.strip_prefix("::").unwrap_or(raw);
+        let Some((scope, leaf)) = path.rsplit_once("::") else {
+            let global = path.to_owned();
+            return asm.interner.intern(&global);
+        };
+        let first = scope.split("::").next().unwrap();
+        for prefix in self.prefixes().filter(|p| p.is_empty() || raw == path) {
+            // Once the first component matches, all later components
+            // must exist beneath it in that same namespace.
+            if self.known.contains(&format!("{prefix}{first}")) {
+                let full = format!("{prefix}{scope}");
+                if self.known.contains(&full) {
+                    return asm.interner.intern(&format!("{full}::{leaf}"));
+                }
+                break;
+            }
+        }
+        asm.diags.error(span, format!("no such scope `{scope}`"));
+        name
+    }
+
+    fn definition(&self, asm: &mut Assembler, name: Name, span: Span) -> Name {
+        let text = asm.interner.get(name);
+        if text.contains("::") {
+            self.explicit(asm, name, span)
+        } else if self.stack.is_empty() || text.contains('\0') {
+            name
+        } else {
+            asm.interner.intern(&format!("{}{text}", self.prefix()))
+        }
+    }
+
+    fn reference(
+        &mut self,
+        asm: &mut Assembler,
+        name: Name,
+        span: Span,
+        defined_test: bool,
+    ) -> Name {
+        let text = asm.interner.get(name);
+        if text.contains('\0') {
+            return name;
+        }
+        if text.contains("::") {
+            return self.explicit(asm, name, span);
+        }
+        if self.stack.is_empty() || text.starts_with('.') {
+            return name;
+        }
+        let full = format!("{}{text}", self.prefix());
+        let local = asm.interner.intern(&full);
+        if asm.symbols.lookup(local).is_some() {
+            return local;
+        }
+        let parent = self.prefixes().skip(1).find_map(|prefix| {
+            let key = asm
+                .interner
+                .lookup(&format!("{prefix}{}", asm.interner.get(name)))?;
+            asm.symbols.lookup(key).map(|id| (key, id))
+        });
+        let pending = asm.interner.intern(&format!(".L\0search.{full}"));
+        if defined_test {
+            if self.stack.last().unwrap().pending.contains_key(&pending) {
+                return local;
+            }
+            return parent.map_or(local, |(p, _)| p);
+        }
+        self.stack
+            .last_mut()
+            .unwrap()
+            .pending
+            .insert(pending, (local, name));
+        // ca65 uses an already visible definition to choose the address
+        // width, even though a later local definition can change the value.
+        if let Some((_, id)) = parent {
+            let sym = asm.symbols.get(id);
+            if sym.zero_page
+                || match sym.value {
+                    SymbolValue::Expr(_) => asm
+                        .symbol_number(id)
+                        .is_some_and(|v| (0..=255).contains(&v)),
+                    SymbolValue::Label { section, .. } => asm.section(section).zero_page,
+                    _ => false,
+                }
+            {
+                let id = asm.symbols.intern(pending, span);
+                asm.symbols.get_mut(id).zero_page = true;
+            }
+        }
+        pending
+    }
+
+    fn open(&mut self, asm: &mut Assembler, stmt: &mut Statement, procedure: bool) {
+        let kind = if procedure { ".proc" } else { ".scope" };
+        let args = stmt.arg_cursor();
+        let named = !args.rest().is_empty();
+        let path = match args.rest() {
+            [] if !procedure => {
+                self.next += 1;
+                format!("{}.L\0scope.{}", self.prefix(), self.next)
+            }
+            [token, tail @ ..] if token.ident().is_some() => {
+                let name = token.ident().unwrap();
+                let text = asm.interner.get(name);
+                if text.contains("::") || text.starts_with('@') {
+                    asm.diags
+                        .error(token.span, "expected an unqualified scope name");
+                    return;
+                }
+                let valid_size = match tail {
+                    [] => true,
+                    [colon, size] if colon.is_punct(Punct::Colon) => {
+                        size.ident().is_some_and(|n| {
+                            match asm.interner.get(n).to_ascii_lowercase().as_str() {
+                                "zeropage" | "zp" | "direct" | "absolute" | "abs" | "near" => true,
+                                "far" => matches!(asm.arch.name(), "65802" | "65816"),
+                                _ => false,
+                            }
+                        })
+                    }
+                    _ => false,
+                };
+                if !valid_size {
+                    asm.diags.error(stmt.span, "invalid scope address size");
+                    return;
+                }
+                let path = format!("{}{text}", self.prefix());
+                if !self.known.insert(path.clone()) {
+                    asm.diags
+                        .error(token.span, format!("duplicate scope `{text}`"));
+                }
+                if procedure {
+                    asm.ca65_labels.scope += 1;
+                    stmt.labels
+                        .push(LabelDef::Named(asm.interner.intern(&path), token.span));
+                }
+                path
+            }
+            _ => {
+                asm.diags
+                    .error(stmt.span, format!("expected a name after `{kind}`"));
+                return;
+            }
+        };
+        self.stack.push(Frame {
+            start: named.then(|| asm.anon_label(stmt.span)),
+            prefix: format!("{path}::"),
+            directive: kind,
+            span: stmt.span,
+            pending: HashMap::new(),
+        });
+    }
+
+    fn close(&mut self, asm: &mut Assembler, span: Span, procedure: bool) {
+        let kind = if procedure { ".proc" } else { ".scope" };
+        if self.stack.last().is_none_or(|f| f.directive != kind) {
+            asm.diags.error(span, format!("no open `{kind}`"));
+            return;
+        }
+        let frame = self.stack.pop().unwrap();
+        if let Some(start) = frame.start {
+            let end = asm.anon_label(span);
+            if let (
+                SymbolValue::Label {
+                    section: a,
+                    frag: f,
+                },
+                SymbolValue::Label {
+                    section: b,
+                    frag: g,
+                },
+            ) = (&asm.symbols.get(start).value, &asm.symbols.get(end).value)
+                && a == b
+                && f != g
+            {
+                // The final byte count may depend on branch relaxation.
+                let start = asm.exprs.alloc(ExprKind::SymId(start), frame.span);
+                let end = asm.exprs.alloc(ExprKind::SymId(end), span);
+                let size = asm
+                    .exprs
+                    .alloc(ExprKind::Binary(BinOp::Sub, end, start), span);
+                let path = frame.prefix.trim_end_matches("::");
+                let name = asm.interner.intern(&format!(".L\0size.{path}"));
+                asm.set_symbol(name, size, span);
+                self.sizes.insert(path.to_owned(), name);
+            }
+        }
+        for (key, (local, name)) in frame.pending {
+            let parent = if asm.symbols.lookup(local).is_some() {
+                local
+            } else {
+                self.reference(asm, name, frame.span, false)
+            };
+            self.fallbacks.insert(key, (local, parent));
+        }
+    }
+
+    fn sizes(&self, asm: &mut Assembler, stmt: &mut Statement) {
+        let mut i = stmt.args;
+        while i < stmt.toks.len() {
+            if stmt.toks[i]
+                .ident()
+                .is_some_and(|n| asm.interner.get(n).eq_ignore_ascii_case(".sizeof"))
+            {
+                let span = stmt.toks[i].span;
+                let [_, left, name, right, ..] = &stmt.toks[i..] else {
+                    asm.diags.error(span, "expected `.sizeof(name)`");
+                    return;
+                };
+                let Some(name) = name
+                    .ident()
+                    .filter(|_| left.is_punct(Punct::LParen) && right.is_punct(Punct::RParen))
+                else {
+                    asm.diags.error(span, "expected `.sizeof(name)`");
+                    return;
+                };
+                let raw = asm.interner.get(name);
+                let value = if let Some(global) = raw.strip_prefix("::") {
+                    self.sizes.get(global)
+                } else {
+                    self.prefixes()
+                        .find_map(|prefix| self.sizes.get(&format!("{prefix}{raw}")))
+                };
+                let kind = if let Some(&size) = value {
+                    TokKind::Ident(size)
+                } else {
+                    asm.diags.error(span, format!("size of `{raw}` is unknown"));
+                    TokKind::Int(0)
+                };
+                let span = span.to(right.span);
+                stmt.toks[i].kind = kind;
+                stmt.toks[i].span = span;
+                stmt.toks.drain(i + 1..i + 4);
+            }
+            i += 1;
+        }
+    }
+
+    pub(crate) fn process(&mut self, asm: &mut Assembler, stmt: &mut Statement) {
+        for label in &mut stmt.labels {
+            if let LabelDef::Named(name, span) = label {
+                *name = self.definition(asm, *name, *span);
+            }
+        }
+        let mut defined_test = false;
+        let mut instruction = false;
+        let mut declaration = false;
+        match stmt.body {
+            Some(Body::Directive { name, .. }) => {
+                let word = asm.interner.get(name);
+                match word {
+                    ".proc" | ".scope" => {
+                        self.open(asm, stmt, word == ".proc");
+                        stmt.body = None;
+                        return;
+                    }
+                    ".endproc" | ".endscope" => {
+                        if stmt.args < stmt.toks.len() {
+                            asm.diags
+                                .error(stmt.span, "unexpected tokens after end of scope");
+                        }
+                        self.close(asm, stmt.span, word == ".endproc");
+                        stmt.body = None;
+                        return;
+                    }
+                    ".ifdef" | ".ifndef" => defined_test = true,
+                    ".export" | ".import" | ".global" | ".globl" | ".exportzp" | ".importzp"
+                    | ".globalzp" => declaration = true,
+                    ".macro" | ".endmacro" | ".segment" | ".setcpu" | ".smart" | ".arch"
+                    | ".include" => return,
+                    _ => {}
+                }
+            }
+            Some(Body::Assign { ref mut name, span }) => {
+                *name = self.definition(asm, *name, span);
+                if asm.interner.get(*name).contains("::")
+                    && stmt.args > 0
+                    && stmt.toks[stmt.args - 1].is_punct(Punct::Eq)
+                    && asm
+                        .symbols
+                        .lookup(*name)
+                        .is_some_and(|id| asm.symbols.get(id).is_defined())
+                {
+                    asm.diags.error(
+                        span,
+                        format!("symbol `{}` is already defined", asm.interner.get(*name)),
+                    );
+                }
+            }
+            Some(Body::Insn { .. }) => instruction = true,
+            _ => {}
+        }
+        self.sizes(asm, stmt);
+        for i in stmt.args..stmt.toks.len() {
+            let tok = stmt.toks[i];
+            let Some(name) = tok.ident() else {
+                continue;
+            };
+            let text = asm.interner.get(name);
+            if instruction
+                && (stmt
+                    .toks
+                    .get(i + 1)
+                    .is_some_and(|t| t.is_punct(Punct::Colon))
+                    || matches!(text, "a" | "A" | "x" | "X" | "y" | "Y")
+                    || (i > stmt.args
+                        && stmt.toks[i - 1].is_punct(Punct::Comma)
+                        && matches!(text, "s" | "S" | "sp" | "SP" | "Sp" | "sP" | "z" | "Z"))
+                    || (matches!(text, "q" | "Q") && asm.arch.name() == "45gs02"))
+            {
+                continue;
+            }
+            let value = if declaration {
+                self.definition(asm, name, tok.span)
+            } else {
+                self.reference(asm, name, tok.span, defined_test)
+            };
+            stmt.toks[i].kind = TokKind::Ident(value);
+        }
+    }
+}

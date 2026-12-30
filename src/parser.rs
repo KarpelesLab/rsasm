@@ -216,7 +216,20 @@ struct Builder {
 }
 
 impl Builder {
-    fn build(&self, toks: Vec<Token>, interner: &mut Interner, diags: &mut DiagBag) -> Statement {
+    fn build(
+        &self,
+        mut toks: Vec<Token>,
+        interner: &mut Interner,
+        diags: &mut DiagBag,
+    ) -> Statement {
+        // Before colon-label recognition, so `jmp ::target` stays a jump.
+        if self.ca65_labels
+            && toks
+                .windows(2)
+                .any(|p| p[0].is_punct(Punct::Colon) && p[1].is_punct(Punct::Colon))
+        {
+            crate::dialect::ca65::join_names(&mut toks, interner, |n| self.is_keyword(n));
+        }
         let stmt_span = toks
             .first()
             .zip(toks.last())

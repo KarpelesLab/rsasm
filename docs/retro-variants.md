@@ -83,6 +83,34 @@ uses absolute addressing and `lda $2012` uses direct-page offset `$12`.
 for a masked indexed test. The block transfers `TII`, `TDD`, `TIN`, `TIA` and
 `TAI` each take three 16-bit expressions in source, destination, length order.
 
+### ca65 procedures and scopes
+
+A `.proc` defines a label at its entry point and opens a scope until
+`.endproc`. Use `.scope name` and `.endscope` to group names without creating
+an entry label. Omitting the name makes a scope private. Procedures and
+scopes can nest, and each can reuse labels from other scopes.
+
+```asm
+        jsr wait
+.proc wait
+loop:   lda $2000
+        bne loop
+        rts
+.endproc
+        .word wait::loop
+        .byte .sizeof(wait)
+```
+
+A plain reference looks first in its own scope, including definitions later in
+the source, then in enclosing scopes. A visible outer symbol can determine
+the address width before a local definition supplies the final value. Use
+`a:` to request absolute addressing when the local address may exceed 255.
+
+Use `outer::inner::name` to name a member and `::name` to start at the global
+scope. The named scopes must already exist. The final symbol can be defined
+later. For a closed procedure or named scope that emits code or data in one
+section, `.sizeof(name)` gives its byte count after layout.
+
 ### Commodore and MEGA65
 
 On the 65CE02, 4510 and 45GS02, use `lda ($20),z` for Z-indexed indirection

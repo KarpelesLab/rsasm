@@ -423,7 +423,7 @@ pub struct Assembler {
     pub(crate) here_sym: Option<SymbolId>,
     /// The labels written on the current statement's own line.
     stmt_labels: Vec<SymbolId>,
-    ca65_labels: dialect::ca65::Labels,
+    pub(crate) ca65_labels: dialect::ca65::Labels,
     cond: Vec<Cond>,
     /// Guards against runaway `.include` recursion.
     include_depth: u32,
@@ -1046,9 +1046,15 @@ impl Assembler {
             return;
         }
         while let Some(mut stmt) = self.next_statement(reader) {
-            if reader.parser.config_mut().ca65_labels && self.cond_active() {
-                self.ca65_labels
-                    .resolve(&mut stmt, &mut self.interner, &mut self.diags);
+            if reader.parser.config_mut().ca65_labels
+                && self.cond_active()
+                && self
+                    .ca65_labels
+                    .resolve(&mut stmt, &mut self.interner, &mut self.diags)
+            {
+                let mut scopes = self.ca65_labels.scopes.take().unwrap_or_default();
+                scopes.process(self, &mut stmt);
+                self.ca65_labels.scopes = Some(scopes);
             }
             let more = self.run_statement(&stmt, reader);
             // Reusing the token buffer keeps an allocation and a free per
@@ -2388,6 +2394,9 @@ impl Assembler {
     /// Not API.
     #[doc(hidden)]
     pub fn report_undefined_locals(&mut self) {
+        if let Some(scopes) = &self.ca65_labels.scopes {
+            scopes.finish(&mut self.diags, &mut self.exprs, &self.symbols);
+        }
         // Unlike ordinary undefined references, a local ca65 label cannot
         // be supplied by another object. Flat fixups diagnose these already.
         if self.options.relocatable && self.ca65_labels.used {
