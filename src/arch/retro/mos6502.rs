@@ -914,6 +914,17 @@ fn direct(
         return Some(zero_page(op));
     }
 
+    // An unqualified address means the actual address, even when it fits
+    // in a byte. With D = $2000 the instruction for address $0012 must
+    // therefore use the absolute opcode. An explicit z: still names an offset.
+    if let Some(op) = abs
+        && cx.state.private != 0
+        && cx
+            .address_now(e)
+            .is_some_and(|v| v < cx.state.private as i64)
+    {
+        return Some(absolute(op));
+    }
     match (cx.address_now(offset), zp, abs) {
         (_, None, None) => {
             cx.error(
@@ -961,7 +972,9 @@ fn direct(
 fn page_offset(cx: &mut AsmCtx<'_>, e: ExprRef, span: Span) -> ExprRef {
     let base = cx.state.private;
     if base == 0
-        || cx.address_now(e).is_some_and(|v| (0..=255).contains(&v))
+        || cx
+            .address_now(e)
+            .is_some_and(|v| (0..=255).contains(&v) && v < base as i64)
         || matches!(
             cx.exprs.get(e).kind,
             ExprKind::Unary(UnOp::Low | UnOp::High | UnOp::Bank, _)

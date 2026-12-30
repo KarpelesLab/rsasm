@@ -70,7 +70,7 @@ targets! {
     Gb => "gbz80" | "sm83" | "lr35902" | "gb",
     Z180 => "z180" | "64180" | "hd64180",
     R2 => "rcm2k" | "rcm2" | "rcm2000" | "r2k" | "rabbit2000",
-    R3 => "rcm3k" | "rcm3" | "rcm3000" | "r3k" | "rabbit3000",
+    R3 => "rcm3k" | "rcm3" | "rcm3000" | "rcm3000a" | "r3k" | "rabbit3000",
     R4 => "rcm4k" | "rcm4" | "rcm4000" | "r4k" | "rabbit4000",
     Mos6502 => "6502" | "mos6502" | "m6502",
     C02 => "65c02" | "wdc02" | "w65c02" | "r65c02",

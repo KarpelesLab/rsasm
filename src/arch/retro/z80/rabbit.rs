@@ -245,23 +245,7 @@ pub(crate) fn assemble(
     {
         return common::bad_operands(cx, insn.span, m);
     }
-    if io.is_some()
-        && !(args.iter().any(|op| op.memory) || matches!(m, "ldi" | "ldir" | "ldd" | "lddr"))
-        || alt
-            && (matches!(
-                m,
-                "jp" | "jr"
-                    | "call"
-                    | "ret"
-                    | "reti"
-                    | "rst"
-                    | "ljp"
-                    | "lcall"
-                    | "ipset"
-                    | "ldp"
-                    | "push"
-            ) || matches!(args.first(), Some(a) if a.memory && m == "ld"))
-    {
+    if (io.is_some() && !io_applies(m, &args)) || (alt && !alternate_applies(m, &args)) {
         return common::bad_operands(cx, insn.span, m);
     }
     let request = InsnRequest {
@@ -283,6 +267,62 @@ pub(crate) fn assemble(
         v.bytes.splice(..0, prefix.iter().copied());
     }
     Some(result)
+}
+
+// The I/O prefixes redirect a data access. Indirect control transfers,
+// stack-relative operations and accesses through physical pointers do not
+// transfer through that bus.
+fn io_applies(m: &str, args: &[Op]) -> bool {
+    if matches!(m, "ldi" | "ldir" | "ldd" | "lddr") {
+        return true;
+    }
+    let memory_op = m == "ld"
+        || ALU.contains(&m)
+        || ROT.contains(&m)
+        || matches!(m, "inc" | "dec" | "bit" | "set" | "res");
+    memory_op
+        && args
+            .iter()
+            .any(|a| a.memory && matches!(a.base.as_str(), "" | "hl" | "bc" | "de" | "ix" | "iy"))
+}
+
+// ALTD can redirect the result, the flags, or both. A store with no flag
+// result and a jump have neither.
+fn alternate_applies(m: &str, args: &[Op]) -> bool {
+    let first = args.first().map_or("", Op::reg);
+    if ALU.contains(&m) {
+        return !matches!(first, "ix" | "iy" | "sp");
+    }
+    if ROT.contains(&m) || ACC_OPS.contains(&m) {
+        return true;
+    }
+    match m {
+        "ld" | "ldl" | "ldf" | "pop" => matches!(
+            first,
+            "a" | "b"
+                | "c"
+                | "d"
+                | "e"
+                | "h"
+                | "l"
+                | "af"
+                | "bc"
+                | "de"
+                | "hl"
+                | "jk"
+                | "bcde"
+                | "jkhl"
+                | "pw"
+                | "px"
+                | "py"
+                | "pz"
+        ),
+        "ex" => args.last().is_some_and(|a| a.reg() == "hl"),
+        "inc" | "dec" | "bool" => !matches!(first, "ix" | "iy" | "sp"),
+        "set" | "res" => args.last().is_some_and(|a| !a.memory),
+        "bit" | "neg" | "test" | "sbox" | "ibox" | "rlb" | "rrb" | "clr" => true,
+        _ => false,
+    }
 }
 
 fn index_page(name: &str) -> Option<u8> {

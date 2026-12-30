@@ -1,4 +1,5 @@
 start:
+    lda $12
     lda $2010
     sxy
     sax

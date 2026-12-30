@@ -76,7 +76,7 @@ fn dtv_reuses_the_cmos_indirect_opcodes() {
 fn hudson_direct_page_and_block_transfers() {
     enc(
         "hu6280",
-        "lda $20fe\nsta ($2001),y\nsta $2100\ntst #1,$2010\ntst #2,$10,x\ntst #3,$3456\ntst #4,$3456,x",
+        "lda $20fe\nsta ($2001),y\nsta $2100\ntst #1,$2010\ntst #2,$2010,x\ntst #3,$3456\ntst #4,$3456,x",
         "a5 fe 91 01 8d 00 21 83 01 10 a3 02 10 93 03 56 34 b3 04 56 34",
     );
     enc(
@@ -418,4 +418,38 @@ fn rabbit_4000_addresses_and_control_flow() {
     ] {
         reject("rcm4k", bad);
     }
+}
+
+#[test]
+fn direct_page_base_changes_which_addresses_can_use_a_short_operand() {
+    enc(
+        "huc6280",
+        "lda $12\nlda z:$12\nlda $2012\nlda a:$2012",
+        "ad 12 00 a5 12 a5 12 ad 12 20",
+    );
+    enc(
+        "65816",
+        ".setdp $80\nlda $7f\nlda $80\nlda $17f\nlda $180",
+        "ad 7f 00 a5 00 a5 ff ad 80 01",
+    );
+}
+
+#[test]
+fn rabbit_prefixes_require_an_applicable_destination_or_bus_access() {
+    for line in [
+        "altd nop",
+        "altd push hl",
+        "altd ld (hl),a",
+        "altd ld ix,4",
+        "ioi jp (hl)",
+        "ioe ld hl,(sp+1)",
+        "ioi ldf a,($123456)",
+    ] {
+        reject("rcm4k", line);
+    }
+    enc(
+        "rcm2k",
+        "altd ioi adc a,(ix-1)\nioe inc (hl)\naltd ld hl,(sp+3)",
+        "76 d3 dd 8e ff db 34 76 c4 03",
+    );
 }
