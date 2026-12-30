@@ -292,6 +292,11 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             )));
         }
     };
+    if asm.diags.has_errors() {
+        return Err(OutputError::Unsupported(
+            "cannot write ELF after assembly errors".into(),
+        ));
+    }
     let rela = uses_rela(asm.target().elf_machine(), class == Class::Elf64);
     let rel_size = class.rel_size(rela);
 
@@ -766,14 +771,23 @@ fn collect_symbols(
                 (idx, asm.symbol_addr(id).unwrap_or(0) as u64)
             }
             SymbolValue::Common { align, .. } => (SHN_COMMON, *align),
-            // An `.equ` naming a label belongs to that label's section, the
-            // way GNU as places it; anything else is absolute.
-            SymbolValue::Expr(_) => match asm.symbol_target_section(id) {
+            // An alias of a label belongs to its section. An alias of an
+            // undefined symbol has no value ELF can represent. GNU as
+            // writes its target as undefined and omits the alias itself.
+            SymbolValue::Expr(e) => match asm.symbol_target_section(id) {
                 Some((section, off)) => match sec_index.get(&section) {
                     Some(&idx) => (idx, off),
                     None => continue,
                 },
-                None => (SHN_ABS, asm.symbol_number(id).unwrap_or(0) as u64),
+                None => {
+                    let Some(n) = asm
+                        .symbol_number(id)
+                        .or_else(|| asm.placement_free_value(*e))
+                    else {
+                        continue;
+                    };
+                    (SHN_ABS, n as u64)
+                }
             },
             SymbolValue::Undefined => (SHN_UNDEF, 0),
         };

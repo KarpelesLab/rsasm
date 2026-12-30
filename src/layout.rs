@@ -109,6 +109,9 @@ impl Assembler {
         self.report_misaligned_data();
         self.report_uncontained_marks();
         self.apply_fixups();
+        if self.options.relocatable && self.options.format == crate::output::Format::Elf {
+            self.check_elf_symbols();
+        }
         // After the fixups, which intern the symbols they name, so that these
         // follow them in the symbol table as they do in GNU as's.
         self.add_section_symbols();
@@ -2863,6 +2866,57 @@ impl Assembler {
         }
     }
 
+    /// Check expressions that may only appear in the symbol table, after
+    /// layout has settled label distances and before the ELF writer runs.
+    fn check_elf_symbols(&mut self) {
+        for i in 0..self.symbols.len() {
+            let id = SymbolId(i as u32);
+            let sym = self.symbols.get(id);
+            if let Some(e) = sym.size
+                && self.size_value(e).is_none()
+            {
+                let name = self.display_name(id);
+                self.diags.error(
+                    self.exprs.span(e),
+                    format!("`.size` expression for `{name}` must be a constant"),
+                );
+            }
+            let SymbolValue::Expr(e) = sym.value else {
+                continue;
+            };
+            if self.options.dialect != crate::lexer::Dialect::Gas {
+                continue;
+            }
+            // Even an unreferenced alias can be the only mention of an
+            // external symbol. Evaluate it with the same symbol tracking
+            // as a fixup, so that the linker sees the undefined target.
+            match self.eval(e) {
+                Ok(Value {
+                    plus: Some(p),
+                    minus: None,
+                    ..
+                }) if !matches!(self.symbols.get(p).value, SymbolValue::Common { .. }) => {}
+                Ok(v) if self.resolve_absolute(v).is_some() => {}
+                Err(_) if self.placement_free_value(e).is_some() => {}
+                Err(err) => self.diags.emit(err.into_diagnostic()),
+                Ok(_) => {
+                    let name = self.display_name(id);
+                    self.diags.error(
+                        self.exprs.span(e),
+                        format!("cannot represent the expression defining `{name}` in ELF"),
+                    );
+                }
+            }
+        }
+    }
+
+    fn size_value(&self, e: ExprRef) -> Option<i64> {
+        match self.eval_ref(e) {
+            Ok(v) => self.resolve_absolute(v),
+            Err(_) => self.placement_free_value(e),
+        }
+    }
+
     /// The size the file gives a symbol: the block a `.comm` or `.lcomm`
     /// reserved for it, what `.size` said, or the size of the symbol a
     /// `.set` made it an alias of before that symbol was defined.
@@ -2879,7 +2933,7 @@ impl Assembler {
                 return Some(size as i64);
             }
             if let Some(e) = sym.size {
-                return self.eval_const(e);
+                return self.size_value(e);
             }
             id = sym.size_from?;
         }

@@ -645,6 +645,43 @@ fn symbols_of(b: &[u8]) -> Vec<(String, u8, u16, u64, u64)> {
 }
 
 #[test]
+fn an_unresolved_alias_keeps_its_undefined_target() {
+    for alias in [".set alias,missing+4", "alias = missing+4"] {
+        let syms = symbols_of(&elf(&format!(".globl alias\n{alias}")));
+        assert!(!syms.iter().any(|s| s.0 == "alias"));
+        assert!(syms.contains(&("missing".into(), 0x10, 0, 0, 0)));
+    }
+    let asm = assemble(".globl alias\n.set alias,missing+4\n.long alias");
+    assert!(!asm.diags.has_errors());
+    assert_eq!(asm.relocs.len(), 1);
+    assert_eq!(asm.display_name(asm.relocs[0].symbol.unwrap()), "missing");
+    assert_eq!(asm.relocs[0].addend, 4);
+    assert!(errors(".set alias,foo-bar").contains("cannot represent"));
+    assert!(errors(".set alias,a-b\na: ret\n.data\nb: .byte 0").contains("cannot represent"));
+}
+
+#[test]
+fn elf_symbol_sizes_must_be_constant_after_layout() {
+    for src in [
+        "f: ret\n.size f,typo-f",
+        "f: ret\n.size f,f",
+        "f: ret\n.data\nend: .size f,end-f",
+        "f: ret\n.size f,4/0",
+    ] {
+        let asm = assemble(src);
+        assert!(asm.diags.has_errors(), "{src}");
+        assert!(
+            asm.diags
+                .render(&asm.sm, false)
+                .contains("`.size` expression")
+        );
+        assert!(output::elf::build(&asm).is_err());
+    }
+    let syms = symbols_of(&elf("f: nop\n.size f,end-f\nret\nend:"));
+    assert_eq!(syms.iter().find(|s| s.0 == "f").unwrap().4, 2);
+}
+
+#[test]
 fn a_symbol_in_a_thread_local_section_is_thread_local() {
     // Every expectation is `x86_64-elf-as --64`'s for the same source. GNU as
     // gives a label in a section with `SHF_TLS` the type `STT_TLS` whatever
