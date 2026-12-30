@@ -14,7 +14,7 @@ const FIXED: &[(&str, u8)] = &[
 pub(crate) fn is_mnemonic(name: &str) -> bool {
     FIXED.iter().any(|(m, _)| *m == name)
         || matches!(name, "mlt" | "mult" | "in0" | "out0" | "tst" | "tstio")
-        || (super::is_mnemonic(name) && name != "sll")
+        || (super::is_mnemonic(name) && !matches!(name, "sll" | "sli" | "sl1"))
 }
 
 pub(crate) fn assemble(
@@ -33,7 +33,7 @@ pub(crate) fn assemble(
         return common::unknown(cx, insn.mnemonic_span, "Z180", m);
     }
     if nullary(m).is_some() {
-        return super::assemble(cx, insn, m);
+        return super::assemble_common(cx, insn, m, false);
     }
     let args = parse_args(cx, insn)?;
     if args
@@ -75,7 +75,7 @@ pub(crate) fn assemble(
         ("in", [_]) => return common::bad_operands(cx, span, m),
         ("in", [r, _]) if reg(r).is_none() => return common::bad_operands(cx, span, m),
         ("out", [_, r]) if reg(r).is_none() => return common::bad_operands(cx, span, m),
-        (_, args) => return encode(cx, insn, m, args),
+        (_, args) => return encode(cx, insn, m, args, false),
     };
     let mut enc = Enc::op(&[PREFIX_ED, op]);
     if let Some((e, span)) = data {

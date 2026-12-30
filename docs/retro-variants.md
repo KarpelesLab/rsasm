@@ -107,6 +107,12 @@ destination bank before the source bank.
 | `rcm3k` | `rcm3`, `rcm3000`, `rcm3000a`, `r3k` | Rabbit 3000 including the 3000A extensions |
 | `rcm4k` | `rcm4`, `rcm4000`, `r4k` | Rabbit 4000 native mode |
 
+The original Z80 target accepts the undocumented indexed CB forms with
+a second destination register. For example, `rlc (ix+5),a` rotates a byte
+in memory and copies the result into A. `RES` and `SET` support the same
+writeback, while `BIT` only tests flags. GNU as enables these forms with
+`-march=z80+xdcb`. The undocumented `SLL` also accepts `SLI` and `SL1`.
+
 The 8085 additionally accepts `DSUB`, `ARHL`, `RDEL`, `LDHI`, `LDSI`,
 `RSTV`, `SHLX`, `LHLX`, `JX5` and `JNX5`. The last two also accept
 `JK` and `JNK`. These are undocumented silicon operations, and code

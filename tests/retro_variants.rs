@@ -503,3 +503,27 @@ fn intel_8085_undocumented_slots() {
     reject("8085", "ldhi $100");
     reject("8085", "jx5");
 }
+
+#[test]
+fn z80_indexed_cb_register_writeback() {
+    // Same program as GNU as -march=z80+full.
+    enc(
+        "z80",
+        "rlc (ix+5),a\nsla (iy-3),l\nsll (ix+1),d\nres 3,(iy),b\nset 7,(ix-2),h",
+        "dd cb 05 07 fd cb fd 25 dd cb 01 32 fd cb 00 98 dd cb fe fc",
+    );
+    enc("z80", "sli a\nsl1 (ix),c", "cb 37 dd cb 00 31");
+    for cpu in ["z180", "rcm2k", "rcm3k", "rcm4k", "gbz80"] {
+        reject(cpu, "rlc (ix+5),a");
+        reject(cpu, "set 1,(iy),d");
+    }
+    for line in [
+        "rlc (hl),a",
+        "rr (ix),ixh",
+        "bit 1,(ix),a",
+        "set 3,(iy),(hl)",
+        "sla (ix+128),c",
+    ] {
+        reject("z80", line);
+    }
+}

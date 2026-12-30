@@ -30,9 +30,9 @@
 //! Those that GNU as and vasm both accept are implemented, and checked against
 //! both: the halves of the index registers (`IXH`, `IXL`, `IYH`, `IYL`) in
 //! the 8-bit load and arithmetic groups, `IN F,(C)` (also `IN (C)`) and
-//! `OUT (C),0`, and `SLL`. The `DD CB d op,r` forms that write a register as
-//! well as memory are not: vasm refuses them, and GNU as only takes them
-//! when asked. The documented `DD CB d op` forms *are* implemented.
+//! `OUT (C),0`, and `SLL`. The indexed CB forms that also write a register
+//! were checked against GNU as with `-march=z80+full`. They are available
+//! on the original Z80 target only.
 //!
 //! `EX AF,AF'` may also be written without the prime, which rsasm's lexer
 //! could once not read; GNU as accepts both too.
@@ -410,6 +410,20 @@ fn indexed(cx: &mut AsmCtx<'_>, inner: &[Token], span: Span) -> Option<Option<Me
 // ---- encoding -------------------------------------------------------------
 
 pub fn assemble(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, m: &str) -> Option<Vec<Variant>> {
+    assemble_common(cx, insn, m, true)
+}
+
+fn assemble_common(
+    cx: &mut AsmCtx<'_>,
+    insn: &InsnRequest<'_>,
+    m: &str,
+    indexed_copy: bool,
+) -> Option<Vec<Variant>> {
+    let m = if indexed_copy && matches!(m, "sli" | "sl1") {
+        "sll"
+    } else {
+        m
+    };
     if let Some(bytes) = nullary(m) {
         if !insn.operands.is_empty() {
             cx.error(insn.span, format!("`{m}` takes no operands"));
@@ -418,7 +432,7 @@ pub fn assemble(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, m: &str) -> Option<
         return Enc::op(&bytes).done();
     }
     let args = parse_args(cx, insn)?;
-    encode(cx, insn, m, &args)
+    encode(cx, insn, m, &args, indexed_copy)
 }
 
 /// Instructions with no operands at all: the main page's housekeeping ops and
@@ -453,6 +467,7 @@ fn encode(
     insn: &InsnRequest<'_>,
     m: &str,
     args: &[Arg],
+    indexed_copy: bool,
 ) -> Option<Vec<Variant>> {
     let span = insn.span;
     match m {
@@ -695,10 +710,7 @@ fn encode(
         },
         _ => {
             if let Some(y) = position(&ROT, m) {
-                let [arg] = args else {
-                    return common::bad_operands(cx, span, m);
-                };
-                let Some(slot) = slot_of(arg).filter(|s| s.half.is_none()) else {
+                let Some(slot) = cb_slot(args, indexed_copy) else {
                     return common::bad_operands(cx, span, m);
                 };
                 return cb(&slot, cb_rot(y, slot.field));
@@ -709,7 +721,7 @@ fn encode(
                 "set" => Some(3),
                 _ => None,
             } {
-                let [n, arg] = args else {
+                let [n, targets @ ..] = args else {
                     return common::bad_operands(cx, span, m);
                 };
                 let Some(e) = n.expr else {
@@ -723,7 +735,7 @@ fn encode(
                     cx.error(n.span, format!("a bit number must be 0 to 7, not {v}"));
                     return None;
                 }
-                let Some(slot) = slot_of(arg).filter(|s| s.half.is_none()) else {
+                let Some(slot) = cb_slot(targets, indexed_copy && x != 1) else {
                     return common::bad_operands(cx, span, m);
                 };
                 let opcode = cb_bit(x, v as u8, slot.field);
@@ -732,6 +744,22 @@ fn encode(
             common::unknown(cx, insn.mnemonic_span, "Z80", m)
         }
     }
+}
+
+/// On a Z80 the displacement still selects memory when the low three
+/// opcode bits name a register. Rotates, shifts, RES and SET write the
+/// result to both destinations. BIT has no result to write.
+fn cb_slot(args: &[Arg], indexed_copy: bool) -> Option<Slot> {
+    let (target, rest) = args.split_first()?;
+    let mut slot = slot_of(target).filter(|s| s.half.is_none())?;
+    match rest {
+        [] => {}
+        [dest] if indexed_copy && slot.idx.is_some() => {
+            slot.field = r8_of(dest.name.as_deref()?)?;
+        }
+        _ => return None,
+    }
+    Some(slot)
 }
 
 /// Emits a `CB`-page instruction, either `CB op` or the four-byte
@@ -1013,7 +1041,7 @@ fn ld(cx: &mut AsmCtx<'_>, m: &str, dst: &Arg, src: &Arg) -> Option<Vec<Variant>
 /// Whether `name` is a Z80 mnemonic at all, for the 8080 backend's "did you
 /// mean the Z80 spelling?" diagnostics and for the table tests.
 pub fn is_mnemonic(name: &str) -> bool {
-    if nullary(name).is_some() || position(&ROT, name).is_some() {
+    if matches!(name, "sli" | "sl1") || nullary(name).is_some() || position(&ROT, name).is_some() {
         return true;
     }
     matches!(

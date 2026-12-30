@@ -76,6 +76,8 @@ pub(crate) fn is_mnemonic(cpu: Retro, m: &str) -> bool {
                     | "cpd"
                     | "cpdr"
                     | "sll"
+                    | "sli"
+                    | "sl1"
             ))
 }
 
@@ -520,7 +522,7 @@ fn encode_rabbit(
     {
         return bad(cx);
     }
-    let mut result = super::assemble(cx, insn, m)?;
+    let mut result = super::assemble_common(cx, insn, m, false)?;
     if cpu == R4 {
         for v in &mut result {
             if r4::moved(v.bytes[0]) {

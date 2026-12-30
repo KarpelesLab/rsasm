@@ -20,6 +20,8 @@ pub(crate) fn is_mnemonic(m: &str) -> bool {
                     | "rld"
                     | "retn"
                     | "sll"
+                    | "sli"
+                    | "sl1"
                     | "ldir"
                     | "lddr"
                     | "cpi"
@@ -187,7 +189,7 @@ pub(crate) fn assemble(
 
     // The remaining forms agree with the Z80, excluding its three extension
     // pages and conditional transfers testing the sign or parity flags.
-    let result = super::assemble(cx, insn, m)?;
+    let result = super::assemble_common(cx, insn, m, false)?;
     if result.iter().any(|v| {
         matches!(
             v.bytes[0],
