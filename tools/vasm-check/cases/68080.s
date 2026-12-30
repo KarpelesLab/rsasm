@@ -48,3 +48,10 @@
  bset e1,e4
  roxl.l #2,e0
  perm #$123,e1,e10
+ bra.s2 *+130
+ bsr.b2 *+256
+ beq.s+ *-254
+ bne.s+ *-130
+ dbra.l d0,*
+ fdbeq.l d2,*
+ fdbra.w d5,*

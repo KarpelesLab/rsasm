@@ -365,7 +365,15 @@ impl Asm<'_, '_> {
                 let n = self.dreg(reg, "counter")?;
                 let e = self.target(target)?;
                 let constant = self.cx.constant(e).is_some();
-                Some(branch::dbcc(c, n, self.cpu, e, constant, target.span))
+                Some(branch::dbcc(
+                    c,
+                    n,
+                    self.cpu,
+                    false,
+                    e,
+                    constant,
+                    target.span,
+                ))
             }
             Jmp(base) => {
                 let op = self.single(&ops)?;

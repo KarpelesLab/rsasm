@@ -47,13 +47,27 @@ fn fixup(offset: u32, expr: ExprRef, kind: FixupKind, span: Span) -> Fixup {
     }
 }
 
-fn short(op: u8, target: ExprRef, span: Span) -> Variant {
+fn short(op: u8, cpu: Cpu, target: ExprRef, span: Span) -> Variant {
     // The displacement is measured from the end of the opcode word,
     // one byte past the field.
-    let kind = FixupKind::pcrel(1, 1)
-        .with_reloc(reloc::R_68K_PC8)
-        .accepting(|n| !matches!(n, -1 | 0))
-        .with_range_hint("a short branch cannot encode displacements of -1 or 0");
+    let pc = FixupKind::pcrel(1, 1).with_reloc(reloc::R_68K_PC8);
+    let kind = if cpu.name == super::apollo::MODEL.name {
+        // AC68080 PRM pp. 15-17. An odd byte encodes an even offset
+        // outside the normal range. $ff still means a long displacement.
+        pc.with_field(9, 2)
+            .accepting(|n| !matches!(n, -130 | 0))
+            .with_range_hint("a 68080 short branch cannot encode -130 or 0")
+            .scatter(|_, n| {
+                (if (-128..=126).contains(&n) {
+                    n
+                } else {
+                    n ^ 0x81
+                }) as u64
+            })
+    } else {
+        pc.accepting(|n| !matches!(n, -1 | 0))
+            .with_range_hint("a short branch cannot encode displacements of -1 or 0")
+    };
     Variant {
         bytes: vec![op, 0],
         fixups: vec![fixup(1, target, kind, span)],
@@ -116,11 +130,11 @@ pub(crate) fn bcc(
         // A number is no distance relaxation can settle, and GNU as jumps to
         // it absolutely: `jra 0x100` is `jmp 0x100`.
         BranchSize::Relax if constant => vec![far(cond, target, span)],
-        BranchSize::Short => vec![short(op, target, span)],
+        BranchSize::Short => vec![short(op, cpu, target, span)],
         BranchSize::Word => vec![word(op, target, span)],
         BranchSize::Long => vec![long(op, target, span)],
         BranchSize::Relax => {
-            let mut v = vec![short(op, target, span)];
+            let mut v = vec![short(op, cpu, target, span)];
             v.push(word(op, target, span));
             v.push(if cpu.long_branch_for(cond) {
                 long(op, target, span)
@@ -129,6 +143,19 @@ pub(crate) fn bcc(
             });
             v
         }
+    }
+}
+
+// The 68080's DBcc.L and FDBcc.L set the low displacement bit to
+// request a long counter. Biasing the PC by -1 puts the selector into
+// the addend of a PC16 relocation as well as into a resolved field.
+pub(super) fn counter_kind(long: bool) -> FixupKind {
+    let pc = FixupKind::pcrel(2, -i8::from(long)).with_reloc(reloc::R_68K_PC16);
+    if long {
+        pc.accepting(|n| n & 1 != 0)
+            .with_range_hint("a 68080 loop target must be word aligned")
+    } else {
+        pc.with_field(16, 2)
     }
 }
 
@@ -151,18 +178,23 @@ pub(crate) fn dbcc(
     cond: u8,
     reg: u8,
     cpu: Cpu,
+    long_counter: bool,
     target: ExprRef,
     constant: bool,
     span: Span,
 ) -> Vec<Variant> {
     let w = 0x50c8 | (cond as u16) << 8 | reg as u16;
     let mut v = word(0, target, span);
+    let apollo = cpu.name == super::apollo::MODEL.name;
+    if apollo {
+        v.fixups[0].kind = counter_kind(long_counter);
+    }
     v.bytes[..2].copy_from_slice(&w.to_be_bytes());
     if constant {
         return vec![v];
     }
     let mut bytes = w.to_be_bytes().to_vec();
-    bytes.extend_from_slice(&[0x00, 0x04, 0x60, 0x06]);
+    bytes.extend_from_slice(&[0x00, 0x04 | u8::from(long_counter), 0x60, 0x06]);
     let kind = if cpu.long_branch() {
         bytes.extend_from_slice(&[0x60, 0xff]);
         FixupKind::pcrel(4, 0).with_reloc(reloc::R_68K_PC32)
@@ -170,6 +202,7 @@ pub(crate) fn dbcc(
         bytes.extend_from_slice(&[0x4e, 0xf9]);
         FixupKind::data(4).with_reloc(reloc::R_68K_32)
     };
+    let kind = if apollo { kind.with_field(32, 2) } else { kind };
     bytes.extend_from_slice(&[0; 4]);
     let long = Variant {
         bytes,

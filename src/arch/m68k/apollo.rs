@@ -8,7 +8,7 @@ use super::encode::{self, EaCtx, Part, Place, Sz, build};
 mod ammx;
 mod texture;
 use super::operand::{self, Mode, Operand, register_text};
-use super::{Cpu, M68k, f, insn, table};
+use super::{Cpu, M68k, branch, f, generic, insn, table};
 use crate::arch::{Architecture, AsmCtx, InsnRequest};
 use crate::lexer::{Punct, TokKind, Token};
 use crate::section::Variant;
@@ -547,6 +547,52 @@ fn banked(
     Some(out)
 }
 
+// DBcc.L has a 32-bit counter, still with a 16-bit displacement.
+fn decrement(cx: &mut AsmCtx<'_>, cpu: Cpu, cond: u8, parts: &[&[Token]]) -> Option<Vec<Variant>> {
+    let [counter, target] = parts else {
+        return None;
+    };
+    let n = vector_reg(cx, counter)?;
+    let addr = operand::single(cx, target)?;
+    let Mode::Abs(v) = addr.mode else { return None };
+    if v.width.is_some() || !addr.brace.is_empty() {
+        return None;
+    }
+    let mut out = branch::dbcc(
+        cond,
+        (n & 7) as u8,
+        cpu,
+        true,
+        v.e,
+        cx.constant(v.e).is_some(),
+        addr.span,
+    );
+    if n >= 8 {
+        for variant in &mut out {
+            add_prefix(variant, 0x7100 | ((n >> 3) * 5));
+        }
+    }
+    Some(out)
+}
+
+fn fp_decrement(
+    cx: &mut AsmCtx<'_>,
+    cpu: Cpu,
+    op: &str,
+    size: &str,
+    req: &InsnRequest<'_>,
+) -> Option<Vec<Variant>> {
+    if !matches!(size, "" | "w" | "l") {
+        return None;
+    }
+    let stem = if op == "fdbra" { "fdbf" } else { op };
+    let mut out = generic::assemble(cx, cpu, stem, generic::forms(stem)?, req)?;
+    for v in &mut out {
+        v.fixups.first_mut()?.kind = branch::counter_kind(size == "l");
+    }
+    Some(out)
+}
+
 pub(super) fn assemble(
     arch: &M68k,
     cx: &mut AsmCtx<'_>,
@@ -573,6 +619,17 @@ pub(super) fn assemble(
         v.bytes.extend((0xf200 | (b & 7)).to_be_bytes());
         v.bytes.extend((0x7400 | ((a & 7) << 7)).to_be_bytes());
         Some(vec![v])
+    } else if op.starts_with("fdb") {
+        fp_decrement(cx, cpu, op, size, req)
+    } else if size == "l"
+        && let Some(insn::Kind::DBcc(cond)) = insn::base(op).map(|d| d.kind)
+    {
+        decrement(cx, cpu, cond, &parts)
+    } else if matches!(size, "s2" | "b2")
+        && let Some(insn::Kind::Bcc(_, false)) = insn::base(op).map(|d| d.kind)
+    {
+        let mnemonic = cx.interner.intern(&format!("{op}.s"));
+        arch.assemble(cx, &InsnRequest { mnemonic, ..*req })
     } else if matches!(op, "movec" | "movecl" | "movc")
         && let [src, dst] = parts.as_slice()
         && (control(cx, src).is_some() || control(cx, dst).is_some())

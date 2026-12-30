@@ -364,3 +364,79 @@ fn scalar_e_registers_use_the_destination_bank_for_unary_operations() {
         errors_dialect("68080", Motorola, src);
     }
 }
+
+#[test]
+fn extended_short_displacements_and_reserved_values() {
+    // PRM pp. 15-17. The odd encodings fold in the next 128 bytes on
+    // either side. $ff remains the escape to the 32-bit form.
+    for (src, expected) in [
+        (" bra.s2 *+130", "60 01"),
+        (" bsr.b2 *+256", "61 7f"),
+        (" beq.s+ *-254", "67 81"),
+        (" bne.s+ *-130", "66 fd"),
+        (" bcc.s *-126", "64 80"),
+        (" bra.s *+128", "60 7e"),
+        (" bra *-128", "60 00 ff 7e"),
+        (" bra *+130", "60 01"),
+        (" bra *+258", "60 00 01 00"),
+    ] {
+        assert_eq!(
+            hex(&text_dialect("68080", Motorola, src)),
+            expected,
+            "{src}"
+        );
+    }
+    for src in [
+        " bra.s2 *+2",
+        " bra.s2 *+3",
+        " bra.b2 *-128",
+        " bne.s+ *+258",
+        " bsr.s *-256",
+    ] {
+        errors_dialect("68080", Motorola, src);
+    }
+    errors_dialect("68060", Motorola, " bra.s2 *+130");
+    errors_dialect("68060", Motorola, " bra.s *+130");
+}
+
+#[test]
+fn long_loop_counters_preserve_the_low_bit_through_relaxation() {
+    for (src, expected) in [
+        (" dbra.l d0,*", "51 c8 ff ff"),
+        (" dbeq.l e8,*", "71 0a 57 c8 ff fd"),
+        (" fdbeq.l d2,*", "f2 4a 00 01 ff fd"),
+        (" fdbra.w d5,*", "f2 4d 00 00 ff fc"),
+        (" dbne.l d7,next\nnext: rts", "56 cf 00 03 4e 75"),
+    ] {
+        assert_eq!(
+            hex(&text_dialect("68080", Motorola, src)),
+            expected,
+            "{src}"
+        );
+    }
+    let bytes = text_dialect("68080", Gas, "dbra.l %e16,far\n.space 40000\nfar: rts");
+    assert_eq!(
+        hex(&bytes[..14]),
+        "71 0f 51 c8 00 05 60 06 60 ff 00 00 9c 44"
+    );
+    let obj = assemble_dialect("68080", Gas, "fdbeq.l %d3,external");
+    assert!(
+        !obj.diags.has_errors(),
+        "{}",
+        obj.diags.render(&obj.sm, false)
+    );
+    assert_eq!(obj.relocs.len(), 1);
+    assert_eq!((obj.relocs[0].offset, obj.relocs[0].addend), (4, 1));
+    for src in [
+        " dbra.l d0,*+1",
+        " dbra.w d0,*+1",
+        " dbne.l e24,*",
+        " fdbeq.l d2,*-1",
+        " fdbf.b d2,*",
+        " fdbra.l a1,*",
+    ] {
+        errors_dialect("68080", Motorola, src);
+    }
+    errors_dialect("68060", Motorola, " dbra.l d0,*");
+    errors_dialect("68060", Motorola, " fdbeq.l d2,*");
+}

@@ -148,3 +148,27 @@ these encodings for compatibility. The manual also describes integer
 three-operand execution through instruction fusion. For example, write
 `MOVE.L #120,D2` followed by `ADD.L D1,D2` to compute 120 + D1 in D2.
 There is no supported integer BANK prefix for a separate result yet.
+
+## Branches and loops
+
+A 68080 short branch can reach an even displacement from −256 through
++254 bytes. The two exceptions are 0 and −130, reserved for the word and
+long escapes. `BRA`, `BSR` and conditional branches accept `.s`, `.b`,
+`.s+`, `.s2` or `.b2` to force this encoding. An unsized Motorola branch
+to a local label also considers it during relaxation. For a target outside
+the object file, the standard PC8 relocation only has the normal signed
+byte range.
+
+Use `DBcc.L` or `FDBcc.L` to count down a 32-bit register. The encoded
+displacement is still a word, with bit zero set to select the long
+counter. `DBRA` and `FDBRA` are aliases for the always-count forms.
+Integer loops may use a D or E register. Floating-point loops use a D
+register.
+
+```asm
+        move.l  #99999,e3
+copy:   move.l  (a0)+,(a1)+
+        beq.s2  done
+        dbra.l  e3,copy
+done:   rts
+```
