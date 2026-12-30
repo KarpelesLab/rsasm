@@ -34,7 +34,30 @@ use crate::dwarf::{CfiTarget, DwarfTarget, Flavor, cfi, numbered_register};
 use crate::lexer::Punct;
 use crate::section::Variant;
 
-pub const NAMES: &[&str] = &["powerpc", "powerpc64", "powerpc64le"];
+pub const NAMES: &[&str] = &[
+    "powerpc",
+    "powerpc64",
+    "powerpc64le",
+    "power",
+    "power2",
+    "ppc403",
+    "ppc405",
+    "ppc440",
+    "ppc460",
+    "ppc601",
+    "ppc603",
+    "ppc604",
+    "ppc620",
+    "ppc750",
+    "ppc750cl",
+    "ppc7400",
+    "ppc7450",
+    "ppc860",
+    "booke",
+    "e300",
+    "e500",
+    "e500mc",
+];
 
 pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
     let mut profile = 0;
@@ -94,33 +117,7 @@ impl Architecture for PowerPc {
     }
 
     fn aliases(&self) -> &'static [&'static str] {
-        &[
-            "ppc",
-            "ppc32",
-            "ppc64",
-            "ppc64le",
-            "powerpc32",
-            "powerpcle",
-            "power",
-            "power2",
-            "ppc403",
-            "ppc405",
-            "ppc440",
-            "ppc460",
-            "ppc601",
-            "ppc603",
-            "ppc604",
-            "ppc620",
-            "ppc750",
-            "ppc750cl",
-            "ppc7400",
-            "ppc7450",
-            "ppc860",
-            "booke",
-            "e300",
-            "e500",
-            "e500mc",
-        ]
+        &["ppc", "ppc32", "ppc64", "ppc64le", "powerpc32", "powerpcle"]
     }
 
     fn endian(&self) -> Endian {
