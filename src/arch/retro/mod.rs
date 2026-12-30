@@ -67,6 +67,7 @@ macro_rules! targets {
 
 targets! {
     Z80 => "z80" | "zilog-z80",
+    Gb => "gbz80" | "sm83" | "lr35902" | "gb",
     Z180 => "z180" | "64180" | "hd64180",
     Mos6502 => "6502" | "mos6502" | "m6502",
     C02 => "65c02" | "wdc02" | "w65c02" | "r65c02",
@@ -142,7 +143,7 @@ impl Architecture for Retro {
         // Padding inside a code section has to be executable, so it is the
         // machine's real no-op rather than zero. On the 6502 zero is `BRK`.
         let nop = match self {
-            Z80 | Z180 | I8080 | I8085 | Mcs51 => 0x00,
+            Z80 | Gb | Z180 | I8080 | I8085 | Mcs51 => 0x00,
             Mos6502 | C02 | Ce02 | Mega65 | Dtv | HuC6280 | W802 | W816 => 0xea,
         };
         vec![nop; len as usize]
@@ -154,7 +155,7 @@ impl Architecture for Retro {
             // first column, where it is also a C preprocessor line marker.
             // The 8051 is the same shape: `;` comments, and `#` is the
             // immediate marker everywhere but the first column.
-            Z80 | Z180 | Mcs51 => CommentSyntax {
+            Z80 | Gb | Z180 | Mcs51 => CommentSyntax {
                 anywhere: &[";"],
                 line_start: &["#"],
             },
@@ -166,10 +167,10 @@ impl Architecture for Retro {
         // GNU as for the Z80 also reads `$12` and `%1010`, `12H`-style
         // suffixes, and `AF'`; a lowercase `b` after digits stays a local
         // label reference, as it does there.
-        if let Z80 | Z180 | Mcs51 = self {
+        if let Z80 | Gb | Z180 | Mcs51 = self {
             cfg.radix_suffix = true;
             cfg.number_prefixes = vec![('$', 16), ('%', 2)];
-            cfg.primed_af = matches!(self, Z80 | Z180);
+            cfg.primed_af = matches!(self, Z80 | Gb | Z180);
         }
     }
 
@@ -182,6 +183,7 @@ impl Architecture for Retro {
     fn mnemonics(&self) -> Option<fn(&str) -> bool> {
         Some(match self {
             Z80 => z80::is_mnemonic,
+            Gb => z80::gb::is_mnemonic,
             Z180 => z80::z180::is_mnemonic,
             I8085 => i8080::is_8085_mnemonic,
             Mos6502 => mos6502::is_mnemonic,
@@ -238,6 +240,7 @@ impl Architecture for Retro {
         let mnemonic = cx.name(insn.mnemonic).to_ascii_lowercase();
         match self {
             Z80 => z80::assemble(cx, insn, &mnemonic),
+            Gb => z80::gb::assemble(cx, insn, &mnemonic),
             Z180 => z80::z180::assemble(cx, insn, &mnemonic),
             I8085 => i8080::assemble_8085(cx, insn, &mnemonic),
             Mos6502 | C02 | Ce02 | Mega65 | Dtv | HuC6280 | W802 | W816 => {

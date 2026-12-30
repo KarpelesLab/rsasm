@@ -250,3 +250,47 @@ fn hd64180_extended_ed_page() {
     }
     reject("z80", "mlt bc");
 }
+
+#[test]
+fn game_boy_reassigned_and_unique_opcodes() {
+    enc(
+        "gbz80",
+        "ld [hl+],a\nld a,[hl-]\nldd (hl),a\nldi a,(hl)\nld a,(hli)\nld (hld),a",
+        "22 3a 32 2a 2a 32",
+    );
+    enc(
+        "sm83",
+        "ldh [$ff42],a\nldh a,[$43]\nld a,[$ff00+c]\nld [c],a\nld ($1234),sp\nld a,($1234)\nld [$2345],a",
+        "e0 42 f0 43 f2 e2 08 34 12 fa 34 12 ea 45 23",
+    );
+    enc(
+        "gbz80",
+        "add sp,-128\nld hl,sp+127\nldhl sp,-1\njp hl\nreti\nstop",
+        "e8 80 f8 7f f8 ff e9 d9 10 00",
+    );
+    enc(
+        "gbz80",
+        "swap b\nswap c\nswap d\nswap e\nswap h\nswap l\nswap [hl]\nswap a",
+        "cb 30 cb 31 cb 32 cb 33 cb 34 cb 35 cb 36 cb 37",
+    );
+    for bad in [
+        "exx",
+        "djnz 0",
+        "ldir",
+        "sll a",
+        "reti 1",
+        "in a,(c)",
+        "ret m",
+        "jp pe,0",
+        "call po,0",
+        "ld a,(ix+1)",
+        "ld a,i",
+        "ld hl,($1234)",
+        "adc hl,bc",
+        "ldh [$fc00],a",
+        "ld hl,sp+128",
+        "add sp,-129",
+    ] {
+        reject("gbz80", bad);
+    }
+}
