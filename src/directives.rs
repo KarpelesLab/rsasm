@@ -1127,18 +1127,17 @@ impl Assembler {
             let mut info = None;
             let mut key = name;
             if cur.eat_punct(Punct::Comma).is_some() {
-                let (characteristics, comdat, k) =
+                let (attributes, unique, k) =
                     crate::coff::parse_section_attributes(self, &mut *cur, &text, span);
-                flags = crate::coff::section_flags(characteristics);
+                flags = crate::coff::section_flags(attributes.characteristics);
                 kind = k;
-                info = Some(crate::coff::SectionInfo {
-                    characteristics,
-                    comdat,
-                });
-                // llvm-mc tells sections apart by name and COMDAT symbol.
-                if let Some(sym) = comdat.and_then(|c| c.symbol) {
+                info = Some(attributes);
+                // Different keys can share the same COFF section name.
+                if let Some(id) = unique {
+                    key = self.interner.intern(&format!("{text}\0unique\0{id}"));
+                } else if let Some(sym) = attributes.comdat.and_then(|c| c.symbol) {
                     let sym = self.interner.get(self.symbols.get(sym).name).to_string();
-                    key = self.interner.intern(&format!("{text}\u{0}{sym}"));
+                    key = self.interner.intern(&format!("{text}\0{sym}"));
                 }
             }
             let id = self.get_or_create_section(key, kind, flags, 1);

@@ -993,14 +993,14 @@ pub(crate) fn section_flags(characteristics: u32) -> crate::section::SectionFlag
     }
 }
 
-/// Parses the COFF attributes of `.section`: the flag letters, and the COMDAT
-/// selection and symbol that may follow them.
+/// Parses the COFF attributes of `.section`: the flag letters, followed
+/// optionally by a COMDAT selection and symbol or a numeric unique ID.
 pub(crate) fn parse_section_attributes(
     asm: &mut Assembler,
     cur: &mut Cursor<'_>,
     name: &str,
     span: Span,
-) -> (u32, Option<Comdat>, SectionKind) {
+) -> (SectionInfo, Option<u32>, SectionKind) {
     let mut characteristics = None;
     if let Some(s) = asm.expect_string(cur, "of section flags") {
         let letters = String::from_utf8_lossy(&s).into_owned();
@@ -1012,31 +1012,41 @@ pub(crate) fn parse_section_attributes(
         }
     }
     let mut comdat = None;
+    let mut unique = None;
     if cur.eat_punct(Punct::Comma).is_some()
         && let Some((n, nspan)) = asm.expect_name(cur)
     {
         let text = asm.interner.get(n).to_ascii_lowercase();
-        match selection(&text) {
-            Some(sel) => {
-                let mut symbol = None;
-                if cur.eat_punct(Punct::Comma).is_some()
-                    && let Some((sn, sspan)) = asm.expect_name(cur)
-                {
-                    symbol = Some(asm.symbols.intern(sn, sspan));
+        if text == "unique" {
+            if cur.eat_punct(Punct::Comma).is_none() {
+                asm.diags
+                    .error(nspan, "expected `,` and a unique section ID");
+            } else if let Some(e) = asm.parse_expr(cur)
+                && let Some(id) = asm.eval_absolute(e, "unique section ID")
+            {
+                // LLVM reserves UINT32_MAX for the unnumbered section.
+                if (0..i64::from(u32::MAX)).contains(&id) {
+                    unique = Some(id as u32);
+                } else {
+                    asm.diags.error(nspan, "unique section ID out of range");
                 }
-                comdat = Some(Comdat {
-                    selection: sel,
-                    symbol,
-                });
             }
-            None => asm
-                .diags
-                .error(nspan, format!("unknown COMDAT selection `{text}`")),
+        } else if let Some(selection) = selection(&text) {
+            let mut symbol = None;
+            if cur.eat_punct(Punct::Comma).is_some()
+                && let Some((sn, sspan)) = asm.expect_name(cur)
+            {
+                symbol = Some(asm.symbols.intern(sn, sspan));
+            }
+            comdat = Some(Comdat { selection, symbol });
+        } else {
+            asm.diags
+                .error(nspan, format!("unknown COMDAT selection `{text}`"));
         }
     }
     // A section llvm-mc knows by name keeps its own characteristics, unless
-    // a COMDAT symbol makes it another section of the same name.
-    let keyed = comdat.is_some_and(|c| c.symbol.is_some());
+    // a COMDAT symbol or unique ID selects another section of the same name.
+    let keyed = unique.is_some() || comdat.is_some_and(|c| c.symbol.is_some());
     let characteristics = coff::preset_characteristics(name)
         .filter(|_| !keyed)
         .or(characteristics)
@@ -1046,13 +1056,18 @@ pub(crate) fn parse_section_attributes(
     } else {
         SectionKind::Progbits
     };
-    (characteristics, comdat, kind)
+    (
+        SectionInfo {
+            characteristics,
+            comdat,
+        },
+        unique,
+        kind,
+    )
 }
 
-/// The name a section is written under. Sections of one name that COMDAT
-/// symbols tell apart — `.rdata` once per constant a compiler folds — are
-/// kept apart in the assembler under a name that adds the symbol after a NUL,
-/// which no source can spell.
+/// Sections of the same name carry their COMDAT key or unique ID after
+/// a NUL in the assembler. Only the name reaches the object.
 pub(crate) fn section_name(name: &str) -> &str {
     name.split('\u{0}').next().unwrap_or(name)
 }

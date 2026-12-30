@@ -67,6 +67,31 @@ fn sections(b: &[u8]) -> Vec<(String, u32)> {
 }
 
 #[test]
+fn unique_sections_reopen_by_name_and_id_without_becoming_comdat() {
+    let b = coff(
+        "x86-64",
+        concat!(
+            ".section .CRT$XCU,\"dr\",unique,0\n.byte 1\n",
+            ".section .CRT$XCU,\"dr\",unique,1\n.byte 2\n",
+            ".section .CRT$XCU,\"dr\",unique,0\n.byte 3\n",
+            ".section .CRT$XCU,\"dr\"\n.byte 4\n",
+        ),
+    );
+    let secs = sections(&b);
+    assert_eq!(secs.len(), 6);
+    for (i, expected) in [&[1, 3][..], &[2], &[4]].iter().enumerate() {
+        let h = 20 + (i + 3) * 40;
+        assert_eq!(secs[i + 3], (".CRT$XCU".to_owned(), 0x4010_0040));
+        let start = u32at(&b, h + 20) as usize;
+        assert_eq!(&b[start..start + u32at(&b, h + 16) as usize], *expected);
+    }
+    for id in ["-1", "4294967295", "4294967296", "missing"] {
+        let src = format!(".section .foo,\"dr\",unique,{id}\n");
+        assert!(errors("x86-64", Format::Coff, &src).contains("unique section ID"));
+    }
+}
+
+#[test]
 fn a_hello_world_for_x86_64_matches_llvm_mc() {
     // llvm-mc -triple=x86_64-windows-msvc -filetype=obj
     let src = r#"        .text
