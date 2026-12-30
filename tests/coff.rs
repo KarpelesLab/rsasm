@@ -693,3 +693,23 @@ fn file_name_fits_the_auxiliary_record_count() {
     let err = output::coff::build(&asm).unwrap_err().to_string();
     assert!(err.contains("too many auxiliary records"), "{err}");
 }
+
+#[test]
+fn bss_size_is_a_32_bit_length_without_file_bytes() {
+    let b = coff("x86-64", ".bss\n.space 4294967295\n");
+    let header = 20 + 2 * 40;
+    assert_eq!(u32at(&b, header + 16), u32::MAX);
+    assert_eq!(u32at(&b, header + 20), 0);
+    let symbols = u32at(&b, 8) as usize;
+    assert_eq!(symbols, 20 + 3 * 40);
+    assert_eq!(u32at(&b, symbols + 5 * 18), u32::MAX);
+    assert_eq!(u32at(&b, symbols + 5 * 18 + 8), 0);
+    let asm = assemble(
+        "x86-64",
+        Dialect::Gas,
+        Format::Coff,
+        ".bss\n.space 4294967296\n",
+    );
+    let err = output::coff::build(&asm).unwrap_err().to_string();
+    assert!(err.contains("size of COFF section"), "{err}");
+}
