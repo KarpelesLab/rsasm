@@ -149,7 +149,10 @@ def collect():
     operands, rows = p.read_binutils(profiles=True)
     optional = {k for k, v in operands.items() if "PPC_OPERAND_OPTIONAL" in v["flags"]}
     models = cpus()
-    old = existing()
+    # System opcodes such as wait, dcbt and mfpir have different
+    # encodings or operand lists on classic CPUs. Derive the profile
+    # entries independently of the modern system forms.
+    old = existing() - {e["name"] for e in p.choose(operands, rows) if e["system"]}
     base = defaultdict(int)
     extra = defaultdict(int)
     apus = {}

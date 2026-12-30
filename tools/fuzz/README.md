@@ -383,8 +383,8 @@ or from another one, an odd VSX pair, an operand too many or too few, an R of
 1 with a base register.
 
 The **deviation** class covers doubleword instructions in 32-bit code,
-register names from the wrong bank and overlap between MMA accumulators
-and source VSRs. Both references permit the overlap under `-mfuture`.
+register names from the wrong bank, reserved TAR branch hints and
+overlap between MMA accumulators and source VSRs. Both references permit the overlap under `-mfuture`.
 [Power ISA 3.1C and RFC02653](../../docs/verification.md#powerpc)
 distinguish the original MMA instructions from their Dense Math forms.
 

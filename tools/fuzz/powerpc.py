@@ -86,20 +86,7 @@ FLAG = {
 # The CPU groups fuzzed: AltiVec and VSX with their POWER8-10 additions, and
 # the POWER8-10 scalar instructions.
 CPUS = {"PPCVEC", "PPCVEC2", "PPCVEC3", "PPCVSX", "PPCVSX2", "PPCVSX3", "PPCVSXF",
-        "POWER8", "POWER9", "POWER10"}
-
-# Other POWER8–10 instruction groups not yet exercised here.
-NOT_IMPLEMENTED = re.compile(r"""^(
-    mf.* | mt.* | wait.* | pause_short
-  | .*sync | stop | urfid | rfscv | rfebb | exser | slb.* | msg.* | tlbie.*
-  | hash.* | clrbhrb | cpabort | pbt\. | rmieg | dcb.* | lwat | ldat | stwat | stdat
-)$""", re.X)
-# The scalar and vector moves between registers are implemented, whatever the
-# `mf`/`mt` rule above says.
-IMPLEMENTED_MOVES = re.compile(
-    r"^(m[ft]vsr.*|m[ft]fpr.*|m[ft]vr(d|wa|wz)|m[ft]vscr|m[ft]vrsave|mffs(ce|cdrni?|crni?|l)"
-    r"|mtvsrbmi)$")
-
+        "POWER8", "POWER9", "POWER10", "PPCHTM", "POWER8|E6500", "E500MC|PPCA2|POWER8"}
 
 def parse_table(path):
     """Operand name -> (mask, shift, insert, flags), and the opcode entries as
@@ -164,6 +151,18 @@ def operand_kind(name, spec):
         return k("bo")
     if name == "BH":
         return k("bh")
+    if name == "DW":
+        return k("hash", -512, -8, step=8)
+    if name == "SXL":
+        return k("imm", 0, 1)
+    if name == "WC":
+        return k("imm", 0, 2)
+    if name == "PL":
+        return k("imm", 0, 0)
+    if name in ("LS3", "L3OPT"):
+        return k("ls")
+    if name == "FC":
+        return k("fc")
     if name == "AESM":
         return k("imm", 0, 2)
     if flags & FLAG["PPC_OPERAND_DMR"]:
@@ -227,7 +226,9 @@ def build_forms():
             continue
         if name.endswith(("+", "-")) or (name, tuple(ops)) in seen:
             continue
-        if NOT_IMPLEMENTED.match(name) and not IMPLEMENTED_MOVES.match(name):
+        # waitasec was removed after POWER8. The second wait entry
+        # describes POWER9. GNU as -mfuture uses the POWER10 row.
+        if name == "waitasec" or (name == "wait" and cpu == "POWER9"):
             continue
         seen.add((name, tuple(ops)))
         kinds, i, ok = [], 0, True
@@ -237,7 +238,7 @@ def build_forms():
             if kind is None:
                 ok = False
                 break
-            if kind.what in ("disp", "d34"):
+            if kind.what in ("disp", "d34", "hash"):
                 i += 1                         # the base register that follows
             kinds.append(kind)
             i += 1
@@ -299,6 +300,14 @@ def generate(rng, form, mutate):
                 ops.append(f"%{prefix}{min(v, 31)}")
             else:
                 ops.append(spell(rng, v, prefix))
+        elif k.what == "ls":
+            choices = (0, 1, 2, 4, 5) if form.mnem == "sync" else (0, 1, 3, 4, 6)
+            ops.append(str(7 if hit and mutation == "range" else rng.choice(choices)))
+        elif k.what == "fc":
+            choices = (0, 1, 2, 3, 4, 5, 6, 7, 24)
+            if form.mnem.startswith("l"):
+                choices += (8, 16, 25, 28)
+            ops.append(str(32 if hit and mutation == "range" else rng.choice(choices)))
         elif k.what == "bo":
             value = rng.choice((0, 2, 4, 6, 7, 8, 10, 12, 14, 15, 16, 18, 20, 24, 25, 26, 27))
             ops.append(str(32 if hit and mutation == "range" else value))
@@ -309,7 +318,7 @@ def generate(rng, form, mutate):
             if hit and mutation == "range":
                 v = rng.choice([k.hi + 1, k.lo - 1])
             ops.append(str(v))
-        elif k.what in ("disp", "d34"):
+        elif k.what in ("disp", "d34", "hash"):
             lo, hi = k.lo, k.hi
             d = number(rng, lo, hi, k.step)
             if hit and mutation == "range":
@@ -317,6 +326,8 @@ def generate(rng, form, mutate):
             if hit and mutation == "align" and k.step > 1:
                 d += rng.randint(1, k.step - 1)
             base = 0 if base_zero else rng.randint(0, 31)
+            if k.what == "hash":
+                base = 0 if hit and mutation == "register" else rng.randint(1, 31)
             if hit and mutation == "r-with-base":
                 base = rng.randint(1, 31)
             if rng.random() < 0.1 and k.what == "disp":
@@ -563,6 +574,9 @@ KNOWN_SPLITS = [
     ("quadword-overlap", lambda g, m, ctx: g[0] == "err" and
      "source and target register operands must be different" in g[1]
      and ctx["text"].startswith(("lq ", "plq ", "lqarx ")), "gas"),
+    # Book II §4.6 reserves WC=3 and PL=1..3.
+    ("reserved-wait", lambda g, m, ctx: g[0] == "err" and ctx["text"].startswith("wait ")
+     and re.search(r"illegal (WC|PL) operand", g[1]), "gas"),
     ("mc-register-number", mc_register_number, "gas"),
     ("mc-wider-range", mc_wider_range, "gas"),
     ("reloc-in-32-bit", reloc_in_32_bit, "gas"),

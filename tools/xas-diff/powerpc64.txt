@@ -2202,6 +2202,558 @@ buntar 2, 3
 buntar 7
 buntarl 2, 3
 buntarl 7
+
+# ---- System, cache, synchronisation and transactional memory
+clrbhrb
+clrbhrb
+cpabort
+cpabort
+dcbf 4, 5, 4
+dcbf 0, 31
+dcbfl 4, 5
+dcbfl 0, 31
+dcbflp 4, 5
+dcbflp 0, 31
+dcbfps 4, 5
+dcbfps 0, 31
+dcbna 4, 5
+dcbna 0, 31
+dcbstps 4, 5
+dcbstps 0, 31
+dcbt 4, 5, 1
+dcbt 0, 31
+dcbtct 4, 5, 1
+dcbtct 0, 31
+dcbtds 4, 5, 15
+dcbtds 0, 31
+dcbtst 4, 5, 1
+dcbtst 0, 31
+dcbtstct 4, 5, 1
+dcbtstct 0, 31
+dcbtstds 4, 5, 15
+dcbtstds 0, 31
+dcbtstt 4, 5
+dcbtstt 0, 31
+dcbtt 4, 5
+dcbtt 0, 31
+dcbzl 4, 5
+dcbzl 0, 31
+exser
+exser
+hashchk 5, -512(4)
+hashchk 31, -8(31)
+hashchkp 5, -512(4)
+hashchkp 31, -8(31)
+hashst 5, -512(4)
+hashst 31, -8(31)
+hashstp 5, -512(4)
+hashstp 31, -8(31)
+hrfid
+hrfid
+hwsync
+hwsync
+lbarx 3, 4, 5, 0
+lbarx 31, 0, 31
+lbzcix 3, 4, 5
+lbzcix 31, 0, 31
+ldat 3, 4, 5
+ldat 31, 0, 24
+ldcix 3, 4, 5
+ldcix 31, 0, 31
+lharx 3, 4, 5, 0
+lharx 31, 0, 31
+lhzcix 3, 4, 5
+lhzcix 31, 0, 31
+lwat 3, 4, 5
+lwat 31, 0, 24
+lwzcix 3, 4, 5
+lwzcix 31, 0, 31
+mdoio
+mdoio
+mdoom
+mdoom
+mfamor 3
+mfamor 31
+mfamr 3
+mfamr 31
+mfasdr 3
+mfasdr 31
+mfbescr 3
+mfbescr 31
+mfbescrr 3
+mfbescrr 31
+mfbescrru 3
+mfbescrru 31
+mfbescrs 3
+mfbescrs 31
+mfbescrsu 3
+mfbescrsu 31
+mfbhrbe 3, 1
+mfbhrbe 31, 1023
+mfcfar 3
+mfcfar 31
+mfciabr 3
+mfciabr 31
+mfctrl 3
+mfctrl 31
+mfdawr0 3
+mfdawr0 31
+mfdawr1 3
+mfdawr1 31
+mfdawrx0 3
+mfdawrx0 31
+mfdawrx1 3
+mfdawrx1 31
+mfdpdes 3
+mfdpdes 31
+mfdscr 3
+mfdscr 31
+mfebbhr 3
+mfebbhr 31
+mfebbrr 3
+mfebbrr 31
+mffscr 3
+mffscr 31
+mfhdar 3
+mfhdar 31
+mfhdec 3
+mfhdec 31
+mfhdisr 3
+mfhdisr 31
+mfheir 3
+mfheir 31
+mfhfscr 3
+mfhfscr 31
+mfhmeer 3
+mfhmeer 31
+mfhmer 3
+mfhmer 31
+mfhpsscr 3
+mfhpsscr 31
+mfhrmor 3
+mfhrmor 31
+mfhsprg0 3
+mfhsprg0 31
+mfhsprg1 3
+mfhsprg1 31
+mfhsrr0 3
+mfhsrr0 31
+mfhsrr1 3
+mfhsrr1 31
+mfiamr 3
+mfiamr 31
+mfic 3
+mfic 31
+mflpcr 3
+mflpcr 31
+mflpidr 3
+mflpidr 31
+mfmmcr0 3
+mfmmcr0 31
+mfmmcr1 3
+mfmmcr1 31
+mfmmcr2 3
+mfmmcr2 31
+mfmmcr3 3
+mfmmcr3 31
+mfmmcra 3
+mfmmcra 31
+mfpcr 3
+mfpcr 31
+mfpidr 3
+mfpidr 31
+mfpir 3
+mfpir 31
+mfpmc1 3
+mfpmc1 31
+mfpmc2 3
+mfpmc2 31
+mfpmc3 3
+mfpmc3 31
+mfpmc4 3
+mfpmc4 31
+mfpmc5 3
+mfpmc5 31
+mfpmc6 3
+mfpmc6 31
+mfppr 3
+mfppr 31
+mfppr32 3
+mfppr32 31
+mfpspb 3
+mfpspb 31
+mfpsscr 3
+mfpsscr 31
+mfptcr 3
+mfptcr 31
+mfpurr 3
+mfpurr 31
+mfrpr 3
+mfrpr 31
+mfsdar 3
+mfsdar 31
+mfsiar 3
+mfsiar 31
+mfsier 3
+mfsier 31
+mfsier2 3
+mfsier2 31
+mfsier3 3
+mfsier3 31
+mfsmfctrl 3
+mfsmfctrl 31
+mfspurr 3
+mfspurr 31
+mftar 3
+mftar 31
+mftir 3
+mftir 31
+mfuamor 3
+mfuamor 31
+mfuamr 3
+mfuamr 31
+mfudscr 3
+mfudscr 31
+mfummcr0 3
+mfummcr0 31
+mfummcr1 3
+mfummcr1 31
+mfummcr2 3
+mfummcr2 31
+mfummcr3 3
+mfummcr3 31
+mfummcra 3
+mfummcra 31
+mfupmc1 3
+mfupmc1 31
+mfupmc2 3
+mfupmc2 31
+mfupmc3 3
+mfupmc3 31
+mfupmc4 3
+mfupmc4 31
+mfupmc5 3
+mfupmc5 31
+mfupmc6 3
+mfupmc6 31
+mfurmor 3
+mfurmor 31
+mfusdar 3
+mfusdar 31
+mfusiar 3
+mfusiar 31
+mfusier 3
+mfusier 31
+mfusier2 3
+mfusier2 31
+mfusier3 3
+mfusier3 31
+mfusprg0 3
+mfusprg0 31
+mfusprg1 3
+mfusprg1 31
+mfusprg3 3
+mfusprg3 31
+mfusrr0 3
+mfusrr0 31
+mfusrr1 3
+mfusrr1 31
+mfvtb 3
+mfvtb 31
+miso
+miso
+msgclr 5
+msgclr 31
+msgclrp 5
+msgclrp 31
+msgclru 5
+msgclru 31
+msgsnd 5
+msgsnd 31
+msgsndp 5
+msgsndp 31
+msgsndu 5
+msgsndu 31
+msgsync
+msgsync
+mtamor 3
+mtamor 31
+mtamr 3
+mtamr 31
+mtasdr 3
+mtasdr 31
+mtbescr 3
+mtbescr 31
+mtbescrr 3
+mtbescrr 31
+mtbescrru 3
+mtbescrru 31
+mtbescrs 3
+mtbescrs 31
+mtbescrsu 3
+mtbescrsu 31
+mtcfar 3
+mtcfar 31
+mtciabr 3
+mtciabr 31
+mtctrl 3
+mtctrl 31
+mtdawr0 3
+mtdawr0 31
+mtdawr1 3
+mtdawr1 31
+mtdawrx0 3
+mtdawrx0 31
+mtdawrx1 3
+mtdawrx1 31
+mtdpdes 3
+mtdpdes 31
+mtdscr 3
+mtdscr 31
+mtebbhr 3
+mtebbhr 31
+mtebbrr 3
+mtebbrr 31
+mtfscr 3
+mtfscr 31
+mthdar 3
+mthdar 31
+mthdec 3
+mthdec 31
+mthdisr 3
+mthdisr 31
+mtheir 3
+mtheir 31
+mthfscr 3
+mthfscr 31
+mthmeer 3
+mthmeer 31
+mthmer 3
+mthmer 31
+mthpsscr 3
+mthpsscr 31
+mthrmor 3
+mthrmor 31
+mthsprg0 3
+mthsprg0 31
+mthsprg1 3
+mthsprg1 31
+mthsrr0 3
+mthsrr0 31
+mthsrr1 3
+mthsrr1 31
+mtiamr 3
+mtiamr 31
+mtic 3
+mtic 31
+mtlpcr 3
+mtlpcr 31
+mtlpidr 3
+mtlpidr 31
+mtmmcr0 3
+mtmmcr0 31
+mtmmcr1 3
+mtmmcr1 31
+mtmmcr2 3
+mtmmcr2 31
+mtmmcr3 3
+mtmmcr3 31
+mtmmcra 3
+mtmmcra 31
+mtmsrd 3, 0
+mtmsrd 31
+mtpcr 3
+mtpcr 31
+mtpidr 3
+mtpidr 31
+mtpmc1 3
+mtpmc1 31
+mtpmc2 3
+mtpmc2 31
+mtpmc3 3
+mtpmc3 31
+mtpmc4 3
+mtpmc4 31
+mtpmc5 3
+mtpmc5 31
+mtpmc6 3
+mtpmc6 31
+mtppr 3
+mtppr 31
+mtppr32 3
+mtppr32 31
+mtpspb 3
+mtpspb 31
+mtpsscr 3
+mtpsscr 31
+mtptcr 3
+mtptcr 31
+mtpurr 3
+mtpurr 31
+mtrpr 3
+mtrpr 31
+mtsdar 3
+mtsdar 31
+mtsiar 3
+mtsiar 31
+mtsier 3
+mtsier 31
+mtsier2 3
+mtsier2 31
+mtsier3 3
+mtsier3 31
+mtsle 0
+mtsle 1
+mtsmfctrl 3
+mtsmfctrl 31
+mtspurr 3
+mtspurr 31
+mttar 3
+mttar 31
+mttbu40 3
+mttbu40 31
+mttexasr 3
+mttexasr 31
+mttexasru 3
+mttexasru 31
+mttfhar 3
+mttfhar 31
+mttfiar 3
+mttfiar 31
+mtuamor 3
+mtuamor 31
+mtuamr 3
+mtuamr 31
+mtudscr 3
+mtudscr 31
+mtummcr0 3
+mtummcr0 31
+mtummcr2 3
+mtummcr2 31
+mtummcra 3
+mtummcra 31
+mtupmc1 3
+mtupmc1 31
+mtupmc2 3
+mtupmc2 31
+mtupmc3 3
+mtupmc3 31
+mtupmc4 3
+mtupmc4 31
+mtupmc5 3
+mtupmc5 31
+mtupmc6 3
+mtupmc6 31
+mturmor 3
+mturmor 31
+mtusprg0 3
+mtusprg0 31
+mtusprg1 3
+mtusprg1 31
+mtusrr0 3
+mtusrr0 31
+mtusrr1 3
+mtusrr1 31
+mtvtb 3
+mtvtb 31
+pause_short
+pause_short
+pbt. 3, 4, 5
+pbt. 31, 0, 31
+phwsync
+phwsync
+plwsync
+plwsync
+rfebb 0
+rfebb
+rfid
+rfid
+rfscv
+rfscv
+rmieg 5
+rmieg 31
+slbfee. 3, 5
+slbfee. 31, 31
+slbia 6
+slbia
+slbiag 3, 0
+slbiag 31
+slbie 5
+slbie 31
+slbieg 3, 5
+slbieg 31, 31
+slbmfee 3, 5, 0
+slbmfee 31, 31
+slbmfev 3, 5, 0
+slbmfev 31, 31
+slbmte 3, 5
+slbmte 31, 31
+slbsync
+slbsync
+stbcix 3, 4, 5
+stbcix 31, 0, 31
+stbcx. 3, 4, 5
+stbcx. 31, 0, 31
+stcisync
+stcisync
+stdat 3, 4, 5
+stdat 31, 0, 24
+stdcix 3, 4, 5
+stdcix 31, 0, 31
+sthcix 3, 4, 5
+sthcix 31, 0, 31
+sthcx. 3, 4, 5
+sthcx. 31, 0, 31
+stncisync
+stncisync
+stop
+stop
+stsync
+stsync
+stwat 3, 4, 5
+stwat 31, 0, 24
+stwcix 3, 4, 5
+stwcix 31, 0, 31
+tabort. 4
+tabort. 0
+tabortdc. 1, 4, 5
+tabortdc. 31, 0, 31
+tabortdci. 1, 4, 1
+tabortdci. 31, 0, -16
+tabortwc. 1, 4, 5
+tabortwc. 31, 0, 31
+tabortwci. 1, 4, 1
+tabortwci. 31, 0, -16
+tbegin. 0
+tbegin.
+tcheck 0
+tcheck 5
+tend. 0
+tend.
+tendall.
+tendall.
+tlbie 5, 3, 1, 0, 0
+tlbie 31, 31, 3, 1, 1
+tlbiel 5, 3, 1, 0, 0
+tlbiel 31, 31, 3, 1, 1
+trechkpt.
+trechkpt.
+treclaim. 4
+treclaim. 0
+tresume.
+tresume.
+tsr. 0
+tsr. 1
+tsuspend.
+tsuspend.
+urfid
+urfid
+wait 2, 0
+wait 1
+waitrsv
+waitrsv
+yield
+yield
 # ---- end: generated
 
 # ---- vector register spellings

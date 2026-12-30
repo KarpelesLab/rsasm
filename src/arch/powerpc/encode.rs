@@ -8,7 +8,7 @@
 
 mod vle;
 
-use super::insn::{Def, F, OPT1, OPTL, Resolved, Rot, Rot2, VRC};
+use super::insn::{Def, F, OPT1, OPTL, OPTREST, Resolved, Rot, Rot2, VRC};
 use super::operand::{Mem, Operand, OperandKind, Value};
 use super::reg::{RegClass, describe};
 use super::reloc;
@@ -198,9 +198,11 @@ impl<'c, 'a> Encoder<'c, 'a> {
             def.ops
         } else if ops.len() == 4 && def.name == "rlwinm" {
             &[F::Ra, F::Rt, F::Sh5, F::Mask32]
-        } else if def.flags & (OPT1 | OPTL) == OPT1 | OPTL && ops.len() < full {
-            // Conditional LR/CTR/TAR aliases take either zero operands,
-            // a condition field, or a field followed by BH.
+        } else if def.flags & (OPT1 | OPTL) == OPT1 | OPTL && ops.len() < full
+            || def.flags & OPTREST != 0 && (1..full).contains(&ops.len())
+        {
+            // Multiple optional fields are omitted from the end, e.g.
+            // the CR field and BH of a conditional register branch.
             &def.ops[..ops.len()]
         } else if ops.len() == short && def.flags & OPT1 != 0 {
             def.ops.split_first().map_or(&[][..], |(_, rest)| rest)
@@ -209,6 +211,8 @@ impl<'c, 'a> Encoder<'c, 'a> {
         } else {
             let want = if def.flags & (OPT1 | OPTL) == OPT1 | OPTL {
                 format!("0 to {full}")
+            } else if def.flags & OPTREST != 0 {
+                format!("1 to {full}")
             } else if def.flags & (OPT1 | OPTL) != 0 {
                 format!("{short} or {full}")
             } else {
@@ -485,6 +489,58 @@ impl<'c, 'a> Encoder<'c, 'a> {
                     self.word |= ((((n & 0x1f) << 5) | (n >> 5)) as u64) << SPRF;
                 }
             }
+            F::Sxl => {
+                if self.small(op, 1, "S") == Some(0) {
+                    self.word &= !(1 << RB);
+                }
+            }
+            F::SyncL | F::DcbfL => {
+                if let Some(v) = self.small(op, 7, "L") {
+                    let valid = match f {
+                        F::SyncL => matches!(v, 0..=2 | 4 | 5),
+                        _ => matches!(v, 0 | 1 | 3 | 4 | 6),
+                    };
+                    if !valid {
+                        self.reject(op, format!("reserved L value {v} for {}", self.mnemonic));
+                    }
+                    self.put(RT, Some(v));
+                }
+            }
+            F::StreamHint => match self.small(op, 15, "stream hint") {
+                Some(v @ 8..=15) => self.put(RT, Some(v)),
+                Some(_) => self.reject(op, "stream hint must be 8 to 15"),
+                None => {}
+            },
+            F::SlbIh => match self.small(op, 7, "SLB invalidation hint") {
+                Some(5) => self.reject(op, "reserved SLB invalidation hint"),
+                v => self.put(RT, v),
+            },
+            F::WaitWc => {
+                let v = self.small(op, 2, "wait condition");
+                self.put(RT, v);
+            }
+            F::WaitPl => {
+                // Book II §4.6 reserves all non-zero values of PL.
+                if self.constant(op, "wait period").is_some_and(|v| v != 0) {
+                    self.reject(op, "wait period must be zero");
+                }
+            }
+            F::AtomicFc => {
+                // Book II figures 4.2 and 4.3 define distinct function
+                // sets for the load-atomic and store-atomic operations.
+                if let Some(v) = self.small(op, 31, "atomic function") {
+                    let valid = if self.mnemonic.starts_with('l') {
+                        matches!(v, 0..=8 | 16 | 24 | 25 | 28)
+                    } else {
+                        matches!(v, 0..=7 | 24)
+                    };
+                    if !valid {
+                        self.reject(op, "reserved atomic function code");
+                    }
+                    self.put(RB, Some(v));
+                }
+            }
+            F::MemDw => self.hash_memory(op),
             F::MemD => self.mem(op, Disp::D),
             F::MemDS => self.mem(op, Disp::Ds),
             F::Rel24 => self.branch(op, 26, true),
@@ -945,9 +1001,9 @@ impl<'c, 'a> Encoder<'c, 'a> {
         }
     }
 
-    /// Paired-single accesses take a signed byte displacement. SPE
-    /// accesses use an unsigned five-bit displacement in units of step.
-    fn short_memory(&mut self, op: &Operand, step: u8) {
+    /// Encode the base of a displaced memory operand and return the
+    /// displacement expression when present.
+    fn memory_base(&mut self, op: &Operand, allow_zero: bool) -> Option<ExprRef> {
         let OperandKind::Mem(Mem {
             disp,
             base,
@@ -955,13 +1011,41 @@ impl<'c, 'a> Encoder<'c, 'a> {
         }) = op.kind
         else {
             self.expected(op, "a memory operand of the form `d(rA)`");
-            return;
+            return None;
         };
-        let v = self.gpr(&Operand {
+        let base_op = Operand {
             kind: OperandKind::Value(base),
             span: base_span,
-        });
-        self.put(RA, v);
+        };
+        let ra = self.gpr(&base_op)?;
+        if !allow_zero && ra == 0 {
+            self.reject(&base_op, "the base register must be nonzero");
+            return None;
+        }
+        self.put(RA, Some(ra));
+        disp
+    }
+
+    /// Hash loads and stores use a negative, doubleword-scaled offset.
+    /// Bits 6:10 hold D, bit 31 holds DX, the high bit of DW.
+    fn hash_memory(&mut self, op: &Operand) {
+        let disp = self.memory_base(op, false);
+        if self.failed {
+            return;
+        }
+        match disp.and_then(|e| self.cx.constant(e)) {
+            Some(v @ -512..=-8) if v % 8 == 0 => {
+                let dw = (v as u64 >> 3) & 63;
+                self.word |= ((dw & 31) << RT) | (dw >> 5);
+            }
+            _ => self.reject(op, "hash offset must be a multiple of 8 from -512 to -8"),
+        }
+    }
+
+    /// Paired-single accesses take a signed byte displacement. SPE
+    /// accesses use an unsigned five-bit displacement in units of step.
+    fn short_memory(&mut self, op: &Operand, step: u8) {
+        let disp = self.memory_base(op, true);
         let Some(e) = disp else { return };
         let Some(displacement) = self.cx.constant(e) else {
             self.reject(op, "a constant displacement is required");
@@ -991,22 +1075,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
     /// halfword. A DS-form displacement owns only 14 of those 16 bits, so it
     /// must be a multiple of four and is merged rather than overwritten.
     fn mem(&mut self, op: &Operand, disp_kind: Disp) {
-        let OperandKind::Mem(Mem {
-            disp,
-            base,
-            base_span,
-        }) = op.kind
-        else {
-            self.expected(op, "a memory operand of the form `d(rA)`");
-            return;
-        };
-        let base_op = Operand {
-            kind: OperandKind::Value(base),
-            span: base_span,
-        };
-        let v = self.gpr(&base_op);
-        self.put(RA, v);
-
+        let disp = self.memory_base(op, true);
         let Some(e) = disp else { return };
         if disp_kind == Disp::D34 {
             return self.imm34_value(op, e, false);

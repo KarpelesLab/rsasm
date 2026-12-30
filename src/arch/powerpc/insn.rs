@@ -55,6 +55,18 @@ pub enum F {
     Ftp,
     Fap,
     Fbp,
+    /// Negative, scaled DW displacement for hashst and hashchk.
+    MemDw,
+    /// Selectors with holes or constraints in their encoding space.
+    SyncL,
+    DcbfL,
+    StreamHint,
+    SlbIh,
+    WaitWc,
+    WaitPl,
+    AtomicFc,
+    /// rfebb's optional S bit, defaulting to one.
+    Sxl,
     /// Signed 16-bit immediate in bits 16:31.
     Simm,
     /// A 16-bit immediate that may be written signed or unsigned. Only the
@@ -277,6 +289,8 @@ pub const OPTL: u8 = 1 << 4;
 /// which is bit 21 rather than bit 31: `vcmpequb.` sets CR6 where
 /// `add.` sets CR0.
 pub const VRC: u8 = 1 << 5;
+/// All fields after the first may be omitted in order, as on tlbiel.
+pub const OPTREST: u8 = 1 << 6;
 
 pub struct Def {
     pub name: &'static str,
@@ -572,9 +586,9 @@ static DEFS: &[Def] = &[
     d("lwbrx",   x(31, 534), &[Rt, Ra, Rb], 0),
     d("sthbrx",  x(31, 918), &[Rt, Ra, Rb], 0),
     d("stwbrx",  x(31, 662), &[Rt, Ra, Rb], 0),
-    d("lwarx",   x(31, 20),  &[Rt, Ra, Rb], 0),
+    d("lwarx",   x(31, 20),  &[Rt, Ra, Rb, Uim(1, 0)], OPTL),
     d("stwcx.",  x(31, 150) | 1, &[Rt, Ra, Rb], 0),
-    d("ldarx",   x(31, 84),  &[Rt, Ra, Rb], P64),
+    d("ldarx",   x(31, 84),  &[Rt, Ra, Rb, Uim(1, 0)], OPTL | P64),
     d("stdcx.",  x(31, 214) | 1, &[Rt, Ra, Rb], P64),
 
     // ---- branches ---------------------------------------------------------
@@ -695,8 +709,8 @@ static DEFS: &[Def] = &[
     d("mtcrf",   x(31, 144), &[Crm, Rt], 0),
     d("mtcr",    x(31, 144) | (0xff << 12), &[Rt], 0),
     d("mfmsr",   x(31, 83),  &[Rt], 0),
-    d("mtmsr",   x(31, 146), &[Rt], 0),
-    d("sync",    x(31, 598), &[], 0),
+    d("mtmsr",   x(31, 146), &[Rt, Uim(1, 16)], OPTL),
+    d("sync",    x(31, 598), &[SyncL, Uim(2, 16)], OPT1 | OPTL),
     d("lwsync",  x(31, 598) | (1 << 21), &[], 0),
     d("ptesync", x(31, 598) | (2 << 21), &[], 0),
     d("isync",   x(19, 150), &[], 0),

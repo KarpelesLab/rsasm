@@ -2225,6 +2225,147 @@ dxex. 31, 31
 dxexq 1, 6
 dxexq 31, 28
 dxexq. 31, 28
+
+
+# ---- System, cache, synchronisation and transactional memory
+clrbhrb
+clrbhrb
+cpabort
+cpabort
+dcbf 4, 5, 4
+dcbf 0, 31
+dcbfl 4, 5
+dcbfl 0, 31
+dcbflp 4, 5
+dcbflp 0, 31
+dcbfps 4, 5
+dcbfps 0, 31
+dcbstps 4, 5
+dcbstps 0, 31
+dcbt 4, 5, 1
+dcbt 0, 31
+dcbtct 4, 5, 1
+dcbtds 4, 5, 15
+dcbtst 4, 5, 1
+dcbtst 0, 31
+dcbtstct 4, 5, 1
+dcbtstds 4, 5, 15
+dcbtstt 4, 5
+dcbtstt 0, 31
+dcbtt 4, 5
+dcbtt 0, 31
+dcbzl 4, 5
+dcbzl 0, 31
+hashchk 5, -512(4)
+hashchk 31, -8(31)
+hashchkp 5, -512(4)
+hashchkp 31, -8(31)
+hashst 5, -512(4)
+hashst 31, -8(31)
+hashstp 5, -512(4)
+hashstp 31, -8(31)
+hwsync
+hwsync
+lbarx 3, 4, 5, 0
+lbarx 31, 0, 31
+lbzcix 3, 4, 5
+lbzcix 31, 0, 31
+lharx 3, 4, 5, 0
+lharx 31, 0, 31
+lhzcix 3, 4, 5
+lhzcix 31, 0, 31
+lwzcix 3, 4, 5
+lwzcix 31, 0, 31
+mfamr 3
+mfamr 31
+mfbhrbe 3, 1
+mfbhrbe 31, 1023
+mfcfar 3
+mfcfar 31
+mfdscr 3
+mfdscr 31
+mfpidr 3
+mfpidr 31
+mfppr 3
+mfppr 31
+mfuamr 3
+mfuamr 31
+mfudscr 3
+mfudscr 31
+msgsync
+msgsync
+mtamr 3
+mtamr 31
+mtcfar 3
+mtcfar 31
+mtdscr 3
+mtdscr 31
+mtpidr 3
+mtpidr 31
+mtppr 3
+mtppr 31
+mtuamr 3
+mtuamr 31
+mtudscr 3
+mtudscr 31
+pause_short
+pause_short
+phwsync
+phwsync
+plwsync
+plwsync
+rfebb 0
+rfebb
+slbsync
+slbsync
+stbcix 3, 4, 5
+stbcix 31, 0, 31
+stbcx. 3, 4, 5
+stbcx. 31, 0, 31
+stcisync
+stcisync
+sthcix 3, 4, 5
+sthcix 31, 0, 31
+sthcx. 3, 4, 5
+sthcx. 31, 0, 31
+stncisync
+stncisync
+stop
+stop
+stsync
+stsync
+stwat 3, 4, 5
+stwat 31, 0, 24
+stwcix 3, 4, 5
+stwcix 31, 0, 31
+tabort. 4
+tabort. 0
+tabortwc. 1, 4, 5
+tabortwc. 31, 0, 31
+tabortwci. 1, 4, 1
+tbegin. 0
+tcheck 0
+tcheck 5
+tend. 0
+tend.
+tendall.
+tendall.
+tlbie 5, 3, 1, 0, 0
+tlbie 31, 31, 3, 1, 1
+trechkpt.
+trechkpt.
+treclaim. 4
+treclaim. 0
+tresume.
+tresume.
+tsr. 0
+tsr. 1
+tsuspend.
+tsuspend.
+wait 2, 0
+wait 1
+waitrsv
+waitrsv
 # ---- end: generated
 
 # ---- vector register spellings

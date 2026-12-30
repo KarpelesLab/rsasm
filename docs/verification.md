@@ -255,6 +255,19 @@ to check operand restrictions and the ordering of fields.
   accepts the overlap. Omitting both the base and R on a prefixed load
   or store selects PC-relative addressing, so `plq 2,16` means
   `plq 2,16(0),1`.
+* For the hash load and store instructions, the offset must be a
+  multiple of eight in the range −512 to −8 and the base cannot be
+  register zero. For example, `hashst 0,-8(1)` writes the high bit
+  of the scaled offset into the low bit of the instruction.
+* Book II §4.6 defines the function codes for `lwat`, `ldat`, `stwat`
+  and `stdat`, and the selectors for `sync` and `wait`. For example,
+  `wait 2,0` is a short wait. LLVM 22 also encodes reserved wait
+  selectors. rsasm and GNU as reject them.
+* The generic targets accept privileged and hypervisor instructions such
+  as `stop`, `slbieg`, `tlbiel` and `rfscv`. The assembler checks their
+  operands. Execution requires appropriate processor and privilege levels.
+  [Classic profiles](classic-variants.md) have separate encodings for
+  instructions such as `wait` on e500mc.
 * The decimal floating-point instructions in Book I chapter 5 operate on
   FPRs. A decimal128 operand uses an even-odd pair. Some instructions mix
   widths, as in `drrndq f6,f3,f30,3` where only `f6` and `f30` name pairs.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Derives rsasm's PowerPC vector table from binutils' opcode table.
+"""Derives rsasm's generated PowerPC instructions from binutils' opcode table.
 
-src/arch/powerpc/vector.rs, the AltiVec, VSX and POWER8-10 instructions, is
+src/arch/powerpc/vector.rs, the AltiVec, VSX, decimal and POWER4-10 instructions, is
 not written by hand. This reads `opcodes/ppc-opc.c` from the GNU binutils
 source tools/oracles/build.sh unpacks, evaluates each opcode and operand
 expression with the file's own macros through cpp, and writes the table in
@@ -16,9 +16,9 @@ positions match binutils' insert function or mask and shift.
 `corpus` writes each instruction twice, with small operands and with large
 ones, plus its record form, between the `generated` markers in
 tools/mc-diff/powerpc{,64,64le}.txt and tools/xas-diff/powerpc64.txt. The
-lines llvm-mc refuses (mnemonics only GNU as knows) go only to the GNU as
-corpus; llvm-mc on PATH decides which those are. Nothing here says what the
-bytes should be: the harnesses take those from llvm-mc and GNU as.
+lines llvm-mc refuses and the AES forms where LLVM 22 reverses the key size
+bits go only to the GNU as corpus. The harnesses obtain the expected bytes
+from llvm-mc and GNU as. The POWER8-only alias waitasec has a Rust test.
 
 Environment: RSASM_ORACLES (default target/oracles), CPP (default cpp),
 LLVM_MC (default llvm-mc).
@@ -158,35 +158,42 @@ def decimal(e):
 
 QUAD = {"lq", "stq", "plq", "pstq", "lqarx", "stqcx."}
 
-# The POWER8-10 scalar instructions a user program may execute that the base
-# table in insn.rs does not already have. Privileged, hypervisor, cache and
-# synchronisation instructions are left out, as docs/limitations.md says.
+# Scalar arithmetic and floating-point additions.
 SCALAR = set("""maddhd maddhdu maddld addpcis subpcis lnia cntlzdm cnttzdm brw brd
 brh pdepd pextd cfuged addex cmprb cmpeqb setb setbc setbcr setnbc setnbcr
 modud moduw modsd modsw cnttzw cnttzd extswsli copy paste. darn mcrxrx
 mffsce mffscdrn mffscdrni mffscrn mffscrni mffsl scv fmrgew fmrgow""".split())
 
-# Vector-related instructions whose operands are not vector registers: the
-# AltiVec data-stream hints, VRSAVE, and the VSX moves spelled with an FPR.
-VECTOR_OTHER = set("""dst dstt dstst dststt dss dssall mfvrsave mtvrsave
-mtfprd mtfprwa mtfprwz mffprd mffprwz""".split())
+# Older Power ISA system instructions that remain available on POWER10.
+SYSTEM = set("""dcbtstct dcbtstds dcbtst dcbtct dcbtds dcbt hwsync dcbfl dcbzl
+dcbtstt dcbtt hrfid rfid slbmte slbie slbia slbfee. mtmsrd
+lwzcix lhzcix lbzcix ldcix stwcix sthcix stbcix stdcix yield mdoio mdoom""".split())
+
+
+def system(e):
+    if e["cpu"] in {"POWER4", "POWER5", "POWER6", "POWER7"}:
+        return (e["name"] in SYSTEM or (e["name"].startswith(("mf", "mt"))
+                                       and e["name"] not in ("mffgpr", "mftgpr")))
+    if e["cpu"] in {"PPC64", "POWER4|E500MC", "POWER5|CELL"}:
+        return e["name"] in SYSTEM
+    return e["cpu"] in {"POWER8", "POWER9", "POWER10", "POWER8|E6500",
+                        "E500MC|PPCA2|POWER8", "PPCHTM"}
+
 
 # The doubleword members of the new word/doubleword pairs, and the prefixed
 # forms of `ld`, `std` and `lwa`: 64-bit only, as their counterparts in the
 # base table are.
 P64 = set("""maddhd maddhdu maddld modsd modud extswsli cnttzd cntlzdm
 cnttzdm pdepd pextd cfuged brd mfvsrd mtvsrd mfvsrld mtvsrdd pld pstd
-plwa""".split()) | QUAD
-
-PREFIXED_SKIP = {"plis", "pstfsx"}
-
-# Forms that need additional encoders for their register or memory fields.
-UNSUPPORTED = {"DMR", "DMRAB", "DMRATp", "RAS", "DW", "XTOP2", "SVP64"}
+plwa ldat stdat mtmsrd rfid hrfid slbmte slbie slbia slbfee. slbmfee
+slbmfev slbiag slbieg ldcix stdcix tabortdc. tabortdci.""".split()) | QUAD
 
 # binutils operand -> rsasm field. Anything not named here is read off the
 # operand table: a plain immediate becomes Uim or Sim with the table's width
 # and shift.
 FIELD = {
+    "IH": "SlbIh", "SXL": "Sxl", "L3OPT": "DcbfL", "THCT": "Uim(3, 21)", "THDS": "StreamHint",
+    "FC": "AtomicFc", "WC": "WaitWc", "PL": "WaitPl", "RSO": "Rt",
     "CR": "CrfBi",
     "RTQ": "Rtp", "RSQ": "Rtp", "RAX": "Ra", "RBX": "Rb",
     "FRTp": "Ftp", "FRAp": "Fap", "FRBp": "Fbp",
@@ -204,8 +211,8 @@ FIELD = {
     "PCREL": "Pcrel", "PCREL1": "Pcrel", "SVC_LEV": "Lev", "L1OPT": "L1",
 }
 # Displacements, and the memory field each becomes with the base after it.
-MEM = {"D": "MemD", "DS": "MemDS", "DQ": "MemDQ", "D34": "MemD34"}
-BASES = {"RA0", "PRA0", "RA", "PRAQ", "RAQ"}
+MEM = {"D": "MemD", "DS": "MemDS", "DQ": "MemDQ", "D34": "MemD34", "DW": "MemDw"}
+BASES = {"RA0", "PRA0", "RA", "PRAQ", "RAQ", "RAS"}
 
 
 def choose(operands, opcodes):
@@ -229,8 +236,6 @@ def choose(operands, opcodes):
     def pattern(ops):
         out, i = [], 0
         while i < len(ops):
-            if ops[i] in UNSUPPORTED:
-                return None
             if ops[i] in MEM and i + 1 < len(ops) and ops[i + 1] in BASES:
                 out.append(MEM[ops[i]])
                 i += 2
@@ -240,7 +245,7 @@ def choose(operands, opcodes):
                 return None
             out.append(f)
             i += 1
-        if ops == ["CR", "BH"]:
+        if ops in (["CR", "BH"], ["WC", "PL"]):
             return out, ["OPT1", "OPTL"]
         flags = ["OPTL"] if ops and optional(ops[-1]) else \
             ["OPT1"] if ops and optional(ops[0]) else []
@@ -252,18 +257,24 @@ def choose(operands, opcodes):
         name, ops = e["name"], e["ops"]
         if name in base_names or name.endswith(("-", "+")):
             continue
-        if e["cpu"] not in CPUS and not decimal(e) and name not in QUAD:
+        if e["cpu"] not in CPUS and not decimal(e) and name not in QUAD and not system(e):
             continue
         prefixed = e["word"] >> 32 != 0
-        vector = any(o in FIELD and FIELD[o][0] in "VX" for o in ops)
-        if not (vector or "ACC" in ops or name in SCALAR or name in VECTOR_OTHER
-                or decimal(e) or name in QUAD or "BH" in ops
-                or (prefixed and name not in PREFIXED_SKIP)):
-            continue
+        extended = system(e) and not (name in SCALAR or decimal(e) or name in QUAD
+                                      or "BH" in ops or "ACC" in ops or prefixed
+                                      or any(FIELD.get(o, "").startswith(("V", "X")) for o in ops))
         p = pattern(ops)
         if p is None:
-            continue
-        e = dict(e, pat=p[0], pflags=p[1], prefixed=prefixed, p64=name in P64)
+            sys.exit(f"missing PowerPC operand mapping for {name} {ops}")
+        e = dict(e, pat=p[0], pflags=p[1], prefixed=prefixed, p64=name in P64,
+                 system=extended)
+        if "SXL" in ops:
+            e["word"] |= 1 << 11
+        if "THDS" in ops:
+            e["word"] |= 8 << 21
+        if name in ("tlbie", "tlbiel"):
+            # Both also take the original one-operand form.
+            e["pflags"] = ["OPTREST"]
         # `paste.`'s L reads 1 when left out: the word carries the bit and the
         # field clears it.
         if "L1OPT" in ops:
@@ -325,11 +336,15 @@ SECTIONS = [
      "Quadword GPR loads and stores"),
     ("""    // ---- Branch to target address register --------------------------------""",
      "Branch to target address register"),
+    ("""    // ---- System, cache, synchronisation and transactional memory -----------""",
+     "System, cache, synchronisation and transactional memory"),
 ]
 
 
 def section(e):
     name, primary = e["name"], e["word"] >> 26
+    if e["system"]:
+        return 11
     if "BH" in e["ops"]:
         return 10
     if decimal(e):
@@ -413,7 +428,7 @@ def render_entry(e):
                                          " | ".join(flags) or "0")
 
 
-HEAD = '''//! The AltiVec, VSX and POWER10 instruction table.
+HEAD = '''//! Generated PowerPC vector, decimal, scalar and system instructions.
 //!
 //! The same shape as [`super::insn`]'s table, and read by the same code; it
 //! is here because the vector instructions outnumber everything else and
@@ -437,11 +452,11 @@ HEAD = '''//! The AltiVec, VSX and POWER10 instruction table.
 //!   one 64-bit value, prefix first, and so does the encoder.
 //!
 //! This file is written by `tools/tables/powerpc.py table` from the opcode
-//! table in GNU binutils' `ppc-opc.c`, not by hand: change the script, not the
-//! entries. Every form in it is in the `tools/mc-diff` and `tools/xas-diff`
-//! corpora, where llvm-mc and GNU as check the bytes.
+//! table in GNU binutils' `ppc-opc.c`. Update the script to change the entries.
+//! The `tools/mc-diff` and `tools/xas-diff` corpora check encodings against
+//! llvm-mc and GNU as for the forms available in each tool.
 
-use super::insn::{Def, F::*, OPT1, OPTL, P64, RC, VRC, d, op, x};
+use super::insn::{Def, F::*, OPT1, OPTL, OPTREST, P64, RC, VRC, d, op, x};
 
 /// VX form: opcode 4 with an eleven-bit extended opcode in bits 21:31.
 const fn vx(primary: u32, ext: u32) -> u64 {
@@ -512,6 +527,9 @@ def render_table(entries):
 # displacement. The R operand stays 0, since it can only be 1 with no base
 # register; the hand-written cases after the generated block cover that.
 SAMPLE = {
+    "SlbIh": ("6", "7"), "DcbfL": ("4", "0"), "StreamHint": ("15", "8"), "AtomicFc": ("5", "24"),
+    "WaitWc": ("2", "1"), "WaitPl": ("0", "0"), "Sxl": ("0", "1"),
+    "MemDw": ("-512(4)", "-8(31)"),
     "Bo": ("4", "12"), "CrfBi": ("2", "7"),
     "Rtp": ("2", "30"), "Ftp": ("2", "30"), "Fap": ("4", "0"), "Fbp": ("6", "28"),
     "Acc": ("3", "7"), "AesM": ("0", "2"),
@@ -557,6 +575,10 @@ def sample(f, which):
 def corpus_lines(entries, bits):
     out, last = [], None
     for e in entries:
+        # waitasec is an earlier spelling of wait 0. GNU as enables it
+        # only under -mpower8, so it has a separate regression test.
+        if e["name"] == "waitasec":
+            continue
         if bits == 32 and e["p64"]:
             continue
         if section(e) != last:

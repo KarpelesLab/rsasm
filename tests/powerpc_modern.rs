@@ -198,3 +198,95 @@ fn branch_to_tar_and_hints() {
     ]);
     assert!(errors_for("ppc603", "btar\n").contains("not available"));
 }
+
+#[test]
+fn system_registers_translation_and_event_return() {
+    words(&[
+        ("stop", "4c0002e4"),
+        ("slbieg 19,28", "7e60e3a4"),
+        ("mfdscr r5", "7cb102a6"),
+        ("mtdscr r9", "7d3103a6"),
+        ("mftar 17", "7e2fcaa6"),
+        ("mttar 12", "7d8fcba6"),
+        ("mfpsscr 30", "7fd7caa6"),
+        ("mtsle 1", "7c200126"),
+        ("mfbhrbe 17,1023", "7e3ffa5c"),
+        ("tlbie 4,5,2,1,0", "7caa2264"),
+        ("tlbiel 3", "7c001a24"),
+        ("tlbiel 3,4,1,1,1", "7c871a24"),
+        ("rfebb", "4c000924"),
+        ("rfebb 0", "4c000124"),
+    ]);
+    reject(&[
+        ("mfbhrbe 0,1024", "0 to 1023"),
+        ("rfebb 2", "0 to 1"),
+        ("slbia 5", "reserved SLB"),
+        ("tlbiel", "1 to 5"),
+        ("tlbie 0,1,4", "0 to 3"),
+        ("tlbiel 0,1,0,1,2", "0 to 1"),
+    ]);
+    // The embedded variant uses a different primary extension for wait.
+    assert_eq!(hex(&text_for("e500mc", "wait\n")), "7c 00 00 7c");
+    assert!(errors_for("ppc603", "stop\n").contains("not available"));
+}
+
+#[test]
+fn cache_wait_sync_and_hash_offsets() {
+    // Book I §3.3 and Book III §5.4. DW is scaled by eight with an
+    // implicit negative sign and DX in the low bit of the instruction.
+    words(&[
+        ("hashst 0,-8(1)", "7fe105a5"),
+        ("hashchk 10,-256(31)", "7c1f55e5"),
+        ("hashstp 6,-512(3)", "7c033524"),
+        ("hashchkp 6,-264(3)", "7fe33564"),
+        ("waitasec", "7c00003c"), // GNU as -mpower8
+        ("wait 2", "7c40003c"),
+        ("sync 5", "7ca004ac"),
+        ("sync 1,1", "7c2104ac"),
+        ("stncisync", "7c2104ac"),
+        ("dcbf 4,3,6", "7cc418ac"),
+        ("dcbtds 4,5", "7d042a2c"),
+        ("dcbtds 4,5,15", "7de42a2c"),
+        ("dcbtct 4,5,7", "7ce42a2c"),
+    ]);
+    reject(&[
+        ("hashst 3,-8(0)", "nonzero"),
+        ("hashchk 3,-520(4)", "-512 to -8"),
+        ("hashchkp 3,-4(4)", "multiple of 8"),
+        ("hashstp 3,0(4)", "-512 to -8"),
+        ("hashst 3,(4)", "-512 to -8"),
+        ("hashst 3,sym(4)", "-512 to -8"),
+        ("sync 3", "reserved L"),
+        ("wait 3", "0 to 2"),
+        ("wait 2,1", "period must be zero"),
+        ("dcbf 1,2,5", "reserved L"),
+        ("dcbtds 4,5,7", "8 to 15"),
+        ("dcbtstct 4,5,8", "0 to 7"),
+    ]);
+}
+
+#[test]
+fn atomic_functions_reservations_and_transactions() {
+    words(&[
+        ("lwat 3,0,16", "7c60848c"),
+        ("ldat 3,4,28", "7c64e4cc"),
+        ("stdat 3,4,24", "7c64c5cc"),
+        ("lbarx 2,3,4,1", "7c432069"),
+        ("sthcx. 2,3,4", "7c4325ad"),
+        ("lwarx 2,3,4,1", "7c432029"),
+        ("ldarx 2,3,4,1", "7c4320a9"),
+        ("tbegin. 1", "7c20051d"),
+        ("tend.", "7c00055d"),
+        ("tabortwci. 15,7,-16", "7de7869d"),
+        ("tsuspend.", "7c0005dd"),
+        ("tcheck cr5", "7e80059c"),
+    ]);
+    reject(&[
+        ("lwat 3,4,9", "reserved atomic"),
+        ("ldat 3,4,29", "reserved atomic"),
+        ("stwat 3,4,8", "reserved atomic"),
+        ("stdat 3,4,16", "reserved atomic"),
+        ("lharx 1,2,3,2", "0 to 1"),
+        ("tabortwci. 15,7,-17", "-16 to 15"),
+    ]);
+}
