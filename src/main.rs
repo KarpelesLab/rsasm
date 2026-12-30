@@ -496,7 +496,7 @@ fn hex_dump(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut line = [b' '; 3 * 16];
     for chunk in bytes.chunks(16) {
-        for (&byte, field) in chunk.iter().zip(line.chunks_exact_mut(3)) {
+        for (&byte, field) in chunk.iter().zip(line.as_chunks_mut::<3>().0) {
             field[0] = DIGITS[usize::from(byte >> 4)];
             field[1] = DIGITS[usize::from(byte & 15)];
         }
