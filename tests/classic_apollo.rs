@@ -222,3 +222,53 @@ fn apollo_b_registers_and_vector_bases() {
         errors_dialect("68080", Motorola, src);
     }
 }
+
+#[test]
+fn ammx_register_ranges_pairs_and_graphics() {
+    for (src, expected) in [
+        (
+            " bflyb 2(b3),e22,e16:e17\n bflyw.w #$f0f0,e0,e22:e23\n unpack1632 (b1),e8:e9",
+            "ff eb e8 1c 00 02 ff 7c 8e 1d f0 f0 ff 51 00 1e",
+        ),
+        (
+            " transhi d0-d3,d2:d3\n translo e8-e11,e18:e19\n minterm e16-e19,e16",
+            "fe 00 02 02 ff 40 0a 03 ff 48 08 2a",
+        ),
+        (
+            " pmul88 d1,d2,d3\n pcmpgeb d1,d2,d3\n pcmpgew.w #2,e15,e22\n pnot e15,e22",
+            "fe 01 23 18 fe 01 23 2c ff fc 7e 2d 00 02 ff fc 7e 0a ff ff",
+        ),
+        (
+            " storem3 d0,#3,(a0)\n storem3 d0,d3,(a0)\n storem3 e18,#1,(b4)+",
+            "fe 10 03 26 fe 10 03 26 ff 9c a1 26",
+        ),
+    ] {
+        assert_eq!(
+            hex(&text_dialect("68080", Motorola, src)),
+            expected,
+            "{src}"
+        );
+    }
+    assert_eq!(
+        hex(&text_dialect("68080", Gas, "translo %e8-%e11,%e18:%e19")),
+        "ff 40 0a 03"
+    );
+    for src in [
+        " bflyb (a0),e0,e1:e2",
+        " bflyw d0,d1,d2:d4",
+        " bflyw d0,d1,d2",
+        " unpack1632 e0,e23:e24",
+        " translo d0-d2,d4:d5",
+        " transhi e1-e4,d0:d1",
+        " translo d0-d3,d1:d2",
+        " transhi e4-e7,e8:e11",
+        " minterm (a0),e0",
+        " minterm d0-d7,d1",
+        " minterm #1,d0",
+        " storem3 d0,#4,(a0)",
+        " pnot (a0),d1",
+        " pcmpgeb.w d1,d2,d3",
+    ] {
+        errors_dialect("68080", Motorola, src);
+    }
+}

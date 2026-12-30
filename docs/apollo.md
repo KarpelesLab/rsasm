@@ -62,3 +62,36 @@ register. This includes the indexed and updating forms. The AMMX address
 bit changes only the base. Use an ordinary D or A register as the index.
 Predecrement with a B base follows the manual's addressing table on page
 50 even though vasm 2.0f rejects it.
+
+## AMMX registers and groups
+
+AMMX treats D0–D7 and E0–E23 as 32 quadword registers. A `.w` immediate
+is a 16-bit word repeated four times. The default immediate takes the
+entire 64 bits. The [AMMX encoder](../src/arch/m68k/apollo/ammx.rs)
+lists the supported mnemonics.
+
+```asm
+        bflyw.w    #$0101,e8,e0:e1
+        unpack1632 (b1)+,e2:e3
+        transhi    e0-e3,e4:e5
+        translo    e0-e3,e6:e7
+        minterm    e4-e7,d0
+        pnot       d0,d1
+        storem3    d1,#2,(b2)
+```
+
+* `BFLYB` and `BFLYW` produce a sum and a difference. They and
+  `UNPACK1632` require a consecutive pair starting at an even register.
+* `TRANSHI` and `TRANSLO` read four consecutive registers starting at a
+  multiple of four. Each writes an even-aligned pair. A range like
+  `E8-E11` or its starting register `E8` identifies the group.
+* Use the four-register range for `MINTERM` to have the assembler check
+  group size and alignment. The earlier single-register spelling remains
+  available to encode a raw source field.
+* `PMUL88` keeps bits 23–8 of each word product. `PCMPGEB` and `PCMPGEW`
+  perform signed packed comparisons. `PNOT src,dst` is the manual's
+  shorthand for `PEOR.W #-1,src,dst`.
+* `STOREM3` accepts a mask mode of `#0`, `#1`, `#2` or `#3`. They select
+  a long with bit 31 set, a nonzero byte, a word other than `$F81F`, or
+  a word with bit 15 clear. The register spelling used by vasm is accepted
+  too, so `D2` in that position encodes mode 2.

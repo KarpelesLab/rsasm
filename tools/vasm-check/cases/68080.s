@@ -30,3 +30,12 @@
  load.q (b3)+,e23
  paddw (b1),d3,d2
  store.q e18,4(b3,d1.l*2)
+ bflyb 2(b3),e22,e16:e17
+ bflyw.w #$f0f0,e0,e22:e23
+ unpack1632 (b1),e8:e9
+ transhi d0-d3,d2:d3
+ translo e8-e11,e18:e19
+ minterm e16-e19,e16
+ pcmpgeb d1,d2,d3
+ pcmpgew.w #2,e15,e22
+ pmul88 d1,d2,d3

@@ -176,7 +176,8 @@ vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
 * AMMX uses `d0`–`d7` and `e0`–`e23`. It includes loads, stores, masked
   stores, packing, packed byte and word arithmetic, unsigned saturation,
   comparisons, minimum and maximum, logical operations, shifts and `vperm`.
-  The [encoder](../src/arch/m68k/apollo.rs) lists the exact mnemonics.
+  The [AMMX guide](apollo.md#ammx-registers-and-groups) explains
+  butterflies, transpose, register ranges and graphics operations.
 * Direct E registers work on selected scalar moves, arithmetic, logic,
   shifts and rotates. B registers work as AMMX memory bases and with
   `movea.l`, `move.l`, `lea` and selected arithmetic and logic forms.
@@ -197,9 +198,8 @@ vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
 ```
 
 Coverage is partial. Generalized register banking,
-arbitrary three-operand integer instructions and later AMMX
-operations such as `bfly`, `tex` and `trans` remain
-outside this set. See the [Apollo Core reference](https://wiki.apollo-computer.com/doku.php?id=apollo_core:start)
+arbitrary three-operand integer instructions and texture instructions
+remain outside this set. See the [Apollo Core reference](https://wiki.apollo-computer.com/doku.php?id=apollo_core:start)
 and the [encoding tests](../tests/classic_apollo.rs).
 
 ## POWER and PowerPC

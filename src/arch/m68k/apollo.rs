@@ -5,7 +5,7 @@
 //! prefix with a two-bit bank for each operand.
 
 use super::encode::{self, EaCtx, Part, Place, Sz, build};
-use super::float::Float;
+mod ammx;
 use super::operand::{self, Mode, Operand, register_text};
 use super::{Cpu, M68k, f, table};
 use crate::arch::{Architecture, AsmCtx, InsnRequest};
@@ -19,67 +19,6 @@ pub(super) static MODEL: table::CpuDef = table::CpuDef {
     arch: f::M68040 | f::M68060 | f::M68881,
     ctrl: table::M68060_CTRL,
 };
-
-enum Form {
-    Read(u16),
-    Write(u16),
-    Binary(u16),
-    Pack(u16),
-    Vperm,
-}
-
-fn ammx(op: &str) -> Option<Form> {
-    use Form::*;
-    Some(match op {
-        "load" => Read(0x01),
-        "loadi" => Read(0x1001),
-        "store" => Write(0x04),
-        "storei" => Write(0x0104),
-        "storem" => Pack(0x05),
-        "packuswb" => Pack(0x06),
-        "pack3216" => Pack(0x07),
-        "pand" => Binary(0x08),
-        "por" => Binary(0x09),
-        "peor" => Binary(0x0a),
-        "pandn" => Binary(0x0b),
-        "pavgb" => Binary(0x0c),
-        "paddb" => Binary(0x10),
-        "paddw" => Binary(0x11),
-        "psubb" => Binary(0x12),
-        "psubw" => Binary(0x13),
-        "paddusb" => Binary(0x14),
-        "paddusw" => Binary(0x15),
-        "psubusb" => Binary(0x16),
-        "psubusw" => Binary(0x17),
-        "pmula" => Binary(0x19),
-        "pmulh" => Binary(0x1a),
-        "pmull" => Binary(0x1b),
-        "pcmpeqb" => Binary(0x20),
-        "pcmpeqw" => Binary(0x21),
-        "pcmphib" => Binary(0x22),
-        "pcmphiw" => Binary(0x23),
-        "storec" => Pack(0x24),
-        "storeilm" => Pack(0x25),
-        "storem3" => Pack(0x26),
-        "c2p" => Read(0x28),
-        "bsel" => Binary(0x29),
-        "minterm" => Read(0x2a),
-        "pcmpgtb" => Binary(0x2e),
-        "pcmpgtw" => Binary(0x2f),
-        "pminsb" => Binary(0x30),
-        "pminsw" => Binary(0x31),
-        "pminub" => Binary(0x32),
-        "pminuw" => Binary(0x33),
-        "pmaxsb" => Binary(0x34),
-        "pmaxsw" => Binary(0x35),
-        "pmaxub" => Binary(0x36),
-        "pmaxuw" => Binary(0x37),
-        "lslq" => Binary(0x38),
-        "lsrq" => Binary(0x39),
-        "vperm" => Vperm,
-        _ => return None,
-    })
-}
 
 fn number(name: &str, prefix: char) -> Option<u16> {
     let s = name.strip_prefix(prefix)?;
@@ -102,78 +41,6 @@ fn immediate(op: &Operand) -> Option<crate::expr::ExprRef> {
     } else {
         None
     }
-}
-
-fn vector(
-    cx: &mut AsmCtx<'_>,
-    cpu: Cpu,
-    form: Form,
-    size: &str,
-    parts: &[&[Token]],
-) -> Option<Vec<Variant>> {
-    let r = |p| vector_reg(cx, p);
-    let (ea, x, y, code, store) = match (form, parts) {
-        (Form::Read(code), [src, dst]) => (src, 0, r(dst)?, code, false),
-        (Form::Write(code), [src, dst]) => (dst, r(src)?, 0, code, true),
-        (Form::Binary(code), [src, a, b]) => (src, r(a)?, r(b)?, code, false),
-        (Form::Pack(code), [a, b, dst]) => (dst, r(a)?, r(b)?, code, true),
-        (Form::Vperm, [imm, a, b, c]) if matches!(size, "" | "l") => {
-            let (a, b, c) = (r(a)?, r(b)?, r(c)?);
-            let op = operand::single(cx, imm)?;
-            let (bytes, fixups) = encode::immediate(cx, immediate(&op)?, Sz::L, op.span)?;
-            let first = 0xfe3f | ((a >> 4) << 8) | ((b >> 4) << 7) | ((c >> 4) << 6);
-            let second = ((b & 15) << 12) | ((c & 15) << 8) | (a & 15);
-            return Some(build(
-                first,
-                vec![
-                    Part::fixed(second.to_be_bytes().to_vec()),
-                    Part::words(bytes, fixups),
-                ],
-            ));
-        }
-        _ => return None,
-    };
-    let mut first = 0xfe00 | ((x >> 4) << 7) | ((y >> 4) << 6);
-    let second = ((x & 15) << 12) | ((y & 15) << 8) | code;
-    let mut words = vec![Part::fixed(second.to_be_bytes().to_vec())];
-    if let Some(n) = vector_reg(cx, ea) {
-        if !matches!(size, "" | "q") {
-            return None;
-        }
-        first |= ((n >> 4) << 8) | (n & 15);
-    } else {
-        if register_text(cx, ea)
-            .is_some_and(|s| number(&s, 'e').is_some() || number(&s, 'd').is_some())
-        {
-            return None;
-        }
-        let (op, b_base) = operand::apollo(cx, ea)?;
-        if b_base {
-            first |= 0x100;
-        }
-        let modes = if store { encode::MEM_ALT } else { encode::DATA };
-        if encode::class(&op) & modes == 0 || !op.brace.is_empty() {
-            return None;
-        }
-        let float = match size {
-            "" | "q" => Some(Float::Double),
-            "w" if immediate(&op).is_some() => {
-                first |= 0x100;
-                None
-            }
-            _ => return None,
-        };
-        words.push(Part::low(encode::ea(
-            cx,
-            &op,
-            EaCtx {
-                cpu,
-                size: Sz::W,
-                float,
-            },
-        )?));
-    }
-    Some(build(first, words))
 }
 
 fn general(op: &Operand) -> Option<u16> {
@@ -706,8 +573,8 @@ pub(super) fn assemble(
             ("", [addr]) => touch(cx, cpu, addr),
             _ => None,
         }
-    } else if let Some(form) = ammx(op) {
-        vector(cx, cpu, form, size, &parts)
+    } else if let Some(form) = ammx::lookup(op) {
+        ammx::assemble(cx, cpu, form, size, &parts)
     } else {
         let has_reg = |prefix| {
             parts
