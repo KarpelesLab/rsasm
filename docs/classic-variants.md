@@ -228,11 +228,15 @@ Family names `ppc40x`, `ppc6xx`, `ppc7xx` and `ppc7xxx` select the 403,
 603, 750 and 7400 respectively. Choose `-a ppc620` for a 64-bit 620
 object. CPU options alone keep the existing object format and width.
 
+Use `.machine push` to save the current processor before switching to
+another one. A matching `.machine pop` restores the previous choice.
+The stack allows 100 nested selections, matching GNU as. Switching
+to another architecture clears the stack.
+
 For SPE memory instructions the displacement is in bytes. A doubleword
 load such as `evldd 6,24(7)` uses a five-bit scaled field and accepts
-multiples of eight from 0 through 248. VLE, static branch prediction
-suffixes (`beq+`, `bne-`), `.machine push` and `.machine pop` are
-outside these profiles.
+multiples of eight from 0 through 248. VLE and static branch prediction
+suffixes (`beq+`, `bne-`) are outside these profiles.
 
 ## Verification
 

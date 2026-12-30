@@ -191,6 +191,11 @@ impl Architecture for PowerPc {
         };
         if !cur.at_end() {
             cx.error(cur.remaining_span(), "unexpected tokens after CPU name");
+        } else if model.eq_ignore_ascii_case("push") {
+            // GNU as gives each assembly up to 100 saved processor choices.
+            cx.requests.push(Request::PushCpu(100));
+        } else if model.eq_ignore_ascii_case("pop") {
+            cx.requests.push(Request::PopCpu);
         } else if let Err(e) = self.select_option(cx.state, CpuOption::Cpu, &model) {
             cx.error(token.span, e);
         }

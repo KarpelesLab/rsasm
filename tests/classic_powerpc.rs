@@ -163,3 +163,35 @@ fn check_special_fields() {
         errors_for("ppc603", src);
     }
 }
+
+#[test]
+fn machine_push_pop_saves_the_selected_processor() {
+    let src = r#"
+        .machine push
+        .machine 405
+        mfpid 3
+        .machine "PUSH"
+        .cpu e500
+        mfpid 3
+        .machine pop
+        mfpid 3
+        .machine "pop"
+        vaddubm 1,2,3
+    "#;
+    assert_eq!(
+        hex(&text_for("powerpc", src)),
+        "7c 71 ea a6 7c 70 0a a6 7c 71 ea a6 10 22 18 00"
+    );
+    errors_for(
+        "ppc603",
+        ".machine push\n.machine e500\n.machine pop\nevaddw 3,4,5",
+    );
+    assert!(errors_for("powerpc", ".machine pop").contains("without a matching push"));
+    let limit = ".machine push\n".repeat(100);
+    assert_eq!(
+        hex(&text_for("powerpc", &format!("{limit}nop"))),
+        "60 00 00 00"
+    );
+    assert!(errors_for("powerpc", &format!("{limit}.machine push")).contains("overflow"));
+    errors_for("powerpc", ".machine push extra");
+}

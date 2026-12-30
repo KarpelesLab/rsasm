@@ -177,6 +177,19 @@ impl Assembler {
                         ));
                     }
                 }
+                Request::PushCpu(limit) => {
+                    if self.cpu_stack.len() == limit {
+                        self.diags.error(span, "`.machine` stack overflow");
+                    } else {
+                        self.cpu_stack.push(self.arch_state.cpu_features);
+                    }
+                }
+                Request::PopCpu => match self.cpu_stack.pop() {
+                    Some(features) => self.arch_state.cpu_features = features,
+                    None => self
+                        .diags
+                        .error(span, "`.machine pop` without a matching push"),
+                },
                 Request::RecordAlign(align) => {
                     let s = self.cur_section();
                     s.align = s.align.max(align);

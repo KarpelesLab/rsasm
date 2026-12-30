@@ -397,6 +397,8 @@ pub struct Assembler {
     #[doc(hidden)]
     pub arch: Box<dyn Architecture>,
     pub(crate) arch_state: ArchState,
+    /// A processor-choice stack local to the active architecture.
+    pub(crate) cpu_stack: Vec<[u64; 3]>,
     /// Every backend that has been active, in the order `.arch` made them
     /// so, with the state each was left in; a section's
     /// [`Section::arch_marks`] index this. Slot 0 is the backend the
@@ -560,6 +562,7 @@ impl Assembler {
             section_stack: Vec::new(),
             arch,
             arch_state,
+            cpu_stack: Vec::new(),
             arch_slots: vec![None],
             arch_slot: 0,
             options,
@@ -1684,6 +1687,7 @@ impl Assembler {
             std::mem::replace(&mut self.arch, arch),
             std::mem::replace(&mut self.arch_state, state),
         );
+        self.cpu_stack.clear();
         self.arch_slots[self.arch_slot as usize] = Some(old);
         self.arch_slot = self.arch_slots.len() as u32;
         self.arch_slots.push(None);
