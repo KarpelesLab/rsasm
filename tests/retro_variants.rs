@@ -94,11 +94,10 @@ fn hudson_direct_page_and_block_transfers() {
     reject("huc6280", "wai");
 }
 
-#[test]
-fn all_256_wdc_opcodes() {
+fn wdc_matrix() -> [&'static str; 16] {
     // W65C816S data sheet, opcode matrix. The sample addresses force the
     // desired width without relying on the assembler's mode tables.
-    let rows = [
+    [
         "brk 0|ora (1,x)|cop 1|ora 1,s|tsb 1|ora 1|asl 1|ora [1]|php|ora #1|asl|phd|tsb 256|ora 256|asl 256|ora $123456",
         "bpl *|ora (1),y|ora (1)|ora (1,s),y|trb 1|ora 1,x|asl 1,x|ora [1],y|clc|ora 256,y|inc a|tcs|trb 256|ora 256,x|asl 256,x|ora $123456,x",
         "jsr 256|and (1,x)|jsl $123456|and 1,s|bit 1|and 1|rol 1|and [1]|plp|and #1|rol|pld|bit 256|and 256|rol 256|and $123456",
@@ -115,12 +114,21 @@ fn all_256_wdc_opcodes() {
         "bne *|cmp (1),y|cmp (1)|cmp (1,s),y|pei (1)|cmp 1,x|dec 1,x|cmp [1],y|cld|cmp 256,y|phx|stp|jmp [256]|cmp 256,x|dec 256,x|cmp $123456,x",
         "cpx #1|sbc (1,x)|sep #1|sbc 1,s|cpx 1|sbc 1|inc 1|sbc [1]|inx|sbc #1|nop|xba|cpx 256|sbc 256|inc 256|sbc $123456",
         "beq *|sbc (1),y|sbc (1)|sbc (1,s),y|pea 256|sbc 1,x|inc 1,x|sbc [1],y|sed|sbc 256,y|plx|xce|jsr (256,x)|sbc 256,x|inc 256,x|sbc $123456,x",
-    ];
+    ]
+}
+
+#[test]
+fn all_256_wdc_opcodes() {
+    let rows = wdc_matrix();
+    assert!(rows.iter().all(|row| row.split('|').count() == 16));
     for cpu in ["65802", "65816"] {
+        let mut size = 0;
         for (op, src) in rows.iter().flat_map(|s| s.split('|')).enumerate() {
             let bytes = text_dialect(cpu, EightBit, src);
             assert_eq!(bytes.first(), Some(&(op as u8)), "{cpu}: {src}");
+            size += bytes.len();
         }
+        assert_eq!(size, 559, "W65C816 matrix size from ca65");
     }
 }
 
@@ -608,5 +616,144 @@ fn all_sm83_opcodes() {
             _ => format!("set {y},{dest}"),
         };
         assert_eq!(text_dialect("gbz80", EightBit, &src), [0xcb, op], "{src}");
+    }
+}
+
+// Start with the shared CMOS slots in the WDC matrix above. Fill in the
+// Rockwell bit columns and then each derivative's reassigned slots using
+// the respective CPU maps. An empty cell has no documented instruction.
+fn cmos_sample(cpu: &str, op: usize, wdc: &str) -> String {
+    if op & 7 == 7 {
+        let bit = op >> 4 & 7;
+        let arg = if cpu == "huc6280" { "$2020" } else { "$20" };
+        return match op & 0x88 {
+            0 => format!("rmb{bit} {arg}"),
+            8 => format!("bbr{bit} {arg},*"),
+            0x80 => format!("smb{bit} {arg}"),
+            _ => format!("bbs{bit} {arg},*"),
+        };
+    }
+    if op == 0 {
+        return "brk".into();
+    }
+    if matches!(cpu, "65ce02" | "45gs02") {
+        if op & 0x1f == 0x12 {
+            return format!("{wdc},z");
+        }
+        return match op {
+            0x02 => "cle",
+            0x03 => "see",
+            0x0b => "tsy",
+            0x13 => "lbpl *",
+            0x1b => "inz",
+            0x22 => "jsr (256)",
+            0x23 => "jsr (256,x)",
+            0x2b => "tys",
+            0x33 => "lbmi *",
+            0x3b => "dez",
+            0x42 => "neg",
+            0x43 => "asr",
+            0x44 => "asr 1",
+            0x4b => "taz",
+            0x53 => "lbvc *",
+            0x54 => "asr 1,x",
+            0x5b => "tab",
+            0x5c if cpu == "65ce02" => "aug",
+            0x5c => "map",
+            0x62 => "rtn #1",
+            0x63 => "bsr *",
+            0x6b => "tza",
+            0x73 => "lbvs *",
+            0x7b => "tba",
+            0x82 => "sta (1,sp),y",
+            0x83 => "lbra *",
+            0x8b => "sty 256,x",
+            0x93 => "lbcc *",
+            0x9b => "stx 256,y",
+            0xa3 => "ldz #1",
+            0xab => "ldz 256",
+            0xb3 => "lbcs *",
+            0xbb => "ldz 256,x",
+            0xc2 => "cpz #1",
+            0xc3 => "dew 1",
+            0xcb => "asw 256",
+            0xd3 => "lbne *",
+            0xd4 => "cpz 1",
+            0xdb => "phz",
+            0xdc => "cpz 256",
+            0xe2 => "lda (1,sp),y",
+            0xe3 => "inw 1",
+            0xeb => "row 256",
+            0xf3 => "lbeq *",
+            0xf4 => "phw #1",
+            0xfb => "plz",
+            0xfc => "phw 256",
+            _ => wdc,
+        }
+        .into();
+    }
+    let base = match op {
+        0xcb | 0xdb if cpu == "65c02" => wdc,
+        0x02 | 0x22 | 0x42 | 0x44 | 0x54 | 0x5c | 0x62 | 0x82 | 0xc2 | 0xd4 | 0xdc | 0xe2
+        | 0xf4 | 0xfc => "",
+        _ if op & 7 == 3 => "",
+        _ => wdc,
+    };
+    if cpu == "65c02" {
+        return base.into();
+    }
+    match op {
+        0x02 => "sxy",
+        0x03 => "st0 #1",
+        0x13 => "st1 #1",
+        0x22 => "sax",
+        0x23 => "st2 #1",
+        0x42 => "say",
+        0x43 => "tma #1",
+        0x44 => "bsr *",
+        0x53 => "tam #1",
+        0x54 => "csl",
+        0x62 => "cla",
+        0x73 => "tii 1,2,3",
+        0x82 => "clx",
+        0x83 => "tst #1,$2020",
+        0x93 => "tst #1,256",
+        0xa3 => "tst #1,$2020,x",
+        0xb3 => "tst #1,256,x",
+        0xc2 => "cly",
+        0xc3 => "tdd 1,2,3",
+        0xd3 => "tin 1,2,3",
+        0xd4 => "csh",
+        0xe3 => "tia 1,2,3",
+        0xf3 => "tai 1,2,3",
+        0xf4 => "set",
+        _ if base.ends_with(" 1") || base.contains(" 1,") => return base.replace(" 1", " $2001"),
+        _ if base.contains("(1") => return base.replace("(1", "($2001"),
+        _ => base,
+    }
+    .into()
+}
+
+#[test]
+fn complete_cmos_primary_opcode_maps() {
+    // Image lengths from vasm for WDC/Hudson and 64tass for Commodore.
+    // The 45GS02's MAP occupies three fewer bytes than AUG.
+    for (cpu, expected, size) in [
+        ("65c02", 212, 457),
+        ("65ce02", 256, 556),
+        ("45gs02", 256, 553),
+        ("huc6280", 234, 525),
+    ] {
+        let (mut count, mut total) = (0, 0);
+        for (op, wdc) in wdc_matrix().iter().flat_map(|r| r.split('|')).enumerate() {
+            let src = cmos_sample(cpu, op, wdc);
+            if !src.is_empty() {
+                let bytes = text_dialect(cpu, EightBit, &src);
+                assert_eq!(bytes.first(), Some(&(op as u8)), "{cpu} {src}");
+                total += bytes.len();
+                count += 1;
+            }
+        }
+        assert_eq!((count, total), (expected, size), "{cpu}");
     }
 }

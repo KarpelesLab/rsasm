@@ -169,8 +169,10 @@ synthesize calls to runtime helpers for missing Z80 operations.
 ## Validation and differences between assemblers
 
 [Variant tests](../tests/retro_variants.rs) cover CPU selection, addressing
-and range checks, including an independent 256-opcode matrix for both
-WDC processors. The [vasm comparison cases](../tools/vasm-check/cases)
+and range checks. The tests walk all 212 documented W65C02 opcodes, 234
+HuC6280 opcodes, the complete 256-entry primary pages of the 65CE02,
+45GS02, 65802 and 65816, and all 500 SM83 operations across both pages.
+The [vasm comparison cases](../tools/vasm-check/cases)
 exercise shared syntax for every target above. Some differences have
 separate regression tests.
 
