@@ -372,6 +372,10 @@ fn install_moves(t: &mut Tbl) {
                 d(vec![reg, Op::R(8)], &[0x0f, store], ModRm::Reg, 64).flags(ONLY64 | NO_REX_W),
             );
         }
+        // MOV to/from a test register is always 32 bits. The 386 and
+        // 486 only implement these opcodes outside long mode.
+        defs.push(d(vec![Op::R(4), Op::Tr], &[0x0f, 0x24], ModRm::Reg, 32).flags(NO64 | NO66));
+        defs.push(d(vec![Op::Tr, Op::R(4)], &[0x0f, 0x26], ModRm::Reg, 32).flags(NO64 | NO66));
         t.insert("mov", defs);
 
         // `movabs` always takes a full-width immediate or absolute address.

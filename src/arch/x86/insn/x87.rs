@@ -73,7 +73,7 @@ pub fn install(t: &mut Tbl) {
         ("frndint", &[0xd9, 0xfc]), ("fscale", &[0xd9, 0xfd]), ("fsin", &[0xd9, 0xfe]),
         ("fcos", &[0xd9, 0xff]), ("fucompp", &[0xda, 0xe9]), ("fcompp", &[0xde, 0xd9]),
         ("fneni", &[0xdb, 0xe0]), ("fndisi", &[0xdb, 0xe1]), ("fnclex", &[0xdb, 0xe2]),
-        ("fninit", &[0xdb, 0xe3]), ("fnsetpm", &[0xdb, 0xe4]), ("fwait", &[0x9b]),
+        ("fninit", &[0xdb, 0xe3]), ("fnsetpm", &[0xdb, 0xe4]), ("fwait", &[0x9b]), ("wait", &[0x9b]),
     ];
     for &(mnem, bytes) in fixed {
         add(t, mnem, vec![d(vec![], bytes, ModRm::None, 0)]);

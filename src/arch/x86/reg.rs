@@ -24,6 +24,8 @@ pub enum RegClass {
     Mmx,
     Control,
     Debug,
+    /// The 386 and 486 test registers TR0-TR7.
+    Test,
     /// x87 stack registers.
     St,
 }
@@ -225,9 +227,11 @@ fn tables() -> &'static Tables {
         for (stems, class) in [
             (&["cr"][..], RegClass::Control),
             (&["dr", "db"][..], RegClass::Debug),
+            (&["tr"][..], RegClass::Test),
         ] {
             for stem in stems {
-                for num in 0..16u8 {
+                let count = if class == RegClass::Test { 8 } else { 16 };
+                for num in 0..count {
                     let name: &'static str = Box::leak(format!("{stem}{num}").into_boxed_str());
                     add(
                         name,
@@ -289,7 +293,13 @@ pub fn lookup(name: &str) -> Option<Reg> {
 /// all to GNU as: an unknown name in AT&T syntax, and an ordinary symbol in
 /// Intel syntax.
 pub fn lookup_in_mode(name: &str, bits: u8) -> Option<Reg> {
-    lookup(name).filter(|r| bits == 64 || !r.only_64())
+    lookup(name).filter(|r| {
+        if bits == 64 {
+            r.class != RegClass::Test
+        } else {
+            !r.only_64()
+        }
+    })
 }
 
 impl Reg {

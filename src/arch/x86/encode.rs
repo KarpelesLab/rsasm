@@ -162,7 +162,7 @@ fn assign_roles<'o>(def: &Def, ops: &'o [Operand]) -> Roles<'o> {
     let special_reg = def
         .ops
         .iter()
-        .any(|p| matches!(p, Op::Seg | Op::Cr | Op::Dr));
+        .any(|p| matches!(p, Op::Seg | Op::Cr | Op::Dr | Op::Tr));
     for (pat, o) in def.ops.iter().zip(ops) {
         // Decorators are written on whichever operand they qualify, but they
         // all end up in the one EVEX prefix, so they are merged here.
@@ -183,7 +183,9 @@ fn assign_roles<'o>(def: &Def, ops: &'o [Operand]) -> Roles<'o> {
             {
                 roles.rm = Some(o)
             }
-            Op::Seg | Op::Cr | Op::Dr | Op::St if takes_reg_field && roles.reg.is_none() => {
+            Op::Seg | Op::Cr | Op::Dr | Op::Tr | Op::St
+                if takes_reg_field && roles.reg.is_none() =>
+            {
                 roles.reg = o.reg()
             }
             Op::Moffs(_) => roles.moffs = Some(o),
@@ -817,11 +819,30 @@ pub fn encode(
     }
 
     // ---- opcode -----------------------------------------------------------
-    bytes.extend_from_slice(if drop_escape {
-        &def.opcode[1..]
+    if !super::classic::accepts(cx.state, def, ops, &bytes) {
+        let cpu = super::classic::name(cx.state);
+        cx.error(
+            span,
+            format!("this instruction or addressing mode is not available on the {cpu}"),
+        );
+        return None;
+    }
+    if bits == 16
+        && super::classic::pre_386(cx.state)
+        && let [0x0f, cc @ 0x80..=0x8f] = def.opcode.as_slice()
+        && matches!(def.ops.as_slice(), [Op::Rel(_)])
+    {
+        // The 386 introduced near Jcc. Earlier CPUs invert the short
+        // condition to skip a three-byte near JMP. The ordinary rel16
+        // fixup below then measures from the end of that jump.
+        bytes.extend_from_slice(&[0x70 | ((cc & 15) ^ 1), 3, 0xe9]);
     } else {
-        &def.opcode
-    });
+        bytes.extend_from_slice(if drop_escape {
+            &def.opcode[1..]
+        } else {
+            &def.opcode
+        });
+    }
     if plus_reg {
         let Some(r) = roles.reg else {
             cx.error(span, "internal: `+r` encoding without a register operand");

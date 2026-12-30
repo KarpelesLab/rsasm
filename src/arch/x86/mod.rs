@@ -1,12 +1,15 @@
 //! The x86 / x86-64 backend.
 
+mod classic;
 pub mod encode;
 pub mod insn;
 pub mod operand;
 pub mod reg;
 pub mod reloc;
 
-use crate::arch::{ArchState, Architecture, AsmCtx, Endian, FlatModifier, InsnRequest, Syntax};
+use crate::arch::{
+    ArchState, Architecture, AsmCtx, CpuOption, Endian, FlatModifier, InsnRequest, Syntax,
+};
 use crate::cursor::Cursor;
 use crate::dwarf::{CfiTarget, DwarfTarget, Flavor, cfi, numbered_register};
 use crate::expr::ExprRef;
@@ -19,21 +22,27 @@ use insn::{ATT_ONLY, DEF64, Def, Enc, INTEL_ONLY, NO64, NOTACC, ONLY64, Op};
 use operand::{Operand, OperandKind, OperandParser, RoundCtl};
 use reg::RegClass;
 
-pub const NAMES: &[&str] = &["x86-64", "i386", "i8086"];
+pub const NAMES: &[&str] = &[
+    "x86-64", "i386", "i8086", "ia32", "8086", "80186", "80286", "80386", "80486", "i586", "i686",
+];
 
 pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
-    let bits = match name {
-        "x86-64" | "x86_64" | "amd64" | "x64" => 64,
-        "i386" | "x86" | "i486" | "i586" | "i686" => 32,
-        "i8086" | "i286" | "16" => 16,
-        _ => return None,
+    let (bits, cpu) = match name {
+        "x86-64" | "x86_64" | "amd64" | "x64" => (64, 0),
+        "i386" | "x86" | "ia32" | "ia-32" | "x86-32" => (32, 0),
+        "i8086" | "16" | "x86-16" => (16, 0),
+        _ => {
+            let cpu = classic::model(name)?;
+            (if cpu < classic::I386 { 16 } else { 32 }, cpu)
+        }
     };
-    Some(Box::new(X86 { bits }))
+    Some(Box::new(X86 { bits, cpu }))
 }
 
 pub struct X86 {
     /// Default operating mode, before any `.code16`/`.code32`/`.code64`.
     bits: u8,
+    cpu: u64,
 }
 
 impl Architecture for X86 {
@@ -46,7 +55,22 @@ impl Architecture for X86 {
     }
 
     fn aliases(&self) -> &'static [&'static str] {
-        &["x86_64", "amd64", "x64", "x86", "i486", "i686", "i286"]
+        &[
+            "x86_64",
+            "amd64",
+            "x64",
+            "x86",
+            "i486",
+            "i186",
+            "i286",
+            "8088",
+            "80188",
+            "ia-32",
+            "x86-16",
+            "x86-32",
+            "pentium",
+            "pentiumpro",
+        ]
     }
 
     fn endian(&self) -> Endian {
@@ -62,10 +86,44 @@ impl Architecture for X86 {
             bits: self.bits,
             syntax: Syntax::Att,
             features: 0,
-            cpu_features: [0; 3],
+            cpu_features: [self.cpu, 0, 0],
             intel_register_prefix: false,
             used: 0,
             private: 0,
+        }
+    }
+
+    fn selects_cpu(&self, state: &mut ArchState, name: &str, cpu: bool) -> Result<bool, String> {
+        // .arch i386 etc. already changes both object target and mode.
+        // .cpu and the options constrain instruction selection in this target.
+        if !cpu {
+            return Ok(false);
+        }
+        let Some(level) = classic::model(name) else {
+            return Ok(false);
+        };
+        state.cpu_features[0] = level;
+        if level < classic::I386 {
+            state.bits = 16;
+        } else if state.bits == 64 {
+            state.bits = 32;
+        }
+        Ok(true)
+    }
+
+    fn select_option(
+        &self,
+        state: &mut ArchState,
+        opt: CpuOption,
+        name: &str,
+    ) -> Result<(), String> {
+        if opt == CpuOption::Fpu {
+            return Err("no separate x86 FPU selector".into());
+        }
+        if self.selects_cpu(state, &name.to_ascii_lowercase(), true)? {
+            Ok(())
+        } else {
+            Err(format!("unknown x86 CPU `{name}`"))
         }
     }
 
@@ -537,6 +595,9 @@ impl Architecture for X86 {
     }
 
     fn nop_fill(&self, state: &ArchState, len: u64) -> Vec<u8> {
+        if (classic::I8086..classic::I686).contains(&state.cpu_features[0]) {
+            return vec![0x90; len as usize];
+        }
         encode::nop_bytes(state.bits, len as usize)
     }
 
@@ -750,6 +811,12 @@ fn assemble_inner(
             let mut bytes = Vec::new();
             if let Some(s) = prefixes.seg {
                 bytes.push(s);
+            }
+            if classic::pre_386(cx.state)
+                && (prefixes.addr || prefixes.data || matches!(prefixes.seg, Some(0x64 | 0x65)))
+            {
+                cx.error(req.span, "this prefix requires an 80386 or later");
+                return None;
             }
             if prefixes.addr {
                 bytes.push(0x67);
@@ -1747,6 +1814,7 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
         Op::Seg => o.reg().is_some_and(|r| r.class == RegClass::Segment),
         Op::Cr => o.reg().is_some_and(|r| r.class == RegClass::Control),
         Op::Dr => o.reg().is_some_and(|r| r.class == RegClass::Debug),
+        Op::Tr => o.reg().is_some_and(|r| r.class == RegClass::Test),
         Op::St => o.reg().is_some_and(|r| r.class == RegClass::St),
         Op::Moffs(w) => match &o.kind {
             OperandKind::Mem(m) => {

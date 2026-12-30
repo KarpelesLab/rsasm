@@ -123,6 +123,8 @@ pub enum Op {
     Cr,
     /// A debug register, encoded in ModRM.reg.
     Dr,
+    /// An i386/i486 test register, encoded in ModRM.reg.
+    Tr,
     /// An x87 stack register `st(i)`, added to the last opcode byte.
     St,
     /// An absolute address with no base or index, carried as an
@@ -167,6 +169,7 @@ impl Op {
             Op::Seg
             | Op::Cr
             | Op::Dr
+            | Op::Tr
             | Op::St
             | Op::Far
             | Op::FarM
