@@ -558,6 +558,11 @@ fn encode_insn(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
         Mul | Mla | Mls | Umull | Umlal | Smull | Smlal => multiply(cx, ins),
         Movw | Movt => move_wide(cx, ins),
         Ext(at) => super::generic::assemble(cx, ins, at),
+        MProfile(at) => {
+            wide_only(cx, ins)?;
+            unconditional(cx, ins)?;
+            super::mprofile::assemble(cx, ins, at)
+        }
         Mrs => status_read(cx, ins),
         Msr => status_write(cx, ins),
         Cbz | Cbnz => compare_branch(cx, ins),

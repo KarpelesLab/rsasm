@@ -13,6 +13,10 @@ pub const V4BX: u32 = 40;
 pub const THM_JUMP19: u32 = 51;
 pub const THM_JUMP11: u32 = 102;
 pub const THM_JUMP8: u32 = 103;
+/// The signed branch targets of BF, BFCSEL and BFL, in halfwords.
+pub const THM_BF16: u32 = 136;
+pub const THM_BF12: u32 = 137;
+pub const THM_BF18: u32 = 138;
 
 /// `sym(GOTOFF)`: the symbol's distance from the GOT, `S + A - GOT_ORG`.
 /// `readelf` prints it as `R_ARM_GOTOFF32`.

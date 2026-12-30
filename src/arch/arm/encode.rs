@@ -192,7 +192,7 @@ pub fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
             )))
         }
         // Thumb-only spellings.
-        Orn | Addw | Subw | Cbz | Cbnz => {
+        Orn | Addw | Subw | Cbz | Cbnz | MProfile(_) => {
             cx.error(
                 ins.span,
                 format!(

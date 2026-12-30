@@ -103,3 +103,37 @@ vmrs r0,fpscr_nzcvqc
 vmrs r1,p0
 vmsr fpcxt_s,r2
 vmsr vpr,r0
+=== ARMv8.1-M low-overhead loops, conditional selection and branch future
+.arch armv8.1-m.main
+wls lr,r2,end
+body:
+dls lr,lr
+le lr,body
+le #-12
+end:
+csel r1,r2,zr,lt
+cinc r3,r4,ne
+csetm r1,eq
+csinv r2,zr,r5,cs
+bfcsel one,target,two,ne
+nop
+one:
+nop
+two:
+bfx 8,r5
+bflx 10,lr
+target:
+bf 2,external
+bfl 4,external
+bfcsel 2,external,4,eq
+=== MVE tail-predicated low-overhead loops
+.arch armv8.1-m.main
+.arch_extension mve
+wlstp.8 lr,r0,end
+body:
+dlstp.16 lr,r1
+dlstp.32 lr,r2
+dlstp.64 lr,r3
+letp lr,body
+end:
+lctp

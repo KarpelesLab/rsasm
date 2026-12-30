@@ -145,6 +145,8 @@ pub enum Mnem {
     /// An instruction from the generated table, held as the index of its
     /// first form in [`super::table::FORMS`]; `super::generic` encodes it.
     Ext(u16),
+    /// An ARMv8.1-M instruction in [`super::mprofile::NAMES`].
+    MProfile(u16),
 }
 
 /// What a core load or store moves, and how, which is all that separates
@@ -320,6 +322,10 @@ fn table() -> &'static HashMap<&'static str, Mnem> {
         add("addw", Addw); add("subw", Subw);
         add("mrs", Mrs); add("msr", Msr);
 
+        for (i, name) in super::mprofile::NAMES.iter().enumerate() {
+            add(name, MProfile(i as u16));
+        }
+
         // Every `it` spelling: up to three more instructions, each `t` (the
         // condition, a clear bit) or `e` (its inverse, a set one), from the
         // top bit down, then a set bit that ends them.
@@ -441,7 +447,10 @@ pub fn resolve(text: &str) -> Option<Resolved> {
     let named = |base: &str| match types {
         None => lookup(base),
         Some(t) => lookup(&format!("{base}.{t}")).or_else(|| {
-            if ignores_type(base) && neon_types(t) {
+            if matches!(base, "dlstp" | "wlstp") && neon_types(t) {
+                let size = t.strip_prefix(['s', 'i', 'u', 'f', 'p']).unwrap_or(t);
+                lookup(&format!("{base}.{size}"))
+            } else if ignores_type(base) && neon_types(t) {
                 lookup(base)
             } else {
                 None

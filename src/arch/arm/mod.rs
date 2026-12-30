@@ -141,6 +141,7 @@ pub mod encode;
 pub(crate) mod generic;
 pub mod imm;
 pub mod insn;
+mod mprofile;
 pub mod operand;
 pub mod reg;
 pub mod reloc;

@@ -151,3 +151,123 @@ fn pacbti_hints_and_general_register_forms() {
     }
     errors_for("thumb", ".arch armv8-m.main\nbti");
 }
+
+#[test]
+fn low_overhead_loops_and_tail_predication() {
+    for (src, bytes) in [
+        ("dls lr, lr", "4e f0 01 e0"),
+        ("wls lr,r2,#2", "42 f0 01 c8"),
+        ("wls lr,r2,#4094", "42 f0 ff cf"),
+        ("le lr,#-1172", "0f f0 4b c2"),
+        ("le #-12", "2f f0 07 c0"),
+        ("le lr,.-4090", "0f f0 ff cf"),
+        (
+            "wls lr,r2,exit\nbody:nop\nle lr,body\nexit:nop",
+            "42 f0 03 c8 00 bf 0f f0 03 c8 00 bf",
+        ),
+        (
+            ".arch_extension mve\nwlstp.8 lr,r1,exit\ndlstp.16 lr,r2\ndlstp.32 lr,r3\ndlstp.64 lr,lr\nletp lr,.-4\nexit:lctp",
+            "01 f0 09 c0 12 f0 01 e0 23 f0 01 e0 3e f0 01 e0 1f f0 05 c0 0f f0 01 e0",
+        ),
+        (".arch_extension mve\nit eq\nlctpeq", "08 bf 0f f0 01 e0"),
+    ] {
+        assert_eq!(
+            hex(&text_for("thumb", &format!(".arch armv8.1-m.main\n{src}"))),
+            bytes,
+            "{src}"
+        );
+    }
+    for src in [
+        "dls r0,r2",
+        "dls lr,sp",
+        "dls lr,pc",
+        "dls.n lr,r1",
+        "wls lr,r1,0",
+        "wls lr,r1,3",
+        "wls lr,r1,4096",
+        "wls lr,r1,.",
+        "wls lr,r1,external",
+        "le lr,0",
+        "le .+6",
+        "le lr,#-4096",
+        "le lr,#-1",
+        "le r0,.-2",
+        "it eq\ndlseq lr,r2",
+        "letp lr,.",
+        "dlstp.8 lr,r5",
+        "wlstp.32 lr,r0,8",
+        ".arch_extension mve\nletp .",
+        ".arch_extension mve\nwlstp lr,r1,2",
+        ".arch_extension mve\ndlstp.128 lr,r1",
+        ".arch_extension mve\ndlstp.8 r2,r1",
+        ".arch_extension mve\ndlstp.16 lr,sp",
+        ".arch_extension mve\nlctp r0",
+    ] {
+        errors_for("thumb", &format!(".arch armv8.1-m.main\n{src}"));
+    }
+    errors_for("thumb", ".arch armv8-m.main\ndls lr,r2");
+    errors_for("arm", ".arch armv8.1-m.main\ndls lr,r2");
+}
+
+#[test]
+fn armv81m_selection_and_future_branches() {
+    for (src, bytes) in [
+        ("csel r1,r2,zr,lt", "52 ea bf 81"),
+        ("cinc r2,r3,ne", "53 ea 03 92"),
+        ("cinv r4,zr,cs", "5f ea 3f a4"),
+        ("cneg r4,lr,gt", "5e ea de b4"),
+        ("cset r4,ne", "5f ea 0f 94"),
+        ("csetm r4,eq", "5f ea 1f a4"),
+        ("csinc r1,r2,zr,hi", "52 ea 8f 91"),
+        ("csinv lr,zr,r2,cc", "5f ea 32 ae"),
+        ("csneg r3,r4,r5,vs", "54 ea 65 b3"),
+        ("bf 30,-65536", "d0 f7 01 e0"),
+        ("bfl 30,262142", "bf f7 ff cf"),
+        ("bfx 8,r5", "65 f2 01 e0"),
+        ("bflx 10,lr", "fe f2 01 e0"),
+        ("bfcsel 30,-4096,34,ne", "87 f7 01 e0"),
+        (
+            "bfcsel one,done,two,eq\nnop\none:nop\ntwo:nop\ndone:nop",
+            "80 f0 03 e8 00 bf 00 bf 00 bf 00 bf",
+        ),
+        ("bfcsel .+6,.+18,.+10,gt", "b2 f0 07 e8"),
+    ] {
+        assert_eq!(
+            hex(&text_for("thumb", &format!(".arch armv8.1-m.main\n{src}"))),
+            bytes,
+            "{src}"
+        );
+    }
+    for src in [
+        "csel sp,r1,r2,gt",
+        "cset zr,eq",
+        "csneg r2,pc,r1,lt",
+        "cset r1,al",
+        "cinv r2,r3,zz",
+        "it ne\ncselne r0,r1,r2,ls",
+        "bfx 2,sp",
+        "bflx 8,pc",
+        "bf 0,2",
+        "bf 32,2",
+        "bf 2,65536",
+        "bf 2,external+1",
+        "bfl 2,-262146",
+        "bfcsel 2,4096,4,eq",
+        "bfcsel 2,1,4,eq",
+        "bfcsel 2,8,8,lt",
+        "bfcsel .+6,8,4,ne",
+        "bfcsel .+6,8,.+12,ne",
+        "bfcsel 2,8,4,al",
+    ] {
+        errors_for("thumb", &format!(".arch armv8.1-m.main\n{src}"));
+    }
+    let src = ".arch armv8.1-m.main\nbf 2,target\nbfl 4,target\nbfcsel 2,target,4,eq";
+    let asm = assemble_for("thumb", src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let relocs: Vec<_> = asm.relocs.iter().map(|r| (r.offset, r.kind)).collect();
+    assert_eq!(relocs, [(0, 136), (4, 138), (8, 137)]);
+}

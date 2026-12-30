@@ -50,8 +50,9 @@ and the relevant format guide before using compiler-generated input.
   enables Thumb-1 shorthand but still accepts some unified suffixes.
   `-mimplicit-it=never` and `=thumb` can warn about a conditional ARM
   instruction that GNU as accepts silently in divided source.
-- ARMv8.1-M still lacks low-overhead loops, MVE vector operations and
-  the custom datapath extension. The [M-profile system register transfers](architectures.md#thumb-m-profile-registers)
+- ARMv8.1-M still lacks MVE vector operations and the custom datapath
+  extension. [Low-overhead loops and conditional selection](armv8-m.md)
+  are available. The [M-profile system register transfers](architectures.md#thumb-m-profile-registers)
   and PACBTI instructions are available.
 - AArch64: SME beyond `smstart`, `smstop` and `zero {za}` — the ZA array and
   its tiles, `zt0`, the multi-vector and strided register lists, predicates as
