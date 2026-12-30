@@ -76,3 +76,124 @@ fn crc32_is_separate_from_the_floating_point_unit() {
     }
     errors_for("arm", &format!("{src}\ncrc32beq r0,r1,r2"));
 }
+
+const FP16: &str = ".arch armv8.2-a\n.arch_extension fp16\n.fpu neon-fp-armv8\n";
+const FP16FML: &str = ".arch armv8.2-a\n.arch_extension fp16fml\n.fpu neon-fp-armv8\n";
+
+/// These bytes match GNU as and llvm-mc with +fullfp16,+fp16fml.
+#[test]
+fn half_precision_scalar_vector_and_widening_arithmetic() {
+    let src = format!(
+        "{FP16FML}\
+        vadd.f16 s31,s18,s11\nvsub.f16 d31,d18,d11\nvabs.f16 q15,q8\n\
+        vmov.f16 s0,#-0.5\nvcmpe.f16 s1,#0.0\nvins.f16 s31,s18\nvmovx.f16 s1,s31\n\
+        vmul.f16 q15,q8,d7[3]\nvrinta.f16 s31,s18\nvcvta.s16.f16 q15,q8\n\
+        vcvt.u16.f16 d31,d18,#16\nvcvt.f16.s32 s0,s0,#15\nvselvs.f16 s31,s18,s11\n\
+        vfma.f16 q0,q1,q2\nvfmal.f16 d31,s18,s13[1]\nvfmsl.f16 q15,d18,d7[3]"
+    );
+    assert_eq!(
+        hex(&text_for("arm", &src)),
+        "25 f9 79 ee 8b fd 72 f2 60 e7 f5 f3 00 09 be ee c0 09 f5 ee c9 fa f0 fe \
+        6f 0a f0 fe ef e9 d0 f3 49 f9 f8 fe 60 e0 f7 f3 32 fd f0 f3 e8 09 ba ee \
+        25 f9 59 fe 54 0c 12 f2 3e f8 49 fe ff e8 52 fe"
+    );
+    assert_eq!(
+        hex(&text_for("thumb", &src)),
+        "79 ee 25 f9 72 ef 8b fd f5 ff 60 e7 be ee 00 09 f5 ee c0 09 f0 fe c9 fa \
+        f0 fe 6f 0a d0 ff ef e9 f8 fe 49 f9 f7 ff 60 e0 f0 ff 32 fd ba ee e8 09 \
+        59 fe 25 f9 12 ef 54 0c 49 fe 3e f8 52 fe ff e8"
+    );
+}
+
+#[test]
+fn half_precision_requires_an_extension_and_an_appropriate_unit() {
+    for arch in ["arm", "thumb"] {
+        for src in [
+            ".fpu neon-fp-armv8\nvadd.f16 s0,s1,s2",
+            ".fpu neon-fp-armv8\nvldr.16 s0,[r0]",
+            ".arch armv8.2-a\n.arch_extension fp16\n.fpu softvfp\nvmov.f16 s0,#1.0",
+            ".arch armv8.2-a\n.arch_extension fp16\n.fpu fp-armv8\nvadd.f16 q0,q1,q2",
+        ] {
+            errors_for(arch, src);
+        }
+        errors_for(arch, &format!("{FP16}vfmal.f16 q0,d1,d2"));
+        for src in [
+            "vfmal.f16 q0,d1,d8[0]",
+            "vfmsl.f16 q0,d1,d0[4]",
+            "vfmal.f16 d0,s1,s16[0]",
+            "vfmal.f16 d0,s1,s2[2]",
+            "vcvt.u16.f16 q0,q1,#17",
+            "vmov.f16 s0,#0.0",
+            "vmov.f16 q0,#1.0",
+            "vrecpe.u16 q0,q1",
+        ] {
+            errors_for(arch, &format!("{FP16FML}{src}"));
+        }
+        let encode = |s| text_for(arch, &format!("{FP16}{s}"));
+        assert_eq!(
+            encode("vcvt.u16.f16 q0,q1,#0"),
+            encode("vcvt.u16.f16 q0,q1")
+        );
+        assert_eq!(
+            encode("vmov.f16 s1,#0x3f800000"),
+            encode("vmov.f16 s1,#1.0")
+        );
+    }
+}
+
+#[test]
+fn halfword_offsets_apply_to_memory_labels_and_pools() {
+    for arch in ["arm", "thumb"] {
+        let encode = |s| text_for(arch, &format!("{FP16}{s}"));
+        let thumb = arch == "thumb";
+        assert_eq!(
+            hex(&encode(
+                "vldr.16 s1,[r2,#-2]\nvstr.16 s31,[r0,#510]\nvldr.16 s0,lab\n.hword 0\nlab: .hword 0"
+            )),
+            if thumb {
+                "52 ed 01 09 c0 ed ff f9 9f ed 01 09 00 00 00 00"
+            } else {
+                "01 09 52 ed ff f9 c0 ed 01 09 1f ed 00 00 00 00"
+            }
+        );
+        assert_eq!(
+            hex(&encode("vldr.16 s0,=0x3c00")),
+            if thumb {
+                "9f ed 00 09 00 3c 00 00"
+            } else {
+                "02 09 1f ed 00 3c 00 00"
+            }
+        );
+        assert_eq!(
+            encode("vldr.f16 s0,=0x3f800000"),
+            encode("vmov.f16 s0,#1.0")
+        );
+        assert_eq!(
+            encode("vldr.f16 d0,[r1,#4]"),
+            text_for(arch, "vldr d0,[r1,#4]")
+        );
+        let padding = if thumb { 510 } else { 514 };
+        let at_limit = text_for(
+            arch,
+            &format!("{FP16}vldr.16 s0,lab\n.space {padding}\nlab: .hword 0"),
+        );
+        assert_eq!(
+            hex(&at_limit[..4]),
+            if thumb { "9f ed ff 09" } else { "ff 09 9f ed" }
+        );
+        errors_for(
+            arch,
+            &format!(
+                "{FP16}vldr.16 s0,lab\n.space {}\nlab: .hword 0",
+                padding + 2
+            ),
+        );
+        for src in [
+            "vldr.16 s0,[r0,#1]",
+            "vstr.f16 s0,[r0,#-512]",
+            "vldr.16 s0,lab\n.byte 0\nlab: .byte 0",
+        ] {
+            errors_for(arch, &format!("{FP16}{src}"));
+        }
+    }
+}

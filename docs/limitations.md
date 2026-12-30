@@ -53,8 +53,7 @@ and the relevant format guide before using compiler-generated input.
   enables Thumb-1 shorthand but still accepts some unified suffixes.
   `-mimplicit-it=never` and `=thumb` can warn about a conditional ARM
   instruction that GNU as accepts silently in divided source.
-- ARM still lacks half-precision arithmetic. The conversions `vcvt.f16.f32`,
-  `vcvtb` and `vcvtt` are available. Other gaps include ARMv8-M's security extension,
+- ARM still lacks the ARMv8-M security extension,
   ARMv8.1-M's low-overhead loops and MVE, the custom datapath extension and
   PACBTI, and the M-profile special registers of `vmrs`/`vmsr`
 - AArch64: SME beyond `smstart`, `smstop` and `zero {za}` — the ZA array and
@@ -154,6 +153,8 @@ and the relevant format guide before using compiler-generated input.
   [ARMv8 conversion and rounding instructions](architectures.md#armv8-extensions).
   GNU as 2.47 accepts some scalar Thumb forms with an older unit. rsasm
   rejects `pc` in CRC32 instructions where GNU as issues a warning.
+  The fractional width of a half-precision vector conversion is limited
+  to 16 bits. GNU as 2.47 can accept larger widths and emit invalid words.
 - ARM's M profile: `.arch armv7-m`, `armv6-m` and the ARMv8-M names select
   the feature set GNU as gives them, and a core with no ARM state starts in
   Thumb as GNU as's `-mcpu` does, but the instructions this backend has are

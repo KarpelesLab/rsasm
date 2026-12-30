@@ -29,7 +29,7 @@ use super::table::{self, Field, Form, Op, Set};
 use super::{Insn, THUMB_BITS};
 use crate::arch::AsmCtx;
 use crate::expr::ExprRef;
-use crate::section::{Fixup, FixupKind, LinkValue, Variant};
+use crate::section::{Fixup, LinkValue, Variant};
 use crate::source::Span;
 
 /// The forms of a mnemonic, following the spellings GNU as shares.
@@ -62,7 +62,20 @@ pub fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<Vec<Vari
             }
         }
     }
-    let literal = name == "vldr" && super::vfp::is_literal_load(ins);
+    // GNU as only uses the .16 type for transfers of an S register.
+    // A D register keeps its ordinary doubleword transfer.
+    let name = if matches!(name, "vldr.16" | "vstr.16")
+        && ins
+            .ops
+            .first()
+            .and_then(Operand::vec)
+            .is_some_and(|v| v.kind == VecKind::D)
+    {
+        &name[..4]
+    } else {
+        name
+    };
+    let literal = matches!(name, "vldr" | "vldr.16") && super::vfp::is_literal_load(ins);
     let thumb = cx.state.bits == THUMB_BITS;
     // Two things GNU as's own encoders settle that no row of either table
     // says, and that a target older than this backend's own reaches.
@@ -132,7 +145,7 @@ pub fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<Vec<Vari
         // A literal uses the same CPU, FPU and width checks as an ordinary
         // load. Only its address and choice of move need special handling.
         if literal {
-            return super::vfp::literal_load(cx, ins);
+            return super::vfp::literal_load(cx, ins, name == "vldr.16");
         }
         match encode(cx, ins, form, false) {
             Ok((word, fixups)) => return Some(emit(form, word, fixups)),
@@ -770,7 +783,11 @@ fn step(w: &mut Walk<'_, '_, '_>, form: &Form, op: Op) -> Option<()> {
         }
         Op::VfpLane(kind, field, lane) => vfp_lane(w, kind, field, lane)?,
         Op::VfpList(kind, first, count) => vfp_list(w, kind, first, count)?,
-        Op::VfpMem => vfp_mem(w, form.set == Set::T32)?,
+        Op::VfpMem => vfp_mem(
+            w,
+            form.set == Set::T32,
+            matches!(form.name, "vldr.16" | "vstr.16"),
+        )?,
         Op::VfpImm(field) => {
             let imm = match w.op().map(|op| &op.kind) {
                 Some(OperandKind::Float(bits)) => super::vfp::float_immediate(*bits),
@@ -1029,28 +1046,26 @@ fn offset_mem(w: &mut Walk<'_, '_, '_>, base: u8, field: Field, scale: u8) -> Op
 /// GNU as's `parse_address_main` turns the bare address into `[pc, #label -
 /// PC]`, and `encode_arm_cp_address` then encodes it as any other
 /// PC-relative coprocessor transfer: P and U set, the PC as the base, and
-/// eight bits counting words, so the label is 1020 bytes away at most. That
+/// eight bits counting words (halfwords for .16 transfers). That
 /// is the literal pool's own encoding, which [`super::vfp`] writes for
 /// `vldr sd, =value` and whose fields these share; in Thumb the PC is
 /// rounded down to a word first, as it is for every Thumb load.
 ///
 /// Neither reference relocates the field, so what resolves is what GNU as
 /// resolves: a label in the fixup's own section, weak ones aside.
-fn pcrel_coproc(w: &mut Walk<'_, '_, '_>, thumb: bool, e: ExprRef, span: Span) -> Option<()> {
+fn pcrel_coproc(
+    w: &mut Walk<'_, '_, '_>,
+    thumb: bool,
+    half: bool,
+    e: ExprRef,
+    span: Span,
+) -> Option<()> {
     if let Some(msg) = super::encode::pcrel_number(w.cx, e) {
         return w.fail(|| msg);
     }
     w.word |= (1 << 24) | (1 << 23) | (u32::from(reg::PC) << 16);
-    let kind = if thumb {
-        FixupKind::pcrel(4, 4)
-            .with_pc_align(4)
-            .scatter(super::vfp::scatter_thumb)
-    } else {
-        FixupKind::pcrel(4, 8).scatter(super::vfp::scatter_arm)
-    }
-    .with_field(0, 4)
-    .with_limits(-1020, 1020)
-    .link(LinkValue::Interwork(super::IW_STRONG_ONLY));
+    let kind =
+        super::vfp::load_fixup(thumb, half).link(LinkValue::Interwork(super::IW_STRONG_ONLY));
     w.fixups.push(Fixup {
         offset: 0,
         expr: e,
@@ -1069,7 +1084,7 @@ fn coproc_mem(w: &mut Walk<'_, '_, '_>, thumb: bool) -> Option<()> {
         return w.fail(|| "expected a memory operand".into());
     };
     if let OperandKind::Imm(e) = op.kind {
-        return pcrel_coproc(w, thumb, e, op.span);
+        return pcrel_coproc(w, thumb, false, e, op.span);
     }
     let OperandKind::Mem(mem) = op.kind else {
         let what = op.describe();
@@ -1691,8 +1706,8 @@ fn vfp_list(w: &mut Walk<'_, '_, '_>, kind: u8, first: Field, count: Field) -> O
     Some(())
 }
 
-/// `vldr` and `vstr` address `[rn, #±imm8*4]`, and write no base back.
-fn vfp_mem(w: &mut Walk<'_, '_, '_>, thumb: bool) -> Option<()> {
+/// VFP offsets count words, or halfwords for VLDR.16 and VSTR.16.
+fn vfp_mem(w: &mut Walk<'_, '_, '_>, thumb: bool, half: bool) -> Option<()> {
     let Some(op) = w.op().cloned() else {
         return w.fail(|| "expected a memory operand".into());
     };
@@ -1704,7 +1719,7 @@ fn vfp_mem(w: &mut Walk<'_, '_, '_>, thumb: bool) -> Option<()> {
         if store_through_pc {
             return w.fail(|| "a store cannot address through `pc` here".into());
         }
-        return pcrel_coproc(w, thumb, e, op.span);
+        return pcrel_coproc(w, thumb, half, e, op.span);
     }
     let OperandKind::Mem(mem) = op.kind else {
         let what = op.describe();
@@ -1721,14 +1736,18 @@ fn vfp_mem(w: &mut Walk<'_, '_, '_>, thumb: bool) -> Option<()> {
         MemOffset::Imm(v) => v,
         _ => return w.fail(|| "this instruction takes no index register".into()),
     };
-    if off % 4 != 0 || off.unsigned_abs() > 1020 {
-        return w.fail(|| format!("offset {off} is out of range (-1020 to 1020 in steps of 4)"));
+    let scale = if half { 2 } else { 4 };
+    let limit = 255 * scale;
+    if off % scale != 0 || !(-limit..=limit).contains(&off) {
+        return w.fail(|| {
+            format!("offset {off} is out of range (-{limit} to {limit} in steps of {scale})")
+        });
     }
     w.word |= u32::from(mem.base) << 16;
     if off >= 0 {
         w.word |= 1 << 23;
     }
-    w.word |= (off.unsigned_abs() / 4) as u32;
+    w.word |= (off / scale).unsigned_abs() as u32;
     w.take();
     Some(())
 }

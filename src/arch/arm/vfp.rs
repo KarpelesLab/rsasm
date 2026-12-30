@@ -18,7 +18,7 @@
 //! is the same fold, so the same lines assemble here.
 //!
 //! The load itself is a coprocessor load from the PC, reaching 1020 bytes
-//! either way in steps of four, which is a quarter of what `ldr` reaches.
+//! either way in steps of four, or 510 bytes in steps of two for VLDR.16.
 //! `vldr sN, label` is that same load with the offset naming the label
 //! instead of a pool entry, so [`super::generic`] writes it through the two
 //! scatter functions here; the two spellings never meet, since only an
@@ -125,30 +125,52 @@ fn vfp_reg(n: u8, single: bool) -> u32 {
     (low << 12) | (high << 22)
 }
 
-/// The 12-bit offset field of a coprocessor load from the PC, in A32: eight
-/// bits counting words, and the U bit at 23 that an offset of zero leaves
-/// alone -- GNU as assembles the load with U set and `md_apply_fix` only
-/// clears it for an offset it writes.
-pub(super) fn scatter_arm(w: u64, v: i64) -> u64 {
+/// The A32 field has eight offset bits and the U bit at 23. An offset
+/// of zero leaves U set, as it does in GNU as's `md_apply_fix`.
+fn scatter_arm<const SCALE: u64>(w: u64, v: i64) -> u64 {
     if v == 0 {
         return w & !0xff;
     }
     let up = if v > 0 { 0x0080_0000 } else { 0 };
-    (w & !0x0080_00ff) | up | (v.unsigned_abs() / 4)
+    (w & !0x0080_00ff) | up | (v.unsigned_abs() / SCALE)
 }
 
 /// The same field in T32, where the halfword holding the U bit comes first
 /// in memory and so lies in the low half of the word the fixup sees.
-pub(super) fn scatter_thumb(w: u64, v: i64) -> u64 {
+fn scatter_thumb<const SCALE: u64>(w: u64, v: i64) -> u64 {
     if v == 0 {
         return w & !0x00ff_0000;
     }
     let up = if v > 0 { 0x80 } else { 0 };
-    (w & !0x00ff_0080) | up | ((v.unsigned_abs() / 4) << 16)
+    (w & !0x00ff_0080) | up | ((v.unsigned_abs() / SCALE) << 16)
+}
+
+/// The PC-relative addressing form shared by direct labels and literal pools.
+pub(super) fn load_fixup(thumb: bool, half: bool) -> FixupKind {
+    let scale = if half { 2 } else { 4 };
+    let limit = 255 * i64::from(scale);
+    let kind = if thumb {
+        FixupKind::pcrel(4, 4).with_pc_align(4).scatter(if half {
+            scatter_thumb::<2>
+        } else {
+            scatter_thumb::<4>
+        })
+    } else {
+        FixupKind::pcrel(4, 8).scatter(if half {
+            scatter_arm::<2>
+        } else {
+            scatter_arm::<4>
+        })
+    };
+    kind.with_field(0, scale).with_limits(-limit, limit)
 }
 
 /// `vldr sN, =expr` and `vldr dN, =expr`.
-pub(super) fn literal_load(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
+pub(super) fn literal_load(
+    cx: &mut AsmCtx<'_>,
+    ins: &Insn<'_>,
+    half: bool,
+) -> Option<Vec<Variant>> {
     let thumb = cx.state.bits == THUMB_BITS;
     let op = ins.ops[1].clone();
     let OperandKind::Literal(e) = op.kind else {
@@ -206,6 +228,14 @@ pub(super) fn literal_load(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Va
         return None;
     }
     let vd = vfp_reg(v.n, single);
+    // Coprocessor 9 selects half, 10 single and 11 double precision.
+    let precision = if half {
+        0x900
+    } else if single {
+        0xa00
+    } else {
+        0xb00
+    };
     // A number GNU as can move instead is moved. `vmov.i64` comes first,
     // and only for a `d` register; the VFP immediate after it, for either
     // width.
@@ -247,7 +277,7 @@ pub(super) fn literal_load(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Va
             None
         };
         if let Some(imm) = quarter {
-            let base = if single { 0x0eb0_0a00 } else { 0x0eb0_0b00 };
+            let base = 0x0eb0_0000 | precision;
             let word = (u32::from(cond) << 28) | base | vd | ((imm & 0xf0) << 12) | (imm & 0xf);
             return Some(vec![Variant::new(bytes(thumb, word))]);
         }
@@ -272,17 +302,8 @@ pub(super) fn literal_load(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Va
     let size = if single { 4 } else { 8 };
     let entry = cx.literal_from(value, size, op.span, super::encode::literal_unsigned(cx, e));
     let hint = "the literal pool is too far away; put an `.ltorg` nearer";
-    let kind = if thumb {
-        FixupKind::pcrel(4, 4)
-            .with_pc_align(4)
-            .scatter(scatter_thumb)
-    } else {
-        FixupKind::pcrel(4, 8).scatter(scatter_arm)
-    }
-    .with_field(0, 4)
-    .with_limits(-1020, 1020)
-    .with_range_hint(hint);
-    let base = if single { 0x0d9f_0a00 } else { 0x0d9f_0b00 };
+    let kind = load_fixup(thumb, half).with_range_hint(hint);
+    let base = 0x0d9f_0000 | precision;
     let word = (u32::from(cond) << 28) | base | vd;
     Some(vec![Variant {
         bytes: bytes(thumb, word),

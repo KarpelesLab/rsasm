@@ -357,8 +357,8 @@ fn lookup(name: &str) -> Option<(&'static str, Mnem)> {
 /// Whether a mnemonic takes a data type that means nothing to its encoding:
 /// the width of a VFP transfer is the width of the register it names, so
 /// `vldr.64 d0, [r0]`, `vldr.32 d0, [r0]` and `vldr d0, [r0]` are all the
-/// same instruction. `parse_neon_type` reads the type for every `v`
-/// mnemonic and these ones never consult it.
+/// same instruction. Explicit .16 forms on S registers take priority and
+/// use a half-precision transfer when the extension is available.
 fn ignores_type(base: &str) -> bool {
     matches!(base, "vldr" | "vstr" | "vpush" | "vpop")
         || base

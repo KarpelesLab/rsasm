@@ -85,3 +85,28 @@ vrintx.f64 d31
 vrinta.f32 q15
 vcvtm.u32.f32 s3
 vmsr mvfr2,r0
+=== ARMv8.2 half-precision arithmetic, indexed widening products and literal loads
+.arch armv8.2-a
+.arch_extension fp16fml
+.fpu neon-fp-armv8
+vadd.f16 s31,s18,s11
+vsub.f16 d31,d18,d11
+vabs.f16 q15,q8
+vmov.f16 s0,#-0.5
+vcmpe.f16 s1,#0.0
+vins.f16 s31,s18
+vmovx.f16 s1,s31
+vmul.f16 q15,q8,d7[3]
+vrinta.f16 s31,s18
+vcvta.s16.f16 q15,q8
+vcvt.u16.f16 d31,d18,#16
+vcvt.f16.s32 s0,s0,#15
+vselvs.f16 s31,s18,s11
+vfma.f16 q0,q1,q2
+vfmal.f16 d31,s18,s13[1]
+vfmsl.f16 q15,d18,d7[3]
+vldr.16 s1,[r2,#-2]
+vstr.16 s31,[r0,#510]
+vldr.16 s0,=0x3c00
+vldr.f16 s1,=0x3f800000
+.ltorg

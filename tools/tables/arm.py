@@ -79,6 +79,7 @@ ENTRY = re.compile(
 # ARMv7-A/R/M and VFPv4 form the default instruction set. ARMv8
 # extensions are available when selected by the core and unit options.
 ARMV8_FEATURES = {
+    "ARM_EXT2_FP16_INST", "ARM_EXT2_FP16_FML",
     "ARM_EXT2_CRC", "FPU_VFP_EXT_ARMV8", "FPU_NEON_EXT_ARMV8",
     "FPU_VFP_EXT_ARMV8xD", "FPU_CRYPTO_EXT_ARMV8",
 }
@@ -787,10 +788,13 @@ def parse_braced(text, i, ops, which):
             ops.append(("Imm", field(lo, hi), scale, bias))
         return i
     if kind == "R":
-        m = re.fullmatch(r"d%([\d,-]+)d\[%([\d,-]+)d\]", body)
+        # VFMAL/VFMSL in the coprocessor space spell their S and D
+        # source registers explicitly, sometimes followed by a lane.
+        m = re.fullmatch(r"([sd])%([\d,-]+)d(?:\[%([\d,-]+)d\])?", body)
         if m:
-            ops.append(("VfpLane", 1, multi_field(m.group(1)),
-                        multi_field(m.group(2))))
+            reg = (int(m.group(1) == "d"), multi_field(m.group(2)))
+            ops.append(("VfpLane", *reg, multi_field(m.group(3))) if m.group(3)
+                       else ("Vfp", *reg))
             return i
         m = re.fullmatch(r"%([\d,-]+)D\[%([\d,-]+)d\]", body)
         if m:
@@ -1036,6 +1040,10 @@ ALIASES = [
     ("vcmp.f", "vcmp.f32"), ("vcmpe.f", "vcmpe.f32"),
     ("vldm", "vldmia"), ("vmov.f", "vmov.f32"), ("vstm", "vstmia"),
 ]
+for _transfer in ("vldr", "vstr"):
+    for _kind in "fipsu":
+        ALIASES.append((_transfer + "." + _kind + "16", _transfer + ".16"))
+ALIASES.sort()
 
 
 # NEON spellings GNU as takes that the disassembler prints as another
@@ -1048,6 +1056,10 @@ def derived(forms):
         name, ops = f["name"], f["ops"]
         stem, _, size = name.partition(".")
         kinds = tuple(o[0] for o in ops)
+        if (name.startswith("vcvt.") and ".f16" in name
+                and kinds == ("Vfp", "Vfp") and ops[0][1] == 3):
+            # A zero fractional width spells the unscaled vector conversion.
+            out.append(dict(f, ops=ops + (("Fixed", 0),)))
         if name.startswith("crc32") and kinds == ("Reg", "Reg", "Reg"):
             # The two-register spelling repeats the second register.
             out.append(dict(f, ops=(ops[0], ("RegTwice", ops[1][1], ops[2][1]))))
@@ -1118,7 +1130,7 @@ for _which, _base in (("Arm", 0xF2800010), ("T32", 0xEF800010)):
                                ("NeonImm", _class, 8 << _size))))
     # `vmov dd, dm` is `vorr dd, dm, dm`, which is what GNU as assembles it
     # as and what the disassembler prints it back as.
-    for _name in ("vmov", "vmov.f32"):
+    for _name in ("vmov", "vmov.f16", "vmov.f32"):
         EXTRA.append((_name, _which, (_base & 0xFF000000) | 0x00200110, False,
                       (("Vfp", 3, VD), ("VfpTwice", 3, VN, VM))))
     EXTRA.append(("vmov.f32", _which, _base, False,
@@ -1199,10 +1211,12 @@ def vector_operands(forms, insns):
 # The element sizes a NEON type has, which a row of the disassembler's table
 # does not say: its two fields are independent there, so the rows spell
 # `vneg.f8` and `vmul.p16` as readily as `vneg.f32` and `vmul.p8`. Within
-# this backend's scope a NEON float is 32 bits and a polynomial is 8,
-# except for ARMv8 polynomial multiplication with 64-bit elements.
+# this backend's scope the legal floating types are f16 and f32 and the
+# legal polynomial types are p8 and, for ARMv8 multiplication, p64.
 def bad_type(name):
-    if name == "vmull.p64":
+    if name in ("vrecpe.u16", "vrsqrte.u16"):
+        return True
+    if name == "vmull.p64" or name.endswith(".f16"):
         return False
     m = re.fullmatch(r"[a-z0-9]+\.([fp])(\d+)", name)
     if m:
@@ -1240,6 +1254,26 @@ def vext_split(forms):
             out.append(dict(form, word=form["word"] | (0x40 if wide else 0),
                             ops=tuple(ops)))
     return out
+
+
+def half_features(name, ops, neon):
+    """ARMv8.2 half precision needs the core extension and a suitable unit.
+    Some NEON rows spell .f16 and .f32 with different size bits in one row.
+    The fused widening operations require the separate fp16fml extension.
+    """
+    if name in ("vfmal.f16", "vfmsl.f16"):
+        return frozenset(("ARM_EXT2_FP16_FML", "FPU_NEON_EXT_ARMV8"))
+    stem = name.partition(".")[0]
+    if stem.startswith(("vrint", "vsel")) or stem in (
+            "vmaxnm", "vminnm", "vcvta", "vcvtn", "vcvtm", "vcvtp"):
+        unit = "FPU_NEON_EXT_ARMV8" if neon else "FPU_VFP_EXT_ARMV8xD"
+    elif stem in ("vfma", "vfms", "vfnma", "vfnms"):
+        unit = "FPU_NEON_EXT_FMA" if neon else "FPU_VFP_EXT_FMA"
+    elif ops[-1][0] in ("VfpFix", "VfpImm"):
+        unit = "FPU_VFP_EXT_V3xD"
+    else:
+        unit = "FPU_NEON_EXT_V1" if neon else "FPU_VFP_EXT_V1xD"
+    return frozenset(("ARM_EXT2_FP16_INST", unit))
 
 
 def build(entries, insns):
@@ -1298,10 +1332,18 @@ def build(entries, insns):
                     w, has_cond = word | 0xE000_0000, False
                 w |= WORD_FIX.get((name, which), 0)
                 use = OVERRIDE.get((name, which), OVERRIDE.get((name, "*"), ops))
+                features = frozenset(e["feats"])
+                if ("ARM_EXT2_FP16_INST" in features or
+                        (e["set"] == "neon" and name.endswith(".f16") and name.count(".") == 1)):
+                    features = half_features(name, use, e["set"] == "neon")
+                    if name.startswith("vcvt.") and use[-1][0] == "NegImm":
+                        # Half-precision vectors have at most 16 fraction bits.
+                        w |= 1 << 20
+                        use = use[:-1] + (("NegImm", field(16, 19)),)
                 forms.append(
                     {"name": name, "set": which, "word": w,
                      "cond": has_cond, "ops": use,
-                     "feats": frozenset(e["feats"])}
+                     "feats": features}
                 )
         audit.append("%-4s %08x %-24s -> %s"
                      % (e["set"], e["val"], mnem,
@@ -1440,6 +1482,7 @@ BIT_WORDS = {
     "ARM_EXT2_V8_3A": "ARMv8.3-A or later",
     "FPU_CRYPTO_EXT_ARMV8": "the ARMv8 cryptographic extension",
     "FPU_NEON_EXT_DOTPROD": "the NEON dot product extension",
+    "ARM_EXT2_FP16_FML": "the ARMv8.2-A half-precision widening multiply-add extension",
     "FPU_VFP_EXT_ARMV8": "double-precision ARMv8 floating point",
     "FPU_NEON_EXT_ARMV8": "ARMv8 NEON",
     "FPU_VFP_EXT_ARMV8xD": "single-precision ARMv8 floating point",
@@ -1799,6 +1842,8 @@ def form_feats(form, variants, feats):
     """
     which = 0 if form["set"] == "Arm" else 1
     row = feats.of_names(form["feats"])
+    if form["feats"] & {"ARM_EXT2_FP16_INST", "ARM_EXT2_FP16_FML"}:
+        return (row[:3] + (0,), (0, 0, 0, row[3]))
     primary = None
     for key in (form["name"], form["name"].split(".")[0]):
         got = variants.get(key)

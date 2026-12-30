@@ -332,12 +332,15 @@ impl Parser<'_, '_> {
                     stem,
                     "vmov"
                         | "vmov.f"
+                        | "vmov.f16"
                         | "vmov.f32"
                         | "vmov.f64"
                         | "vcmp.f"
+                        | "vcmp.f16"
                         | "vcmp.f32"
                         | "vcmp.f64"
                         | "vcmpe.f"
+                        | "vcmpe.f16"
                         | "vcmpe.f32"
                         | "vcmpe.f64"
                 ) {

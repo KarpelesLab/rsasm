@@ -463,3 +463,26 @@ variants. An ARMv8 floating-point unit adds `vrint*`, `vcvta`, `vcvtn`,
 `fp-armv8` for double precision and `neon-fp-armv8` for SIMD forms.
 The `crypto-neon-fp-armv8` unit also accepts the ARMv8 AES, SHA and
 `vmull.p64` instructions.
+
+### Half precision
+
+For ARMv8.2-A half-precision arithmetic, select `.arch armv8.2-a` and
+`.arch_extension fp16`. The extension applies to scalar S registers and
+NEON D or Q vectors. The selected floating-point unit must also support
+the operation. For widening fused multiply-add and multiply-subtract,
+`fp16fml` includes `fp16` and enables `vfmal.f16` and `vfmsl.f16`.
+
+```asm
+.arch armv8.2-a
+.arch_extension fp16fml
+.fpu neon-fp-armv8
+vmov.f16 s0, #1.0
+vldr.16 s1, [r2, #-2]
+vadd.f16 q0, q1, q2
+vfmal.f16 q3, d4, d5[2]
+```
+
+On S registers, `vldr.16` and `vstr.16` take even offsets from −510 to
+510 bytes. A D register retains its ordinary doubleword transfer. Literal
+loads such as `vldr.16 s0, =0x3c00` use four-byte pool entries and load the
+halfword at the entry's address.

@@ -64,7 +64,10 @@ pub static NAMES: &[(Set, &str)] = &[
     ([0x10000000000, 0x0], "ARMv8.3-A or later"),
     ([0x20000000000, 0x0], "ARM_EXT2_V8A"),
     ([0x40000000000, 0x0], "ARM_EXT2_V8_4A"),
-    ([0x80000000000, 0x0], "ARM_EXT2_FP16_FML"),
+    (
+        [0x80000000000, 0x0],
+        "the ARMv8.2-A half-precision widening multiply-add extension",
+    ),
     ([0x100000000000, 0x0], "ARM_EXT2_V8_5A"),
     ([0x200000000000, 0x0], "the speculation barrier"),
     (
@@ -194,6 +197,7 @@ pub static FEATS: &[Set] = &[
     [0x4000000000000, 0x0],
     [0x0, 0x1000000000000],
     [0x0, 0x2000000000000],
+    [0x80000000000, 0x0],
 ];
 
 /// One architecture's or CPU's own extensions.
