@@ -100,6 +100,24 @@ pub enum FieldEncoding {
     /// A plain `fn` pointer keeps [`FixupKind`] `Copy` and lets each backend
     /// keep its bit-placement next to the instruction it belongs to.
     Scatter(fn(u64, i64) -> u64),
+    /// Up to two contiguous parts of an address, each moved to a different
+    /// place in the encoded word. A zero width denotes an unused part.
+    /// Unlike an arbitrary scatter function this description also lets a
+    /// relocatable writer defer the bit placement to a linker.
+    Parts([FieldPart; 2]),
+}
+
+#[derive(Copy, Clone, Debug, Default)]
+pub struct FieldPart {
+    pub(crate) source: u8,
+    pub(crate) width: u8,
+    pub(crate) destination: u8,
+}
+
+impl FieldPart {
+    pub(crate) fn mask(self) -> u64 {
+        (1u64 << self.width) - 1
+    }
 }
 
 /// What a relocation computes from its target, when that is more than the
@@ -402,6 +420,24 @@ impl FixupKind {
         self
     }
 
+    /// (source bit, width, destination bit), counting from the LSB of
+    /// the value and of the stored field in target byte order.
+    #[cfg(feature = "retro")]
+    pub(crate) fn parts(mut self, fields: &[(u8, u8, u8)]) -> Self {
+        let mut parts = [FieldPart::default(); 2];
+        assert!((1..=2).contains(&fields.len()));
+        for (part, &(source, width, destination)) in parts.iter_mut().zip(fields) {
+            assert!(width > 0 && source + width <= 32 && destination + width <= self.size * 8);
+            *part = FieldPart {
+                source,
+                width,
+                destination,
+            };
+        }
+        self.encoding = FieldEncoding::Parts(parts);
+        self
+    }
+
     pub fn signed(mut self) -> FixupKind {
         self.signed = true;
         self
@@ -563,6 +599,10 @@ impl FixupKind {
         let word = match self.encoding {
             FieldEncoding::Whole => value as u64,
             FieldEncoding::Scatter(f) => f(endian.read(dst), value),
+            FieldEncoding::Parts(parts) => parts.iter().fold(endian.read(dst), |word, part| {
+                let bits = (value as u64 >> part.source) & part.mask();
+                (word & !(part.mask() << part.destination)) | (bits << part.destination)
+            }),
         };
         endian.write(dst, word);
     }

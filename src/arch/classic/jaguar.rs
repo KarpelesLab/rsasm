@@ -154,7 +154,7 @@ pub(super) fn encode(cx: &mut AsmCtx<'_>, i: &InsnRequest<'_>, m: &str, dsp: boo
             append(
                 &mut v,
                 e,
-                FixupKind::data(4).scatter(|_, x| (x as u32).rotate_left(16) as u64),
+                FixupKind::data(4).parts(&[(0, 16, 16), (16, 16, 0)]),
                 i.span,
             );
             v

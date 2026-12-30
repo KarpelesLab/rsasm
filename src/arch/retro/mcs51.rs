@@ -208,9 +208,8 @@ fn indirect(cx: &mut AsmCtx<'_>, toks: &[Token], span: Span) -> Option<Operand> 
 /// A 16-bit address or immediate as an instruction holds it: high byte
 /// first, where the machine's data directives are little-endian. The two
 /// bytes are read back little-endian, so the halves swap places.
-fn swapped16(_word: u64, v: i64) -> u64 {
-    let v = v as u64;
-    ((v & 0xff) << 8) | ((v >> 8) & 0xff)
+fn swapped16() -> FixupKind {
+    FixupKind::data(2).parts(&[(0, 8, 8), (8, 8, 0)])
 }
 
 /// `AJMP` and `ACALL`: address bits 10 to 8 replace the opcode's top three,
@@ -234,13 +233,13 @@ impl Enc {
     /// `LJMP`, `LCALL` and `MOV DPTR,#`. Like any 16-bit field it takes
     /// -32768 to 65535, which is also what AS takes for these.
     fn word16(&mut self, e: ExprRef, span: Span) {
-        self.push_field(e, span, 0, FixupKind::data(2).scatter(swapped16));
+        self.push_field(e, span, 0, swapped16());
     }
 
     /// The `LJMP` or `LCALL` a generic `JMP` or `CALL` becomes, whose target
     /// AS reads as an unsigned address in the 64 KiB after the instruction.
     fn far16(&mut self, e: ExprRef, span: Span) {
-        let kind = FixupKind::data(2).scatter(swapped16).link(ADDRESS_SPACE);
+        let kind = swapped16().link(ADDRESS_SPACE);
         self.push_field(e, span, 0, kind);
     }
 

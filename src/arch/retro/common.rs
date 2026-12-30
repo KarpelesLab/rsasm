@@ -75,7 +75,7 @@ impl Enc {
         let kind = FixupKind::data(1)
             .with_field(24, 1)
             .with_limits(0, 0xffffff)
-            .scatter(|_, v| (v as u64) >> 16);
+            .parts(&[(16, 8, 0)]);
         self.field(1, e, kind, span);
     }
 

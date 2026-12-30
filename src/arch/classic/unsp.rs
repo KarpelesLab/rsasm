@@ -58,7 +58,7 @@ fn far(v: &mut Variant, op: u16, e: ExprRef, span: Span) {
     v.bytes.extend([0, 0]);
     let kind = FixupKind::data(4)
         .with_limits(0, 0x3fffff)
-        .scatter(|w, x| w | ((x as u64 >> 16) & 63) | ((x as u64 & 65535) << 16));
+        .parts(&[(16, 6, 0), (0, 16, 16)]);
     field(v, offset, e, kind, span);
 }
 
