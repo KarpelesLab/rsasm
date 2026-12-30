@@ -197,6 +197,40 @@ fn wdc_register_widths_banks_and_long_branches() {
 }
 
 #[test]
+fn wdc_smart_follows_only_known_rep_and_sep_masks() {
+    for cpu in ["65802", "65816"] {
+        enc(cpu, "rep #$30\nlda #1\nldx #1", "c2 30 a9 01 a2 01");
+        enc(
+            cpu,
+            "mask = $20\n.smart\nrep #mask\nlda #1\nldx #1\nrep #$11\nbit #$1234\nldy #$5678\nsep #$20\nlda #3\ncpx #4\nsep #$10\nldx #5",
+            "c2 20 a9 01 00 a2 01 c2 11 89 34 12 a0 78 56 e2 20 a9 03 e0 04 00 e2 10 a2 05",
+        );
+        enc(
+            cpu,
+            ".smart on\nrep #$30\n.a8\nlda #1\nldx #1\n.smart off\nsep #$30\nldx #1\n.i8\nldx #1",
+            "c2 30 a9 01 a2 01 00 e2 30 a2 01 00 a2 01",
+        );
+        enc(
+            cpu,
+            ".smart +\nrep #$30\n.smart -\nsep #$30\nlda #1\nldx #1",
+            "c2 30 e2 30 a9 01 00 a2 01 00",
+        );
+        let asm =
+            assemble_flat_dialect(cpu, EightBit, ".smart on\nrep #mask\nlda #1\nmask = $30", 0);
+        let report = asm.diags.render(&asm.sm, false);
+        assert!(!asm.diags.has_errors(), "{report}");
+        assert!(report.contains("cannot track processor status"), "{report}");
+        assert_eq!(
+            hex(&asm.section_bytes(rsasm::section::SectionId(0))),
+            "c2 30 a9 01"
+        );
+        reject(cpu, ".smart true");
+        reject(cpu, ".smart on\nsep #$20\nlda #$100");
+    }
+    reject("65c02", ".smart on");
+}
+
+#[test]
 fn commodore_65ce02_opcodes_and_branch_sizes() {
     enc(
         "65ce02",

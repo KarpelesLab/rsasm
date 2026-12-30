@@ -75,20 +75,25 @@ Both use the same instruction set. The 65802 has a narrower external
 address bus. Both start with eight-bit immediate widths in the assembler.
 Use `.a8` or `.a16` for accumulator operations and `.i8` or `.i16` for
 index operations. The latter also accept `.x8` and `.x16`. The declarations
-emit no code. The assembler does not track runtime changes to the status
-register, so keep them in sync with the actual processor mode.
+emit no code. By default only declarations change the immediate widths.
+
+Use `.smart on` or `.smart` to follow constant `REP` and `SEP` masks in
+source order. Bit 5 controls accumulator width and bit 4 controls index
+width. A forward mask produces a warning and leaves both widths as they
+were. `.smart off` stops tracking and keeps the current widths. Explicit
+width declarations work in either mode. Use them after a jump, status
+restore or mode change if runtime widths differ from the last declaration.
 
 ```asm
-        rep #$30
-        .a16
-        .i16
+        .smart on
+        rep #$30        ; 16-bit accumulator and index registers
         lda #$1234
         ldx #$0042
         sta $123456,x
         lda [4],y
         mvn #$01,#$02
-        sep #$20
-        .a8
+        sep #$20        ; 8-bit accumulator, 16-bit index registers
+        .smart off
 ```
 
 `.setdp $8000` tells the assembler that direct-page register D holds `$8000`.

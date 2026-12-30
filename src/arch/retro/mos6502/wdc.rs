@@ -5,6 +5,7 @@ use super::*;
 
 const A16: u64 = 1;
 const I16: u64 = 2;
+const SMART: u64 = 4;
 
 pub(crate) fn directive(cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -> bool {
     match name {
@@ -12,8 +13,13 @@ pub(crate) fn directive(cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -
         ".a16" | ".al" => cx.state.features |= A16,
         ".i8" | ".x8" | ".xs" => cx.state.features &= !I16,
         ".i16" | ".x16" | ".xl" => cx.state.features |= I16,
-        ".longa" | ".longi" => {
-            let mask = if name == ".longa" { A16 } else { I16 };
+        ".smart" if cur.at_end() => cx.state.features |= SMART,
+        ".smart" | ".longa" | ".longi" => {
+            let mask = match name {
+                ".smart" => SMART,
+                ".longa" => A16,
+                _ => I16,
+            };
             let token = cur.advance();
             match token
                 .ident()
@@ -22,6 +28,8 @@ pub(crate) fn directive(cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -
             {
                 Some("on") => cx.state.features |= mask,
                 Some("off") => cx.state.features &= !mask,
+                _ if mask == SMART && token.is_punct(Punct::Plus) => cx.state.features |= SMART,
+                _ if mask == SMART && token.is_punct(Punct::Minus) => cx.state.features &= !SMART,
                 _ => cx.error(token.span, "expected on or off"),
             }
         }
@@ -39,8 +47,30 @@ pub(crate) fn directive(cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -
     true
 }
 
-// REP/SEP change flags at run time. Only declarations in the source decide
-// immediate field widths. In particular, REP and SEP themselves take one byte.
+// In ca65 smart mode, follow changes to M and X in source order. Clearing
+// a flag selects a 16-bit operand. The mask itself always takes one byte.
+pub(super) fn track_width(cx: &mut AsmCtx<'_>, mnemonic: &str, e: ExprRef, span: Span) {
+    if cx.state.features & SMART == 0 || !matches!(mnemonic, "rep" | "sep") {
+        return;
+    }
+    let Some(status) = cx.constant(e) else {
+        cx.diags.warning(span, "cannot track processor status with an unresolved mask, keeping the previous immediate widths");
+        return;
+    };
+    let mut affected = 0;
+    if status & 0x20 != 0 {
+        affected |= A16;
+    }
+    if status & 0x10 != 0 {
+        affected |= I16;
+    }
+    if mnemonic == "rep" {
+        cx.state.features |= affected;
+    } else {
+        cx.state.features &= !affected;
+    }
+}
+
 pub(super) fn wide(cx: &AsmCtx<'_>, mnemonic: &str) -> bool {
     match mnemonic {
         "pea" => true,

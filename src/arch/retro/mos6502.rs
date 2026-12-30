@@ -796,6 +796,9 @@ pub(super) fn assemble_for(
         Arg::Imm(e, span) => match opcode_for(forms, Imm) {
             Some(op) => {
                 let mut enc = Enc::op(&[op]);
+                if matches!(cpu, W802 | W816) {
+                    wdc::track_width(cx, mnemonic, e, span);
+                }
                 if mnemonic == "phw" || (matches!(cpu, W802 | W816) && wdc::wide(cx, mnemonic)) {
                     enc.imm16(e, span);
                 } else {
