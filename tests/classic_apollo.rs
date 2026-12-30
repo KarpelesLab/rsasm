@@ -172,3 +172,53 @@ fn apollo_control_registers_and_cache_touch() {
     errors_dialect("68060", Motorola, " movec ccc,d1");
     errors_dialect("68060", Motorola, " touch 2(a0,d1)");
 }
+
+#[test]
+fn apollo_b_registers_and_vector_bases() {
+    // The A bit in the AMMX opcode selects B instead of A for memory.
+    // With a data register it selects the upper 16 vector registers.
+    for (src, expected) in [
+        (
+            " load.q (b0),d1\n load.q (b3)+,e23\n load.q -(b1),e1\n store.q e17,-(b1)",
+            "ff 10 01 01 ff 5b 0f 01 ff 21 09 01 ff a1 90 04",
+        ),
+        (
+            " load.q 8(b2),e16\n load.q 4(b3,d1.w*4),e17\n store.q e18,4(b3,d1.l*2)",
+            "ff 6a 08 01 00 08 ff 73 09 01 14 04 ff b3 a0 04 1a 04",
+        ),
+        (
+            " movea.l (a1),b2\n movea.l e1,b2\n lea (b2),a1\n lea.l (b7),sp",
+            "14 51 71 04 14 41 43 ca 4f cf",
+        ),
+        (
+            " load.q 123456(b1),d1\n load.q ([4,b4],8),e9",
+            "ff 31 01 01 01 70 00 01 e2 40 ff 74 01 01 01 62 00 04 00 08",
+        ),
+    ] {
+        assert_eq!(
+            hex(&text_dialect("68080", Motorola, src)),
+            expected,
+            "{src}"
+        );
+    }
+    assert_eq!(
+        hex(&text_dialect(
+            "68080",
+            Gas,
+            "load.q %b3@+,%e23\nstore.q %e18,4(%b3,%d1.l*2)\nlea (%b2),%a1"
+        )),
+        "ff 5b 0f 01 ff b3 a0 04 1a 04 43 ca"
+    );
+    for src in [
+        " load.q b2,e0",
+        " load.q (a1,b2.w),d0",
+        " load.q (b1,b2),d0",
+        " lea (b0),b2",
+        " lea (b3),d2",
+        " movea.l b1,b0",
+        " movea.l a0,b1",
+        " movea.l (b3),b2",
+    ] {
+        errors_dialect("68080", Motorola, src);
+    }
+}

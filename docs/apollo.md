@@ -41,3 +41,24 @@ in either order.
 full extensions in the description but specifies a brief extension
 without a multiplier in the encoding. rsasm accepts the latter, with
 an A base register, a word or long index and a signed byte displacement.
+
+## B registers
+
+The eight B registers hold addresses. Use `MOVEA.L` or `MOVE.L` to load a
+B register from memory, a data register or an immediate. Use `LEA (Bn),An`
+to copy it to a regular address register. There is no direct B-to-B copy.
+
+```asm
+        movea.l #$2000,b2
+        lea     8(a0),b3
+        load.q  (b2)+,e8
+        paddw   4(b3,d1.w*2),e8,e9
+        store.q e9,-(b2)
+        lea     (b2),a1
+```
+
+AMMX memory operands can use a B register wherever they can use an A base
+register. This includes the indexed and updating forms. The AMMX address
+bit changes only the base. Use an ordinary D or A register as the index.
+Predecrement with a B base follows the manual's addressing table on page
+50 even though vasm 2.0f rejects it.

@@ -147,7 +147,10 @@ fn vector(
         {
             return None;
         }
-        let op = operand::single(cx, ea)?;
+        let (op, b_base) = operand::apollo(cx, ea)?;
+        if b_base {
+            first |= 0x100;
+        }
         let modes = if store { encode::MEM_ALT } else { encode::DATA };
         if encode::class(&op) & modes == 0 || !op.brace.is_empty() {
             return None;
@@ -342,6 +345,24 @@ fn scalar(
     }
 }
 
+// LEA (Bn),An is a dedicated transfer with mode 1, unlike the usual
+// address indirect mode 2. No displacement or index is allowed.
+fn b_indirect(cx: &AsmCtx<'_>, p: &[Token]) -> Option<u16> {
+    use crate::lexer::Punct;
+    let reg = match p {
+        [left, inside @ .., right]
+            if left.is_punct(Punct::LParen) && right.is_punct(Punct::RParen) =>
+        {
+            inside
+        }
+        [inside @ .., at] if at.is_punct(Punct::At) && cx.dialect == crate::lexer::Dialect::Gas => {
+            inside
+        }
+        _ => return None,
+    };
+    number(&register_text(cx, reg)?, 'b').filter(|&n| n < 8)
+}
+
 // A B register as the source or destination of MOVE.L reuses the byte
 // MOVE's otherwise unavailable address-register form.
 fn breg(
@@ -427,7 +448,10 @@ fn breg(
         (None, Some(n)) => (src, n, false),
         _ => return None,
     };
-    let ea = operand::single(cx, other)?;
+    let (ea, bank) = operand::apollo(cx, other)?;
+    if bank || !ea.brace.is_empty() {
+        return None;
+    }
     let ecx = EaCtx {
         cpu,
         size: Sz::L,
@@ -436,7 +460,7 @@ fn breg(
     let class = encode::class(&ea);
     let (base, place) = match op {
         "move" if source && class & encode::DATA_ALT != 0 => (0x1008 | n, Place::MoveDst),
-        "move" if !source && class & encode::DATA != 0 => (0x1040 | (n << 9), Place::Low),
+        "move" | "movea" if !source && class & encode::DATA != 0 => (0x1040 | (n << 9), Place::Low),
         "lea" if !source && class & encode::CONTROL != 0 => (0x4140 | (n << 9), Place::Low),
         "addq" | "subq" if !source => {
             let imm = cx.constant(immediate(&ea)?)?;
@@ -665,6 +689,18 @@ pub(super) fn assemble(
         && (control(cx, src).is_some() || control(cx, dst).is_some())
     {
         movec(cx, size, src, dst)
+    } else if op == "lea"
+        && let [src, dst] = parts.as_slice()
+        && let Some(b) = b_indirect(cx, src)
+    {
+        let reg = register_text(cx, dst)
+            .and_then(|s| super::reg::lookup(&s, cx.dialect == crate::lexer::Dialect::Gas));
+        match (reg, size) {
+            (Some(super::reg::Reg::A(n)), "" | "l") => {
+                Some(build(0x41c8 | u16::from(n) << 9 | b, vec![]))
+            }
+            _ => None,
+        }
     } else if op == "touch" {
         match (size, parts.as_slice()) {
             ("", [addr]) => touch(cx, cpu, addr),
@@ -695,6 +731,7 @@ pub(super) fn assemble(
         let ordinary = matches!(
             op,
             "move"
+                | "movea"
                 | "moveq"
                 | "add"
                 | "sub"

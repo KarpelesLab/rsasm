@@ -201,7 +201,47 @@ pub(super) fn single(cx: &mut AsmCtx<'_>, piece: &[Token]) -> Option<Operand> {
         return None;
     }
     let gnu = cx.dialect == crate::lexer::Dialect::Gas;
-    Parser { cx, gnu }.operand(piece)
+    Parser {
+        cx,
+        gnu,
+        b_bases: false,
+    }
+    .operand(piece)
+}
+
+/// Parse a 68080 operand that can use B0..B7. Internally the parser uses
+/// address register numbers 8..15 for these bases. Extract the extra bit
+/// here, before the normal six-bit EA encoder sees the register number.
+pub(super) fn apollo(cx: &mut AsmCtx<'_>, piece: &[Token]) -> Option<(Operand, bool)> {
+    if piece.is_empty() {
+        return None;
+    }
+    let gnu = cx.dialect == crate::lexer::Dialect::Gas;
+    let mut operand = Parser {
+        cx,
+        gnu,
+        b_bases: true,
+    }
+    .operand(piece)?;
+    let reg = match &mut operand.mode {
+        Mode::AReg(n)
+        | Mode::Ind(n)
+        | Mode::PreDec(n)
+        | Mode::PostInc(n)
+        | Mode::Indexed {
+            base: Base::A(n), ..
+        }
+        | Mode::MemInd {
+            base: Base::A(n), ..
+        } => Some(n),
+        _ => None,
+    };
+    let b = reg.is_some_and(|r| {
+        let b = *r >= 8;
+        *r &= 7;
+        b
+    });
+    Some((operand, b))
 }
 
 /// Parses the comma-separated operands of one instruction.
@@ -277,6 +317,7 @@ struct RegTok {
 struct Parser<'a, 'b> {
     cx: &'a mut AsmCtx<'b>,
     gnu: bool,
+    b_bases: bool,
 }
 
 impl Parser<'_, '_> {
@@ -309,7 +350,10 @@ impl Parser<'_, '_> {
             Some(_) => return None,
             None => (text.as_str(), None),
         };
-        let reg = reg::lookup(stem, self.gnu)?;
+        let reg = match stem.as_bytes() {
+            [b'b', n @ b'0'..=b'7'] if self.b_bases => Reg::A(8 + (n - b'0')),
+            _ => reg::lookup(stem, self.gnu)?,
+        };
         let span = toks[i].span.to(t.span);
         Some((
             RegTok {
@@ -918,6 +962,11 @@ impl Parser<'_, '_> {
     }
 
     fn index_of(&mut self, r: RegTok) -> Option<Index> {
+        if matches!(r.reg, Reg::A(8..)) {
+            self.cx
+                .error(r.span, "a B register can only be the base of this address");
+            return None;
+        }
         let suppressed = matches!(r.reg, Reg::Za(_) | Reg::Zd(_));
         let Some(reg) = (match r.reg {
             Reg::Za(n) => Some(n | 8),

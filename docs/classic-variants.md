@@ -178,8 +178,8 @@ vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
   comparisons, minimum and maximum, logical operations, shifts and `vperm`.
   The [encoder](../src/arch/m68k/apollo.rs) lists the exact mnemonics.
 * Direct E registers work on selected scalar moves, arithmetic, logic,
-  shifts and rotates. Direct B registers work with `move.l`, `lea` and
-  selected arithmetic and logic forms.
+  shifts and rotates. B registers work as AMMX memory bases and with
+  `movea.l`, `move.l`, `lea` and selected arithmetic and logic forms.
 * Floating-point instructions accept E registers on selected unary and
   binary operations. `fmove.d` also accepts data-register destinations.
   A separate result register is available for `fadd`, `fsub`, `fmul` and
@@ -196,8 +196,8 @@ vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
         vperm #$12345678,e8,e9,e10
 ```
 
-Coverage is partial. Generalized register banking, B registers as memory
-bases, arbitrary three-operand integer instructions and later AMMX
+Coverage is partial. Generalized register banking,
+arbitrary three-operand integer instructions and later AMMX
 operations such as `bfly`, `tex` and `trans` remain
 outside this set. See the [Apollo Core reference](https://wiki.apollo-computer.com/doku.php?id=apollo_core:start)
 and the [encoding tests](../tests/classic_apollo.rs).

@@ -26,3 +26,7 @@
  movec.l iep2,a3
  movec d2,stc
  touch -8(a2,d5.l)
+ lea (b2),a1
+ load.q (b3)+,e23
+ paddw (b1),d3,d2
+ store.q e18,4(b3,d1.l*2)
