@@ -32,8 +32,8 @@ pub(crate) fn assemble(
     if !is_mnemonic(m) {
         return common::unknown(cx, insn.mnemonic_span, "Z180", m);
     }
-    if nullary(m).is_some() {
-        return super::assemble_common(cx, insn, m, false);
+    if let Some(op) = nullary(m) {
+        return op.assemble(cx, insn, m);
     }
     let args = parse_args(cx, insn)?;
     if args

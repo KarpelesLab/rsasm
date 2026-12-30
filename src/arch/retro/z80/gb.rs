@@ -2,7 +2,6 @@
 //! both the additions and the slots reassigned from Z80 meanings.
 
 use super::*;
-use crate::lexer::TokKind;
 
 pub(crate) fn is_mnemonic(m: &str) -> bool {
     matches!(m, "ldh" | "ldhl" | "ldio" | "swap" | "stop")
@@ -39,7 +38,7 @@ pub(crate) fn is_mnemonic(m: &str) -> bool {
 }
 
 fn is_name(cx: &AsmCtx<'_>, tokens: &[Token], name: &str) -> bool {
-    common::sole_ident(cx, tokens).as_deref() == Some(name)
+    matches!(tokens, [t] if t.ident().is_some_and(|n| cx.name(n).eq_ignore_ascii_case(name)))
 }
 
 pub(crate) fn assemble(
@@ -70,24 +69,13 @@ pub(crate) fn assemble(
         return Enc::op(&[0xe9]).done();
     }
 
-    // RGBDS uses square brackets. Only change complete memory operands.
-    let mut operands = insn.operands.to_vec();
-    let mut pos = 0;
-    for part in common::operands(insn.operands) {
-        if let [l, .., r] = part
-            && l.is_punct(Punct::LBracket)
-            && r.is_punct(Punct::RBracket)
-        {
-            operands[pos].kind = TokKind::Punct(Punct::LParen);
-            operands[pos + part.len() - 1].kind = TokKind::Punct(Punct::RParen);
-        }
-        pos += part.len() + 1;
+    // Game Boy LDI and LDD take operands unlike the Z80 block moves.
+    if !matches!(m, "ldi" | "ldd")
+        && let Some(op) = nullary(m)
+    {
+        return op.assemble(cx, insn, m);
     }
-    let insn = &InsnRequest {
-        operands: &operands,
-        ..*insn
-    };
-    let parts = common::operands(&operands);
+    let parts = common::operands(insn.operands);
     if let [dst, src] = parts.as_slice() {
         if (m == "add" || m == "ldhl") && is_name(cx, dst, "sp") {
             return sp_offset(cx, if m == "add" { 0xe8 } else { 0xf8 }, src, span);
@@ -104,7 +92,7 @@ pub(crate) fn assemble(
         }
         if matches!(m, "ld" | "ldi" | "ldd" | "ldh" | "ldio") {
             for (mem, reg, load) in [(*src, *dst, true), (*dst, *src, false)] {
-                if !common::parenthesised(mem) || !is_name(cx, reg, "a") {
+                if !memory_operand(mem, true) || !is_name(cx, reg, "a") {
                     continue;
                 }
                 let inner = common::inside_parens(mem);
@@ -137,8 +125,8 @@ pub(crate) fn assemble(
     if matches!(m, "ldi" | "ldd" | "ldhl") {
         return common::bad_operands(cx, span, m);
     }
+    let args = parse_parts(cx, &parts, span, true)?;
     if m == "swap" {
-        let args = parse_args(cx, insn)?;
         if let [a] = args.as_slice()
             && let Some(slot) = slot_of(a)
             && slot.prefix().is_none()
@@ -149,7 +137,6 @@ pub(crate) fn assemble(
         return common::bad_operands(cx, span, m);
     }
     if matches!(m, "ld" | "ldh" | "ldio") {
-        let args = parse_args(cx, insn)?;
         if let [d, s] = args.as_slice() {
             for (mem, reg, load) in [(s, d, true), (d, s, false)] {
                 let Some(Mem::Addr(e)) = &mem.mem else {
@@ -181,7 +168,7 @@ pub(crate) fn assemble(
 
     // The remaining forms agree with the Z80, excluding its three extension
     // pages and conditional transfers testing the sign or parity flags.
-    let result = super::assemble_common(cx, insn, m, false)?;
+    let result = super::encode(cx, insn, m, &args, false)?;
     if result.iter().any(|v| {
         matches!(
             v.bytes[0],

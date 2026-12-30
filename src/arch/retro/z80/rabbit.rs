@@ -572,9 +572,10 @@ fn encode_rabbit(
         }
         _ => {}
     }
-    if let Some(bytes) = nullary(m) {
+    if let Some(op) = nullary(m) {
+        // A leading ALTD or I/O prefix leaves the mnemonic in insn.operands.
         return if args.is_empty() {
-            Enc::op(&bytes).done()
+            op.encode()
         } else {
             bad(cx)
         };

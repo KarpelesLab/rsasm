@@ -336,14 +336,31 @@ fn emit_slot(enc: &mut Enc, slot: &Slot, opcode: u8) {
 }
 
 fn parse_args(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>) -> Option<Vec<Arg>> {
-    let mut out = Vec::new();
-    for part in common::operands(insn.operands) {
-        let span = common::span_of(part, insn.span);
+    parse_parts(cx, &common::operands(insn.operands), insn.span, false)
+}
+
+// RGBDS permits brackets around an entire memory operand. Recognise them
+// in place, leaving nested arithmetic parentheses to the expression parser.
+fn memory_operand(part: &[Token], brackets: bool) -> bool {
+    common::parenthesised(part)
+        || (brackets
+            && matches!(part, [l, .., r] if l.is_punct(Punct::LBracket) && r.is_punct(Punct::RBracket)))
+}
+
+fn parse_parts(
+    cx: &mut AsmCtx<'_>,
+    parts: &[&[Token]],
+    fallback: Span,
+    brackets: bool,
+) -> Option<Vec<Arg>> {
+    let mut out = Vec::with_capacity(parts.len());
+    for &part in parts {
+        let span = common::span_of(part, fallback);
         if part.is_empty() {
             cx.error(span, "expected an operand");
             return None;
         }
-        if common::parenthesised(part) {
+        if memory_operand(part, brackets) {
             out.push(parse_mem(cx, common::inside_parens(part), span)?);
             continue;
         }
@@ -410,54 +427,72 @@ fn indexed(cx: &mut AsmCtx<'_>, inner: &[Token], span: Span) -> Option<Option<Me
 // ---- encoding -------------------------------------------------------------
 
 pub fn assemble(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, m: &str) -> Option<Vec<Variant>> {
-    assemble_common(cx, insn, m, true)
+    let m = if matches!(m, "sli" | "sl1") { "sll" } else { m };
+    if let Some(op) = nullary(m) {
+        return op.assemble(cx, insn, m);
+    }
+    let args = parse_args(cx, insn)?;
+    encode(cx, insn, m, &args, true)
 }
 
-fn assemble_common(
-    cx: &mut AsmCtx<'_>,
-    insn: &InsnRequest<'_>,
-    m: &str,
-    indexed_copy: bool,
-) -> Option<Vec<Variant>> {
-    let m = if indexed_copy && matches!(m, "sli" | "sl1") {
-        "sll"
-    } else {
-        m
-    };
-    if let Some(bytes) = nullary(m) {
+// Keep recognition allocation-free. The parser also asks about these
+// words when deciding if a first-column name can be a label.
+enum Fixed {
+    Main(u8),
+    Ed(u8),
+}
+
+impl Fixed {
+    fn assemble(
+        self,
+        cx: &mut AsmCtx<'_>,
+        insn: &InsnRequest<'_>,
+        m: &str,
+    ) -> Option<Vec<Variant>> {
         if !insn.operands.is_empty() {
             cx.error(insn.span, format!("`{m}` takes no operands"));
             return None;
         }
-        return Enc::op(&bytes).done();
+        self.encode()
     }
-    let args = parse_args(cx, insn)?;
-    encode(cx, insn, m, &args, indexed_copy)
+
+    fn encode(self) -> Option<Vec<Variant>> {
+        match self {
+            Self::Main(op) => Enc::op(&[op]).done(),
+            Self::Ed(op) => Enc::op(&[PREFIX_ED, op]).done(),
+        }
+    }
 }
 
 /// Instructions with no operands at all: the main page's housekeeping ops and
 /// the whole fixed part of the `ED` page.
-fn nullary(m: &str) -> Option<Vec<u8>> {
+fn nullary(m: &str) -> Option<Fixed> {
+    use Fixed::*;
+    if m.len() == 2 {
+        return match m {
+            "di" => Some(Main(0xf3)),
+            "ei" => Some(Main(0xfb)),
+            _ => None,
+        };
+    }
     if let Some(y) = position(&ACC_OPS, m) {
-        return Some(vec![y << 3 | 0x07]);
+        return Some(Main(y << 3 | 0x07));
     }
     for (row, names) in BLOCK.iter().enumerate() {
         if let Some(z) = position(names, m) {
             // `x = 2`, `y = row + 4`.
-            return Some(vec![PREFIX_ED, 0xa0 | (row as u8) << 3 | z]);
+            return Some(Ed(0xa0 | (row as u8) << 3 | z));
         }
     }
     Some(match m {
-        "nop" => vec![0x00],
-        "halt" => vec![0x76],
-        "di" => vec![0xf3],
-        "ei" => vec![0xfb],
-        "exx" => vec![0xd9],
-        "neg" => vec![PREFIX_ED, 0x44],
-        "retn" => vec![PREFIX_ED, 0x45],
-        "reti" => vec![PREFIX_ED, 0x4d],
-        "rrd" => vec![PREFIX_ED, 0x67],
-        "rld" => vec![PREFIX_ED, 0x6f],
+        "nop" => Main(0x00),
+        "halt" => Main(0x76),
+        "exx" => Main(0xd9),
+        "neg" => Ed(0x44),
+        "retn" => Ed(0x45),
+        "reti" => Ed(0x4d),
+        "rrd" => Ed(0x67),
+        "rld" => Ed(0x6f),
         _ => return None,
     })
 }
@@ -1041,9 +1076,6 @@ fn ld(cx: &mut AsmCtx<'_>, m: &str, dst: &Arg, src: &Arg) -> Option<Vec<Variant>
 /// Whether `name` is a Z80 mnemonic at all, for the 8080 backend's "did you
 /// mean the Z80 spelling?" diagnostics and for the table tests.
 pub fn is_mnemonic(name: &str) -> bool {
-    if matches!(name, "sli" | "sl1") || nullary(name).is_some() || position(&ROT, name).is_some() {
-        return true;
-    }
     matches!(
         name,
         "ld" | "ex"
@@ -1071,5 +1103,8 @@ pub fn is_mnemonic(name: &str) -> bool {
             | "bit"
             | "res"
             | "set"
-    )
+            | "sli"
+            | "sl1"
+    ) || nullary(name).is_some()
+        || position(&ROT, name).is_some()
 }

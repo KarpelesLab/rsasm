@@ -364,6 +364,22 @@ fn hd64180_extended_ed_page() {
 fn game_boy_reassigned_and_unique_opcodes() {
     enc(
         "gbz80",
+        "LD A,[($C000+2)]\nLD [hL],B\nBIT 7,[HL]\nLDI [hL],A\nLDD A,[HL]",
+        "fa 02 c0 70 cb 7e 22 3a",
+    );
+    for invalid in [
+        "ld a,[hl)",
+        "ld a,(hl]",
+        "ld a,[hl]+1",
+        "ld a,[hl],[bc]",
+        "ld a,[]",
+        "ld a,[[hl]]",
+    ] {
+        reject("gbz80", invalid);
+    }
+    reject("z80", "ld a,[hl]");
+    enc(
+        "gbz80",
         "ld [hl+],a\nld a,[hl-]\nldd (hl),a\nldi a,(hl)\nld a,(hli)\nld (hld),a",
         "22 3a 32 2a 2a 32",
     );
@@ -545,6 +561,7 @@ fn direct_page_base_changes_which_addresses_can_use_a_short_operand() {
 
 #[test]
 fn rabbit_prefixes_require_an_applicable_destination_or_bus_access() {
+    enc("rcm2k", "altd rlca\nioi ldir", "76 07 d3 ed b0");
     for line in [
         "altd nop",
         "altd push hl",
