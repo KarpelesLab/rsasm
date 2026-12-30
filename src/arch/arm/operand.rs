@@ -531,7 +531,7 @@ impl Parser<'_, '_> {
         Some(r)
     }
 
-    fn parse_one(&mut self, cur: &mut Cursor<'_>) -> Option<Operand> {
+    pub(super) fn parse_one(&mut self, cur: &mut Cursor<'_>) -> Option<Operand> {
         let start = cur.peek().span;
         if cur.check_punct(Punct::LBrace) {
             return self.parse_reglist(cur);
@@ -768,7 +768,11 @@ impl Parser<'_, '_> {
                 self.cx.error(span, "expected a register after `-`");
                 return None;
             };
-            if hi.kind != first.kind || hi.n < first.n {
+            if hi.kind != first.kind
+                || hi.lane != first.lane
+                || hi.all != first.all
+                || hi.n < first.n
+            {
                 self.cx
                     .error(span, "a register range runs from low to high");
                 return None;

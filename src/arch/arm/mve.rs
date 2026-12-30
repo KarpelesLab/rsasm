@@ -6,6 +6,7 @@
 //! Keeping the VPT state with the current section prevents instructions
 //! in another section from consuming a predicate.
 
+mod memory;
 mod moves;
 mod table;
 
@@ -193,6 +194,11 @@ pub(super) fn assemble(
     };
     let text = key.as_ref();
     let (_, ty) = text.split_once('.').unwrap_or((text, ""));
+    if name.starts_with("vld") || name.starts_with("vst") {
+        return Some(vec![instruction(memory::assemble(
+            cx, req, name, ty, predicated,
+        )?)]);
+    }
     let mut parser = Parser { cx, suffixes: &[] };
     let ops = parser.parse_list(&mut req.cursor(), text)?;
     if let Some(op) = ops.iter().find(|op| op.writeback) {

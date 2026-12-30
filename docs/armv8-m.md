@@ -173,3 +173,34 @@ For byte and halfword extraction, use `.s8`, `.s16`, `.u8` or `.u16` to
 specify sign or zero extension. Two-lane transfers take 32-bit lanes
 from the same Q register in the order `[2], [0]` or `[3], [1]`. Use IT
 conditions on lane transfers and VPT conditions on whole-vector moves.
+
+### Vector memory operations
+
+`vldrb`, `vldrh`, `vldrw` and `vldrd` specify the width **in memory**.
+Their type suffix specifies the lane width. For example, `vldrh.s32`
+sign-extends halfwords to 32 bits. The matching stores narrow in the
+other direction. Contiguous accesses use byte, halfword or word memory
+elements. A change of width on a contiguous access requires a low core
+register r0–r7 as the base.
+
+```asm
+vldrh.s32 q5, [r7], #-254
+vstrb.16 q7, [r0, #-127]!
+vldrh.s32 q3, [r9, q2, uxtw #1]
+vstrd.64 q2, [r0, q1, uxtw #3]
+vldrw.u32 q5, [q3, #-508]!
+```
+
+Immediate displacements are signed byte offsets. Their magnitude must
+be a multiple of the memory element size and fit in 127 elements.
+Gather and scatter with a scalar base take vector byte offsets or
+`uxtw` with a scale of 1, 2 or 3 for halfwords, words or doublewords.
+With a vector base, use word or doubleword accesses and an optional
+immediate displacement inside the brackets. A gather destination must
+differ from the address vector.
+
+Interleaved transfers use `vld20` and `vld21` for two registers or
+`vld40` through `vld43` for four, with corresponding `vst` forms.
+Specify consecutive Q registers, for example
+`vst42.16 {q3,q4,q5,q6}, [r10]!`. These instructions do not take VPT
+conditions. SP can be a base without writeback. PC cannot be a base.

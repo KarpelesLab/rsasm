@@ -358,3 +358,98 @@ fn integer_mve_has_scalar_transfers_without_floating_point_arithmetic() {
         rejects(MVE, src);
     }
 }
+
+#[test]
+fn contiguous_loads_and_stores_scale_the_memory_element() {
+    for (src, expected) in [
+        ("vstrb.16 q7,[r0,#-127]!", "20edffee"),
+        ("vldrh.u32 q2,[r7],#254", "bffc7f4f"),
+        ("vldrh.s32 q5,[r7],#-254", "3fec7faf"),
+        ("vldrw.f32 q6,[sp,#-508]", "1ded7fdf"),
+        ("vstrw.32 q3,[lr],#16", "aeec047f"),
+        ("vldrw.u32 q0,[r0,#-0]", "90ed001f"),
+        ("vldrw.u32 q0,[r0,#(4 * 127)]", "90ed7f1f"),
+    ] {
+        assert_eq!(bytes(MVE, src), expected, "{src}");
+    }
+    for src in [
+        "vldrw.u32 q0,[r0,#510]",
+        "vldrw.u32 q0,[r0,#-512]",
+        "vldrh.s32 q1,[r0],#-255",
+        "vldrb.u8 q0,[r0,#128]",
+        "vstrb.32 q0,[r8]",
+        "vldrh.u32 q0,[r9]",
+        "vldrb.16 q0,[r1]",
+        "vldrb.s64 q0,[r1]",
+        "vldrd.u64 q0,[r1]",
+        "vstrh.8 q1,[r0]",
+        "vstrw.32 q0,[sp],#16",
+        "vldrw.u32 q0,[pc]",
+        "vldrw.u32 q0,[r0,#0],#4",
+        "vldrw.u32 q0,[r0!]!",
+        "vldrw.u32 q0,[r0,#symbol]",
+    ] {
+        rejects(MVE, src);
+    }
+    rejects(".arch armv8.1-m.main", "vldrw.u32 q1,[r0]");
+}
+
+#[test]
+fn gather_scatter_and_predication() {
+    for (src, expected) in [
+        ("vldrb.u8 q7,[r2,q1]", "92fc02ee"),
+        ("vldrh.s32 q3,[r9,q2,uxtw #1]", "99ec156f"),
+        ("vldrd.u64 q4,[sp,q7,uxtw #3]", "9dfcdf8f"),
+        ("vstrw.32 q0,[q0,#508]!", "a0fd7f1e"),
+        ("vldrd.u64 q5,[q3,#-1016]!", "36fd7fbf"),
+        ("vstrd.64 q2,[r0,q1,uxtw #3]", "80ecd34f"),
+        (
+            "vpste\nvldrbt.u16 q0,[r0],#8\nvstrbe.16 q1,[r4,q5]",
+            "71fe4d8fb0fc880e84ec8a2e",
+        ),
+    ] {
+        assert_eq!(bytes(MVE, src), expected, "{src}");
+    }
+    for src in [
+        "vldrw.32 q0,[r1,q0]",
+        "vldrd.u64 q4,[q4,#8]!",
+        "vldrh.16 q0,[q1]",
+        "vldrw.32 q0,[q1],#4",
+        "vldrw.32 q0,[q1,q2]",
+        "vldrw.32 q0,[r1,q2]!",
+        "vldrw.32 q0,[r1,q2,uxtw #3]",
+        "vldrd.u64 q0,[r1,q2,lsl #3]",
+        "vldrd.u64 q0,[q1,#1024]",
+        "vstrd.64 q0,[q1,#-4]",
+        "vstrw.32 q2,[r0,q8]",
+        "vstrw.32 q2,[r0,r1]",
+        "vldrb.s16 q0,[r0,q1[0]]",
+    ] {
+        rejects(MVE, src);
+    }
+}
+
+#[test]
+fn interleaved_structure_transfers() {
+    for (src, expected) in [
+        ("vld21.8 {q6,q7},[sp]", "9dfc20de"),
+        ("vst42.16 {q3,q4,q5,q6},[r10]!", "aafcc17e"),
+        ("vld43.32 {q4,q5,q6,q7},[lr]!", "befc619f"),
+        ("vld20.8 {q0-q1},[r0]", "90fc001e"),
+    ] {
+        assert_eq!(bytes(MVE, src), expected, "{src}");
+    }
+    for src in [
+        "vst20.8 {q0,q2},[r0]",
+        "vld21.16 {q7,q8},[r0]",
+        "vld40.32 {q0,q1},[r0]",
+        "vld20.8 {q0-q1[0]},[r0]",
+        "vld20.8 {q0,q1},[r0,#1]",
+        "vst41.32 {q0-q3},[sp]!",
+        "vld44.32 {q0-q3},[r0]",
+        "vst42.64 {q0-q3},[r0]",
+        "vpst\nvld20t.8 {q0,q1},[r0]",
+    ] {
+        rejects(MVE, src);
+    }
+}
