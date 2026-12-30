@@ -20,6 +20,12 @@ def cases(n):
     )
     yield "arm", "-a arm -f bin", "mov r0,#42\nadd r1,r0,r2\nstr r1,[r3,#8]\n" * n
     yield "powerpc", "-a powerpc -f bin", "li 3,12\naddi 4,3,1\nstw 4,8(1)\n" * n
+    yield "m68k", "-a 68020 -f bin", " move.l (a0)+,d1\n add.l d1,d2\n move.w d0,8(a2,d3.w)\n" * n
+    yield "m68k-bcc", "-a 68020 -f bin", "".join(
+        f"lbl{i}: cmpi.l #17,d1\n beq dst{i}\n bne lbl{i}\ndst{i}: dbra d1,lbl{i}\n" for i in range(n)
+    )
+    yield "68080", "-a 68080 -f bin", " move.l d1,e3\n load.q (a0)+,e0\n paddb e0,e5,e4\n fadd.x e0,e7,e8\n" * n
+    yield "coldfire", "-a cfv4e -f bin", " move.l (a0)+,d1\n mac.w d1.u,d2.l,acc3\n move.l accext01,d2\n" * n
     yield "6502", "-a 6502 -f bin", " lda #$23\n adc $40,x\n sta $1234\n" * n
     yield "z80", "-a z80 -f bin", " ld a,(ix+5)\n ld hl,1234h\n add a,b\n" * n
     yield "data", "-a x86-64 -f bin", ".long 1,2,3,4,5,6,7,8\n" * n
