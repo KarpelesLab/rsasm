@@ -94,7 +94,7 @@ pub static NAMES: &[(Set, &str)] = &[
     ([0x2000000000000000, 0x0], "ARM_EXT2_CDE6"),
     ([0x4000000000000000, 0x0], "ARM_EXT2_CDE7"),
     ([0x8000000000000000, 0x0], "the ARMv8-R profile"),
-    ([0x0, 0x1], "ARM_EXT3_PACBTI"),
+    ([0x0, 0x1], "the ARMv8.1-M PACBTI extension"),
     ([0x0, 0x2], "ARM_EXT3_V9A"),
     ([0x0, 0x100000000], "an XScale coprocessor"),
     ([0x0, 0x400000000], "Intel Wireless MMX"),
@@ -198,6 +198,8 @@ pub static FEATS: &[Set] = &[
     [0x0, 0x1000000000000],
     [0x0, 0x2000000000000],
     [0x80000000000, 0x0],
+    [0x0, 0x1],
+    [0x10000000000000, 0x800000000000000],
 ];
 
 /// One architecture's or CPU's own extensions.

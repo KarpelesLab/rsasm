@@ -534,6 +534,12 @@ fn step(w: &mut Walk<'_, '_, '_>, form: &Form, op: Op) -> Option<()> {
             let r = w.register(bits)?;
             w.word |= u32::from(r) << lsb;
         }
+        Op::FixedReg(expected) => {
+            if w.op().and_then(Operand::reg) != Some(expected) {
+                return w.fail(|| format!("expected `{}` here", reg::name_of(expected)));
+            }
+            w.take();
+        }
         Op::RegTwice(a, b) => {
             let r = w.register(4)?;
             w.word |= (u32::from(r) << a) | (u32::from(r) << b);

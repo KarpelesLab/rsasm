@@ -78,7 +78,11 @@ ENTRY = re.compile(
 
 # ARMv7-A/R/M and VFPv4 form the default instruction set. ARMv8
 # extensions are available when selected by the core and unit options.
-ARMV8_FEATURES = {
+# Only the M-profile system register rows are shared with the MVE
+# disassembler. The low-overhead loop formats need their own fixups.
+M_SYSTEM = {"ARM_EXT2_V8_1M_MAIN", "ARM_EXT2_MVE"}
+ARMV8_FEATURES = M_SYSTEM | {
+    "ARM_EXT2_V8M", "ARM_EXT2_V8M_MAIN", "ARM_EXT3_PACBTI",
     "ARM_EXT2_FP16_INST", "ARM_EXT2_FP16_FML",
     "ARM_EXT2_CRC", "FPU_VFP_EXT_ARMV8", "FPU_NEON_EXT_ARMV8",
     "FPU_VFP_EXT_ARMV8xD", "FPU_CRYPTO_EXT_ARMV8",
@@ -788,6 +792,9 @@ def parse_braced(text, i, ops, which):
             ops.append(("Imm", field(lo, hi), scale, bias))
         return i
     if kind == "R":
+        if body in ("r12", "lr", "sp"):
+            ops.append(("FixedReg", {"r12": 12, "lr": 14, "sp": 13}[body]))
+            return i
         # VFMAL/VFMSL in the coprocessor space spell their S and D
         # source registers explicitly, sometimes followed by a lane.
         m = re.fullmatch(r"([sd])%([\d,-]+)d(?:\[%([\d,-]+)d\])?", body)
@@ -802,7 +809,8 @@ def parse_braced(text, i, ops, which):
                         multi_field(m.group(2))))
             return i
         if body in ("fpsid", "fpscr", "fpexc", "fpinst", "fpinst2",
-                    "mvfr0", "mvfr1", "mvfr2"):
+                    "mvfr0", "mvfr1", "mvfr2", "fpscr_nzcvqc", "p0", "vpr",
+                    "fpcxt_s", "fpcxt_ns"):
             ops.append(("Named", body))
             return i
         m = re.fullmatch(r"cr%(\d+)-(\d+)d", body)
@@ -924,8 +932,10 @@ def reg_classes(name, ops, thumb, insns):
     if kinds is None:
         return None
     reading = reading_ops(ops)
-    # CRC32 permits SP in Thumb. PC is unpredictable in either state.
-    if name.startswith("crc32"):
+    # These Thumb forms permit SP. PC is unpredictable or disallowed.
+    if name.startswith("crc32") or name in (
+            "bxns", "blxns", "tt", "tta", "ttt", "ttat", "vlstm", "vlldm",
+            "autg", "pacg", "bxaut"):
         return [1] * len(reading)
     out = []
     which = "T32" if thumb else "Arm"
@@ -1056,6 +1066,10 @@ def derived(forms):
         name, ops = f["name"], f["ops"]
         stem, _, size = name.partition(".")
         kinds = tuple(o[0] for o in ops)
+        if name in ("vmrs", "vmsr") and any(
+                op[0] == "Named" and op[1] in ("fpcxt_s", "fpcxt_ns") for op in ops):
+            out.append(dict(f, ops=tuple(("Named", op[1].replace("_", ""))
+                                         if op[0] == "Named" else op for op in ops)))
         if (name.startswith("vcvt.") and ".f16" in name
                 and kinds == ("Vfp", "Vfp") and ops[0][1] == 3):
             # A zero fractional width spells the unscaled vector conversion.
@@ -1289,6 +1303,9 @@ def build(entries, insns):
             # The disassembler's angle brackets are not syntax: `vmsr <impl
             # def r0>` is how it prints a register GNU as has no name for.
             why = "disassembly only"
+        elif e["feats"] & M_SYSTEM and mnem not in (
+                "aut", "bti", "pac", "pacbti", "vmrs%c", "vmsr%c"):
+            why = "out of scope: %s" % ",".join(sorted(e["feats"]))
         elif e["feats"] and not (e["feats"] & FEATURES):
             why = "out of scope: %s" % ",".join(sorted(e["feats"]))
         elif e["set"] == "neon" and (optext in NEON_HAND
@@ -1312,6 +1329,9 @@ def build(entries, insns):
         ops = tuple(parse_ops(optext, e["set"], e["val"], e["mask"]))
         for name, word, cond in mine:
             for which in SETS[e["set"]]:
+                if (which == "Arm" and e["feats"]
+                        and e["feats"] <= M_SYSTEM | {"ARM_EXT2_V8M_MAIN"}):
+                    continue  # M-profile system transfers are Thumb-only.
                 w, has_cond = word, cond
                 # An A32 word with `1111` in the condition field is one of
                 # the unconditional instructions, whatever `%c` says: the
@@ -1333,6 +1353,9 @@ def build(entries, insns):
                 w |= WORD_FIX.get((name, which), 0)
                 use = OVERRIDE.get((name, which), OVERRIDE.get((name, "*"), ops))
                 features = frozenset(e["feats"])
+                if which == "T32" and ("Named", "fpscr") in use:
+                    # Either MVE or a floating-point unit provides FPSCR.
+                    features = frozenset(("ARM_EXT2_MVE", "FPU_VFP_EXT_V1xD"))
                 if ("ARM_EXT2_FP16_INST" in features or
                         (e["set"] == "neon" and name.endswith(".f16") and name.count(".") == 1)):
                     features = half_features(name, use, e["set"] == "neon")
@@ -1479,6 +1502,7 @@ BIT_WORDS = {
     "ARM_EXT2_V8M_MAIN": "the ARMv8-M Mainline profile",
     "ARM_EXT2_V8R": "the ARMv8-R profile",
     "ARM_EXT2_V8_1M_MAIN": "the ARMv8.1-M Mainline profile",
+    "ARM_EXT3_PACBTI": "the ARMv8.1-M PACBTI extension",
     "ARM_EXT2_V8_3A": "ARMv8.3-A or later",
     "FPU_CRYPTO_EXT_ARMV8": "the ARMv8 cryptographic extension",
     "FPU_NEON_EXT_DOTPROD": "the NEON dot product extension",
@@ -1842,6 +1866,15 @@ def form_feats(form, variants, feats):
     """
     which = 0 if form["set"] == "Arm" else 1
     row = feats.of_names(form["feats"])
+    if "ARM_EXT3_PACBTI" in form["feats"]:
+        return row, NO_FEATS
+    if (form["feats"] <= M_SYSTEM and form["feats"]
+            and form["name"] in ("vmrs", "vmsr")):
+        # FPCXT transfers are available without a floating-point unit.
+        # FPSCR_NZCVQC, VPR and P0 additionally require VFP or MVE.
+        context = any(op[0] == "Named" and op[1].startswith("fpcxt") for op in form["ops"])
+        unit = NO_FEATS if context else feats.of_names(["ARM_EXT2_MVE", "FPU_VFP_EXT_V1xD"])
+        return feats.of_names(["ARM_EXT2_V8_1M_MAIN"]), unit
     if form["feats"] & {"ARM_EXT2_FP16_INST", "ARM_EXT2_FP16_FML"}:
         return (row[:3] + (0,), (0, 0, 0, row[3]))
     primary = None
@@ -1850,6 +1883,8 @@ def form_feats(form, variants, feats):
         if got is not None and got[which] is not None:
             primary = got[which]
             break
+    if ("Named", "fpscr") in form["ops"] and which == 1:
+        return (primary or row, row)
     return (primary or row, (0, 0, 0, row[3]))
 
 
@@ -1873,7 +1908,7 @@ def render_cpu(forms):
     feat_index = {}
     def index_form(form):
         primary, unit = form_feats(form, variants, feats)
-        feat_index[(form["name"], form["set"], form["feats"])] = (
+        feat_index[(form["name"], form["set"], form["feats"], form["word"])] = (
             index(primary), index(unit))
 
     # Keep the default ISA's feature indices stable as later extensions
@@ -1889,7 +1924,8 @@ def render_cpu(forms):
         arm, thumb = variants[name]
         mnemonics.append((name, index(arm or NO_FEATS), index(thumb or NO_FEATS)))
 
-    for form in later:
+    m_profile = M_SYSTEM | {"ARM_EXT3_PACBTI", "ARM_EXT2_V8M_MAIN", "ARM_EXT2_V8M"}
+    for form in sorted(later, key=lambda f: bool(f["feats"] & m_profile)):
         index_form(form)
 
     out = [CPU_HEADER]
@@ -2062,6 +2098,8 @@ pub enum Op {
     Reg(u8, u8),
     /// A core register whose four bits the encoding holds twice.
     RegTwice(u8, u8),
+    /// A fixed operand of PAC, AUT or PACBTI.
+    FixedReg(u8),
     /// The second half of a register pair, which must be the register after
     /// the one before it and carries no bits of its own.
     Next,
@@ -2229,6 +2267,8 @@ def rust_op(op):
     k = op[0]
     if k == "Reg":
         return "Op::Reg(%d, %d)" % (op[1], op[2])
+    if k == "FixedReg":
+        return "Op::FixedReg(%d)" % op[1]
     if k == "RegTwice":
         return "Op::RegTwice(%d, %d)" % (op[1], op[2])
     if k == "Base":
@@ -2302,7 +2342,7 @@ def render(forms, feat_index):
                "true" if form["cond"] else "false",
                ", ".join(rust_op(o) for o in form["ops"]),
                ", ".join(str(c) for c in form["regs"] or ()))
-               + feat_index[(form["name"], form["set"], form["feats"])])
+               + feat_index[(form["name"], form["set"], form["feats"], form["word"])])
         )
     out.append("];\n")
     text = "".join(out)

@@ -507,3 +507,21 @@ limits and nonsecure register banks such as `msp_ns`. The nonsecure
 limit and priority registers require Mainline. Selecting the
 `pacbti` extension on ARMv8.1-M Mainline enables the `pac_key_p_*`
 and `pac_key_u_*` register names.
+
+ARMv8-M adds `sg`, `bxns`, `blxns` and the `tt`, `tta`, `ttt` and `ttat`
+address tests. Mainline also accepts `vlstm` and `vlldm`. ARMv8.1-M
+Mainline supports `vmrs` and `vmsr` with `fpcxt_s` and `fpcxt_ns`, plus
+`fpscr_nzcvqc`, `vpr` and `p0` when the floating-point unit or MVE
+is available.
+
+The ARMv8.1-M hint encodings for `bti`, `pac`, `aut` and `pacbti` are
+available on Mainline even without PACBTI. The three-register instructions
+`pacg`, `autg` and `bxaut` require the extension.
+
+```asm
+.arch armv8.1-m.main
+.arch_extension pacbti
+pacbti r12, lr, sp
+aut r12, lr, sp
+bx lr
+```

@@ -203,6 +203,8 @@ fn it_word(cond: u8, mask: u8) -> u16 {
 /// only the last instruction of a block may do.
 fn is_branch(ins: &Insn<'_>) -> bool {
     matches!(ins.mnem, Mnem::B | Mnem::Bl | Mnem::Bx | Mnem::Blx)
+        || matches!(ins.mnem, Mnem::Ext(at)
+            if matches!(super::table::FORMS[at as usize].name, "bxns" | "blxns" | "bxaut"))
         || (matches!(ins.mnem, Mnem::Mov | Mnem::Add | Mnem::Ldr)
             && ins.ops.first().and_then(|op| op.reg()) == Some(reg::PC))
 }

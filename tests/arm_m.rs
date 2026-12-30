@@ -87,3 +87,67 @@ fn m_profile_rejects_unavailable_banks_and_invalid_masks() {
     }
     errors_for("arm", "msr apsr_nzcvqgq,r0");
 }
+
+#[test]
+fn security_and_context_transfers() {
+    let src = ".arch armv8-m.base\nbxns lr\nbxns sp\nblxns r0\nsg\ntt r2,r3\nttt r1,sp\ntta r0,lr\nttat r0,r2\n\
+    .arch armv8-m.main\n.fpu softvfp\nvlstm sp\nvlldm r4";
+    assert_eq!(
+        hex(&text_for("thumb", src)),
+        "74 47 6c 47 84 47 7f e9 7f e9 43 e8 00 f2 4d e8 40 f1 4e e8 80 f0 42 e8 c0 f0 2d ec 00 0a 34 ec 00 0a"
+    );
+    assert_eq!(
+        hex(&text_for("thumb", ".arch armv8-m.main\nit eq\nbxnseq lr")),
+        "08 bf 74 47"
+    );
+    for src in [
+        ".arch armv7-m\nsg",
+        ".arch armv8-m.base\nvlstm r4",
+        ".arch armv8-m.main\ntt r0,pc",
+        ".arch armv8-m.main\nbxns pc",
+        ".arch armv8-m.main\nitt eq\nblxnseq r1\nmoveq r0,r1",
+    ] {
+        errors_for("thumb", src);
+    }
+    errors_for("arm", "vlldm r4");
+}
+
+#[test]
+fn m_profile_floating_point_and_vector_system_registers() {
+    let header = ".arch armv8.1-m.main\n.fpu softvfp\n";
+    let src = format!(
+        "{header}vmrs r1,fpcxtns\n.arch_extension mve\nvmrs r0,fpscr_nzcvqc\n\
+        vmrs r1,p0\nvmsr fpcxt_s,r2\nvmsr vpr,r0\nvmrs r0,fpscr\nvmsr fpscr,r0"
+    );
+    assert_eq!(
+        hex(&text_for("thumb", &src)),
+        "fe ee 10 1a f2 ee 10 0a fd ee 10 1a ef ee 10 2a ec ee 10 0a f1 ee 10 0a e1 ee 10 0a"
+    );
+    errors_for("thumb", &format!("{header}vmrs r1,p0"));
+    errors_for("thumb", ".arch armv8-m.main\nvmrs r0,fpcxt_ns");
+    errors_for("thumb", ".arch armv8.1-m.main\nvmrs sp,vpr");
+}
+
+#[test]
+fn pacbti_hints_and_general_register_forms() {
+    let head = ".arch armv8.1-m.main\n";
+    let src = format!(
+        "{head}pac r12,lr,sp\naut ip,r14,r13\nbti\npacbti r12,lr,sp\n\
+        .arch_extension pacbti\npacg r0,r1,r2\nautg r1,r2,r3\nbxaut r0,lr,sp"
+    );
+    assert_eq!(
+        hex(&text_for("thumb", &src)),
+        "af f3 1d 80 af f3 2d 80 af f3 0f 80 af f3 0d 80 61 fb 02 f0 52 fb 03 1f 5e fb 1d 0f"
+    );
+    for invalid in [
+        "pac r11,lr,sp",
+        "aut r12,sp,lr",
+        "pacbti r12,lr,r0",
+        "pacg r0,r1,r2",
+        "autg r0,r1,r2",
+        "bxaut r1,lr,sp",
+    ] {
+        errors_for("thumb", &format!("{head}{invalid}"));
+    }
+    errors_for("thumb", ".arch armv8-m.main\nbti");
+}

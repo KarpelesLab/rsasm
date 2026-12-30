@@ -73,3 +73,33 @@ msr msplim_ns,r1
 .arch_extension pacbti
 mrs r1,pac_key_p_0
 msr pac_key_p_3_ns,r2
+=== ARMv8-M security, context and PACBTI instructions
+.arch armv8-m.base
+bxns lr
+bxns sp
+blxns r0
+sg
+tt r2,r3
+ttt r1,sp
+tta r0,lr
+ttat r0,r2
+.arch armv8-m.main
+vlstm sp
+vlldm r4
+.arch armv8.1-m.main
+pac r12,lr,sp
+aut ip,r14,r13
+bti
+pacbti r12,lr,sp
+.arch_extension pacbti
+pacg r0,r1,r2
+autg r1,r2,r3
+bxaut r0,lr,sp
+=== ARMv8.1-M floating-point and vector system registers
+.arch armv8.1-m.main
+.arch_extension mve
+vmrs r1,fpcxtns
+vmrs r0,fpscr_nzcvqc
+vmrs r1,p0
+vmsr fpcxt_s,r2
+vmsr vpr,r0
