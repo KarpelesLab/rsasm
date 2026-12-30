@@ -46,8 +46,8 @@
 //!   documented seam between the core and one.
 //! * [`section::SectionId`] and the section description the trait exposes.
 //! * The object writers: [`output::elf::build`], [`output::coff::build`],
-//!   [`output::macho::build`], [`output::vobj::build`], [`output::raw::build`] and
-//!   [`output::ihex::build`].
+//!   [`output::macho::build`], [`output::vobj::build`], [`output::o65::build`],
+//!   [`output::raw::build`] and [`output::ihex::build`].
 // The `link` bullet names items that only exist behind the feature, so it
 // is written as a conditional doc attribute rather than as `//!` lines: a
 // `cargo doc --no-default-features` would otherwise report links to a

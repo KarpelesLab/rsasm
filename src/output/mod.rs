@@ -4,7 +4,9 @@ pub mod coff;
 pub mod elf;
 pub mod ihex;
 pub mod macho;
+pub mod o65;
 pub mod raw;
+pub(crate) mod retro;
 pub mod vobj;
 
 fn push_hex(out: &mut Vec<u8>, byte: u8) {
@@ -47,6 +49,8 @@ pub enum Format {
     MachO,
     /// Portable vasm relocatable object for retro processors.
     Vobj,
+    /// o65 relocatable object for the 6502 family.
+    O65,
     /// A flat image of the allocatable sections, with no metadata.
     Binary,
     /// The flat image as Intel HEX records; see [`ihex`].
@@ -68,6 +72,7 @@ impl Format {
             "coff" | "pe" | "win" | "win64" | "win32" => Format::Coff,
             "macho" | "macho64" | "mach-o" => Format::MachO,
             "vobj" => Format::Vobj,
+            "o65" => Format::O65,
             "bin" | "binary" | "raw" => Format::Binary,
             "ihex" | "hex" | "intel-hex" => Format::IntelHex,
             _ => return None,

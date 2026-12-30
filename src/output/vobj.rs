@@ -5,9 +5,7 @@
 use super::{Format, OutputError};
 use crate::arch::{Architecture, Endian};
 use crate::assembler::{Assembler, Relocation};
-use crate::expr::{ExprKind, ExprRef, UnOp};
-use crate::reloc::RelocDesc;
-use crate::section::{FieldEncoding, FixupKind, SectionId, SectionKind};
+use crate::section::SectionKind;
 use crate::symbol::{Binding, SymType, SymbolId, SymbolValue, Visibility};
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -44,115 +42,9 @@ pub fn supports(arch: &dyn Architecture) -> bool {
     cpu(arch).is_some()
 }
 
-// A record carries a mask of the source address bits that the linker
-// places in the low bits of the specified byte or word. Zero internally
-// denotes an unmasked relocation, written as -1 on disk.
-pub(crate) fn relocate(
-    asm: &mut Assembler,
-    section: SectionId,
-    fi: usize,
-    offset: u64,
-    e: ExprRef,
-    k: &FixupKind,
-    out: &mut Vec<Relocation>,
-) {
-    let span = asm.exprs.span(e);
-    let arch = asm.frag_arch(section.0 as usize, fi).0;
-    let Some(target) = cpu(arch).filter(|&t| Some(t) == cpu(asm.target())) else {
-        asm.diags
-            .error(span, "this reference needs a different VOBJ target");
-        return;
-    };
-    let endian = arch.endian();
-    let unit = target.unit;
-    if k.size == 0
-        || k.size > 4
-        || !k.size.is_multiple_of(unit)
-        || !offset.is_multiple_of(unit.into())
-        || k.always_reloc
-        || k.pc_align > 1
-        || asm.find_modifier(e).is_some()
-    {
-        asm.diags.error(span, "this field has no VOBJ relocation");
-        return;
-    }
-    let (inner, mask) = match asm.exprs.get(e).kind {
-        ExprKind::Unary(op, inner) if k.size == 1 && !k.pcrel => match op {
-            UnOp::Low => (inner, 0xff),
-            UnOp::High => (inner, 0xff00),
-            UnOp::Bank => (inner, 0xff0000),
-            _ => (e, 0),
-        },
-        _ => (e, 0),
-    };
-    let v = match asm.eval(inner) {
-        Ok(v) => v,
-        Err(err) => {
-            asm.diags.emit(err.into_diagnostic());
-            return;
-        }
-    };
-    let (Some(symbol), None) = (v.plus, v.minus) else {
-        asm.diags.error(
-            span,
-            "VOBJ requires a symbol plus a constant for this relocation",
-        );
-        return;
-    };
-    let mut addend = v.addend;
-    if k.pcrel {
-        addend = addend.wrapping_sub(i64::from(k.adjust));
-    }
-    // Refer to a section for local labels, including anonymous labels.
-    // Refer to imports and exported definitions by name.
-    let symbol = if asm.symbols.get(symbol).binding == Binding::Local
-        && let Some((sec, at)) = asm.symbol_target_section(symbol)
-    {
-        if !at.is_multiple_of(unit.into()) {
-            asm.diags
-                .error(span, "the target label is between addressable words");
-            return;
-        }
-        addend = addend.wrapping_add((at / u64::from(unit)) as i64);
-        asm.section_symbol(sec)
-    } else {
-        asm.symbols.get_mut(symbol).used = true;
-        symbol
-    };
-    let mut emit = |relative: u8, size: u8, kind| {
-        let mut desc = RelocDesc::of(k);
-        desc.size = size;
-        out.push(Relocation {
-            section,
-            offset: offset + u64::from(relative),
-            symbol: Some(symbol),
-            addend,
-            kind,
-            desc,
-        });
-    };
-    match k.encoding {
-        FieldEncoding::Whole if k.accepts.is_none() => emit(0, k.size, mask),
-        FieldEncoding::Parts(parts) if !k.pcrel && mask == 0 => {
-            for part in parts.iter().filter(|p| p.width != 0) {
-                let size = part.width.div_ceil(8 * unit) * unit;
-                let byte = part.destination / 8;
-                if !part.destination.is_multiple_of(8 * unit) || byte + size > k.size {
-                    asm.diags.error(span, "VOBJ cannot place this split field");
-                    return;
-                }
-                let at = if endian == Endian::Big {
-                    k.size - size - byte
-                } else {
-                    byte
-                };
-                emit(at, size, (part.mask() << part.source) as u32);
-            }
-        }
-        _ => asm
-            .diags
-            .error(span, "cannot represent this instruction field in VOBJ"),
-    }
+pub(super) fn common_unit(arch: &dyn Architecture, target: &dyn Architecture) -> Option<u8> {
+    let a = cpu(arch)?;
+    (cpu(target) == Some(a)).then_some(a.unit)
 }
 
 fn unsupported(message: impl Into<String>) -> OutputError {

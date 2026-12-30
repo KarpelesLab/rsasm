@@ -11,13 +11,14 @@ refs=${RSASM_ORACLES:-$root/target/oracles}/bin
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
+format=vobj
 check() { # cpu link-address caller callee [flat-byte-address [trailing-bss-size]]
   local cpu=$1 base=$2 caller=$3 callee=$4 flat=${5:-$2}
-  echo "linking $cpu at $base"
+  echo "linking $cpu ($format) at $base"
   printf '%s\n' "$caller" > "$tmp/client.s"
   printf '%s\n' "$callee" > "$tmp/server.s"
   for f in client server; do
-    "$rsasm" -a "$cpu" -f vobj -o "$tmp/$f.o" "$tmp/$f.s"
+    "$rsasm" -a "$cpu" -f "$format" -o "$tmp/$f.o" "$tmp/$f.s"
   done
   "$rsasm" -a "$cpu" -f bin --base "$flat" -o "$tmp/flat" "$tmp/client.s" "$tmp/server.s"
   "$refs/vlink" -brawbin1 -Ttext "$base" -o "$tmp/image" "$tmp/client.o" "$tmp/server.o"
@@ -54,3 +55,26 @@ check unsp11 0x120000 $'foo: call ext+2\n goto foo\n ljne ext\n jmp last\n nop\n
 # Code, initialized data, and uninitialized storage. The data refers back
 # to the start of code and the imported routine follows the three-byte LD.
 check z80 0x2000 $' .global start\nstart: ld hl,ext\n .data\n .word start\n .bss\n .space 8\n .text' $' .global ext\next: ret' 0x2000 8
+
+format=o65
+check 6502 0x10f3 $' .import ext\n lda #<(ext+1)\n ldx #>(ext+1)\n jsr ext+5\n jmp after\nafter: bne after' $' .export ext\next: rts'
+"$refs/vasm6502_oldstyle" -quiet -Fo65 -o "$tmp/provider.o" "$tmp/provider.s"
+"$refs/vlink" -brawbin1 -Ttext 0x10f3 -o "$tmp/mixed" "$tmp/client.o" "$tmp/provider.o"
+cmp "$tmp/flat" "$tmp/mixed"
+check 65816 0x123400 $' lda #^ext\n jsl ext\n mvn ext,ext' $' .export ext\next: rtl'
+check 6502 0x2000 $' .export start\nstart: jmp loc\n .space 520\nloc: jsr ext\n lda #<loc\n lda #>loc' $' .export ext\next: rts'
+check 6502 0x1000 $' .export start\nstart: jsr ext\n .data\n .word ext\n .word start\n .bss\n .space 16\n .text' $' .export ext\next: rts' 0x1000 16
+
+# With .zero mapped independently the direct operand and address field
+# must name the same pointer. The reservation has no file payload.
+cat >"$tmp/zp.ld" <<'SCRIPT'
+SECTIONS {
+ .zero 0x40 (NOLOAD) : { *(.zero) }
+ .text 0x8000 : { *(.text) }
+}
+SCRIPT
+printf ' .zeropage\nptr: .res 2\n .text\n lda ptr\n .word ptr\n' > "$tmp/zp.s"
+"$rsasm" -a 6502 -f o65 -o "$tmp/zp.o" "$tmp/zp.s"
+"$refs/vlink" -brawbin1 -T "$tmp/zp.ld" -o "$tmp/zero" "$tmp/zp.o"
+printf '\xa5\x40\x40\x00' > "$tmp/expected"
+cmp "$tmp/expected" "$tmp/zero"

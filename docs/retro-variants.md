@@ -3,6 +3,7 @@
 Build with the `retro` feature and choose the processor with `-a`. These
 targets default to the [8-bit dialect](dialects.md#the-8-bit-dialect).
 Use [flat images](usage.md#flat-images) or [VOBJ](vobj.md) for separate modules.
+Several 6502 variants support [o65](o65.md).
 `z80`, `gbz80` and `z180` also support [ELF32](elf.md#elf32-for-16-bit-code).
 
 ```sh

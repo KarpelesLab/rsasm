@@ -2218,10 +2218,12 @@ impl Assembler {
                             });
                             relocs.extend(marker_relocation(&kind, id, at));
                         }
-                        None if self.options.format == crate::output::Format::Vobj
-                            && self.options.relocatable =>
+                        None if matches!(
+                            self.options.format,
+                            crate::output::Format::Vobj | crate::output::Format::O65
+                        ) && self.options.relocatable =>
                         {
-                            crate::output::vobj::relocate(self, id, fi, at, e, &kind, &mut relocs);
+                            crate::output::retro::relocate(self, id, fi, at, e, &kind, &mut relocs);
                         }
                         // A Mach-O field is filled in by the writer, which
                         // alone knows what each relocation will name.

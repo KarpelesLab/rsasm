@@ -22,8 +22,8 @@ options:
                      deployment target (`x86_64-apple-macos10.6`), which is
                      what asks for a compact unwind table on x86-64
   -f, --format <fmt> output format: elf (default), elf32, elf64, coff,
-                     win64, win32, macho, vobj, bin or ihex. An explicit word size
-                     must agree with the selected architecture
+                     win64, win32, macho, vobj, o65, bin or ihex. An explicit word
+                     size must agree with the selected architecture
   -s, --syntax <s>   initial operand syntax: att (default) or intel
   -d, --dialect <d>  source dialect: gas, nasm, motorola, renesas (CA78K0),
                      ccrl (Renesas CC-RL), ccrh (Renesas CC-RH),
@@ -400,6 +400,9 @@ fn run(args: Args) -> Result<ExitCode, String> {
             arch.name()
         ));
     }
+    if args.format == Format::O65 && !output::o65::supports(&*arch) {
+        return Err(format!("no o65 writer for `{}`", arch.name()));
+    }
     if args.format == Format::Vobj && !output::vobj::supports(&*arch) {
         return Err(format!("no VOBJ writer for `{}`", arch.name()));
     }
@@ -452,6 +455,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
         Format::Elf => output::elf::build(&asm).map_err(|e| e.to_string())?,
         Format::Coff => output::coff::build(&asm).map_err(|e| e.to_string())?,
         Format::MachO => output::macho::build(&asm).map_err(|e| e.to_string())?,
+        Format::O65 => output::o65::build(&asm).map_err(|e| e.to_string())?,
         Format::Vobj => output::vobj::build(&asm).map_err(|e| e.to_string())?,
         Format::Binary => output::raw::build(&asm).map_err(|e| e.to_string())?,
         Format::IntelHex => output::ihex::build(&asm).map_err(|e| e.to_string())?,
@@ -514,6 +518,7 @@ fn format_name(format: Format) -> &'static str {
         Format::Elf => "elf",
         Format::Coff => "coff",
         Format::MachO => "macho",
+        Format::O65 => "o65",
         Format::Vobj => "vobj",
         Format::Binary => "bin",
         Format::IntelHex => "ihex",

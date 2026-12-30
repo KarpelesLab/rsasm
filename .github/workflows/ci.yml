@@ -353,7 +353,7 @@ jobs:
 
       - name: Compare flat images against vasm
         run: tools/vasm-check/run.sh
-      - name: Link VOBJ modules with vlink
+      - name: Link VOBJ and o65 modules with vlink
         run: tools/vobj-check/run.sh
 
       - name: tools/xas-diff/run.sh

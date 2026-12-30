@@ -24,6 +24,7 @@ Use `riscv32` or `riscv64` (also `rv32gc` or `rv64gc`). The narrower
 | `elf` (default), `elf32`, `elf64` | Relocatable object with target-specific metadata | [ELF](elf.md) |
 | `coff`, `win32`, `win64` | Windows object for i386, x86-64 or ARM64 | [PE/COFF](coff.md) |
 | `macho` | Darwin object for i386, x86-64 or arm64 | [Mach-O](macho.md) |
+| `o65` | Relocatable 6502-family object | [o65](o65.md) |
 | `vobj` | Relocatable object for retro processors | [VOBJ](vobj.md) |
 | `bin`, `ihex` | Binary image or Intel HEX records | [Flat images](#flat-images) |
 | `--link` | Executable or shared library for supported ELF and PE targets | [Linking](linking.md) |
@@ -61,8 +62,8 @@ options:
                      deployment target (`x86_64-apple-macos10.6`), which is
                      what asks for a compact unwind table on x86-64
   -f, --format <fmt> output format: elf (default), elf32, elf64, coff,
-                     win64, win32, macho, vobj, bin or ihex. An explicit word size
-                     must agree with the selected architecture
+                     win64, win32, macho, vobj, o65, bin or ihex. An explicit word
+                     size must agree with the selected architecture
   -s, --syntax <s>   initial operand syntax: att (default) or intel
   -d, --dialect <d>  source dialect: gas, nasm, motorola, renesas (CA78K0),
                      ccrl (Renesas CC-RL), ccrh (Renesas CC-RH),

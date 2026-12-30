@@ -29,7 +29,7 @@ pub struct Relocation {
     pub symbol: Option<SymbolId>,
     pub addend: i64,
     /// Architecture-specific relocation type in ELF's numbering, or
-    /// the source bit mask for a VOBJ relocation (zero for a whole field).
+    /// the source bit mask for a VOBJ or o65 relocation (zero for a whole field).
     pub kind: u32,
     /// The same relocation described in terms no format owns, which is what
     /// a writer that numbers relocations differently reads; see
