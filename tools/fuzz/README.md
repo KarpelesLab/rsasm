@@ -4,6 +4,12 @@ A fuzzer per backend. Each generates programs or instructions, assembles
 them with rsasm and with one or two independent references, and compares
 the bytes, the relocations and whether each tool took the input at all.
 
+Treat differences as leads. Check instruction semantics and register
+constraints against the ISA and relocations against the ABI. Both tools
+can accept a problematic instruction or make the same mistake. The
+[verification guide](../../docs/verification.md) lists primary sources
+and examples of independent checks.
+
 ## Running them all
 
 ```console
@@ -201,8 +207,8 @@ batch of 200; a batch with errors is reassembled without the rejected cases.
 Findings are grouped by table row, mutation and prefix, most frequent first,
 each with its shortest example.
 
-rsasm follows GNU as where the references split. The splits it still follows
-llvm-mc on are forms only GNU as accepts and nothing is written in: Intel
+For syntax differences, the x86 backend generally follows GNU as.
+The backend follows LLVM on a few unusual forms, including Intel
 `jmp seg, off` with two operands and `callw` in Intel syntax, `arpl` with a
 32-bit register, `fcoml %st(1)`, suffixed `loopel` and `cmpxchg8bq`, and
 64-bit-mode quirks such as Intel `sysret` being ambiguous without a size.
@@ -315,17 +321,22 @@ assembling, so the disassembler's view is an independent one. `--mutations`
 a number moved past its range, an arrangement or register width swapped, an
 operand dropped.
 
-Each line is assembled by all three a batch at a time: every AArch64
-instruction is one word, so a batch's output splits into lines, and a tool
-that refuses one line of a batch is run again without it. The classes are
-`rsasm` (the references agree and rsasm does not: the findings), `mc-only`
-and `gas-only` (the references disagree and rsasm follows that one), and
-`neither`. The AArch64 corpora follow llvm-mc, except that rsasm refuses the
-out-of-range immediates llvm-mc truncates (`ext v0.8b, v1.8b, v2.8b, #8`),
-as GNU as does, and that it assembles what is unpredictable rather than
-unencodable -- a store-exclusive whose status register is also one of its
-sources (`stxr w0, x0, [x1]`), an `ldraa` that writes back the register it
-loads into -- which llvm-mc refuses and GNU as warns about. `--source gnu` takes the cases from GNU
+Each tool assembles a batch at a time. Every AArch64 instruction is one
+word, so the fuzzer can split the output into individual results. It
+retries a failed batch without the rejected lines. The report uses
+`mc-only`, `gas-only` and `neither` for disagreements between the two
+external assemblers. The `rsasm` class identifies cases to investigate.
+
+The `arm-rule` class checks the Arm ARM's `Unpredictable_LDPOVERLAP`
+constraint independently. For example, GNU as and LLVM 22 can both emit
+`ldnp s8, s8, [x13, #244]`. The fuzzer checks the source registers and
+the Rt and Rt2 fields of the emitted word. It requires rsasm to diagnose
+the identical destinations. Silently accepting that pair is a finding,
+even if the instruction bytes match both tools.
+
+The backend also diagnoses over-wide immediates, store-exclusive status
+registers overlapping their sources and loads with unpredictable
+writeback. The `--source gnu` option takes the cases from GNU
 objdump's disassembly instead, which is how the spellings GNU as source is
 written in get tried. Lines for what the backend leaves out are dropped rather than
 counted: SME's ZA array and lookup tables, predicates as counters, and the

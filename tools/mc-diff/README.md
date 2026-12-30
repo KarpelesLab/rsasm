@@ -1,9 +1,9 @@
 # Differential testing against llvm-mc
 
 `run.sh` assembles a corpus with rsasm and with `llvm-mc -filetype=obj`, then
-compares the `.text` bytes. It is the only oracle that covers every
-architecture in this crate — `tools/gas-diff` checks against GNU as, which is
-usually only installed for the host.
+compares the `.text` bytes. The architecture list in `run.sh` covers
+targets supported by LLVM. See [verification](../../docs/verification.md)
+for other targets and the primary ISA and ABI specifications.
 
 ```console
 $ tools/mc-diff/run.sh            # every architecture that has a corpus
@@ -33,10 +33,9 @@ top of `run.sh`, with any extra llvm-mc flags and a source header put before
 every case. The header is how the x86 variants ask for their mode and syntax:
 `i8086` and `i8086-intel` are 16-bit code in an i386 object (`.code16`), since
 llvm-mc 22 cannot write an object for an `i8086` triple, and the `-intel`
-variants start with `.intel_syntax noprefix`. Where llvm-mc and GNU as
-disagree on x86, rsasm follows GNU as, and the case is commented out in the
-llvm-mc corpus with llvm-mc's answer beside it; the header of each x86 corpus
-lists the kinds of difference.
+variants start with `.intel_syntax noprefix`. The header of each x86 corpus
+lists known differences. A comment beside each exception records the
+other tool's result.
 
 ## Comparing objects
 
@@ -138,14 +137,15 @@ This is not hypothetical. Against LLVM 18 — what the CI image shipped — 9 of
 When moving to a newer LLVM, run the corpus under both versions first and read
 every difference, as above, before deciding which side is right.
 
-## What this is and is not
+## Interpreting a comparison
 
-A matching byte string means rsasm agrees with LLVM about an encoding. It does
-**not** mean the instruction is the best choice, and where two encodings are
-equally valid the two assemblers may legitimately disagree — alignment padding
-is the standing example. Record deliberate divergences as a comment in the
-corpus rather than deleting the case.
+Agreement is useful evidence for compatibility. Two encodings may both
+be legal, for example when filling alignment padding. Both assemblers
+can also accept operands that the ISA classifies as unpredictable.
 
-Expectations in `tests/` should be *derived* from a run of this script, never
-the other way round: a hermetic test can only confirm that rsasm still agrees
-with what rsasm said last time.
+Check the specification before changing an expected result. Add a
+self-contained test for the required register fields, relocation behavior
+or diagnostic. Keep a note beside intentional differences in the corpus.
+For example, the AArch64 positive corpus uses distinct load destinations.
+The [rejection tests](../../tests/aarch64.rs) cover identical destinations,
+including pairs that LLVM 22 assembles.

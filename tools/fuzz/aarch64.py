@@ -330,12 +330,16 @@ def same(a, b):
 def classify(line, mc, gas, rs):
     if rs[0] == "crash":
         return "rsasm"
-    # Arm ARM Unpredictable_LDPOVERLAP. Check the register identities
-    # independently, since both tools can assemble these pairs.
-    if re.fullmatch(r"lda?xp\s+([wx](?:[0-9]|[12][0-9]|30|zr)),\s*\1,\s*\[(?:x(?:[0-9]|[12][0-9]|30)|sp)\]", line):
-        if rs[0] == "err" and "unpredictable" in rs[1]:
-            return "arm-rule"
-        return "rsasm"
+    # Arm ARM Unpredictable_LDPOVERLAP. When both assemblers emit
+    # the same load pair, check the source AND decode Rt and Rt2. The
+    # architecture constrains equal destinations, including SIMD pairs.
+    if mc[0] == "ok" and same(mc, gas) and re.match(
+            r"^(?:ldp|ldpsw|ldnp|ldxp|ldaxp)\s+([wxsdq](?:[0-9]+|zr)),\s*\1,", line):
+        word = mc[1]
+        if (word & 31) == ((word >> 10) & 31):
+            if rs[0] == "err" and "unpredictable load into identical registers" in rs[1]:
+                return "arm-rule"
+            return "rsasm"
     if same(mc, gas):
         return "agree" if same(rs, mc) else "rsasm"
     if same(rs, mc):
