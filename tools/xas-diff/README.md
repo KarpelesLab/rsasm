@@ -59,6 +59,7 @@ copy, put it at `$RSASM_ORACLES/src/vasm.tar.gz` (by default
 | `78k0` | `78k0`, CA78K0 syntax | `asl -cpu 78070`, converted by `p2bin` |
 | `powerpc64` / `powerpc64le` | `powerpc64` / `powerpc64le` | `powerpc64-linux-gnu-as -a64 -mfuture` with `-mbig` / `-mlittle`, both on `powerpc64.txt`; see [PowerPC](#powerpc) |
 | `powerpc` | `powerpc`, relocations only | `powerpc64-linux-gnu-as -a32 -mfuture` |
+| `ppcvle` | 16-bit and 32-bit VLE | `powerpc64-linux-gnu-as -a32 -mbig -mvle` |
 | `i8051` | `8051`, 8-bit syntax | `asl -cpu 8051` after its `stddef51.inc`, converted by `p2bin` |
 | `i8051-sdas` | `8051`, 8-bit syntax | `sdas8051`, linked by `sdld` into Intel HEX |
 | `i8051-hex` | `8051`, 8-bit syntax, `-f ihex` | `asl -cpu 8051`, converted by `p2hex`; the text is compared |
@@ -201,6 +202,12 @@ writing a read-only register, is a warning in both GNU as and rsasm, and an
 error in llvm-mc.
 
 ## PowerPC
+
+Run `tools/xas-diff/run.sh ppcvle` to compare all VLE forms with GNU as.
+The generated corpus covers each entry in the VLE table and includes
+the optional condition fields, levels and rotate mask spellings. The
+programs add short branches, long branches and alignment padding.
+Regenerate the corpus with `tools/tables/powerpc_classic.py corpus`.
 
 llvm-mc is the reference for PowerPC, in `tools/mc-diff`. GNU as is here as a
 second opinion on the AltiVec, VSX and POWER8-10 instructions, whose table

@@ -263,6 +263,7 @@ The generic `powerpc` and `powerpc64` targets retain their broader tables.
 | `ppc860` | 8xx with model-specific special registers |
 | `booke`, `e300` | Book E and e300 dialects |
 | `e500`, `e500mc` | e500 with SPE and embedded floating point, e500mc without SPE |
+| `ppcvle` | [VLE instructions, relocations and examples](powerpc-vle.md) |
 
 Family names `ppc40x`, `ppc6xx`, `ppc7xx` and `ppc7xxx` select the 403,
 603, 750 and 7400 respectively. Choose `-a ppc620` for a 64-bit 620

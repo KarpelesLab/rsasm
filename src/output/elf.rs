@@ -420,7 +420,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             },
             flags: match attributes.get(name.as_str()) {
                 Some(&(_, sh_flags)) => sh_flags,
-                None => elf_flags(&s.flags),
+                None => elf_flags(&s.flags) | s.elf_processor_flags,
             },
             addr: 0,
             offset: 0,

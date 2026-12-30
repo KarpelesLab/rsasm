@@ -1,0 +1,30 @@
+=== halfword-aligned branch and split relocations
+ .text
+ .p2align 1
+ se_b target
+ e_bl target
+ e_beq 2,target
+ e_lis 3,x@ha
+ e_or2i 3,x@l
+ e_add2is 3,x@h
+ e_add2i. 4,x@l
+ e_li 7,x@l
+ e_add16i 7,0,small@sda21
+ e_add16i 7,0,small@sda21@l
+ se_blr
+=== small data halves
+ .text
+ .p2align 1
+ e_lis 3,x@sdarel@ha
+ e_or2i 3,x@sdarel@l
+ e_add2is 4,x@sdarel@h
+ e_add2i. 4,x@sdarel@l
+=== refused: short branch beyond the signed byte field
+ se_b target
+ .space 254
+target:
+ se_blr
+=== refused: middle register on short load
+ se_lwz 10,4(1)
+=== refused: unscaled word displacement
+ se_lwz 25,3(1)

@@ -19,7 +19,7 @@ availability and processor-specific differences.
 | Virtual processors | `sweet16`, `tr3200` | [SWEET16](classic.md#apple-ii-sweet16) and [TR3200](classic.md#trillek-tr3200) |
 | IA-32 and early Arm | `ia32`, `8086`, `80386`, `armv1` through `armv4`, `armv4t`, `thumbv4t` | [Processor profiles](classic-variants.md) |
 | Motorola 68k and ColdFire | `68000` through `68060`, `68020,68881,68851`, `cpu32`, `68080`, `cfv2`, `cfv3`, `cfv4`, `cfv4e`, `mcf5475` | [Processor profiles](classic-variants.md) and [ColdFire models](../tools/vasm-check/coldfire.txt) |
-| IBM POWER and PowerPC | `power`, `ppc403`, `ppc405`, `ppc440`, `ppc460`, `ppc601`, `ppc750`, `ppc7400`, `ppc860`, `booke`, `e300`, `e500` | [Processor profiles](classic-variants.md) |
+| IBM POWER and PowerPC | `power`, `ppc403`, `ppc405`, `ppc440`, `ppc460`, `ppc601`, `ppc750`, `ppc7400`, `ppc860`, `booke`, `e300`, `e500`, `ppcvle` | [Processor profiles](classic-variants.md) and [VLE](powerpc-vle.md) |
 
 The first seven rows use the `retro` Cargo feature and produce
 [flat images](usage.md#flat-images) or [VOBJ objects](vobj.md). See the

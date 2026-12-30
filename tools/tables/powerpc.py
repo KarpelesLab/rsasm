@@ -44,7 +44,7 @@ BASE = os.path.join(ROOT, "src", "arch", "powerpc", "insn.rs")
 # ============================================================================
 
 
-def read_binutils(profiles=False):
+def read_binutils(profiles=False, vle=False):
     """The operand table, name -> {mask, shift, insert, flags}, and the opcode
     entries, each {name, word, mask, cpu, ops}, with every expression
     evaluated."""
@@ -101,7 +101,10 @@ def read_binutils(profiles=False):
                             "cpu": parts[2], "deprecated": parts[3], "ops": ops})
         return out
 
-    ops = opcodes(tab_start, pfx_start) + opcodes(pfx_start, vle_start)
+    if vle:
+        ops = opcodes(vle_start, find("const unsigned int vle_num_opcodes"))
+    else:
+        ops = opcodes(tab_start, pfx_start) + opcodes(pfx_start, vle_start)
 
     # Evaluate every opcode, mask and operand expression with the file's own
     # macro definitions.

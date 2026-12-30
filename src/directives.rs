@@ -1163,9 +1163,12 @@ impl Assembler {
         // named twice: `.section .data,"awT"` leaves `.data` the ordinary
         // data section rather than making it thread-local.
         let mut standing = matches!(text.as_str(), ".text" | ".data" | ".bss");
+        let mut processor_flags = 0;
         if cur.eat_punct(Punct::Comma).is_some() {
             if let Some(s) = self.expect_string(cur, "of section flags") {
-                let written = parse_flags(&String::from_utf8_lossy(&s));
+                let letters = String::from_utf8_lossy(&s);
+                let written = parse_flags(&letters);
+                processor_flags = self.arch.elf_section_flags(&letters);
                 // A grouped .text, .data or .bss is distinct from the
                 // section of that name already open outside the group.
                 standing &= !written.group;
@@ -1233,6 +1236,7 @@ impl Assembler {
         // A bare reopen must not clear the original entry size.
         let section = self.section_mut(id);
         if !section.explicit {
+            section.elf_processor_flags |= processor_flags;
             if let Some(n) = entsize {
                 section.entsize = n;
             }

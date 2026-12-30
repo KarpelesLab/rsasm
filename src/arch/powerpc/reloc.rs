@@ -166,6 +166,26 @@ pub const GOT_TLSLD_PCREL34: u32 = 149;
 pub const GOT_TPREL_PCREL34: u32 = 150;
 pub const GOT_DTPREL_PCREL34: u32 = 151;
 
+/// PowerPC32 Variable Length Encoding (VLE). Split immediate
+/// relocations cover the whole instruction word.
+pub const VLE_REL8: u32 = 216;
+pub const VLE_REL15: u32 = 217;
+pub const VLE_REL24: u32 = 218;
+pub const VLE_LO16A: u32 = 219;
+pub const VLE_LO16D: u32 = 220;
+pub const VLE_HI16A: u32 = 221;
+pub const VLE_HI16D: u32 = 222;
+pub const VLE_HA16A: u32 = 223;
+pub const VLE_HA16D: u32 = 224;
+pub const VLE_SDA21: u32 = 225;
+pub const VLE_SDA21_LO: u32 = 226;
+pub const VLE_SDAREL_LO16A: u32 = 227;
+pub const VLE_SDAREL_LO16D: u32 = 228;
+pub const VLE_SDAREL_HI16A: u32 = 229;
+pub const VLE_SDAREL_HI16D: u32 = 230;
+pub const VLE_SDAREL_HA16A: u32 = 231;
+pub const VLE_SDAREL_HA16D: u32 = 232;
+
 /// The relocation a thread-local modifier on a `size`-byte data reference
 /// selects: `.long sym@dtpmod` in a 32-bit object, `.quad` in a 64-bit one.
 /// The three exist only at the width of a pointer, and GNU as refuses any

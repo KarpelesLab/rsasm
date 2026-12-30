@@ -1,11 +1,9 @@
 //! PowerPC, 32- and 64-bit, big and little endian. `EM_PPC` / `EM_PPC64`.
 //!
-//! Three targets share one backend, differing only in pointer width and byte
-//! order: `powerpc` (32-bit big endian), `powerpc64` (64-bit big endian) and
-//! `powerpc64le`. The instruction encodings are identical in all three — a
-//! PowerPC instruction word is the same 32 bits whichever way round it is
-//! written to memory — so the only thing byte order changes is [`Endian`], and
-//! everything the core writes goes through that.
+//! Processor profiles share the generic `powerpc` (32-bit big endian),
+//! `powerpc64` (64-bit big endian) and `powerpc64le` object formats. VLE
+//! adds short and long encodings in 32-bit big-endian sections. POWER10
+//! prefixed instructions are pairs of 32-bit words in target byte order.
 //!
 //! Two things about PowerPC assembly shape the code here. First, register
 //! operands are conventionally bare numbers: nothing in `add 3, 4, 5` says
@@ -17,6 +15,7 @@
 //! rather than a rewriting pass, so a bad operand is reported against the
 //! mnemonic the programmer actually wrote.
 
+mod apu;
 mod classic;
 mod classic_table;
 pub mod encode;
@@ -33,6 +32,9 @@ use crate::arch::{
 use crate::dwarf::{CfiTarget, DwarfTarget, Flavor, cfi, numbered_register};
 use crate::lexer::Punct;
 use crate::section::Variant;
+
+/// NXP VLEPIM section 2.1. Each code section has its own encoding.
+const SHF_PPC_VLE: u64 = 0x1000_0000;
 
 pub const NAMES: &[&str] = &[
     "powerpc",
@@ -57,6 +59,7 @@ pub const NAMES: &[&str] = &[
     "e300",
     "e500",
     "e500mc",
+    "ppcvle",
 ];
 
 pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
@@ -70,7 +73,15 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
                 || name.starts_with("power")
                 || matches!(
                     name,
-                    "pwr" | "pwr2" | "pwrx" | "booke" | "book-e" | "e300" | "e500" | "e500mc"
+                    "pwr"
+                        | "pwr2"
+                        | "pwrx"
+                        | "booke"
+                        | "book-e"
+                        | "e300"
+                        | "e500"
+                        | "e500mc"
+                        | "vle"
                 ))
             {
                 return None;
@@ -150,6 +161,9 @@ impl Architecture for PowerPc {
         if Some(profile) == classic::profile("620") && self.bits() == 32 {
             return Err("select -a ppc620 for 64-bit PowerPC 620 code".into());
         }
+        if Some(profile) == classic::profile("vle") && self.bits() != 32 {
+            return Err("VLE needs a 32-bit PowerPC target".into());
+        }
         state.cpu_features[0] = u64::from(profile);
         Ok(true)
     }
@@ -216,6 +230,18 @@ impl Architecture for PowerPc {
         }
     }
 
+    fn elf_section_flags(&self, letters: &str) -> u64 {
+        if self.bits() == 32 && letters.contains('v') {
+            SHF_PPC_VLE
+        } else {
+            0
+        }
+    }
+
+    fn elf_attributes(&self, state: &ArchState) -> Vec<crate::arch::AttrSection> {
+        apu::attributes(state)
+    }
+
     fn align_is_log2(&self) -> bool {
         true
     }
@@ -235,11 +261,17 @@ impl Architecture for PowerPc {
     /// at 1.
     fn section_align(
         &self,
-        _state: &ArchState,
+        state: &ArchState,
         name: &str,
-        _flags: &crate::section::SectionFlags,
+        flags: &crate::section::SectionFlags,
     ) -> u64 {
-        if name == ".text" { 4 } else { 1 }
+        if flags.exec && classic::selected(state) == Some("vle") {
+            2
+        } else if name == ".text" {
+            4
+        } else {
+            1
+        }
     }
 
     fn data_reloc(&self, size: u8, pcrel: bool) -> Option<u32> {
@@ -297,10 +329,10 @@ impl Architecture for PowerPc {
         }
     }
 
-    /// llvm-mc's conventions, as for every PowerPC encoding: addresses in
-    /// the line table and CFA advances counted in four-byte instructions.
-    fn dwarf(&self, _state: &ArchState, _format: crate::output::Format) -> DwarfTarget {
+    /// A file with VLE code can have halfword line and CFA advances.
+    fn dwarf(&self, state: &ArchState, _format: crate::output::Format) -> DwarfTarget {
         let wide = self.bits() == 64;
+        let vle = classic::selected(state) == Some("vle") || apu::Apu::Vle.used(state);
         DwarfTarget {
             cfi: Some(CfiTarget {
                 data_align: if wide { -8 } else { -4 },
@@ -310,7 +342,7 @@ impl Architecture for PowerPc {
                 eh_frame_align: if wide { 8 } else { 4 },
                 cie_version: 1,
             }),
-            ..DwarfTarget::lines_only(Flavor::Llvm, 4)
+            ..DwarfTarget::lines_only(Flavor::Llvm, if vle { 2 } else { 4 })
         }
     }
 
@@ -337,8 +369,16 @@ impl Architecture for PowerPc {
             .or_else(|| numbered_register(name, "v", 31).map(|n| 77 + n))
     }
 
-    fn nop_fill(&self, _state: &ArchState, len: u64) -> Vec<u8> {
-        encode::nop_bytes(self.endian(), len as usize)
+    fn nop_fill(&self, state: &ArchState, len: u64) -> Vec<u8> {
+        if classic::selected(state) == Some("vle") {
+            let mut out = vec![0; len as usize];
+            for word in out.rchunks_exact_mut(2) {
+                word.copy_from_slice(&[0x44, 0]); // se_nop
+            }
+            out
+        } else {
+            encode::nop_bytes(self.endian(), len as usize)
+        }
     }
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
@@ -381,6 +421,28 @@ impl Architecture for PowerPc {
         let variant = encode::Encoder::new(cx, self.endian())
             .prediction(prediction)
             .encode(&resolved, &ops, req.span)?;
+        if self.bits() == 32 {
+            let section = &cx.sections[cx.section.0 as usize];
+            let selected = classic::selected(cx.state);
+            let vle = selected == Some("vle");
+            let marked = section.elf_processor_flags & SHF_PPC_VLE != 0;
+            if marked != vle && (marked || section.has_instructions) {
+                cx.error(
+                    req.mnemonic_span,
+                    "place VLE and ordinary PowerPC code in separate sections",
+                );
+                return None;
+            }
+            if vle && !marked {
+                cx.requests.push(Request::ElfProcessorFlags(SHF_PPC_VLE));
+                cx.requests.push(Request::RecordAlign(2));
+            }
+            if let Some(apu) = resolved.def.apu
+                && matches!(selected, Some("vle" | "e500" | "e500mc"))
+            {
+                apu.record(cx.state);
+            }
+        }
         // A prefixed instruction may not straddle a 64-byte boundary, where
         // the two words could land on different pages. Both references pad
         // one that would with a no-op in front, and give the section the

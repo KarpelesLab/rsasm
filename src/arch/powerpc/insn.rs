@@ -1,6 +1,6 @@
 //! The PowerPC instruction table.
 //!
-//! Every instruction is a 32-bit word made of fixed opcode bits plus a handful
+//! A typical instruction is a 32-bit word made of fixed opcode bits plus a handful
 //! of fields at known positions, so a definition is just the word with its
 //! fields zeroed plus a list saying which operand goes where. [`F`] names the
 //! fields; the bit positions live in [`super::encode`]. POWER10's prefixed
@@ -60,6 +60,10 @@ pub enum F {
     NegSimm,
     /// Unsigned 16-bit immediate in bits 16:31.
     Uimm,
+    /// Fields specific to the Variable Length Encoding extension.
+    Vle(VleField),
+    /// MB and ME written as one 32-bit mask.
+    Mask32,
     /// M-form rotate fields: SH in 16:20, MB in 21:25, ME in 26:30.
     Sh5,
     Mb5,
@@ -227,6 +231,30 @@ pub enum Rot2 {
     Insrdi,
 }
 
+/// The VLE fields that cannot use an ordinary PowerPC encoding.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum VleField {
+    Rx,
+    Ry,
+    Arx,
+    Ary,
+    Offset5,
+    Crd,
+    Crs,
+    Mem8,
+    MemScaled(u8),
+    Sci8,
+    NegSci8,
+    UimmA,
+    UimmD,
+    SimmD,
+    NegSimmD,
+    Li20,
+    Rel8,
+    Rel15,
+    Rel24Vle,
+}
+
 /// The instruction takes the `.` suffix, setting Rc (bit 31).
 pub const RC: u8 = 1 << 0;
 /// The instruction takes the `o` suffix, setting OE (bit 21).
@@ -251,6 +279,14 @@ pub struct Def {
     pub word: u64,
     pub ops: &'static [F],
     pub flags: u8,
+    pub(super) apu: Option<super::apu::Apu>,
+}
+
+impl Def {
+    pub(super) const fn with_apu(mut self, apu: super::apu::Apu) -> Self {
+        self.apu = Some(apu);
+        self
+    }
 }
 
 /// What a mnemonic resolved to, including the suffixes stripped off it.
@@ -312,6 +348,7 @@ pub(super) const fn d(name: &'static str, word: u64, ops: &'static [F], flags: u
         word,
         ops,
         flags,
+        apu: None,
     }
 }
 

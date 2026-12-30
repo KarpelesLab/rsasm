@@ -190,6 +190,9 @@ impl Assembler {
                         .diags
                         .error(span, "`.machine pop` without a matching push"),
                 },
+                Request::ElfProcessorFlags(flags) => {
+                    self.cur_section().elf_processor_flags |= flags;
+                }
                 Request::RecordAlign(align) => {
                     let s = self.cur_section();
                     s.align = s.align.max(align);

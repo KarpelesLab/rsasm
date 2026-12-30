@@ -1,10 +1,12 @@
-//! Turning a matched instruction definition into its 32-bit word.
+//! Turning a matched instruction definition into its encoded bytes.
 //!
 //! Everything here works on one word. Bit positions are given the way the
 //! PowerPC manuals give them — numbered from the most significant bit, so
 //! "bits 16:20" is the five-bit field whose least significant bit is word bit
 //! 11 — and `at` does that conversion once, so the rest of the file can name
 //! fields the way the manual does.
+
+mod vle;
 
 use super::insn::{Def, F, OPT1, OPTL, Resolved, Rot, Rot2, VRC};
 use super::operand::{Mem, Operand, OperandKind, Value};
@@ -149,6 +151,8 @@ impl<'c, 'a> Encoder<'c, 'a> {
             let mut b = self.endian.bytes(self.word >> 32, 4);
             b.extend_from_slice(&self.endian.bytes(self.word & 0xffff_ffff, 4));
             b
+        } else if self.mnemonic.starts_with("se_") {
+            self.endian.bytes(self.word, 2)
         } else {
             self.endian.bytes(self.word, 4)
         };
@@ -170,6 +174,8 @@ impl<'c, 'a> Encoder<'c, 'a> {
         let short = full.saturating_sub(1);
         let pat = if ops.len() == full {
             def.ops
+        } else if ops.len() == 4 && def.name == "rlwinm" {
+            &[F::Ra, F::Rt, F::Sh5, F::Mask32]
         } else if def.flags & (OPT1 | OPTL) == OPT1 | OPTL && ops.len() < full {
             // Conditional LR/CTR aliases take either zero operands,
             // a condition field, or a field followed by BH.
@@ -296,6 +302,27 @@ impl<'c, 'a> Encoder<'c, 'a> {
                 ),
                 None => {}
             },
+            F::Vle(field) => self.vle(field, op),
+            F::Mask32 => {
+                let Some(v) = self.constant(op, "bit mask") else {
+                    return;
+                };
+                let bits = v as u32;
+                // MB and ME describe a single circular run of ones. A full
+                // mask has no edge and uses the canonical 0,31 pair.
+                let begin = bits & !bits.rotate_right(1);
+                let end = bits & !bits.rotate_left(1);
+                if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&v) {
+                    self.reject(op, "bit mask must fit in 32 bits");
+                } else if bits == u32::MAX {
+                    self.put(ME, Some(31));
+                } else if !begin.is_power_of_two() {
+                    self.reject(op, "bit mask must contain one contiguous run of set bits");
+                } else {
+                    self.put(FRC, Some(begin.leading_zeros()));
+                    self.put(ME, Some(end.leading_zeros()));
+                }
+            }
             F::Sh5 => {
                 let v = self.small(op, 31, "shift count");
                 self.put(RB, v);
@@ -790,9 +817,10 @@ impl<'c, 'a> Encoder<'c, 'a> {
 
     fn constant(&mut self, op: &Operand, what: &str) -> Option<i64> {
         match Self::plain(op) {
-            Some(Value::Expr(e)) => match self.cx.constant(e) {
-                Some(v) => Some(v),
-                None => {
+            Some(Value::Expr(e)) => match self.halfword_value(op, e) {
+                Folded::Plain(v) | Folded::Truncated(v) => Some(v),
+                Folded::Invalid => None,
+                Folded::Symbolic => {
                     self.reject(op, format!("{what} must be a constant"));
                     None
                 }
@@ -1098,6 +1126,25 @@ impl<'c, 'a> Encoder<'c, 'a> {
         // `R_PPC_*` does not define.
         let split = disp != Disp::D && self.cx.state.bits == 64;
         let name = self.modifier(e);
+        if matches!(self.mnemonic, "e_add16i" | "e_la")
+            && matches!(name.as_deref(), Some("sda21" | "sda21@l"))
+        {
+            let r = if name.as_deref() == Some("sda21") {
+                reloc::VLE_SDA21
+            } else {
+                reloc::VLE_SDA21_LO
+            };
+            self.fixups.push(Fixup {
+                offset: 0,
+                expr: e,
+                span,
+                kind: FixupKind::data(4)
+                    .with_reloc(r)
+                    .link(LinkValue::LinkerOnly(SDA))
+                    .linker_only(),
+            });
+            return;
+        }
         let Some(half) = halfword_modifier(name.as_deref()) else {
             let name = name.unwrap_or_default();
             self.cx.error(

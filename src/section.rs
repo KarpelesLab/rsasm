@@ -733,6 +733,8 @@ pub struct Section {
     pub name: Name,
     pub kind: SectionKind,
     pub flags: SectionFlags,
+    /// Target-specific ELF sh_flags, for example SHF_PPC_VLE.
+    pub(crate) elf_processor_flags: u64,
     /// Required alignment of the section itself.
     pub align: u64,
     /// Whether a source directive explicitly opened this section. An empty
@@ -798,6 +800,7 @@ impl Section {
             name,
             kind,
             flags,
+            elf_processor_flags: 0,
             align: 1,
             explicit: false,
             entsize: 0,

@@ -44,7 +44,7 @@ pub(super) fn legacy_prediction(state: &ArchState) -> bool {
 pub(super) fn supports_extra_sprg(state: &ArchState) -> bool {
     matches!(
         selected(state),
-        Some("405" | "440" | "booke" | "e500" | "e500mc")
+        Some("405" | "440" | "booke" | "e500" | "e500mc" | "vle")
     )
 }
 

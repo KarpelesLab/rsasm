@@ -153,6 +153,7 @@ thumb|thumb|gas|arm-none-eabi-as -march=armv7ve -mfpu=neon-vfpv4 -mthumb|elf:.te
 powerpc64|powerpc64|gas|powerpc64-linux-gnu-as -a64 -mbig -mfuture|elf:.text
 powerpc64le|powerpc64le|gas|powerpc64-linux-gnu-as -a64 -mlittle -mfuture|elf:.text|powerpc64
 powerpc|powerpc|gas|powerpc64-linux-gnu-as -a32 -mbig -mfuture|elf:.text
+ppcvle|ppcvle|gas|powerpc64-linux-gnu-as -a32 -mbig -mvle|elf:.text
 avr|avr|gas|avr-elf-as|elf:.text
 avr51|avr51|gas|avr-elf-as -mmcu=avr51|elf:.text
 avrxmega|atxmega128a1u|gas|avr-elf-as -mmcu=atxmega128a1u|elf:.text

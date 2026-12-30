@@ -1,0 +1,27 @@
+=== short and long branches with forward and backward labels
+start:
+ se_nop
+ se_beq done
+ e_bne 3,start
+ e_bl done
+ se_b start
+done:
+ se_blr
+=== short instruction padding
+ se_nop
+ .p2align 3
+ se_blr
+=== split immediates and shifts
+ e_lis 3,0x1234f002@ha
+ e_li 4,0x1234f002@l
+ e_addi 5,6,0xffabffff
+ e_subi 7,8,0x100
+ e_rlwinm 9,10,11,0xff0000ff
+=== mix compressed and ordinary instructions
+ se_mflr 31
+ e_stwu 1,-32(1)
+ add 3,3,4
+ se_lwz 5,12(1)
+ e_add16i 1,1,32
+ se_mtlr 31
+ se_blr

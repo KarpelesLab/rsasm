@@ -245,6 +245,8 @@ pub enum Request {
     /// Raises the section's alignment to at least this many bytes, without
     /// padding anything: GNU as's `record_alignment`.
     RecordAlign(u64),
+    /// Mark an instruction set that needs a section attribute in ELF.
+    ElfProcessorFlags(u64),
     /// Save or restore the selected processor within the active backend.
     /// PowerPC uses these for `.machine push` and `.machine pop`.
     PushCpu(usize),
@@ -1523,6 +1525,11 @@ pub trait Architecture {
         _flags: &crate::section::SectionFlags,
     ) -> u64 {
         1
+    }
+
+    /// Target-specific ELF `.section` flag letters, such as PowerPC VLE's `v`.
+    fn elf_section_flags(&self, _letters: &str) -> u64 {
+        0
     }
 
     /// `e_flags` for ELF output, given the state at the end of the source.
