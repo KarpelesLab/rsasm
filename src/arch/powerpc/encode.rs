@@ -136,6 +136,20 @@ impl<'c, 'a> Encoder<'c, 'a> {
                 self.failed = true;
             }
         }
+        if !self.failed && matches!(self.mnemonic, "lq" | "plq" | "lqarx") {
+            // Only the even register must differ from the base and index.
+            // The exception includes RTp=RA=0, even when R selects the PC.
+            let rt = (self.word >> RT) & 31;
+            if rt == (self.word >> RA) & 31
+                || self.mnemonic == "lqarx" && rt == (self.word >> RB) & 31
+            {
+                self.cx.error(
+                    span,
+                    "quadword load target must differ from the base and index",
+                );
+                self.failed = true;
+            }
+        }
         // Power ISA 3.1C, Book I §7.6. The four VSRs backing the target
         // accumulator cannot be inputs to a GER. The Dense Math Facility
         // (dm... and pmdm... spellings) separates these register files.
@@ -211,6 +225,17 @@ impl<'c, 'a> Encoder<'c, 'a> {
             return None;
         };
 
+        // A prefixed memory operand written without (RA) or the optional
+        // R operand uses RA=0 and R=1 (Book I, e.g. plq RTp,D).
+        if let [first, F::MemD34] = pat
+            && let [reg, disp] = ops
+            && matches!(disp.kind, OperandKind::Value(_))
+        {
+            self.field(*first, std::slice::from_ref(reg));
+            self.word |= 1 << PFX_R;
+            self.imm34(disp, false);
+            return Some(());
+        }
         let mut rest = ops;
         for f in pat {
             let (group, tail) = rest.split_at(arity(*f).min(rest.len()));
@@ -295,6 +320,21 @@ impl<'c, 'a> Encoder<'c, 'a> {
             F::Fc => {
                 let v = self.fpr(op);
                 self.put(FRC, v);
+            }
+            F::Rtp | F::Ftp | F::Fap | F::Fbp => {
+                let (reg, slot) = match f {
+                    F::Rtp => (self.gpr(op), RT),
+                    F::Fap => (self.fpr(op), RA),
+                    F::Fbp => (self.fpr(op), RB),
+                    _ => (self.fpr(op), RT),
+                };
+                if reg.is_some_and(|n| n & 1 != 0) {
+                    self.reject(
+                        op,
+                        "a register pair must start at an even-numbered register",
+                    );
+                }
+                self.put(slot, reg);
             }
             F::Simm => self.imm16(op, Range16::Signed),
             F::SimmU => self.imm16(op, Range16::Either),

@@ -84,3 +84,87 @@ fn vsx_aes_pairs_and_galois_field_selector() {
         ("xxgfmul128 1,2,3,2", "0 to 1"),
     ]);
 }
+
+#[test]
+fn decimal_floating_point_uses_pairs_only_for_quad_operands() {
+    // Book I §5. The significance count in drrndq uses a single FPR while its
+    // destination and significand each use an even-odd pair.
+    words(&[
+        ("dadd f3,f2,f1", "ec620804"),
+        ("daddq. f2,f4,f6", "fc443005"),
+        ("dquaiq. -16,8,10,3", "fd105687"),
+        ("dtstsfiq cr4,63,28", "fe3fe546"),
+        ("dcffixqq f16,v31", "fe00ffc4"),
+        ("dctfixqq v31,f30", "ffe1f7c4"),
+        ("drrndq 6,3,30,3", "fcc3f646"),
+        ("ddedpdq 3,2,30", "fc58f284"),
+    ]);
+    reject(&[
+        ("daddq 1,2,4", "even-numbered"),
+        ("dcmpoq 0,3,4", "even-numbered"),
+        ("drrndq 6,3,31,3", "even-numbered"),
+        ("dquaiq 16,8,10,3", "-16 to 15"),
+        ("dtstsfiq 0,64,2", "0 to 63"),
+        ("dctfixqq f2,f4", "vector register"),
+    ]);
+}
+
+#[test]
+fn quadword_gpr_pairs_and_displacements() {
+    // Book I §3.3 and Book II §4.6. The excluded register is RTp itself.
+    // RTp+1 is legal as an address register, as are both halves on stores.
+    words(&[
+        ("lq 2,16(3)", "e0430010"),
+        ("stq 30,-4(1)", "fbc1fffe"),
+        ("lqarx r2,r3,r5", "7c432a28"),
+        ("lqarx 2,3,5,1", "7c432a29"),
+        ("stqcx. 30,0,30", "7fc0f16d"),
+        ("plq 30,-5(3),0", "0403ffffe3c3fffb"),
+        ("plq 2,16", "04100000e0400010"),
+        ("pstq 0,1(2)", "04000000f0020001"),
+        ("pld 5,16", "04100000e4a00010"),
+    ]);
+    reject(&[
+        ("lq 0,0(0)", "must differ"),
+        ("lqarx 4,4,3", "must differ"),
+        ("lqarx 4,3,4", "must differ"),
+        ("plq 0,4", "must differ"),
+        ("plq 4,0(4)", "must differ"),
+        ("stqcx. 3,4,5", "even-numbered"),
+        ("lq 2,4(3)", "multiple of 16"),
+        ("stq 2,2(3)", "multiple of 4"),
+        ("pstq 2,0(3),1", "base register"),
+        ("plq 2,16,1", "memory operand"),
+    ]);
+    for src in [
+        "lq 2,16(3)",
+        "stq 2,4(3)",
+        "lqarx 2,3,4",
+        "stqcx. 2,3,4",
+        "plq 2,16",
+        "pstq 2,16",
+    ] {
+        assert!(errors_for("powerpc", &format!("{src}\n")).contains("64-bit instruction"));
+    }
+}
+
+#[test]
+fn prefixed_and_halfword_quadword_relocations() {
+    for arch in ["powerpc64", "powerpc64le"] {
+        let asm = assemble_for(
+            arch,
+            "plq 2,sym@pcrel\npstq 2,sym(3)\nlq 2,sym@l(3)\nstq 2,sym(3)\n",
+        );
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let relocations: Vec<_> = asm.relocs.iter().map(|r| (r.offset, r.kind)).collect();
+        let half = if arch == "powerpc64" { 2 } else { 0 };
+        assert_eq!(
+            relocations,
+            [(0, 132), (8, 128), (16 + half, 57), (20 + half, 56)]
+        );
+    }
+}

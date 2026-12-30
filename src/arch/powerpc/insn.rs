@@ -50,6 +50,11 @@ pub enum F {
     Fa,
     Fb,
     Fc,
+    /// GPR or FPR pairs named by their first, even-numbered register.
+    Rtp,
+    Ftp,
+    Fap,
+    Fbp,
     /// Signed 16-bit immediate in bits 16:31.
     Simm,
     /// A 16-bit immediate that may be written signed or unsigned. Only the

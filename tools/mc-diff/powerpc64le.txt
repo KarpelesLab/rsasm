@@ -2191,6 +2191,160 @@ xxgfmul128gcm 1, 2, 3
 xxgfmul128gcm 63, 40, 52
 xxgfmul128xts 1, 2, 3
 xxgfmul128xts 63, 40, 52
+
+# ---- Decimal floating point
+dadd 1, 2, 3
+dadd 31, 0, 31
+dadd. 31, 0, 31
+daddq 2, 4, 6
+daddq 30, 0, 28
+daddq. 30, 0, 28
+dcffix 1, 3
+dcffix 31, 31
+dcffix. 31, 31
+dcffixq 2, 3
+dcffixq 30, 31
+dcffixq. 30, 31
+dcffixqq 2, 4
+dcffixqq 30, 31
+dcmpo 0, 2, 3
+dcmpo 5, 0, 31
+dcmpoq 0, 4, 6
+dcmpoq 5, 0, 28
+dcmpu 0, 2, 3
+dcmpu 5, 0, 31
+dcmpuq 0, 4, 6
+dcmpuq 5, 0, 28
+dctdp 1, 3
+dctdp 31, 31
+dctdp. 31, 31
+dctfix 1, 3
+dctfix 31, 31
+dctfix. 31, 31
+dctfixq 1, 6
+dctfixq 31, 28
+dctfixq. 31, 28
+dctfixqq 2, 6
+dctfixqq 30, 28
+dctqpq 2, 3
+dctqpq 30, 31
+dctqpq. 30, 31
+ddedpd 1, 1, 3
+ddedpd 3, 31, 31
+ddedpd. 3, 31, 31
+ddedpdq 1, 2, 6
+ddedpdq 3, 30, 28
+ddedpdq. 3, 30, 28
+ddiv 1, 2, 3
+ddiv 31, 0, 31
+ddiv. 31, 0, 31
+ddivq 2, 4, 6
+ddivq 30, 0, 28
+ddivq. 30, 0, 28
+denbcd 0, 1, 3
+denbcd 1, 31, 31
+denbcd. 1, 31, 31
+denbcdq 0, 2, 6
+denbcdq 1, 30, 28
+denbcdq. 1, 30, 28
+diex 1, 2, 3
+diex 31, 0, 31
+diex. 31, 0, 31
+diexq 2, 2, 6
+diexq 30, 0, 28
+diexq. 30, 0, 28
+dmul 1, 2, 3
+dmul 31, 0, 31
+dmul. 31, 0, 31
+dmulq 2, 4, 6
+dmulq 30, 0, 28
+dmulq. 30, 0, 28
+dqua 1, 2, 3, 1
+dqua 31, 0, 31, 3
+dqua. 31, 0, 31, 3
+dquai 1, 1, 3, 1
+dquaiq 1, 2, 6, 1
+dquaq 2, 4, 6, 1
+dquaq 30, 0, 28, 3
+dquaq. 30, 0, 28, 3
+drdpq 2, 6
+drdpq 30, 28
+drdpq. 30, 28
+drintn 0, 1, 3, 1
+drintn 1, 31, 31, 3
+drintn. 1, 31, 31, 3
+drintnq 0, 2, 6, 1
+drintnq 1, 30, 28, 3
+drintnq. 1, 30, 28, 3
+drintx 0, 1, 3, 1
+drintx 1, 31, 31, 3
+drintx. 1, 31, 31, 3
+drintxq 0, 2, 6, 1
+drintxq 1, 30, 28, 3
+drintxq. 1, 30, 28, 3
+drrnd 1, 2, 3, 1
+drrnd 31, 0, 31, 3
+drrnd. 31, 0, 31, 3
+drrndq 2, 2, 6, 1
+drrndq 30, 0, 28, 3
+drrndq. 30, 0, 28, 3
+drsp 1, 3
+drsp 31, 31
+drsp. 31, 31
+dscli 1, 2, 1
+dscli 31, 0, 63
+dscli. 31, 0, 63
+dscliq 2, 4, 1
+dscliq 30, 0, 63
+dscliq. 30, 0, 63
+dscri 1, 2, 1
+dscri 31, 0, 63
+dscri. 31, 0, 63
+dscriq 2, 4, 1
+dscriq 30, 0, 63
+dscriq. 30, 0, 63
+dsub 1, 2, 3
+dsub 31, 0, 31
+dsub. 31, 0, 31
+dsubq 2, 4, 6
+dsubq 30, 0, 28
+dsubq. 30, 0, 28
+dtstdc 0, 2, 1
+dtstdc 5, 0, 63
+dtstdcq 0, 4, 1
+dtstdcq 5, 0, 63
+dtstdg 0, 2, 1
+dtstdg 5, 0, 63
+dtstdgq 0, 4, 1
+dtstdgq 5, 0, 63
+dtstex 0, 2, 3
+dtstex 5, 0, 31
+dtstexq 0, 4, 6
+dtstexq 5, 0, 28
+dtstsf 0, 2, 3
+dtstsf 5, 0, 31
+dtstsfi 0, 1, 3
+dtstsfi 5, 63, 31
+dtstsfiq 0, 1, 6
+dtstsfiq 5, 63, 28
+dtstsfq 0, 2, 6
+dtstsfq 5, 0, 28
+dxex 1, 3
+dxex 31, 31
+dxex. 31, 31
+dxexq 1, 6
+dxexq 31, 28
+dxexq. 31, 28
+
+# ---- Quadword GPR loads and stores
+lq 2, 16(4)
+lq 30, -32(0)
+lqarx 2, 4, 5, 0
+lqarx 30, 0, 31
+stq 2, 8(4)
+stq 30, -8(0)
+stqcx. 2, 4, 5
+stqcx. 30, 0, 31
 # ---- end: generated
 
 # ---- vector register spellings

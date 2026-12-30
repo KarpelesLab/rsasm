@@ -90,8 +90,7 @@ CPUS = {"PPCVEC", "PPCVEC2", "PPCVEC3", "PPCVSX", "PPCVSX2", "PPCVSX3", "PPCVSXF
 
 # Other POWER8–10 instruction groups not yet exercised here.
 NOT_IMPLEMENTED = re.compile(r"""^(
-    lqarx | stqcx\. | plq | pstq
-  | dcffixqq | dctfixqq | dtstsfiq? | b.*tar.* | mf.* | mt.* | wait.* | pause_short
+    b.*tar.* | mf.* | mt.* | wait.* | pause_short
   | .*sync | stop | urfid | rfscv | rfebb | exser | slb.* | msg.* | tlbie.*
   | hash.* | clrbhrb | cpabort | pbt\. | rmieg | dcb.* | lwat | ldat | stwat | stdat
 )$""", re.X)
@@ -166,13 +165,15 @@ def operand_kind(name, spec):
     if flags & FLAG["PPC_OPERAND_DMR"]:
         return None
     if flags & FLAG["PPC_OPERAND_VSR"]:
-        return k("vsp" if mask == 0x3E else "vs")
+        return k("vs", step=2 if mask == 0x3E else 1)
     if flags & FLAG["PPC_OPERAND_VR"]:
         return k("v")
     if flags & FLAG["PPC_OPERAND_FPR"]:
-        return None if mask == 0x1E else k("f")
+        return k("f", step=2 if mask == 0x1E else 1)
     if flags & (FLAG["PPC_OPERAND_GPR"] | FLAG["PPC_OPERAND_GPR_0"]):
-        return None if mask == 0x1E or insert not in ("NULL",) else k("r")
+        if insert not in ("NULL", "insert_raq", "insert_rbx"):
+            return None
+        return k("r", step=2 if mask == 0x1E else 1)
     if flags & FLAG["PPC_OPERAND_CR_REG"]:
         return k("cr")
     if flags & FLAG["PPC_OPERAND_CR_BIT"]:
@@ -216,7 +217,11 @@ def build_forms():
     operands, entries = parse_table(OPCODES)
     forms, seen = [], set()
     for name, cpu, ops in entries:
-        if cpu not in CPUS or name.endswith(("+", "-")) or (name, tuple(ops)) in seen:
+        decimal = cpu in {"POWER6", "POWER7"} and name.startswith("d") and any(
+            op.startswith("FR") for op in ops)
+        if cpu not in CPUS and not decimal and name not in ("lq", "stq"):
+            continue
+        if name.endswith(("+", "-")) or (name, tuple(ops)) in seen:
             continue
         if NOT_IMPLEMENTED.match(name) and not IMPLEMENTED_MOVES.match(name):
             continue
@@ -275,16 +280,16 @@ def generate(rng, form, mutate):
     victim = rng.randrange(len(form.kinds)) if form.kinds else -1
     for i, k in enumerate(form.kinds):
         hit = mutation is not None and i == victim
-        if k.what in ("v", "vs", "vsp", "r", "f", "cr"):
-            top = {"v": 31, "vs": 63, "vsp": 63, "r": 31, "f": 31, "cr": 7}[k.what]
+        if k.what in ("v", "vs", "r", "f", "cr"):
+            top = {"v": 31, "vs": 63, "r": 31, "f": 31, "cr": 7}[k.what]
             v = rng.randint(0, top)
-            if k.what == "vsp":
+            if k.step == 2:
                 v &= ~1
                 if hit and mutation == "pair":
                     v |= 1
             if hit and mutation == "register":
                 v = top + 1
-            prefix = {"v": "v", "vs": "vs", "vsp": "vs", "r": "r", "f": "f", "cr": "cr"}[k.what]
+            prefix = {"v": "v", "vs": "vs", "r": "r", "f": "f", "cr": "cr"}[k.what]
             if hit and mutation == "class":
                 prefix = rng.choice([p for p in ("v", "vs", "r", "f") if p != prefix])
                 ops.append(f"%{prefix}{min(v, 31)}")
@@ -544,6 +549,11 @@ KNOWN_SPLITS = [
     # LLVM 22 swaps m0 and m1 and accepts the reserved M=3. RFC02657
     # assigns the high bit to bit 15 and the low bit to bit 20.
     ("aes-mode", lambda g, m, ctx: ctx["text"].startswith("xxaes"), "gas"),
+    # Power ISA 3.1C, Book I §3.3 and Book II §4.6 exclude RTp=RA
+    # and RTp=RB, including RTp=RA=0. LLVM 22 accepts the overlap.
+    ("quadword-overlap", lambda g, m, ctx: g[0] == "err" and
+     "source and target register operands must be different" in g[1]
+     and ctx["text"].startswith(("lq ", "plq ", "lqarx ")), "gas"),
     ("mc-register-number", mc_register_number, "gas"),
     ("mc-wider-range", mc_wider_range, "gas"),
     ("reloc-in-32-bit", reloc_in_32_bit, "gas"),

@@ -148,6 +148,16 @@ VEC = {"PPCVEC", "PPCVEC2", "PPCVEC3"}
 VSX = {"PPCVSX", "PPCVSX2", "PPCVSX3", "PPCVSXF", "PPCVSX4"}
 CPUS = VEC | VSX | {"POWER8", "POWER9", "POWER10"}
 
+# Book I, chapter 5. Decimal floating-point instructions on POWER6–10
+# are the d... mnemonics in major opcodes 59 and 63, excluding Dense Math.
+def decimal(e):
+    return e["cpu"] in {"POWER6", "POWER7", "POWER9", "POWER10"} and (
+        e["word"] >> 26 in (59, 63) and e["name"].startswith("d")
+        and not e["name"].startswith("dmx"))
+
+
+QUAD = {"lq", "stq", "plq", "pstq", "lqarx", "stqcx."}
+
 # The POWER8-10 scalar instructions a user program may execute that the base
 # table in insn.rs does not already have. Privileged, hypervisor, cache and
 # synchronisation instructions are left out, as docs/limitations.md says.
@@ -166,19 +176,19 @@ mtfprd mtfprwa mtfprwz mffprd mffprwz""".split())
 # base table are.
 P64 = set("""maddhd maddhdu maddld modsd modud extswsli cnttzd cntlzdm
 cnttzdm pdepd pextd cfuged brd mfvsrd mtvsrd mfvsrld mtvsrdd pld pstd
-plwa""".split())
+plwa""".split()) | QUAD
 
-# Prefixed instructions left out: the quadword loads and a FUTURE spelling.
-PREFIXED_SKIP = {"plq", "pstq", "plis", "pstfsx"}
+PREFIXED_SKIP = {"plis", "pstfsx"}
 
 # Forms that need additional encoders for their register or memory fields.
-UNSUPPORTED = {"DMR", "DMRAB", "DMRATp", "RTQ", "RSQ", "RAX", "RBX", "RAS", "DW",
-               "PRAQ", "XTOP2", "SVP64"}
+UNSUPPORTED = {"DMR", "DMRAB", "DMRATp", "RAS", "DW", "XTOP2", "SVP64"}
 
 # binutils operand -> rsasm field. Anything not named here is read off the
 # operand table: a plain immediate becomes Uim or Sim with the table's width
 # and shift.
 FIELD = {
+    "RTQ": "Rtp", "RSQ": "Rtp", "RAX": "Ra", "RBX": "Rb",
+    "FRTp": "Ftp", "FRAp": "Fap", "FRBp": "Fbp",
     "ACC": "Acc", "XA6a": "Xa", "XB6a": "Xb", "XA6ap": "Xap", "AESM": "AesM",
     "VD": "Vt", "VS": "Vt", "VA": "Va", "VB": "Vb", "VC": "Vc", "VAB": "VaVb",
     "XT6": "Xt", "XS6": "Xt", "XA6": "Xa", "XB6": "Xb", "XC6": "Xc",
@@ -194,7 +204,7 @@ FIELD = {
 }
 # Displacements, and the memory field each becomes with the base after it.
 MEM = {"D": "MemD", "DS": "MemDS", "DQ": "MemDQ", "D34": "MemD34"}
-BASES = {"RA0", "PRA0", "RA", "PRAQ"}
+BASES = {"RA0", "PRA0", "RA", "PRAQ", "RAQ"}
 
 
 def choose(operands, opcodes):
@@ -237,11 +247,14 @@ def choose(operands, opcodes):
     chosen = {}
     for e in opcodes:
         name, ops = e["name"], e["ops"]
-        if e["cpu"] not in CPUS or name in base_names or name.endswith(("-", "+")):
+        if name in base_names or name.endswith(("-", "+")):
+            continue
+        if e["cpu"] not in CPUS and not decimal(e) and name not in QUAD:
             continue
         prefixed = e["word"] >> 32 != 0
         vector = any(o in FIELD and FIELD[o][0] in "VX" for o in ops)
         if not (vector or "ACC" in ops or name in SCALAR or name in VECTOR_OTHER
+                or decimal(e) or name in QUAD
                 or (prefixed and name not in PREFIXED_SKIP)):
             continue
         p = pattern(ops)
@@ -303,11 +316,19 @@ SECTIONS = [
      "Matrix Math Assist and Dense Math Facility spellings"),
     ("""    // ---- VSX AES and Galois-field acceleration (OpenPOWER RFC02657) --------""",
      "VSX AES and Galois-field acceleration"),
+    ("""    // ---- Decimal floating point --------------------------------------------""",
+     "Decimal floating point"),
+    ("""    // ---- Quadword GPR loads and stores -------------------------------------""",
+     "Quadword GPR loads and stores"),
 ]
 
 
 def section(e):
     name, primary = e["name"], e["word"] >> 26
+    if decimal(e):
+        return 8
+    if name in QUAD:
+        return 9
     if "ACC" in e["ops"]:
         return 6
     if name.startswith(("xxaes", "xxgfmul")):
@@ -484,6 +505,7 @@ def render_table(entries):
 # displacement. The R operand stays 0, since it can only be 1 with no base
 # register; the hand-written cases after the generated block cover that.
 SAMPLE = {
+    "Rtp": ("2", "30"), "Ftp": ("2", "30"), "Fap": ("4", "0"), "Fbp": ("6", "28"),
     "Acc": ("3", "7"), "AesM": ("0", "2"),
     "Vt": ("2", "30"), "Va": ("3", "1"), "Vb": ("4", "31"), "Vc": ("5", "0"),
     "VaVb": ("3", "31"),

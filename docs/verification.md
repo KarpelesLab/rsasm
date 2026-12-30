@@ -243,6 +243,15 @@ checks AltiVec, VSX and POWER8–10 instructions. The
 [Power ISA 3.1C and the approved OpenPOWER RFCs](https://openpower.foundation/specifications/isa/)
 to check operand restrictions and the ordering of fields.
 
+* For quadword loads, the even target register must differ from the
+  base and index, including the case of register zero. Book I §3.3 and
+  Book II §4.6 specify this restriction. GNU as checks it and LLVM 22
+  accepts the overlap. Omitting both the base and R on a prefixed load
+  or store selects PC-relative addressing, so `plq 2,16` means
+  `plq 2,16(0),1`.
+* The decimal floating-point instructions in Book I chapter 5 operate on
+  FPRs. A decimal128 operand uses an even-odd pair. Some instructions mix
+  widths, as in `drrndq f6,f3,f30,3` where only `f6` and `f30` name pairs.
 * In Book I §7.6.2.12, accumulator `aN` overlaps `vs(4*N)` through
   `vs(4*N+3)`. For example, `xvi8ger4 a1,vs3,vs63` is valid and
   `xvi8ger4 a1,vs4,vs63` is invalid. The `dm` and `pmdm` forms defined
