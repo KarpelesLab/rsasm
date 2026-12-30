@@ -586,13 +586,12 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         }
         buf.pad_to(shdrs[i].addralign.max(1));
         shdrs[i].offset = buf.len();
-        let bytes = asm.section_bytes(sid);
+        asm.append_section(sid, &mut buf.out);
         debug_assert_eq!(
-            bytes.len() as u64,
+            buf.len() - shdrs[i].offset,
             s.size,
             "section bytes disagree with layout"
         );
-        buf.out.extend_from_slice(&bytes);
     }
 
     let mips64el = asm.target().elf_machine() == 8 && class == Class::Elf64 && !big_endian;

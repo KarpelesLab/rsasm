@@ -396,7 +396,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             w.num(0)?;
         } else {
             w.units(s.size, unit)?;
-            w.0.extend_from_slice(&asm.section_bytes(s.id));
+            asm.append_section(s.id, &mut w.0);
         }
         for r in relocs {
             w.relocation(r, &indices, arch.endian(), unit)?;

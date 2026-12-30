@@ -4,6 +4,7 @@ use rsasm::arch::{self, CpuOption};
 use rsasm::assembler::{Assembler, ImplicitIt, Options};
 use rsasm::lexer::Dialect;
 use rsasm::output::{self, Format};
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -466,22 +467,16 @@ fn run(args: Args) -> Result<ExitCode, String> {
         bytes = link_image(&args, &asm, bytes)?;
     }
 
-    // Intel HEX is already text; `--hex` prints it as it is.
-    if args.hex && args.format == Format::IntelHex {
-        print!("{}", String::from_utf8_lossy(&bytes));
-        return Ok(ExitCode::SUCCESS);
-    }
     if args.hex {
-        for chunk in bytes.chunks(16) {
-            println!(
-                "{}",
-                chunk
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            );
-        }
+        let mut out = io::BufWriter::new(io::stdout().lock());
+        let result = if args.format == Format::IntelHex {
+            out.write_all(&bytes)
+        } else {
+            hex_dump(&mut out, &bytes)
+        };
+        result
+            .and_then(|_| out.flush())
+            .map_err(|e| format!("cannot write stdout: {e}"))?;
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -495,6 +490,21 @@ fn run(args: Args) -> Result<ExitCode, String> {
             .map_err(|e| format!("cannot make `{}` executable: {e}", args.output.display()))?;
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn hex_dump(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut line = [b' '; 3 * 16];
+    for chunk in bytes.chunks(16) {
+        for (&byte, field) in chunk.iter().zip(line.chunks_exact_mut(3)) {
+            field[0] = DIGITS[usize::from(byte >> 4)];
+            field[1] = DIGITS[usize::from(byte & 15)];
+        }
+        let n = 3 * chunk.len();
+        line[n - 1] = b'\n';
+        out.write_all(&line[..n])?;
+    }
+    Ok(())
 }
 
 /// The `-f` name of a format, for a diagnostic to quote.
@@ -585,4 +595,28 @@ fn link_image(args: &Args, asm: &Assembler, object: Vec<u8>) -> Result<Vec<u8>, 
         eprint!("{rendered}");
     }
     image.map_err(|e| format!("link failed: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_dump_separates_full_and_partial_lines_without_trailing_spaces() {
+        let mut out = Vec::new();
+        hex_dump(&mut out, &[]).unwrap();
+        assert!(out.is_empty());
+        let bytes: Vec<u8> = (0..=255).chain([0xff, 0x0a]).collect();
+        hex_dump(&mut out, &bytes).unwrap();
+        let lines = std::str::from_utf8(&out)
+            .unwrap()
+            .split_terminator('\n')
+            .collect::<Vec<_>>();
+        assert_eq!(lines.len(), 17);
+        assert_eq!(lines[0], "00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f");
+        assert_eq!(lines[15], "f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff");
+        assert_eq!(lines[16], "ff 0a");
+        assert!(out.ends_with(b"\n"));
+        assert!(hex_dump(&mut &mut [0u8; 2][..], &[1]).is_err());
+    }
 }

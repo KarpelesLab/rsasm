@@ -67,12 +67,10 @@ pub(super) fn build_image(asm: &Assembler, limit: Option<u64>) -> Result<Vec<u8>
     let len = usize::try_from(hi - lo).map_err(|_| too_large())?;
     let mut out = Vec::new();
     out.try_reserve_exact(len).map_err(|_| too_large())?;
-    out.resize(len, 0);
     for s in sections {
         if s.kind != SectionKind::Nobits {
-            let bytes = asm.section_bytes(s.id);
-            let at = (s.addr - lo) as usize;
-            out[at..at + bytes.len()].copy_from_slice(&bytes);
+            out.resize((s.addr - lo) as usize, 0);
+            asm.append_section(s.id, &mut out);
         }
     }
     Ok(out)

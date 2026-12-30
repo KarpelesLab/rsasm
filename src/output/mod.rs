@@ -7,6 +7,14 @@ pub mod macho;
 pub mod raw;
 pub mod vobj;
 
+fn push_hex(out: &mut Vec<u8>, byte: u8) {
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    out.extend_from_slice(&[
+        DIGITS[usize::from(byte >> 4)],
+        DIGITS[usize::from(byte & 15)],
+    ]);
+}
+
 /// The address-significance table is a sequence of ULEB128 symbol indices.
 /// An explicit empty table is meaningful, so its presence is separate from
 /// the list of symbols. An entry alone does not force a symbol into the object.

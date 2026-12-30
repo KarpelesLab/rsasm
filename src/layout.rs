@@ -3297,11 +3297,19 @@ impl Assembler {
 
     /// The final bytes of a section, in order.
     pub fn section_bytes(&self, id: SectionId) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.append_section(id, &mut out);
+        out
+    }
+
+    /// Stream a section directly into a writer's image without building a
+    /// second contiguous copy. Uninitialized storage has no payload.
+    pub(crate) fn append_section(&self, id: SectionId, out: &mut Vec<u8>) {
         let s = self.section(id);
         if s.kind == SectionKind::Nobits {
-            return Vec::new();
+            return;
         }
-        let mut out = Vec::with_capacity(s.size as usize);
+        out.reserve(s.size as usize);
         for f in &s.frags {
             match &f.kind {
                 FragKind::Bytes { variants, chosen } => {
@@ -3310,7 +3318,6 @@ impl Assembler {
                 _ => out.resize(out.len() + f.size() as usize, 0),
             }
         }
-        out
     }
 }
 

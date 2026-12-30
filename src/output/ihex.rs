@@ -38,7 +38,16 @@ pub fn encode(start: u64, image: &[u8]) -> Result<Vec<u8>, OutputError> {
             "Intel HEX addresses 4 GiB; this image ends at {end:#x}"
         )));
     }
-    let mut out = String::new();
+    // Each line needs 12 bytes besides its two digits per data byte.
+    // Only the first 64 KiB boundary can split a 16-byte record. Count
+    // the address records too, including a possible segment reset.
+    let crossings = (end.saturating_sub(1) >> 16).saturating_sub(start >> 16);
+    let records = image.len() as u64 / RECORD as u64 + 2;
+    let bound = 2 * image.len() as u64 + 12 * (records + 1) + 16 * (crossings + 2);
+    let too_large = || OutputError::Unsupported("Intel HEX output too large".into());
+    let mut out = Vec::new();
+    out.try_reserve_exact(usize::try_from(bound).map_err(|_| too_large())?)
+        .map_err(|_| too_large())?;
     // The base the extended address records have set, and whether the last
     // one was a segment record, which a linear one has to cancel.
     let mut base = 0u64;
@@ -72,20 +81,21 @@ pub fn encode(start: u64, image: &[u8]) -> Result<Vec<u8>, OutputError> {
         addr += n as u64;
     }
     record(&mut out, 0, 0x01, &[]);
-    Ok(out.into_bytes())
+    Ok(out)
 }
 
 /// Appends one record: `:`, the byte count, the 16-bit address, the type,
 /// the data and the two's-complement checksum of all of those bytes.
-fn record(out: &mut String, addr: u16, kind: u8, data: &[u8]) {
-    use std::fmt::Write;
+fn record(out: &mut Vec<u8>, addr: u16, kind: u8, data: &[u8]) {
     let head = [data.len() as u8, (addr >> 8) as u8, addr as u8, kind];
-    let sum = head.iter().chain(data).fold(0u8, |s, b| s.wrapping_add(*b));
-    out.push(':');
-    for b in head.iter().chain(data) {
-        let _ = write!(out, "{b:02X}");
+    let mut sum = 0u8;
+    out.push(b':');
+    for &byte in head.iter().chain(data) {
+        sum = sum.wrapping_add(byte);
+        super::push_hex(out, byte);
     }
-    let _ = writeln!(out, "{:02X}", sum.wrapping_neg());
+    super::push_hex(out, sum.wrapping_neg());
+    out.push(b'\n');
 }
 
 #[cfg(test)]
