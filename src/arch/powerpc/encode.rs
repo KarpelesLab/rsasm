@@ -975,12 +975,9 @@ impl<'c, 'a> Encoder<'c, 'a> {
             self.failed = true;
             return;
         }
-        // The thread-local forms are those both references write. llvm-mc
-        // has no `@got@dtprel@pcrel`, which GNU as writes as
-        // R_PPC64_GOT_DTPREL_PCREL34, and both put something other than a
-        // 34-bit relocation in the field for the halves (`@tprel@l`): GNU as
-        // a halfword relocation on the suffix's low half, llvm-mc bytes that
-        // change from run to run.
+        // The thread-local halves (`@tprel@l`) take no 34-bit relocation:
+        // GNU as writes a halfword relocation on the suffix's low half.
+        // llvm-mc writes bytes that change from run to run.
         let (reloc, pcrel) = match self.modifier(e).as_deref() {
             None => (reloc::D34, false),
             Some("pcrel") => (reloc::PCREL34, true),
@@ -990,6 +987,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
             Some("got@tlsgd@pcrel") => (reloc::GOT_TLSGD_PCREL34, true),
             Some("got@tlsld@pcrel") => (reloc::GOT_TLSLD_PCREL34, true),
             Some("got@tprel@pcrel") => (reloc::GOT_TPREL_PCREL34, true),
+            Some("got@dtprel@pcrel") => (reloc::GOT_DTPREL_PCREL34, true),
             Some(other) => {
                 self.cx.error(
                     span,
@@ -1019,9 +1017,10 @@ impl<'c, 'a> Encoder<'c, 'a> {
             reloc::GOT_PCREL34 => kind.link(LinkValue::LinkerOnly(GOT)),
             reloc::TPREL34 => kind.link(LinkValue::LinkerOnly(TP)).linker_only(),
             reloc::DTPREL34 => kind.link(LinkValue::LinkerOnly(DTP)).linker_only(),
-            reloc::GOT_TLSGD_PCREL34 | reloc::GOT_TLSLD_PCREL34 | reloc::GOT_TPREL_PCREL34 => {
-                kind.link(LinkValue::LinkerOnly(TLS_GOT)).linker_only()
-            }
+            reloc::GOT_TLSGD_PCREL34
+            | reloc::GOT_TLSLD_PCREL34
+            | reloc::GOT_TPREL_PCREL34
+            | reloc::GOT_DTPREL_PCREL34 => kind.link(LinkValue::LinkerOnly(TLS_GOT)).linker_only(),
             _ => kind,
         };
         self.fixups.push(Fixup {
@@ -1069,9 +1068,13 @@ impl<'c, 'a> Encoder<'c, 'a> {
             self.reject(op, wider_object(&name));
             return Folded::Invalid;
         }
+        if half.ppc64 == 0 && self.cx.state.bits == 64 {
+            self.reject(op, embedded_object(&name));
+            return Folded::Invalid;
+        }
         match half.link {
             Linked::Part(fold) => Folded::Truncated(fold(v)),
-            Linked::Tls(what) => {
+            Linked::Tls(what) | Linked::Table(what) => {
                 self.reject(
                     op,
                     format!(
@@ -1080,15 +1083,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
                 );
                 Folded::Invalid
             }
-            Linked::Whole | Linked::Table(_) => {
-                self.reject(
-                    op,
-                    format!(
-                        "relocation modifier `@{name}` names an entry the linker builds, so it needs a symbol rather than a number"
-                    ),
-                );
-                Folded::Invalid
-            }
+            Linked::Whole => Folded::Plain(v),
         }
     }
 
@@ -1127,6 +1122,8 @@ impl<'c, 'a> Encoder<'c, 'a> {
                 span,
                 if half.ppc32 == 0 && self.cx.state.bits < 64 {
                     wider_object(&name)
+                } else if half.ppc64 == 0 && self.cx.state.bits == 64 {
+                    embedded_object(&name)
                 } else {
                     format!(
                         "relocation modifier `@{name}` has no relocation for a {} displacement, whose low bits belong to the opcode",
@@ -1155,11 +1152,10 @@ impl<'c, 'a> Encoder<'c, 'a> {
             self.failed = true;
             return;
         }
-        let mut kind = FixupKind::data(2).with_reloc(reloc);
-        // What the linker does with a modifier that names a half of the
-        // address itself, for a flat image or a value that resolves while
-        // assembling. The rest name a GOT or TOC entry, which is the
-        // linker's to build and a flat image never has.
+        // The EABI lets the linker select r0, r2 or r13 from the
+        // symbol's section. Its relocation starts at the opcode.
+        let whole_word = self.cx.state.bits == 32 && reloc == reloc::EMB_SDA21;
+        let mut kind = FixupKind::data(if whole_word { 4 } else { 2 }).with_reloc(reloc);
         match half.link {
             Linked::Whole => {}
             Linked::Part(fold) => kind = kind.link(LinkValue::Split(fold)),
@@ -1175,7 +1171,11 @@ impl<'c, 'a> Encoder<'c, 'a> {
             Disp::Dq => kind = kind.with_field(16, 16).scatter(dq_field),
         }
         self.fixups.push(Fixup {
-            offset: if self.endian == Endian::Big { 2 } else { 0 },
+            offset: if !whole_word && self.endian == Endian::Big {
+                2
+            } else {
+                0
+            },
             expr: e,
             kind,
             span,
@@ -1315,9 +1315,8 @@ impl<'c, 'a> Encoder<'c, 'a> {
     /// The relocation a modifier on a branch target selects, or `None` having
     /// reported why there is none.
     ///
-    /// Only `@plt` and `@local` on a 24-bit PC-relative branch in a 32-bit
-    /// object survive. The rest are refused because the two references
-    /// disagree about them and one of the two answers cannot be linked:
+    /// `@plt` and `@local` in ELF32 and `@notoc` in ELF64 all require
+    /// a 24-bit PC-relative branch.
     ///
     /// * In a 64-bit object `powerpc64-linux-gnu-as` does not read `@plt` at
     ///   all, and llvm-mc writes R_PPC_PLTREL24's number 18, which PowerPC64
@@ -1328,8 +1327,6 @@ impl<'c, 'a> Encoder<'c, 'a> {
     ///   the 24-bit PC-relative PLTREL24 into a field that is neither, and
     ///   llvm-mc drops the modifier for a plain REL14 — the quiet answer
     ///   that links and then reaches the wrong place at run time.
-    /// * `@notoc` is R_PPC64_REL24_P9NOTOC to GNU as and R_PPC64_REL24_NOTOC
-    ///   to llvm-mc: two different relocations for one spelling.
     /// * The halfword modifiers (`bl foo@ha`) are GNU as putting an
     ///   ADDR16 relocation on an instruction that has no halfword field;
     ///   llvm-mc refuses them.
@@ -1337,6 +1334,14 @@ impl<'c, 'a> Encoder<'c, 'a> {
         let reloc = match name {
             "plt" => reloc::PLTREL24,
             "local" => reloc::LOCAL24PC,
+            // GNU as chooses the POWER10 form with -mpower10, as does
+            // llvm-mc. Explicit earlier CPUs need the older stub.
+            "notoc" if self.cx.state.bits < 64 => {
+                self.reject(op, "relocation modifier `@notoc` needs a 64-bit object");
+                return None;
+            }
+            "notoc" if super::classic::selected(self.cx.state).is_some() => reloc::REL24_P9NOTOC,
+            "notoc" => reloc::REL24_NOTOC,
             _ => {
                 self.reject(
                     op,
@@ -1354,7 +1359,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
             );
             return None;
         }
-        if self.cx.state.bits >= 64 {
+        if self.cx.state.bits >= 64 && name != "notoc" {
             self.reject(
                 op,
                 format!(
@@ -1730,7 +1735,7 @@ enum Linked {
 /// neither reference reads there.
 ///
 /// `None` as the name is the field with no modifier at all. The numbers are
-/// what `powerpc64-linux-gnu-as` and llvm-mc both write for
+/// what `powerpc64-linux-gnu-as` writes for
 /// `addi 3, 3, foo@<name>` and, for `ppc64_split`, for `ld 3, foo@<name>(2)`.
 ///
 /// The thread-local rows are the halves of the two offsets — `@tprel` from
@@ -1741,13 +1746,6 @@ enum Linked {
 /// models, the `@tls` operand and the `(sym@tlsgd)` argument of a call, mark
 /// an instruction rather than fill a field; see [`Encoder::tls_register`] and
 /// [`Encoder::tls_call`].
-///
-/// What the references read here and this table leaves out:
-///
-/// * `@plt@l`, `@plt@h` and `@plt@ha`, the halves of a PLT entry's address,
-///   and the `@sectoff` and `@sdarel` families. Only GNU as reads them, and
-///   the PowerPC harnesses run against llvm-mc, so nothing rsasm wrote for
-///   them could be checked.
 fn halfword_modifier(name: Option<&str>) -> Option<Half> {
     // The half of a value each spelling selects. The `a` forms
     // pre-compensate for the half below them being sign-extended when it is
@@ -1801,6 +1799,23 @@ fn halfword_modifier(name: Option<&str>) -> Option<Half> {
         "got@l" => linked(GOT16_LO, GOT16_LO, GOT16_LO_DS, GOT),
         "got@h" => linked(GOT16_HI, GOT16_HI, 0, GOT),
         "got@ha" => linked(GOT16_HA, GOT16_HA, 0, GOT),
+        "plt@l" => linked(PLT16_LO, PLT16_LO, PLT16_LO_DS, PLT),
+        "plt@h" => linked(PLT16_HI, PLT16_HI, 0, PLT),
+        "plt@ha" => linked(PLT16_HA, PLT16_HA, 0, PLT),
+        "sectoff" => linked(SECTOFF, SECTOFF, SECTOFF_DS, SECTION),
+        "sectoff@l" => linked(SECTOFF_LO, SECTOFF_LO, SECTOFF_LO_DS, SECTION),
+        "sectoff@h" => linked(SECTOFF_HI, SECTOFF_HI, 0, SECTION),
+        "sectoff@ha" => linked(SECTOFF_HA, SECTOFF_HA, 0, SECTION),
+        "sdarel" => linked(SDAREL16, 0, 0, SDA),
+        "sdai16" => linked(EMB_SDAI16, 0, 0, SDA),
+        "sda2i16" => linked(EMB_SDA2I16, 0, 0, SDA),
+        "sda2rel" => linked(EMB_SDA2REL, 0, 0, SDA),
+        "sda21" => linked(EMB_SDA21, 0, 0, SDA),
+        "relsda" => linked(EMB_RELSDA, 0, 0, SDA),
+        "naddr16" => linked(EMB_NADDR16, 0, 0, NADDR),
+        "naddr@l" => linked(EMB_NADDR16_LO, 0, 0, NADDR),
+        "naddr@h" => linked(EMB_NADDR16_HI, 0, 0, NADDR),
+        "naddr@ha" => linked(EMB_NADDR16_HA, 0, 0, NADDR),
         "toc" => linked(0, TOC16, TOC16_DS, TOC),
         "toc@l" => linked(0, TOC16_LO, TOC16_LO_DS, TOC),
         "toc@h" => linked(0, TOC16_HI, 0, TOC),
@@ -1849,6 +1864,14 @@ fn halfword_modifier(name: Option<&str>) -> Option<Half> {
 /// than a part of the address itself.
 const GOT: &str = "a GOT entry";
 const TOC: &str = "a TOC entry";
+const PLT: &str = "a PLT entry";
+const SECTION: &str = "an offset in the output section";
+const SDA: &str = "a small data area offset";
+const NADDR: &str = "a negated symbol address";
+
+fn embedded_object(name: &str) -> String {
+    format!("relocation modifier `@{name}` needs a 32-bit PowerPC object")
+}
 
 /// What the thread-local modifiers name, for the diagnostics.
 const TP: &str = "a thread-local variable's offset from the thread pointer";

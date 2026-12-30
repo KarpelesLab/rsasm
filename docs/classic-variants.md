@@ -247,6 +247,26 @@ two-bit prediction, independent of the branch direction. The original
 `power` and `power2` targets reject prediction suffixes. Branches to LR
 or CTR accept the optional BH field, as in `beqctr+ cr2,1`.
 
+### PowerPC ELF relocations
+
+Use `lwz 3,item@sda21(0)` to let the linker choose the base register for
+a symbol in `.sdata`, `.sdata2` or a zero-based small data section.
+The [PowerPC embedded ABI](https://www.nxp.com/docs/en/application-note/PPCEABI.pdf#page=24)
+also defines `@sdarel`, `@sda2rel`, `@sdai16`, `@sda2i16`, `@relsda`
+and negated symbol addresses (`@naddr16`, `@naddr@l`, `@naddr@h` and
+`@naddr@ha`). These require ELF32.
+
+Both ELF classes accept `@sectoff` for an offset in the output section
+and the `@l`, `@h` and `@ha` halves of `@sectoff` and `@plt`. For a
+PowerPC64 DS-form load or store use `@sectoff`, `@sectoff@l` or `@plt@l`.
+Small data, section and PLT entry references need a linker.
+
+On PowerPC64 a relative `b` or `bl` can take `@notoc`, including
+`bl __tls_get_addr@notoc(item@tlsgd)`. Generic 64-bit targets use
+the POWER10 relocation, as in GNU as with `-mpower10`. Earlier CPUs
+use the POWER9-compatible stub relocation. The POWER10 prefixed
+loads also accept `pld 3,item@got@dtprel@pcrel(0),1`.
+
 ## Verification
 
 The integration tests include known encodings, CPU rejection cases and

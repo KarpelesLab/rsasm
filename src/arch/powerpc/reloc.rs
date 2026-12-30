@@ -20,6 +20,27 @@ pub const GOT16_LO: u32 = 15;
 pub const GOT16_HI: u32 = 16;
 pub const GOT16_HA: u32 = 17;
 pub const REL32: u32 = 26;
+pub const PLT16_LO: u32 = 29;
+pub const PLT16_HI: u32 = 30;
+pub const PLT16_HA: u32 = 31;
+pub const SECTOFF: u32 = 33;
+pub const SECTOFF_LO: u32 = 34;
+pub const SECTOFF_HI: u32 = 35;
+pub const SECTOFF_HA: u32 = 36;
+
+/// The small data area and embedded ABI relocations exist in ELF32.
+/// In particular, EMB_SDA21 covers the base register as well as the
+/// displacement, so its offset points to the start of the instruction.
+pub const SDAREL16: u32 = 32;
+pub const EMB_NADDR16: u32 = 102;
+pub const EMB_NADDR16_LO: u32 = 103;
+pub const EMB_NADDR16_HI: u32 = 104;
+pub const EMB_NADDR16_HA: u32 = 105;
+pub const EMB_SDAI16: u32 = 106;
+pub const EMB_SDA2I16: u32 = 107;
+pub const EMB_SDA2REL: u32 = 108;
+pub const EMB_SDA21: u32 = 109;
+pub const EMB_RELSDA: u32 = 116;
 
 /// Thread-local storage. From here to 94 the two tables agree again, apart
 /// from the width of the three data relocations, which is the pointer's:
@@ -95,6 +116,9 @@ pub const ADDR16_DS: u32 = 56;
 pub const ADDR16_LO_DS: u32 = 57;
 pub const GOT16_DS: u32 = 58;
 pub const GOT16_LO_DS: u32 = 59;
+pub const PLT16_LO_DS: u32 = 60;
+pub const SECTOFF_DS: u32 = 61;
+pub const SECTOFF_LO_DS: u32 = 62;
 pub const TOC16_DS: u32 = 63;
 pub const TOC16_LO_DS: u32 = 64;
 /// 64-bit only: `@high` and `@higha` take the same halfword as `@h` and
@@ -121,6 +145,10 @@ pub const TPREL16_HIGH: u32 = 112;
 pub const TPREL16_HIGHA: u32 = 113;
 pub const DTPREL16_HIGH: u32 = 114;
 pub const DTPREL16_HIGHA: u32 = 115;
+/// The generic PowerPC64 profile includes POWER10, where a no-TOC
+/// call stub can reach its target with a PC-relative prefixed load.
+pub const REL24_NOTOC: u32 = 116;
+pub const REL24_P9NOTOC: u32 = 124;
 
 /// The 34-bit field of a POWER10 prefixed instruction: absolute, relative to
 /// the instruction (`@pcrel`), and the address of a GOT entry relative to the
@@ -129,13 +157,14 @@ pub const D34: u32 = 128;
 pub const PCREL34: u32 = 132;
 pub const GOT_PCREL34: u32 = 133;
 /// The thread-local forms of the 34-bit field: the two offsets, which are
-/// relative to nothing the instruction knows, and the GOT entries of three of
+/// relative to nothing the instruction knows, and the GOT entries of
 /// the models that go through one, relative to the instruction.
 pub const TPREL34: u32 = 146;
 pub const DTPREL34: u32 = 147;
 pub const GOT_TLSGD_PCREL34: u32 = 148;
 pub const GOT_TLSLD_PCREL34: u32 = 149;
 pub const GOT_TPREL_PCREL34: u32 = 150;
+pub const GOT_DTPREL_PCREL34: u32 = 151;
 
 /// The relocation a thread-local modifier on a `size`-byte data reference
 /// selects: `.long sym@dtpmod` in a 32-bit object, `.quad` in a 64-bit one.

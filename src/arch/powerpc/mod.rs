@@ -292,7 +292,7 @@ impl Architecture for PowerPc {
     fn flat_modifier(&self, name: &str) -> FlatModifier {
         match name {
             "pcrel" => FlatModifier::Plain,
-            "plt" | "local" => FlatModifier::PcRelative,
+            "plt" | "local" | "notoc" => FlatModifier::PcRelative,
             _ => FlatModifier::LinkerOnly,
         }
     }

@@ -88,13 +88,8 @@ and the relevant format guide before using compiler-generated input.
   point, the quadword `lqarx`, `stqcx.`, `plq` and `pstq`, the `bctar`
   branches, and the privileged, hypervisor, cache-hint and synchronisation
   instructions POWER8–10 added (`stop`, `slbieg`, `hashst`, `mfdscr` and the
-  like); the spellings only
-  GNU as reads, so that nothing could check them (`@plt@ha`, `@sectoff`,
-  `@sdarel`, `@got@dtprel@pcrel`, a halfword thread-local modifier on a
-  prefixed instruction, and the thread-local modifiers in an eight-byte word
-  in 32-bit code); and `@notoc`, which is a different relocation to each of
-  the two references, and with it the POWER10 call
-  `bl __tls_get_addr@notoc(sym@tlsgd)`
+  like). rsasm also rejects halfword thread-local modifiers on a prefixed
+  instruction and thread-local modifiers on an eight-byte word in ELF32
 - MSP430: the large memory model (`-ml`), the interrupt-state `NOP`
   warnings and insertion, the silicon errata options, assembly-time
   relaxation (`-mQ`), and `.profiler`, `.refsym` and `.cpu`
