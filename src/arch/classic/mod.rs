@@ -1,5 +1,6 @@
 //! Flat image backends. Operand expressions, including forward references,
 //! pass through the normal layout and fixup machinery.
+mod jaguar;
 mod sweet16;
 mod tr3200;
 
@@ -25,6 +26,24 @@ pub(super) struct Target {
 }
 
 pub(super) const TARGETS: &[Target] = &[
+    Target {
+        name: "jaguar-gpu",
+        aliases: &["jaguar", "jagrisc", "jaggpu", "jaguar_gpu", "tom"],
+        endian: Endian::Big,
+        bytes: 4,
+        padding: &[0xe4, 0],
+        encode: |cx, i, m| jaguar::encode(cx, i, m, false),
+        mnemonic: None,
+    },
+    Target {
+        name: "jaguar-dsp",
+        aliases: &["jagdsp", "jaguar_dsp", "jerry"],
+        endian: Endian::Big,
+        bytes: 4,
+        padding: &[0xe4, 0],
+        encode: |cx, i, m| jaguar::encode(cx, i, m, true),
+        mnemonic: None,
+    },
     Target {
         name: "tr3200",
         aliases: &[],

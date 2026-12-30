@@ -94,3 +94,44 @@ fn tr3200_registers_literals_stores_and_pc() {
         ],
     );
 }
+
+#[test]
+fn jaguar_shared_layout_and_variant_opcodes() {
+    for cpu in ["jaguar-gpu", "jaguar-dsp"] {
+        check(
+            cpu,
+            "a: movei #0x12345678,r1\nadd r1,r2\nshlq #1,r2\naddq #32,r2\nmove pc,r5\njr nz,a\njump eq,(r7)\nnop\n",
+            "98 01 56 78 12 34 00 22 63 e2 08 02 cc 05 d7 01 d0 e2 e4 00",
+        );
+        check(
+            cpu,
+            "load (r14+1),r2\nstore r3,(r15+r4)\nloadw (r5),r6\ncmpq #-16,r31\n",
+            "ac 22 f4 83 a0 a6 7e 1f",
+        );
+        reject(
+            cpu,
+            &[
+                "add r1,r32",
+                "moveq #32,r2",
+                "jr 34",
+                "jr 3",
+                "cmpq #16,r4",
+                "addq #0,r0",
+                "load (r12+2),r3",
+                "storeb r1,(r15+r2)",
+            ],
+        );
+    }
+    check(
+        "jaguar-gpu",
+        "loadp (r4),r3\nstorep r3,(r4)\npack r1\nunpack r2\nsat24 r3\n",
+        "a8 83 c0 83 fc 01 fc 22 f8 03",
+    );
+    check(
+        "jaguar-dsp",
+        "addqmod #1,r2\nsubqmod #32,r4\nsat16s r3\nsat32s r2\nmirror r1\n",
+        "fc 22 80 04 84 03 a8 02 c0 01",
+    );
+    reject("jaguar-dsp", &["pack r1", "storep r4,(r2)", "sat16 r2"]);
+    reject("jaguar-gpu", &["mirror r1", "sat32s r3", "subqmod #1,r1"]);
+}
