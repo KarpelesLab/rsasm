@@ -272,3 +272,48 @@ fn ammx_register_ranges_pairs_and_graphics() {
         errors_dialect("68080", Motorola, src);
     }
 }
+
+#[test]
+fn apollo_linear_and_wrapped_textures() {
+    // PRM pp. 75, 82 and 83. The low byte of the extension distinguishes
+    // linear coordinate registers from the wrapped size and format bits.
+    for (src, expected) in [
+        (
+            " tex (a0,a1,a2*d3),d4\n rex d4,(a0,a1,a2*d3)",
+            "fe 30 34 3e a0 09 fe 30 34 3f a0 09",
+        ),
+        (" tex (a7,a4,a6*e14),e20", "fe f7 6c 3e e0 0c"),
+        (
+            " tex8.512 (a0,(a1,a2)),d3\n tex16.256 (a0,(a1,a2)),d3\n tex24.64 (a0,(a1,a2))*d0,d3",
+            "fe 30 23 3e 98 60 fe 30 23 3e 9a 51 fe 30 23 3e 9e 82",
+        ),
+        (
+            " tex.b a0,a1,a2,#0,d3\n tex.w a0,a1,a2,#128,d3\n tex.w a0,a1,a2,#256,d3",
+            "fe 30 23 3e 98 00 fe 30 23 3e 9a 31 fe 30 23 3e 9a 51",
+        ),
+    ] {
+        assert_eq!(
+            hex(&text_dialect("68080", Motorola, src)),
+            expected,
+            "{src}"
+        );
+    }
+    assert_eq!(
+        hex(&text_dialect("68080", Gas, "tex (%a0,%a1,%a2*%d3),%d4")),
+        "fe 30 34 3e a0 09"
+    );
+    for src in [
+        " tex (b1,a1,a2*d3),d1",
+        " tex (a0,a1,a2),d3",
+        " rex d1,(a0,a1,a2*a3)",
+        " tex.w a0,a1,a2,#32,d3",
+        " tex8.32 (a0,(a1,a2)),d3",
+        " tex16.128 (a0,(a1,a2)),e2",
+        " tex24.64 (a0,(a1,a2))*d1,d3",
+        " tex16.64 (a0,(a1,a2))*d0,d3",
+        " tex.w (a0,a1,a2*d3),d4",
+    ] {
+        errors_dialect("68080", Motorola, src);
+    }
+    errors_dialect("68060", Motorola, " tex (a0,a1,a2*d3),d4");
+}

@@ -95,3 +95,30 @@ lists the supported mnemonics.
   a long with bit 31 set, a nonzero byte, a word other than `$F81F`, or
   a word with bit 15 clear. The register spelling used by vasm is accepted
   too, so `D2` in that position encodes mode 2.
+
+## Texture access
+
+The linear forms read or write one byte. The first A register points to
+the array. The other two hold X and Y in 16.16 fixed point. The D or E
+register after `*` gives the row width in bytes. These forms require core
+12540 or newer. B registers cannot supply texture coordinates or the base.
+
+```asm
+        tex (a0,a1,a2*d3),d4
+        rex d4,(a0,a1,a2*d3)
+```
+
+The older texture forms wrap the coordinates within a square. Use
+`TEX8`, `TEX16` or `TEX24` with a side length of 64, 128, 256 or 512.
+The packed format uses the fixed `*D0` spelling and DXT1 source data.
+
+```asm
+        tex8.512  (a0,(a1,a2)),d3
+        tex16.256 (a0,(a1,a2)),d3
+        tex24.64  (a0,(a1,a2))*d0,d3
+```
+
+In the five-operand spelling, `TEX.W A0,A1,A2,#256,D3` selects a 256 by
+256 texture. Zero selects 64 by 64 for compatibility with vasm. vasm
+2.0f ignores the size operand, so rsasm uses the size bits from page 83.
+The manual notes that support for these older forms varies by core.

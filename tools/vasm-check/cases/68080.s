@@ -39,3 +39,5 @@
  pcmpgeb d1,d2,d3
  pcmpgew.w #2,e15,e22
  pmul88 d1,d2,d3
+ tex.b a0,a1,a2,#0,d3
+ tex.w a4,a5,a6,#0,d7

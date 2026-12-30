@@ -197,9 +197,9 @@ vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
         vperm #$12345678,e8,e9,e10
 ```
 
-Coverage is partial. Generalized register banking,
-arbitrary three-operand integer instructions and texture instructions
-remain outside this set. See the [Apollo Core reference](https://wiki.apollo-computer.com/doku.php?id=apollo_core:start)
+See the [texture guide](apollo.md#texture-access) for the two `tex`
+formats and `rex`. Generalized register banking and arbitrary three-operand
+integer instructions remain outside this set. See the [Apollo Core reference](https://wiki.apollo-computer.com/doku.php?id=apollo_core:start)
 and the [encoding tests](../tests/classic_apollo.rs).
 
 ## POWER and PowerPC

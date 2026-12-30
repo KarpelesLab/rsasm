@@ -6,6 +6,7 @@
 
 use super::encode::{self, EaCtx, Part, Place, Sz, build};
 mod ammx;
+mod texture;
 use super::operand::{self, Mode, Operand, register_text};
 use super::{Cpu, M68k, f, table};
 use crate::arch::{Architecture, AsmCtx, InsnRequest};
@@ -573,6 +574,8 @@ pub(super) fn assemble(
             ("", [addr]) => touch(cx, cpu, addr),
             _ => None,
         }
+    } else if matches!(op, "tex" | "tex8" | "tex16" | "tex24" | "rex") {
+        texture::assemble(cx, op, size, &parts)
     } else if let Some(form) = ammx::lookup(op) {
         ammx::assemble(cx, cpu, form, size, &parts)
     } else {
