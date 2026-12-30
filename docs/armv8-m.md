@@ -92,3 +92,41 @@ A coprocessor selected for CDE cannot also serve ordinary coprocessor
 instructions such as `mcr`. LLVM enforces the same restriction. GNU as
 2.47 accepts both spellings and can emit a different operation from the
 one the source intended.
+
+## MVE vectors and predication
+
+The M-profile vector extension has eight 128-bit registers, q0–q7.
+Integer vector operations use `.i8`, `.i16` and `.i32` when signedness
+does not matter. Use `.s` or `.u` followed by the element size for
+operations with distinct signed and unsigned encodings. Vector floating
+point supports `.f16` and `.f32` with `mve.fp`.
+
+```asm
+.thumb
+.arch armv8.1-m.main
+.arch_extension mve
+vdup.16 q0, r0
+vqadd.s16 q1, q2, q3
+vaddlv.s32 r4, r7, q5
+vpte.s16 ge, q1, zr
+    vaddt.i16 q0, q0, q1
+    vsube.i16 q0, q0, q1
+```
+
+Reductions that return a pair of core registers take an even low register
+and an odd high register. The registers need not be consecutive. For
+example, `vaddlv` above places the low half of the sum in r4 and the high
+half in r7.
+
+`vcmp` compares two vectors or a vector with a core register or `zr`.
+Use `eq` or `ne` for integer equality, `hs` or `hi` for unsigned ordering
+and `ge`, `gt`, `le` or `lt` for signed ordering. Floating-point comparisons
+accept equality and signed ordering conditions.
+
+`vpt` performs a comparison and starts a block of one to four vector
+instructions. `vpst` starts a block using the current predicate, for
+example after `vctp.32 r0`. The first instruction takes a `t` suffix.
+Each additional `t` or `e` on the block opener specifies the suffix of
+one more instruction. Use `t` for matching lanes and `e` for the remaining
+lanes. The suffix precedes the element type. Blocks are tracked separately
+in each section. An IT block cannot contain a vector operation.

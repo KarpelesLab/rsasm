@@ -376,7 +376,7 @@ fn ignores_type(base: &str) -> bool {
 /// Whether every dotted word of `types` is one GNU as's `parse_neon_type`
 /// reads: a size of 8, 16, 32 or 64, with an optional kind letter in front
 /// of it, or one of the shorthands `d`, `f` and `bf16`.
-fn neon_types(types: &str) -> bool {
+pub(super) fn neon_types(types: &str) -> bool {
     types.split('.').all(|t| {
         if matches!(t, "d" | "f" | "bf16") {
             return true;

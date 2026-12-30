@@ -19,6 +19,10 @@ and checked against it.
   instruction needs -- `insns[]`'s own variant for the mnemonic, and the
   `arm-dis.c` row's for the unit a vector form names, which is what tells
   the NEON `vadd.i32 q0, q1, q2` from the VFP `vadd.f32 s0, s1, s2`.
+- `arm-mve.py` obtains the encodings of MVE vector operations from GNU as.
+  Each typed operand pattern has two examples. Both must encode with the
+  same fixed bits and the register fields from the architectural diagrams.
+  Use `corpus` to print the Thumb source for these examples.
 - `arm-attrs.py` measures what `.arch`, `.cpu`, `.fpu`, `.arch_extension`,
   `.object_arch` and `.eabi_attribute` put in `.ARM.attributes`, by
   assembling the directive with `arm-none-eabi-as` under the command line
@@ -72,6 +76,8 @@ $ tools/tables/aarch64.py fit --only '^fmov$' --dump forms.txt
 $ tools/tables/aarch64-probe.py 'sshr v0.8b, v1.8b, #3'   # one line, measured
 $ tools/tables/aarch64-sys.py table             # a few seconds
 $ tools/tables/aarch64-sys.py check
+$ tools/tables/arm-mve.py table                 # arm/mve/table.rs
+$ tools/tables/arm-mve.py check                 # check every MVE form
 $ tools/tables/arm-attrs.py table               # about five minutes
 $ tools/tables/arm-attrs.py check --quick       # a sample of the units
 ```

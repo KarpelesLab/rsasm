@@ -142,6 +142,7 @@ pub(crate) mod generic;
 pub mod imm;
 pub mod insn;
 mod mprofile;
+mod mve;
 pub mod operand;
 pub mod reg;
 pub mod reloc;
@@ -330,7 +331,7 @@ impl Architecture for Arm {
     }
 
     fn section_state_mask(&self) -> u64 {
-        thumb::SECTION_STATE
+        thumb::SECTION_STATE | mve::SECTION_STATE
     }
 
     fn initial_state(&self) -> ArchState {
@@ -926,7 +927,17 @@ impl Architecture for Arm {
     }
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
-        let text = cx.name(req.mnemonic).to_ascii_lowercase();
+        let mut text = cx.name(req.mnemonic).to_ascii_lowercase();
+        if cx.state.bits == THUMB_BITS {
+            let predicated = mve::consume_predicate(cx, req, &mut text)?;
+            if text.starts_with('v')
+                && cpu::has(cx.state, cpu_data::MVE)
+                && mve::is_vector(cx, req, &text)
+                && !text.starts_with("vcx")
+            {
+                return mve::assemble(cx, req, &text, predicated);
+            }
+        }
         let divided = cx.state.bits == THUMB_BITS && cx.state.private & DIVIDED != 0;
         let mnemonic = match (divided, text.as_str()) {
             (true, "ldsb") => "ldrsb",
