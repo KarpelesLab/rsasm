@@ -160,3 +160,19 @@ assembling to choose both the format and its layout. For example, use
 with `output::raw::build`. Use `Format::IntelHex` with
 `output::ihex::build`. A later `with_relocatable` overrides that choice.
 Writers reject incompatible layouts. Check `finish()` before writing.
+
+For RISC-V, the initial linker relaxation and position-independent
+addressing settings can also be selected through the Rust API.
+The following options correspond to `-mno-relax -fpic`.
+
+```rust
+use rsasm::{arch::TargetFlag, assembler::Options};
+
+let options = Options::new()
+    .with_target_flag(TargetFlag::Relax(false))
+    .with_target_flag(TargetFlag::Pic(true));
+```
+
+The last setting for each flag wins. The source can change both settings
+locally with `.option`. Supplying an unsupported flag to a backend produces
+a diagnostic when the assembler is created.

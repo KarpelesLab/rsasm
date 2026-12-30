@@ -305,10 +305,11 @@ reference, and a second where one reads the same syntax:
   (`.org` pads), reads `add b` as something other than `add a,b`, and gives
   -1 for a true comparison; those cases are in the vasm programs or nowhere.
   vasm reads the whole one-line corpus identically.
-- **8080: AS.** Neither GNU as nor vasm reads Intel's 8080 syntax faithfully,
-  and AS does, with two gaps of its own: it has no `D` radix suffix or `AND`-
-  style word operators, and its `$` in a data list is the statement's
-  address rather than the item's.
+- **8080.** AS reads Intel mnemonics but lacks the `D` radix suffix
+  and `AND`-style word operators. Its `$` in a data list refers to the
+  statement's start. For byte operands such as `MVI A,-129`, follow the
+  [Intel manual](../../docs/retro-variants.md#z80-family). The fuzzer
+  supplies the equivalent unsigned value to AS.
 - **8051: AS, and sdas8051.** AS reads ASM51's syntax and defines no register
   names of its own, so every `i8051` snippet is assembled after the
   `stddef51.inc` AS ships, which is where rsasm's predefined names come from.

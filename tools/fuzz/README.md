@@ -1,7 +1,7 @@
 # Differential fuzzing
 
-A fuzzer per backend. Each generates programs or instructions, assembles
-them with rsasm and with one or two independent references, and compares
+The fuzzers generate programs or instructions, assemble them with rsasm
+and with one or two other tools, and compare
 the bytes, the relocations and whether each tool took the input at all.
 
 Treat differences as leads. Check instruction semantics and register
@@ -25,8 +25,8 @@ $ tools/fuzz/run.sh riscv mips               # only these
 
 * `fuzz --seed N --count M` generates the same cases for the same seed and
   count, and nothing else does.
-* The exit status is 0 when nothing differed and non-zero when something
-  did.
+* The exit status is 0 when there are no unexplained findings. Reports
+  can still include documented differences between assemblers.
 * The last line is `--- <name>: <n> case(s) compared, <k> finding(s)`.
   `run.sh` reads it, and a missing line or a zero count fails the run: a
   fuzzer that found nothing because it ran nothing must not read as a pass.
@@ -118,8 +118,9 @@ findings. Those lists are the honest record of what each backend leaves out.
 
 ## What is not fuzzed, and why
 
-Everything here needs a second opinion. One thing in the crate cannot have
-one, so it alone is not fuzzed:
+The table above lists the targets with randomized coverage. Other profiles
+and extensions have focused tests, including the [classic processor
+examples](../vasm-check) and [vlink checks](../vobj-check).
 
 * **The Renesas CC-RL, CC-RH and CC-RX dialects.** No Renesas assembler can
   be run here. What `tools/xas-diff` does instead is pair vendor
@@ -250,19 +251,23 @@ extensions and an FPU (`-march=armv7ve -mfpu=neon-vfpv4`, and llvm-mc with
 the matching `-mattr`), which is what this backend claims. A quarter of the
 cases are deliberately invalid.
 
-Where the two references disagree the script names the rule and which side
-rsasm follows (`KNOWN_SPLITS`): rsasm follows GNU as where llvm-mc is the
-looser of the two — it takes a condition, a width suffix, an over-wide
-immediate, an UNPREDICTABLE register or a two-operand shorthand with a shift
-that GNU as refuses, relocates every branch, narrows a move it has
-complemented, and loses the top register bit of `fldmiax` — and llvm-mc
-where GNU as is: it refuses even an `al` condition on an instruction that
-cannot be conditional, and rewrites a one-register `ldm sp`/`stm sp` into a
-16-bit stack transfer the register may not reach. Two deviations are
-rsasm's own and listed in `DEVIATIONS`: `ldc p9` is a plain coprocessor
-transfer, not the half-precision `vldr` GNU as reads it as, and a condition
-on `vaddl` or `vsubl` is refused, as it is on every other NEON instruction,
-where GNU as alone takes it. Runs of 20,000 instructions find nothing else.
+For selected Thumb operations, `thumb_encodings` derives the legal
+encodings from the Arm instruction descriptions before consulting the
+other assemblers. Both `check` and `fuzz` apply these rules, even when all
+tools agree. The rules cover single-register transfers through SP,
+PC-relative arithmetic and the unpredictable `add pc, pc` form.
+
+For example, `ldm sp, {r8}` needs the wide scalar load. The narrow
+SP-relative transfer can only name R0–R7, and wide LDM requires at least
+two registers. GNU as 2.47 can produce `ldr r0, [sp]` and LLVM 22 can
+produce a one-register wide LDM. Adding `.n` requires a diagnostic.
+See the [verification examples](../../docs/verification.md#fuzzing-and-table-generation).
+
+`KNOWN_SPLITS` records cases where the two comparison tools differ,
+such as register restrictions, relocation choices and Thumb instruction
+width. `DEVIATIONS` records other deliberate differences, including
+the interpretation of coprocessor 9 transfers and conditions on NEON
+`vaddl` and `vsubl`. A panic is always a finding.
 
 ## MSP430
 
@@ -685,7 +690,10 @@ are placed so their displacement is exactly 0, 1, 125, 126, 127 forward and
 
 `i8080.py` does the same for all 244 8080 opcodes against the Macro
 Assembler AS and `p2bin`, with `ORG`, `EQU`/`SET`, `DB`/`DW`/`DS`, `$` and
-every radix both read.
+every radix both read. Some byte expressions that
+[Intel permits](../../docs/retro-variants.md#z80-family) exceed AS's
+range. For those cases the generator supplies the original expression to
+rsasm and its unsigned byte value to AS, and compares both complete images.
 
 `nasm.py` gives whole NASM programs to NASM and to `rsasm -d nasm` for
 `bin`, `elf32`, `elf64`, `win32` and `win64`: flat images byte for byte, ELF

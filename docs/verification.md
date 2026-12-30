@@ -38,6 +38,8 @@ check code-section links and the program that restores a frame.
 | Which registers and memory operands do MOVQ and LOCK permit? | [Intel SDM, volume 2](https://cdrdv2-public.intel.com/843829/325383-sdm-vol-2abcd-dec-24.pdf), MOVD/MOVQ, LOCK and section 2.2.1 |
 | How do REX2 and extended EVEX encode register numbers? | [Intel APX specification](https://cdrdv2-public.intel.com/861610/355828-007-intel-apx-spec.pdf), section 3.1.2 |
 | Which GOT and TLS relocations describe APX operands? | [AMD64 psABI](https://gitlab.com/x86-psABIs/x86-64-ABI/-/jobs/artifacts/master/raw/x86-64-ABI/abi.pdf?job=build), section 4.4.1 |
+| Which Thumb encodings accept SP or PC? | [Arm A32/T32 instruction set](https://developer.arm.com/documentation/ddi0597/latest/), the decode constraints for ADD, SUB, ADR, LDM, STM, LDR and STR |
+| What do RISC-V relocation pairs and relaxation markers mean? | [RISC-V ELF psABI](https://riscv-non-isa.github.io/riscv-elf-psabi-doc/), chapters on relocations and linker relaxation |
 | Which Arm register overlaps are constrained unpredictable? | [Arm A64 instruction set](https://developer.arm.com/documentation/ddi0602/latest/), shared decode for the relevant load or store |
 | How does the linker identify exception tables and unwind functions? | [AAELF32](https://github.com/ARM-software/abi-aa/blob/main/aaelf32/aaelf32.rst) and [EHABI32](https://github.com/ARM-software/abi-aa/blob/main/ehabi32/ehabi32.rst) |
 | What owns a grouped ELF section? | [ELF gABI section groups](https://gabi.xinuos.com/elf/03-sheader.html#section-groups) |
@@ -47,8 +49,8 @@ check code-section links and the program that restores a frame.
 ## Building and testing
 
 ```console
-$ cargo build --release
-$ cargo test
+$ cargo build --locked --all-features --bin rsasm --example hexdump
+$ cargo test --locked --all-features
 $ tools/gas-diff/run.sh     # needs binutils
 $ tools/mc-diff/run.sh      # needs llvm-mc and llvm-objcopy
 $ tools/link-diff/run.sh    # needs cross binutils with ld
@@ -56,7 +58,7 @@ $ tools/flat-diff/run.sh    # needs cross binutils with ld, and llvm-mc
 $ tools/xas-diff/run.sh     # needs tools/oracles/build.sh
 $ tools/vobj-check/run.sh   # needs tools/oracles/build.sh vlink vasm-6502
 $ tools/vasm-check/run.sh   # needs tools/oracles/build.sh vasm-all
-$ tools/nasm-diff/run.sh    # needs NASM from tools/oracles/build.sh
+$ tools/nasm-diff/run.sh    # tools/oracles/build.sh nasm x86_64-elf
 $ tools/multiarch-diff/run.sh  # needs all of the above
 $ tools/dwarf-diff/run.sh   # needs llvm-mc and tools/oracles/build.sh
 $ tools/coff-diff/run.sh    # needs llvm-mc and tools/oracles/build.sh
@@ -92,192 +94,111 @@ can still use shared libraries.
 
 ## Differential suites
 
-The counts below describe reference runs of the corpora. The scripts
-print current totals and report mismatches at the end of each run.
+Each script prints the number of comparisons it actually ran. Check the
+summary and any missing-tool diagnostics. Some scripts support running a
+subset locally. The CI workflow requires the pinned tools.
 
-Where a harness compares whole objects, it compares every section a
-reference writes of its own accord along with the ones the source asked for:
-the build attributes (`.ARM.attributes`, `.riscv.attributes`,
-`.MSP430.attributes`, `.gnu.attributes`), MIPS's `.reginfo`,
-`.MIPS.options` and `.MIPS.abiflags`, V850's `.note.renesas`, AVR's
-`.avr.prop` — and the header's `e_flags`. Those sections say what a linker
-and a loader may do with the object, and leaving them out of the comparison
-is what hid them from rsasm for as long as it did.
+| Suite in `tools/` | What it checks |
+|---|---|
+| `gas-diff` | GNU as on 16-, 32- and 64-bit x86 in AT&T and Intel syntax |
+| `mc-diff` | LLVM instructions and programs across several architectures, plus ELF relocation cases |
+| [`xas-diff`](../tools/xas-diff/README.md) | Cross GNU as, vasm, ca65, AS and SDCC programs, including whole Arm objects, m68k processor variants and paired vendor syntax |
+| `vasm-check` | Nonempty flat images for classic processor profiles |
+| `flat-diff` | A flat image compared with one object linked by GNU ld at the same base address |
+| `link-diff` | Interacting objects, final symbol addresses and linked bytes, including relaxed code and PE/COFF images |
+| `vobj-check` | [VOBJ](vobj.md) and [o65](o65.md) modules linked by vlink, including a mixed rsasm and vasm 6502 link |
+| `nasm-diff` | NASM flat programs, ELF32, ELF64, Win32 and Win64 objects, and independent checks of linked addresses |
+| `multiarch-diff` | The program on each side of an `.arch` switch assembled for its own target |
+| `dwarf-diff` | [Line, frame and compilation unit data](debug.md) with relocations, from hand-written sources and compiler output |
+| `coff-diff` | [PE/COFF](coff.md) section characteristics and contents, symbols, auxiliary records, relocations and in-place addends |
+| `macho-diff` | [Mach-O](macho.md) headers, load commands, sections, symbols and relocations. [Rust tests](../tests/macho.rs) also follow indirect symbol indices. |
 
-- `tools/gas-diff/run.sh` against GNU as 2.47, for x86 in 64-, 32- and
-  16-bit mode, in AT&T and Intel syntax. 12,552 of 12,552 match.
-- `tools/mc-diff/run.sh` against llvm-mc 22, for x86 and the targets LLVM
-  supports. 45,970 of 45,970 match across twenty-three target variants. For RISC-V
-  it also compares whole objects, relocations included, since `la` and its
-  relatives are only right if the linker is told the right things; llvm-mc runs
-  with `+relax` there, because relaxation is on in rsasm as it is in GNU as,
-  and the `R_RISCV_RELAX` marks are left out of the comparison because llvm-mc
-  puts them beside relocations GNU as does not (the corpus heads say which).
-- `tools/xas-diff/run.sh` against cross GNU as 2.47 for m68k (for each CPU
-  model, with corpora generated from GNU's own opcode table so that every
-  form in it is assembled), SuperH, RX, RL78,
-  V850/RH850, AVR, MSP430 and the Z80, vasm for Motorola syntax and for the Z80 and the
-  6502, cc65's ca65 for the 6502, AS for the 8080 and the 78K0, and AS and
-  SDCC's sdas8051
-  for the 8051 (its Intel HEX against AS's `p2hex`), plus CC-RL, CC-RH and
-  CC-RX source paired with its GNU-syntax equivalent. For ARM and Thumb it
-  compares whole objects, local and mapping symbols included, against GNU as,
-  the reference for literal pools and interworking, and for AArch64's literal
-  pools and system instructions; for PowerPC's vector and
-  POWER8–10 instructions it is GNU as's second opinion, and the check on the
-  forms only GNU as accepts. `tools/oracles/build.sh` builds the references
-  from checksum-pinned sources. 25,719 of 25,719 match across fifty-seven
-  variants.
-- `tools/flat-diff/run.sh` against a link, for flat binaries: the reference
-  assembler's object, linked by GNU ld 2.47 at the same base address with the
-  sections laid end to end, against `rsasm -f bin`. That is what checks the
-  arithmetic a linker would otherwise do — `adrp` pages, `@ha`, `%pcrel_lo`,
-  distances between sections. 205 of 205 match across thirty-one variants.
-  `tools/oracles/build.sh` builds the linkers alongside the assemblers.
-- `tools/link-diff/run.sh` against a link of a *whole program*: two or three
-  objects that reference each other, assembled by the reference assembler and
-  by rsasm, each set linked by the same GNU ld 2.47 with the same script, and
-  the linked images and symbol tables compared. Bytes alone cannot show a
-  relocation that names the wrong symbol or carries the wrong addend — the
-  field it covers is zero in both objects — and flat-diff only ever links one
-  object, so nothing else here depends on a symbol being resolved across a
-  file boundary. Per target the programs cover calls and branches between
-  objects, absolute and PC-relative data references with addends, the halves
-  of an address (`@ha`/`@l`, `%hi`/`%lo`, `:lo12:`, `:abs_g1_nc:`,
-  `:lower16:`, `hi()`/`lo()`), literal pools and constant pools loading
-  another object's symbols, ARM/Thumb interworking, the GOT and PLT operands
-  where the backend has them (`@GOTPCREL`, `@GOT`, `@PLT`, m68k's `@GOTPC`
-  and `@PLTPC`, ARM's `sym(GOT)`),
-  the x86, AArch64, PowerPC, RISC-V and SPARC thread-local access models,
-  which the linker turns into local exec, ARM's and Thumb's, whose descriptor
-  calls it turns into initial exec, all five MIPS models and its
-  position-independent operators (`%got`, `%call16`, `%gp_rel` and the
-  `%got_hi`/`%got_lo` pair, which measure from the `_gp` the script defines
-  for them), weak definitions a second object overrides, `.comm`
-  symbols merged between objects with different sizes, `.bss`, and
-  references into another object's sections. The targets whose linker
-  relaxes — SuperH, RX, RL78, MSP430, V850/RH850, AVR and RISC-V — are linked
-  a second time with `--relax`, which is what their difference records,
-  `R_MSP430_SYM_DIFF` pairs, `.avr.prop` and RISC-V's `R_RISCV_RELAX` and
-  `R_RISCV_ALIGN` exist for: the relaxed image has to come out the same from
-  both assemblers' objects, alignment and all. Two more rows link
-  [PE/COFF](coff.md) objects into an image with GNU ld for mingw, where what
-  a link has to get right is `@IMGREL`, `.secrel32` and `.secidx` and the
-  addend a COFF relocation keeps in its field. 298 of 298 match across
-  twenty-nine variants.
-- `tools/nasm-diff/run.sh` against NASM 2.16.03, for the `nasm` dialect: whole
-  programs compared as flat binaries, as ELF objects, relocations and global
-  symbols included, and as `win64` and `win32` COFF objects.
-  `tools/oracles/build.sh` builds NASM from a checksum-pinned source.
-- `tools/multiarch-diff/run.sh` for files that switch targets with `.arch`,
-  against the same references, one part at a time.
-- `tools/dwarf-diff/run.sh` for [debug information](debug.md),
-  against GNU as 2.47 or llvm-mc 22, whichever the target follows: the line
-  table, frame and compilation unit sections byte for byte with their
-  relocations, from hand-written snippets, `-g` and whole files from GCC and
-  Clang. Three of the variants are the same targets as PE objects, against
-  the mingw assembler for x86 and llvm-mc for ARM64, compared as the
-  debugging sections' characteristics and bytes and every relocation with
-  the addend its field holds; the Mach-O side is in `tools/macho-diff`,
-  where llvm-mc is the reference for the whole object. 1,425 of 1,425 match
-  across twenty-nine target variants.
-- `tools/coff-diff/run.sh` for [PE/COFF objects](coff.md), against llvm-mc 22
-  for x86-64, i386 and ARM64 as whole objects — every section's
-  characteristics and bytes, every symbol with its auxiliary records, every
-  relocation — from single statements, hand-written programs and Clang's
-  output, and against GNU as 2.47 for mingw as relocations with the addends
-  their fields hold. 348 of 348 comparisons match. `tools/oracles/build.sh`
-  builds GNU as for mingw alongside the other cross assemblers.
-- `tools/macho-diff/run.sh` for [Mach-O objects](macho.md), against
-  llvm-mc 22 for x86-64, i386 and arm64: header, load commands, sections,
-  symbols and relocations as `llvm-readobj` reads them, over its own corpora
-  and those of `tools/mc-diff`. Some objects differ in symbol order.
-  The [Mach-O tests](../tests/macho.rs) also follow each section's
-  indirect symbol indices through the serialized object.
+### Inspecting an object
+
+The `*-relocs.txt` corpora exercise section types, flags, sizes, alignment
+and bytes, symbol bindings and visibility, and the offset, type, symbol
+and addend of each relocation. [The ELF comparison script](../tools/mc-diff/canon.sh)
+also reads `e_flags` and target metadata, including build attributes, MIPS
+register and ABI descriptions, V850's `.note.renesas` and AVR's `.avr.prop`.
+The Arm comparisons include local and mapping symbols. For RISC-V, the
+LLVM comparison omits certain `R_RISCV_RELAX` markers. The
+[RISC-V tests](../tests/riscv.rs) check those markers explicitly alongside
+`R_RISCV_ALIGN` and the high and low halves of PC-relative addresses.
+
+### Checking linked addresses
+
+A field can be zero in two objects yet refer to different symbols. For
+`link-diff`, assemble each translation unit separately, link with the same
+script and compare the images and symbol tables. The programs cover
+interworking, address halves, literal pools, weak and common symbols,
+`.bss`, GOT and PLT entries, and thread-local access models. Targets
+with linker relaxation get a second pass using `--relax` to exercise
+branch shortening, alignment and differences between labels.
+
+The [NASM PIC test](../tools/nasm-diff/pic.py) links an ELF client and
+provider for i386 and x86-64. It computes the address formed by the
+instructions and compares it with `_GLOBAL_OFFSET_TABLE_` in the linked
+symbol table. A reference to a GOT entry can look plausible while missing
+the base. The same test checks a local data offset and the thread-pointer
+offset after initial-exec TLS relaxation. The full NASM suite runs these
+checks when the `x86_64-elf` binutils are installed.
+
+For a retro processor, [the vlink checks](../tools/vobj-check/run.sh)
+assemble the caller and callee separately and compare the linked bytes
+with a flat assembly at a nonzero address. The 6502 case also checks
+a hand-decoded image with a carry from the low byte into the high byte.
+On μnSP the linker counts words and the flat image counts bytes.
 
 ## Fuzzing and table generation
 
-For x86, `tools/fuzz/x86.py` generates random
-instructions, in all three modes and both syntaxes, some of them deliberately
-invalid, and compares rsasm's bytes, relocations and accept/reject decision
-with GNU as's and llvm-mc's. The general-purpose forms are written from the
-Intel manual; the SIMD and newer extensions are read from GNU's expanded
-opcode table, every row of them, with writemasks, broadcasts, rounding and
-displacements at every disp8\*N scale. The x86 SIMD tables were derived from
-that same table (`tools/fuzz/gnutbl.py` decodes it). Check any disagreement
-against the Intel manuals, including cases in which both tools accept an
-invalid operand or truncate a displacement.
+Run `tools/fuzz/run.sh --list` to see the current generators and counts.
+The regular CI job uses seed 1. The scheduled job takes the date as its
+seed and requests ten times as many cases. A missing comparison count
+or a zero count fails the job. The [fuzzing guide](../tools/fuzz/README.md)
+lists the inputs, comparison tools and commands for reproducing a finding.
 
-The m68k backend is fuzzed the same way:
-`tools/fuzz/m68k.py` draws instructions from GNU's own opcode table, read out
-of the binutils source, for each CPU model in GNU and Motorola syntax against
-GNU as, and in Motorola syntax against vasm; runs of 400,000 and 100,000
-instructions find nothing. The table rsasm encodes those forms from,
-`src/arch/m68k/table.rs`, is written from the same source by
-`tools/tables/m68k.py`. `tools/fuzz/msp430.py` does the same against GNU as
-alone for the MSP430's 430, 430X and 430Xv2 instruction sets, and 200,000
-cases find no difference but the deviations the backend documents. The 8051
-is fuzzed with whole programs:
-`tools/fuzz/mcs51.py` assembles them with AS and sdas8051 too, and 80,000
-programs find no case where rsasm differs from the references outside the
-places the [coverage notes](architectures.md) describe. AVR is too: `tools/fuzz/avr.py` generates
-programs from every row of GNU as's opcode table — labels in several
-sections, branches near and out of reach, modifiers, data and alignment — on
-twenty-one cores, compares whole objects with `avr-elf-as`'s and, for a
-program with nothing undefined, the image `avr-elf-ld` links from it with
-`rsasm -f bin`; 120,000 programs, 37,000 of them linked, find no case where
-rsasm differs outside the deviations the [coverage notes](architectures.md) list.
+Generators draw from ISA manuals, opcode tables, disassembled random
+words and whole programs. Some generators and encoders share a table,
+so check failures and suspicious agreements against the instruction
+description. Two examples show why this matters.
 
-Every other backend is fuzzed too, and all of them from one place. RISC-V
-draws its forms from the operand format strings in binutils' `riscv-opc.c`
-and goes to llvm-mc and `riscv64-elf-as`; MIPS, SPARC, SuperH, RX, RL78,
-V850/RH850 and the Z80 take their cases from the *other* side of binutils —
-GNU objdump's disassembly of random bytes, which reaches every operand value
-a form allows and shares nothing with either assembler's parser — and go to
-whichever references that target has. The 6502, the 8080 and the 78K0 are
-fuzzed with whole programs against ca65 and the Macro Assembler AS, as the
-8051 already was, and `nasm` source against NASM itself.
-`tools/fuzz/run.sh` runs all twenty-one with one seed and bounded counts —
-768,000 cases in a little over two
-minutes on a four-core runner — which is what CI runs on every pull
-request; the nightly run uses the date as its seed and ten times the cases.
-A fuzzer that compared nothing fails the job as loudly as one that found a
-difference. See [the fuzzing guide](../tools/fuzz/README.md).
+- Intel's [8080/8085 byte expression rule](retro-variants.md#z80-family)
+  permits a 16-bit value with high byte `00H` or `FFH`. The fuzzer sends
+  `MVI A,-129` to rsasm and the equivalent unsigned byte `127` to AS,
+  which rejects the signed spelling. Both images must contain `3e 7f`.
+- Thumb `ldm.n sp, {r8}` has no legal encoding. The 16-bit SP-relative
+  LDR field holds only R0–R7, and wide LDM requires two or more registers.
+  GNU as 2.47 can encode R0 and LLVM 22 can emit a wide one-register LDM.
+  Without `.n`, rsasm emits `ldr.w r8, [sp]` (`dd f8 00 80`). The
+  [Arm fuzzer](../tools/fuzz/arm.py) derives the legal encodings directly,
+  even when all tools agree. It also checks PC-relative arithmetic.
+  For `sub r12, pc, #-1`, ADR must use the word-aligned PC. A modified
+  immediate with Rn equal to 15 is unpredictable.
 
-AArch64's SIMD, floating-point and SVE table is derived from llvm-mc rather
-than written: `tools/tables/aarch64.py` disassembles random instruction words
-to find every form llvm-mc prints, measures where each operand's bits go by
-assembling the form with one operand changed at a time, and checks every form
-against llvm-mc before writing `src/arch/aarch64/table_data.rs` (6,794 forms) and
-the corpora that check it, `tools/mc-diff/aarch64-{simd,sve,gp}-words.txt`
-(20,329 lines, compared a batch at a time). The general-purpose groups that
-are families of the same shape go through it too, and are the `gp` corpus:
-the load/store exclusives and the acquire/release accesses, the LSE, LSE128,
-LSUI, RCPC and FEAT_THE atomics, FEAT_LSCP's acquire-release pair, the
-pointer-authentication instructions that
-name a register (the `paciasp`-style hints, which both references treat as
-mnemonics of their own, stay in `insn.rs`), memory tagging, the CRC32
-checksums, and the unprivileged `ldtr`/`sttr` and byte and halfword
-`ldapurb`/`stlurb` unscaled accesses — one form per access size and
-signedness over a 9-bit signed offset, which is the shape a row holds.
-FEAT_LSFE's floating-point atomics come in with the `simd` corpus instead,
-since `ldfadd s0, s1, [x2]` names floating-point registers.
-A general-purpose instruction that is *one* form rather than a family goes to
-`insn.rs` instead, because each of those constrains an operand in a way a
-measured row has no way to say: `bfc` computes its rotation from its field
-width and bounds their sum, `ld64b` and `st64b` name the first of eight
-consecutive registers so only an even one up to `x22` will do, `rprfm` reads
-an operation name or a six-bit number scattered over the word, `udf` has no
-opcode bits at all, and `rmif`, `setf8`, `cfinv`, `ctz`, `wfet`, `maddpt` and
-`bc.<cond>` each join a family `insn.rs` already writes out. Two families are
-there for the same reason: FEAT_MOPS's 132 memory copies and sets, whose three
-registers must all be different and whose operands are an address and a
-register written back with nothing for the `!` to apply to, and FEAT_CMPBR's
-thirty compare-and-branches, whose target is a fixup no row can hold.
-`tools/tables/aarch64.py check` says whether the table is still what llvm-mc
-gives. The backend is fuzzed by `tools/fuzz/aarch64.py`, whose cases are
-llvm-mc's or GNU objdump's disassembly of random words, a quarter of them
-mutated into likely-invalid ones. Several classes need a separate check.
+### Generated instruction tables
+
+The [table guide](../tools/tables/README.md) describes how to regenerate
+and check the tables. The x86 SIMD and m68k generators use GNU opcode
+tables. Check widths and operand constraints independently, especially
+EVEX scaled displacements and the CPU models that allow an m68k form.
+
+For AArch64, `tools/tables/aarch64.py` disassembles random words with
+llvm-mc and changes one operand at a time to measure where its bits go.
+The resulting `src/arch/aarch64/table_data.rs` has corresponding corpora
+in `tools/mc-diff/aarch64-{simd,sve,gp}-words.txt`. The general-purpose
+corpus includes exclusives, acquire and release operations, atomics,
+pointer authentication, memory tagging, CRC32 and unprivileged loads
+and stores. Floating-point atomics belong to the SIMD corpus.
+
+Handwritten encoders in `insn.rs` handle relationships between operands.
+For example, `bfc` bounds the sum of its offset and width. The first
+register of an eight-register `ld64b` or `st64b` group must be even and
+at most `x22`. FEAT_MOPS needs three distinct registers, and FEAT_CMPBR
+needs a branch fixup.
+
+Run `python3 tools/tables/aarch64.py check` to check the table against
+llvm-mc. The [AArch64 fuzzer](../tools/fuzz/aarch64.py) also mutates
+disassembled instructions. Several classes need a separate check.
 
 - Verify immediate widths. LLVM 22 can truncate the offsets in
   `ext v0.8b, v1.8b, v2.8b, #8` and `scvtf s0, w0, #33`. rsasm rejects
@@ -294,101 +215,52 @@ mutated into likely-invalid ones. Several classes need a separate check.
 
 `smstart`, `smstop` and `zero {za}` are handwritten.
 
-The system instructions are generated the same way from the other reference:
-`tools/tables/aarch64-sys.py` takes the names from binutils' own tables —
-`opcodes/aarch64-sys-regs.def` and the `aarch64_sys_regs_*` arrays — and
-every encoding from a run of `aarch64-elf-as`, writing
-`src/arch/aarch64/sysreg_data.rs` (1,619 `mrs`/`msr` registers with what each
-allows, 12 PSTATE fields, 284 `dc`/`ic`/`at`/`tlbi` operand names and 73
-aliases of `hint`) and a line per name to whichever corpus can check it:
-`tools/mc-diff/aarch64-sys-words.txt` where llvm-mc gives the same word, and
-`tools/xas-diff/aarch64.txt` where it does not know the name at all, which is
-most of the newer ones. `msr` of a register the architecture says is
-read-only warns, as GNU as warns; neither assembler refuses it.
+For system instructions, `tools/tables/aarch64-sys.py` reads names from
+binutils' `opcodes/aarch64-sys-regs.def` and `aarch64_sys_regs_*` arrays.
+It writes `src/arch/aarch64/sysreg_data.rs` and splits test cases between
+LLVM and GNU as according to the names each accepts. A write to a read-only
+system register produces a warning.
 
-Literal pools are GNU as's feature, so GNU as is the reference for them:
-`tools/xas-diff/aarch64-relocs.txt` compares whole objects, mapping symbols
-and relocations included, and `tools/flat-diff/aarch64-gas.txt` compares
-linked images. Unlike its own ARM port, and unlike llvm-mc — which turns
-`ldr x0, =1` into `mov x0, #1` and writes its entries in the order they were
-used — GNU as on AArch64 always loads from the pool, groups the entries by
-width, aligns each run and shares an entry between loads of the same value:
-rsasm does what GNU as does.
+AArch64 literal pools follow GNU syntax. For example, `ldr x0, =1` loads
+from a pool. Entries are grouped by width, aligned and shared between loads
+of the same value. `tools/xas-diff/aarch64-relocs.txt` checks mapping symbols
+and relocations, and `tools/flat-diff/aarch64-gas.txt` checks linked images.
 
-PowerPC's AltiVec, VSX and POWER8–10 instructions are fuzzed the same way by
-`tools/fuzz/powerpc.py`, which draws its forms from the operand kinds in GNU
-binutils' opcode table and runs all three PowerPC targets. A run of 600,000
-instructions finds no case where rsasm differs from both references other
-than the two refusals it makes on purpose: a doubleword instruction in 32-bit
-code, and a register name from another bank (`%vs3` where a general-purpose
-register goes), which both read as its number. The instruction table behind
-them, `src/arch/powerpc/vector.rs`, is written from that same opcode table by
-`tools/tables/powerpc.py`, never by hand.
+`tools/tables/powerpc.py` generates `src/arch/powerpc/vector.rs` from the
+binutils opcode table. The PowerPC fuzzer exercises AltiVec, VSX and
+POWER8–10 instructions. The Rust tests also check register classes and
+reject doubleword instructions in 32-bit mode.
 
-ARM and Thumb are derived and fuzzed the same way. `tools/tables/arm.py`
-reads the five tables in binutils' `opcodes/arm-dis.c` — the A32, 16-bit
-Thumb, 32-bit Thumb, coprocessor and NEON ones — and turns each row's format
-string, which spells out where the disassembler finds every operand, into
-the form an assembler encodes from, writing `src/arch/arm/table.rs` (2,523
-forms under 712 spellings). Every row is accounted for: it becomes a form,
-its mnemonic belongs to a hand-written encoder (the ones whose bytes depend
-on more than the operands — the data-processing group with its Thumb width
-selection, the branches, the literal pool, `ldm`/`stm`, `it`, `cbz`,
-`msr`/`mrs`), it is a spelling only the disassembler prints, or its
-architecture is out of scope; a row that is none of those is an error, and
-`tools/tables/arm.py check` says whether the file is still what binutils
-gives. Where the disassembler's table is looser than the instruction set —
-it will print `vneg.f8`, a `vext` immediate too wide for its registers, or a
-quadword register where only a double one goes — the restriction comes from
-the operand kinds of gas's own `insns[]`, and what neither table says is
-written out in the script with the reason. `tools/fuzz/arm.py` then
-generates random instructions from those same format strings, read again and
-independently, and compares rsasm against GNU as and llvm-mc in both
-instruction sets; runs of 20,000 instructions find no case where rsasm
-differs from both. GNU as takes a condition on `vaddl` and `vsubl`, alone of
-the NEON instructions, which is the one recorded deviation.
-
-The GAS, LLVM and cross-assembler suites also compare whole objects for every ELF target, from the
-`*-relocs.txt` corpora: each allocated section's type, flags, size, alignment
-and bytes, the global, weak and undefined symbols, and every relocation, read
-the way a linker reads it (`tools/mc-diff/canon.sh`). Bytes alone cannot show
-a reference that should have been left to the linker, or one relocated
-against the wrong symbol: the field is zero either way. Those corpora walk
-each binding — local, global, weak, hidden and the other visibilities, `.set`
-aliases either way round, `.globl` after use, another section, undefined —
-through branches, calls, PC-relative loads and data.
+`tools/tables/arm.py` reads the A32, narrow Thumb, wide Thumb, coprocessor
+and NEON tables in `opcodes/arm-dis.c`. It accounts for generated forms,
+handwritten encoders, disassembly-only spellings and unsupported features.
+An unclassified row is an error. The generator uses additional constraints
+from GNU as and the architecture manual, including register classes and
+immediate widths. Run `python3 tools/tables/arm.py check` to verify the generated
+table and [the Arm tests](../tests/arm.rs) to verify instruction fields.
 
 ## Interpreting differences
 
-Where rsasm and the reference legitimately differ, the corpus says so rather
-than dropping the case. The standing example is alignment padding in
-executable sections, where GNU as picks its no-op sequence by `-mtune`; only
-the total length is fixed. In flat binaries it is branches between sections:
-a reference assembler cannot know how far away another section will be and
-takes the longest form, while rsasm, which lays the image out itself, takes
-the shortest that reaches; the flat corpora write those widths out.
+Record the applicable rule beside each permitted difference. A few
+common cases are worth checking before comparing complete images.
 
-For ARM, individual instruction comparisons use llvm-mc. Most program
-comparisons use GNU as. They check where literal pools go and what they
-share, mapping symbols, which branches become `blx` and which are left to
-the linker, how relaxation sizes Thumb instructions, and that a code
-section's end is padded to a word. rsasm follows
-GNU as there, and llvm-mc where the two only differ in spelling: Thumb
-alignment padding uses 16-bit no-ops, and `adds r0, r0, #1` keeps the
-three-operand form, where GNU as uses 32-bit no-ops and the 8-bit form. In
-the vector instructions it is llvm-mc that is the looser of the two, and
-rsasm follows GNU as: a condition, a width suffix or an immediate wider than
-the element size is refused on a NEON instruction, as is a quadword register
-where only a double one goes. The exception is the `al` condition, which
-llvm-mc takes everywhere and GNU as refuses on anything unconditional --
-except where some other form of the mnemonic is conditional, which is how it
-comes to take `vnegal.f32 d0, d1`; rsasm takes it everywhere. Two things GNU
-as refuses are assembled here, since llvm-mc writes for both the object rsasm
-writes: an ARM branch to a local label an odd number of halfwords into Thumb
-code in another section, whose offset GNU as checks before the linker has
-placed the section, and a literal pool entry holding a difference of labels
-its parser cannot fold (`ldr r0, =l1-l0`). See [the cross-assembler guide](../tools/xas-diff/README.md) and
-the ARM backend's module documentation.
+- **Padding.** GNU as chooses x86 no-op sequences according to `-mtune`.
+  Check that the instructions have no side effects and that the next
+  instruction has the requested alignment.
+- **Branch length.** An assembler producing an object may need a long
+  branch between sections. For a flat image rsasm knows the addresses
+  of both sections and can select a shorter branch. The flat corpora
+  specify widths where that choice would change the comparison.
+- **Arm interworking.** Check mapping symbols, Thumb function markers and
+  the final destination of any branch the linker changes to `blx`.
+  Some offsets depend on where the linker places another section.
+- **Thumb spellings.** A source-level `adds r0, r0, #1` keeps the
+  three-operand encoding in rsasm. GNU as can select the two-operand
+  encoding with a wider immediate field. Both update the same flags.
+- **Vector operands.** Check each instruction’s register class,
+  predication rules and element width. A tool can accept a suffix it
+  silently drops, or truncate an out-of-range immediate. See the
+  [cross-assembler guide](../tools/xas-diff/README.md).
 
 ## Measuring assembly time
 
@@ -407,3 +279,12 @@ Small jobs can inherit the Python parent's resident memory as a lower
 bound. Use `--size 50000` for larger inputs or repeat `--case labels` and
 `--case ihex` to select particular workloads. On Linux, prefix the command
 with `taskset -c 3` to run both builds on the same logical CPU.
+
+Large fills and repeated data also measure filesystem throughput.
+To check how much it contributes, rerun those cases with a temporary
+directory on a RAM-backed filesystem that has room for both outputs.
+
+```sh
+TMPDIR=/dev/shm tools/bench.py /tmp/rsasm-before target/release/rsasm \
+    --size 24000 --runs 13 --case fill --case repeat --case pattern
+```

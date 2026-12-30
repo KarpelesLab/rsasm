@@ -1496,7 +1496,7 @@ def main():
                 print(f"{'  ' if good else '!!'} {text}{note}\n      gas:   {g}\n"
                       f"      mc:    {m}\n      rsasm: {r}")
         print(f"--- {checked} passed encoding rules, {len(cases) - bad - checked} "
-              f"matched a reference, {bad} unexplained")
+              f"checked by reference alone, {bad} unexplained")
         return 1 if bad else 0
     return fuzz(args)
 

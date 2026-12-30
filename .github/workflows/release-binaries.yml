@@ -91,7 +91,7 @@ jobs:
             # that are only present in a development checkout.
             repo="https://github.com/$GITHUB_REPOSITORY/blob/$(git rev-parse HEAD)"
             for guide in docs/*.md; do
-              sed -E "s@\]\(\.\./(src|tests|\.github|tools/(oracles|tables|fuzz|xas-diff|vobj-check))/@]($repo/\\1/@g" \
+              sed -E "s@\]\(\.\./(src|tests|\.github|tools/(oracles|tables|fuzz|[a-z0-9-]+-diff|vobj-check))/@]($repo/\\1/@g" \
                 "$guide" > "staging/$guide"
             done
           fi
