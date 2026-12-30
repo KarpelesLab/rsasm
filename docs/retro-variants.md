@@ -18,7 +18,7 @@ the first column can define a label on one CPU and be an instruction on another.
 | Target | Other accepted names | Instruction set |
 |---|---|---|
 | `6502` | `mos6502`, `m6502` | The 151 documented NMOS opcodes |
-| `6502dtv` | `dtv`, `dtv02`, `65dtv02` | C64 DTV `BRA`, `SAC #n` and `SIR #n` in addition to the NMOS instructions |
+| `6502dtv` | `dtv`, `dtv02`, `65dtv02` | C64 DTV `BRA`, `SAC #n` and `SIR #n` and the [DTV subset of undocumented 6510 operations](https://cc65.github.io/doc/cpus.html#ss2.3) |
 | `65c02` | `w65c02`, `wdc02`, `r65c02` | WDC CMOS set with Rockwell bit operations, `STP` and `WAI` |
 | `65ce02` | `csg65ce02` | Commodore Z register, stack-relative modes, word operations and long branches |
 | `45gs02` | `mega65` | MEGA65 `MAP`, `EOM`, Q operations and 32-bit indirect addressing |
@@ -56,7 +56,8 @@ displacements from the opcode address plus two.
 
 On the 45GS02, `lda [$20],z` accesses a byte through a 32-bit pointer.
 Q combines A, X, Y and Z. The Q operations use the two-byte `$42 $42`
-prefix, followed by `$ea` when a 32-bit pointer is involved.
+prefix, followed by `$ea` when a 32-bit pointer is involved. For `LDQ`
+both `($20),z` and `[$20],z` spellings are also accepted.
 
 ```asm
         ldq ($20)       ; Q through a 16-bit pointer
@@ -99,12 +100,17 @@ destination bank before the source bank.
 |---|---|---|
 | `z80` | `zilog-z80` | Zilog syntax including indexed operands and index register halves |
 | `i8080` | `8080`, `intel-8080` | Intel syntax, including `MOV M,A`, `LXI H,nn` and `JNZ addr` |
-| `i8085` | `8085`, `intel-8085` | Intel syntax plus the documented `RIM` and `SIM` instructions |
+| `i8085` | `8085`, `intel-8085` | Intel syntax with `RIM`, `SIM` and ten undocumented 8085 instructions |
 | `z180` | `64180`, `hd64180` | `MLT` or `MULT`, `IN0`, `OUT0`, `TST`, `TSTIO`, `SLP` and the `OTIM`/`OTDM` block output instructions |
 | `gbz80` | `sm83`, `lr35902`, `gb` | Game Boy SM83, with square brackets or parentheses for memory |
 | `rcm2k` | `rcm2`, `rcm2000`, `r2k` | Rabbit 2000 |
 | `rcm3k` | `rcm3`, `rcm3000`, `rcm3000a`, `r3k` | Rabbit 3000 including the 3000A extensions |
 | `rcm4k` | `rcm4`, `rcm4000`, `r4k` | Rabbit 4000 native mode |
+
+The 8085 additionally accepts `DSUB`, `ARHL`, `RDEL`, `LDHI`, `LDSI`,
+`RSTV`, `SHLX`, `LHLX`, `JX5` and `JNX5`. The last two also accept
+`JK` and `JNK`. These are undocumented silicon operations, and code
+intended for Intel 8080 compatibility should avoid them.
 
 ### Game Boy
 

@@ -405,10 +405,30 @@ pub fn for_each_opcode(mut f: impl FnMut(&'static str, u8, u8)) {
     }
 }
 
-/// The two additional documented instructions in Intel's 8085 instruction
-/// summary. The other ten formerly unassigned slots remain undocumented.
+/// RIM and SIM are in Intel's 8085 manual. The other ten slots are the
+/// undocumented 8085 operations described by Dehnhardt and Spracklen in
+/// "Unspecified 8085 op codes enhance programming" (Electronics, 1979).
+/// Keep them out of the original Intel 8080 table.
+fn extra_8085(name: &str) -> Option<(u8, u8)> {
+    Some(match name {
+        "dsub" => (0x08, 0),
+        "arhl" => (0x10, 0),
+        "rdel" => (0x18, 0),
+        "rim" => (0x20, 0),
+        "ldhi" => (0x28, 1),
+        "sim" => (0x30, 0),
+        "ldsi" => (0x38, 1),
+        "rstv" => (0xcb, 0),
+        "shlx" => (0xd9, 0),
+        "jnx5" | "jnk" => (0xdd, 2),
+        "lhlx" => (0xed, 0),
+        "jx5" | "jk" => (0xfd, 2),
+        _ => return None,
+    })
+}
+
 pub(super) fn is_8085_mnemonic(name: &str) -> bool {
-    matches!(name, "rim" | "sim") || is_mnemonic(name)
+    extra_8085(name).is_some() || is_mnemonic(name)
 }
 
 pub(super) fn assemble_8085(
@@ -416,10 +436,17 @@ pub(super) fn assemble_8085(
     insn: &InsnRequest<'_>,
     m: &str,
 ) -> Option<Vec<Variant>> {
-    match m {
-        "rim" | "sim" if !insn.operands.is_empty() => common::bad_operands(cx, insn.span, m),
-        "rim" => Enc::op(&[0x20]).done(),
-        "sim" => Enc::op(&[0x30]).done(),
-        _ => assemble(cx, insn, m),
+    match extra_8085(m) {
+        Some((op, 0)) if insn.operands.is_empty() => Enc::op(&[op]).done(),
+        Some((op, 1)) => {
+            let args = parse_args(cx, insn)?;
+            byte_operand(cx, m, &args, op, insn.span)
+        }
+        Some((op, 2)) => {
+            let args = parse_args(cx, insn)?;
+            addr_operand(cx, m, &args, op, insn.span)
+        }
+        Some(_) => common::bad_operands(cx, insn.span, m),
+        None => assemble(cx, insn, m),
     }
 }

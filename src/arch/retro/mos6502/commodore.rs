@@ -21,6 +21,7 @@ pub(super) const ROWS: &[(&str, Mode, u8)] = &[
     ("rts", Imm, 0x62),
     ("rtn", Imm, 0x62),
     ("bsr", CeRel16, 0x63),
+    ("lbsr", CeRel16, 0x63),
     ("tza", Imp, 0x6b),
     ("tba", Imp, 0x7b),
     ("sta", StackY, 0x82),
@@ -104,9 +105,42 @@ pub(super) fn quad_forms(base: &str) -> Vec<(Mode, u8)> {
             Zp | Abs => out.push((mode, op)),
             AbsX | ZpX if shift => out.push((mode, op)),
             Acc if shift => out.push((Quad, op)),
-            IndZ => out.extend([(ZpInd, op), (LongInd, op)]),
+            IndZ => {
+                out.extend([(ZpInd, op), (LongInd, op)]);
+                // The ca65 and vasm spelling of LDQ explicitly names Z.
+                if base == "lda" {
+                    out.extend([(IndZ, op), (LongIndZ, op)]);
+                }
+            }
             _ => {}
         }
     }
     out
 }
+
+// C64 DTV, including the subset of NMOS undocumented instructions listed
+// by the cc65 CPU guide. Pick one canonical encoding for duplicate opcodes.
+pub(super) const DTV_ROWS: &[(&str, Mode, u8)] = &[
+    ("bra", Rel, 0x12),
+    ("sac", Imm, 0x32),
+    ("sir", Imm, 0x42),
+    ("anc", Imm, 0x0b),
+    ("alr", Imm, 0x4b),
+    ("arr", Imm, 0x6b),
+    ("shy", AbsX, 0x9c),
+    ("shx", AbsY, 0x9e),
+    ("lax", IndX, 0xa3),
+    ("lax", Zp, 0xa7),
+    ("lax", Imm, 0xab),
+    ("lax", Abs, 0xaf),
+    ("lax", IndY, 0xb3),
+    ("lax", ZpY, 0xb7),
+    ("las", AbsY, 0xbb),
+    ("lax", AbsY, 0xbf),
+    ("axs", Imm, 0xcb),
+    ("nop", Imm, 0x80),
+    ("nop", Zp, 0x04),
+    ("nop", ZpX, 0x14),
+    ("nop", Abs, 0x0c),
+    ("nop", AbsX, 0x1c),
+];

@@ -345,7 +345,17 @@ fn forms(cpu: Retro, mnemonic: &str) -> Vec<(Mode, u8)> {
     match cpu {
         Mos6502 => return out,
         Dtv => {
-            add(&[("bra", Rel, 0x12), ("sac", Imm, 0x32), ("sir", Imm, 0x42)]);
+            add(commodore::DTV_ROWS);
+            // RLA and RRA share the NMOS ALU address columns, except for
+            // immediate. Only the subset implemented by DTV is enabled.
+            if matches!(mnemonic, "rla" | "rra") {
+                let base = if mnemonic == "rla" { 0x23 } else { 0x63 };
+                for (col, mode) in G1_MODES.into_iter().enumerate() {
+                    if mode != Imm {
+                        out.push((mode, base | (col as u8) << 2));
+                    }
+                }
+            }
             return out;
         }
         C02 | W802 | W816 => {
@@ -572,7 +582,7 @@ fn parse_operand(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, forms: &[(Mode, u8
                 // `(expr)` is an indirect operand only where the instruction
                 // has one; for everything else the parentheses are just
                 // grouping, as in `lda (base+2)`.
-                if opcode_for(forms, IndZ).is_some() {
+                if opcode_for(forms, IndZ).is_some() && opcode_for(forms, ZpInd).is_none() {
                     cx.error(span, "indirect address requires a Y or Z index");
                     return None;
                 }
@@ -684,6 +694,11 @@ pub(super) fn assemble_for(
     insn: &InsnRequest<'_>,
     mnemonic: &str,
 ) -> Option<Vec<Variant>> {
+    if cpu == Ce02 && mnemonic == "aug" && insn.operands.is_empty() {
+        // AUG is a reserved four-byte NOP. An explicit argument can fill
+        // its three reserved bytes.
+        return Enc::op(&[0x5c, 0, 0, 0]).done();
+    }
     if let Some((op, bit)) = bit_operation(cpu, mnemonic) {
         return encode_bit(cx, insn, mnemonic, op, bit);
     }

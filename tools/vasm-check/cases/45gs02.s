@@ -10,3 +10,7 @@
     inq
     deq
     aslq
+    ldq ($32),z
+    ldq [$34],z
+    stq ($56)
+    stq [$78]

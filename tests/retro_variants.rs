@@ -453,3 +453,53 @@ fn rabbit_prefixes_require_an_applicable_destination_or_bus_access() {
         "76 d3 dd 8e ff db 34 76 c4 03",
     );
 }
+
+#[test]
+fn dtv_only_exposes_its_supported_nmos_subset() {
+    enc(
+        "dtv",
+        "rla (1,x)\nrla 1\nrla $1234\nrla (1),y\nrla 1,x\nrla $1234,y\nrla $1234,x",
+        "23 01 27 01 2f 34 12 33 01 37 01 3b 34 12 3f 34 12",
+    );
+    enc(
+        "6502dtv",
+        "rra 1,x\nlax #1\nlax 1,y\nlas $2345,y\nshx $1234,y\nshy $1234,x\nanc #2\nalr #3\narr #4\naxs #5",
+        "77 01 ab 01 b7 01 bb 45 23 9e 34 12 9c 34 12 0b 02 4b 03 6b 04 cb 05",
+    );
+    enc(
+        "dtv",
+        "nop\nnop #1\nnop 1\nnop 1,x\nnop $1234\nnop $1234,x",
+        "ea 80 01 04 01 14 01 0c 34 12 1c 34 12",
+    );
+    for bad in ["slo $12", "rla #1", "rra ($30),z", "sta ($12),z", "dcp $34"] {
+        reject("dtv", bad);
+    }
+    reject("6502", "rla $12");
+}
+
+#[test]
+fn commodore_reserved_and_alternate_syntax() {
+    enc(
+        "65ce02",
+        "aug\nretaddr: lbsr retaddr",
+        "5c 00 00 00 63 fe ff",
+    );
+    enc(
+        "45gs02",
+        "ldq ($32),z\nldq [$34],z\nstq ($56)\nstq [$78]",
+        "42 42 b2 32 42 42 ea b2 34 42 42 92 56 42 42 ea 92 78",
+    );
+    reject("45gs02", "stq [$34],z");
+}
+
+#[test]
+fn intel_8085_undocumented_slots() {
+    enc(
+        "8085",
+        "dsub\narhl\nrdel\nldhi $34\nldsi $56\nrstv\nshlx\njnx5 $1234\nlhlx\njx5 $2345",
+        "08 10 18 28 34 38 56 cb d9 dd 34 12 ed fd 45 23",
+    );
+    reject("8080", "dsub");
+    reject("8085", "ldhi $100");
+    reject("8085", "jx5");
+}
