@@ -124,6 +124,75 @@ mod nasm {
     }
 
     #[test]
+    fn gotpc_uses_the_section_base_except_for_rip_relative_operands() {
+        // i386 psABI R_386_GOTPC and AMD64 psABI R_X86_64_GOTPC32
+        // both write GOT + A - P. A includes the distance from $$ to P.
+        let asm = assemble_dialect(
+            "i386",
+            Nasm,
+            "extern _GLOBAL_OFFSET_TABLE_\nnop\ndd _GLOBAL_OFFSET_TABLE_ wrt ..gotpc\n\
+             fun: call .here\n.here: pop ebx\nadd ebx,_GLOBAL_OFFSET_TABLE_+$$-.here wrt ..gotpc",
+        );
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(
+            asm.relocs
+                .iter()
+                .map(|r| (r.offset, r.kind))
+                .collect::<Vec<_>>(),
+            [(1, 10), (13, 10)]
+        );
+        let text = section(&asm, ".text");
+        assert_eq!(&text[1..5], &1i32.to_le_bytes());
+        assert_eq!(&text[13..17], &3i32.to_le_bytes());
+
+        let asm = assemble_dialect(
+            "x86-64",
+            Nasm,
+            "extern _GLOBAL_OFFSET_TABLE_\nnop\ndd _GLOBAL_OFFSET_TABLE_+8 wrt ..gotpc\n\
+             lea rdi,[rel _GLOBAL_OFFSET_TABLE_ wrt ..gotpc]\ndq item wrt ..gotoff\n\
+             section .data\ndd 3\nitem: dd 4",
+        );
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(
+            asm.relocs
+                .iter()
+                .map(|r| (r.offset, r.kind, r.addend))
+                .collect::<Vec<_>>(),
+            [(1, 26, 9), (8, 26, -4), (12, 25, 4)]
+        );
+    }
+
+    #[test]
+    fn initial_exec_wrt_relocations_require_tls_symbols() {
+        for (arch, src, kind) in [
+            ("i386", "mov eax,[tid wrt ..tlsie]", 15),
+            ("x86-64", "mov rax,[rel tid wrt ..gottpoff]", 22),
+        ] {
+            let asm = assemble_dialect(arch, Nasm, &format!("extern tid\n{src}"));
+            assert!(
+                !asm.diags.has_errors(),
+                "{}",
+                asm.diags.render(&asm.sm, false)
+            );
+            assert_eq!(asm.relocs.len(), 1);
+            assert_eq!(asm.relocs[0].kind, kind);
+            let sym = asm.symbols.get(asm.relocs[0].symbol.unwrap());
+            assert_eq!(sym.ty, rsasm::symbol::SymType::Tls);
+            let err = errors_dialect(arch, Nasm, &format!("{src}\nsection .data\ntid: dd 0"));
+            assert!(err.contains("outside a thread-local section"), "{err}");
+        }
+        assert!(!errors_dialect("x86-64", Nasm, "extern tid\ndd tid wrt ..tlsie").is_empty());
+    }
+
+    #[test]
     fn near_and_far_control_transfers() {
         // Intel SDM Vol. 2, CALL/JMP. EA and 9A store the offset first
         // and always end in a 16-bit selector. The 66 prefix changes

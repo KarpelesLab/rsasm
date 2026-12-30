@@ -268,8 +268,15 @@ x86 hand-written code targets. It supports these features.
 - NASM's operand syntax: the `byte`/`word`/`dword`/`qword` size keywords with
   no `ptr`, `short` and `near` on a branch, `[rel x]` and `[abs x]`, segment
   overrides `[es:di]`, the moffs accumulator forms, and 8086 16-bit
-  addressing; and the `wrt ..plt`, `wrt ..got`, `wrt ..sym` and
-  `wrt ..gotoff` ELF relocations
+  addressing
+- For ELF position-independent code, `wrt` accepts `..plt`, `..got`, `..sym`,
+  `..gotoff` and `..gotpc`. As described in the NASM manual's ELF PIC section,
+  `dd _GLOBAL_OFFSET_TABLE_ wrt ..gotpc` measures from the start of the
+  section. In a RIP-relative `lea`, `[rel _GLOBAL_OFFSET_TABLE_ wrt ..gotpc]`
+  addresses the GOT base directly (AMD64 psABI `R_X86_64_GOTPC32`).
+  For initial-exec TLS use `mov eax,[tid wrt ..tlsie]` in ELF32 or
+  `mov rax,[rel tid wrt ..gottpoff]` in ELF64. Declare `tid` as external or
+  define it in a TLS section such as `.tdata` or `.tbss`.
 
 Much of what looks like NASM directive syntax — `section`, `global`, `struc`,
 `align` — is macros in NASM's standard macro set wrapping a bracketed

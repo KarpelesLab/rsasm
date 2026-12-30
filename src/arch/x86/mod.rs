@@ -252,6 +252,7 @@ impl Architecture for X86 {
                 | "dtpoff"
                 | "gotntpoff"
                 | "indntpoff"
+                | "tlsie"
                 | "tlsdesc"
                 | "tlscall"
         );

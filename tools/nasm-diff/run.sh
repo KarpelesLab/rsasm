@@ -162,5 +162,8 @@ for f in ${*:-bin elf32 elf64 win32 win64}; do
   run_format "$f"
 done
 
+if [ "$#" -eq 0 ] && [ -x "$bin/x86_64-elf-ld" ]; then
+  python3 "$here/pic.py" "$rsasm" "$bin" || exit 1
+fi
 echo "--- $pass matched, $fail differed"
 [ "$fail" -eq 0 ]

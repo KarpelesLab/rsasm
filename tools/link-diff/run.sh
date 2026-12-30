@@ -35,8 +35,8 @@
 #
 # * MIPS64 has no row: the MIPS GNU ld among the oracles emulates only o32,
 #   so it cannot link an n64 object. The same is true in flat-diff.
-# * The 8-bit targets (Z80, 6502, 8080, 8051) have no row: rsasm writes flat
-#   binaries and Intel HEX for them, not ELF, so there is nothing to link.
+# * For VOBJ and o65 (including 6502, 8080 and 8051), use tools/vobj-check.
+#   The Z80 corpus here exercises GNU ELF relocations.
 # * The GOT and PLT modifiers only appear where the backend has them: x86-64
 #   (`@GOTPCREL`, `@PLT`), i386 (`@GOT`, `@GOTOFF`, `@PLT`,
 #   `_GLOBAL_OFFSET_TABLE_`), ARM (`sym(GOT)`, `sym(GOTOFF)`,

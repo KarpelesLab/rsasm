@@ -2513,13 +2513,15 @@ impl Assembler {
             };
         // A modifier can imply a symbol of its own, which GNU as creates as it
         // reads the modifier, before the target's.
+        let nasm = self.options.dialect == crate::lexer::Dialect::Nasm;
         let effects = self
             .modifier_chain(e)
-            .filter(|_| self.options.dialect != crate::lexer::Dialect::Nasm)
             // A COFF object has no GOT for a modifier to imply.
             .filter(|_| !self.options.format.is_coff())
             .map(|name| self.frag_arch(si, fi).0.modifier_symbols(&name));
-        if let Some(needs) = effects.and_then(|x| x.needs) {
+        // NASM requires explicit EXTERN declarations. TLS symbol typing
+        // and validation still apply even without an implicit GOT symbol.
+        if !nasm && let Some(needs) = effects.and_then(|x| x.needs) {
             let name = self.interner.intern(needs);
             let id = self.symbols.intern(name, span);
             self.symbols.get_mut(id).used = true;
@@ -2805,20 +2807,27 @@ impl Assembler {
         } else {
             0
         };
-        let mut addend = v.addend - bias;
+        let mut addend = v.addend.wrapping_sub(bias);
         let mut reloc = reloc;
-        // A modifier that asks the linker for an entry of the target's own
-        // names it rather than its section, since that is what the linker
-        // looks up. In NASM source every GOT, PLT or `..sym` modifier does;
-        // elsewhere the backend says which of its own do.
+        let nasm_modifier = if nasm {
+            self.find_modifier(e).map(|m| self.interner.get(m))
+        } else {
+            None
+        };
+        // NASM manual, ELF PIC: absolute WRT ..gotpc measures from
+        // the start of the section. The psABI computes GOT + A - P,
+        // so cancel the field's offset in P. An actual RIP-relative
+        // operand instead measures from the end of the instruction.
+        if nasm_modifier == Some("gotpc") && !kind.pcrel {
+            addend = addend.wrapping_add(at as i64);
+        }
+        // A GOT slot, PLT entry or explicit ..sym belongs to its symbol.
+        // GOTOFF encodes a difference, so a local can use section+offset.
         let names_symbol = effects.is_some_and(|x| x.names_target)
-            || (self.options.dialect == crate::lexer::Dialect::Nasm
-                && self.find_modifier(e).is_some_and(|m| {
-                    matches!(
-                        self.interner.get(m),
-                        "got" | "gotpcrel" | "plt" | "sym" | "gotoff" | "gotpc"
-                    )
-                }));
+            || matches!(
+                nasm_modifier,
+                Some("got" | "gotpcrel" | "plt" | "sym" | "gotpc")
+            );
         let symbol = target.map(|t| {
             self.relocation_symbol(t, kind, si, fi, names_symbol, &mut addend, &mut reloc)
         });
@@ -2935,8 +2944,28 @@ impl Assembler {
         let span = node.span;
         match node.kind {
             ExprKind::Binary(op @ (expr::BinOp::Add | expr::BinOp::Sub), l, r) => {
-                let l = self.eval_with_distances(l)?;
                 let r = self.eval_with_distances(r)?;
+                let l = match self.eval_with_distances(l) {
+                    Some(v) => v,
+                    None if op == expr::BinOp::Sub => {
+                        // `symbol + $$ - label` in NASM PIC code is parsed
+                        // left to right. The two positive terms cannot be
+                        // represented together until one cancels the label.
+                        let ExprKind::Binary(expr::BinOp::Add, a, b) = self.exprs.get(l).kind
+                        else {
+                            return None;
+                        };
+                        let a = self.eval(a).ok()?;
+                        let b = self.eval(b).ok()?;
+                        return [(a, b), (b, a)].into_iter().find_map(|(base, pos)| {
+                            let diff = expr::eval_binary(op, pos, r, span).ok()?;
+                            let distance = self.fold_distance(diff)?.as_abs()?;
+                            expr::eval_binary(expr::BinOp::Add, base, Value::abs(distance), span)
+                                .ok()
+                        });
+                    }
+                    None => return None,
+                };
                 let (l, r) = (self.fold_distance(l)?, self.fold_distance(r)?);
                 expr::eval_binary(op, l, r, span).ok()
             }

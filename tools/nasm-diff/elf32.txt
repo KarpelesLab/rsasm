@@ -95,3 +95,15 @@ bits 32
 extern seg1, dest
 jmp seg1:dest+7
 call word seg1:dest-4
+=== section-relative GOT base and local data offset
+extern _GLOBAL_OFFSET_TABLE_
+section .text
+db 0x90
+dd _GLOBAL_OFFSET_TABLE_ wrt ..gotpc
+fun: call .get_GOT
+.get_GOT: pop ebx
+add ebx,_GLOBAL_OFFSET_TABLE_+$$-.get_GOT wrt ..gotpc
+mov eax,[ebx+var wrt ..gotoff]
+section .data
+dd 123
+var: dd 456

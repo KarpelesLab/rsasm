@@ -10,9 +10,7 @@ and the relevant format guide before using compiler-generated input.
 - in NASM source: the multi-pass immediate-size optimizer for a value known
   only after layout, so `mov r64, len` where `len` is a label difference stays
   the sign-extending form rather than NASM's shorter 32-bit load (a constant or
-  a symbol is optimized); `[rip]`
-  addressing (NASM uses `[rel]`), the `..gotpc`/`..gotoff`/`..tlsie` `wrt`
-  targets and 16-bit object formats
+  a symbol is optimized), and 16-bit OMF objects
 - in CC-RL and CC-RH source: bit symbols, `$label`/`%label` gp- and
   ep-relative references, `STARTOF`/`SIZEOF`, and CC-RL's `HIGH`/`LOWW` of a
   relocatable label (all refused with the reason)

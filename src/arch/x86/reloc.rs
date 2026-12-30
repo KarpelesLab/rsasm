@@ -190,7 +190,7 @@ impl Abi {
             "ntpoff" => i386::TLS_LE,
             "tpoff" => i386::TLS_LE_32,
             "gotntpoff" => i386::TLS_GOTIE,
-            "indntpoff" => i386::TLS_IE,
+            "indntpoff" | "tlsie" => i386::TLS_IE,
             "gottpoff" => i386::TLS_IE_32,
             "tlsdesc" => i386::TLS_GOTDESC,
             _ => return None,

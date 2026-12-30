@@ -152,3 +152,12 @@ section .data
 dd 0,2 dup (target+1, target-2)
 section .bss
 buf: db 2 dup dword (?, word ?, ?)
+=== GOT base and local data offset
+extern _GLOBAL_OFFSET_TABLE_
+section .text
+db 0x90
+dd _GLOBAL_OFFSET_TABLE_ wrt ..gotpc
+dq var wrt ..gotoff
+section .data
+dd 123
+var: dd 456
