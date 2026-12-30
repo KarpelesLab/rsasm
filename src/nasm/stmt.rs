@@ -304,6 +304,7 @@ impl Assembler {
                 FragKind::Bytes { variants, .. } if variants.len() == 1 => {
                     variants[0].bytes.len() as i64
                 }
+                FragKind::Fill { size, .. } => *size as i64,
                 FragKind::Space { size, .. } => {
                     self.eval_ref(*size).ok()?.as_abs().filter(|n| *n >= 0)?
                 }
@@ -513,7 +514,7 @@ impl Assembler {
             && pattern.fixups.is_empty()
         {
             match Self::nasm_repeat_size(n, pattern.bytes.len()) {
-                Ok(_) => self.emit_bytes(&pattern.bytes.repeat(n as usize), span),
+                Ok(size) => self.emit_pattern(pattern.bytes, size, span),
                 Err(msg) => self.diags.error(span, msg),
             }
             return;

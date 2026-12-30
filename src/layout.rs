@@ -368,6 +368,7 @@ impl Assembler {
                             break;
                         }
                     }
+                    FragKind::Fill { .. } => have += f.size(),
                     FragKind::Align { fill, .. } if fill.is_empty() => {
                         have += f.size();
                         break;
@@ -633,7 +634,7 @@ impl Assembler {
                     *slot = e;
                 }
             }
-            FragKind::Bytes { .. } => {}
+            FragKind::Bytes { .. } | FragKind::Fill { .. } => {}
         }
         size
     }
@@ -641,9 +642,7 @@ impl Assembler {
     fn task_for(&self, si: usize, fi: usize) -> Task {
         let f = &self.sections[si].frags[fi];
         match &f.kind {
-            FragKind::Bytes { variants, chosen } => {
-                Task::Fixed(variants[*chosen].bytes.len() as u64)
-            }
+            FragKind::Bytes { .. } | FragKind::Fill { .. } => Task::Fixed(f.size()),
             FragKind::Align {
                 align, max_skip, ..
             } => Task::Align {
@@ -1972,7 +1971,7 @@ impl Assembler {
 
     // ---- writing ----------------------------------------------------------
 
-    /// Turn a settled space into bytes before applying fixups. A symbolic
+    /// Keep a resolved fill compact until the writer needs it. A symbolic
     /// fill needs the same fixup as a `.byte` at each offset. Keep a single
     /// copy of that fixup here, even for a long run.
     fn space_fixup(
@@ -2017,23 +2016,24 @@ impl Assembler {
             }
             return None;
         }
-        let (byte, fixup) = match value {
-            Some(n) => (n as u8, None),
-            None => {
-                let Ok(n) = u32::try_from(count) else {
-                    self.diags
-                        .error(span, "too many byte relocations in `.space`");
-                    return None;
-                };
-                let reloc = self.frag_arch(si, fi).0.data_reloc(1, false).unwrap_or(0);
-                (0, Some((n, FixupKind::data(1).with_reloc(reloc))))
-            }
+        if let Some(n) = value {
+            self.sections[si].frags[fi].kind = FragKind::Fill {
+                pattern: vec![n as u8],
+                size: count,
+            };
+            return None;
+        }
+        let Ok(n) = u32::try_from(count) else {
+            self.diags
+                .error(span, "too many byte relocations in `.space`");
+            return None;
         };
+        let reloc = self.frag_arch(si, fi).0.data_reloc(1, false).unwrap_or(0);
         self.sections[si].frags[fi].kind = FragKind::Bytes {
-            variants: vec![crate::section::Variant::new(vec![byte; count as usize])],
+            variants: vec![crate::section::Variant::new(vec![0; count as usize])],
             chosen: 0,
         };
-        fixup
+        Some((n, FixupKind::data(1).with_reloc(reloc)))
     }
 
     fn apply_fixups(&mut self) {
@@ -2083,8 +2083,8 @@ impl Assembler {
                 let mut stride = 1;
                 // Keep normal fixups in place. Some paired relocations
                 // look up the original fields of an earlier instruction.
-                // TIMES and .space replace the fragment with its expanded
-                // bytes and carry a separate pattern of fields to repeat.
+                // TIMES and .space with symbolic fields need writable bytes
+                // and a separate pattern of fields to repeat.
                 let mut pattern_fields = Vec::new();
                 let (variant, count) = match &self.sections[si].frags[fi].kind {
                     FragKind::Bytes { variants, chosen } => {
@@ -2093,6 +2093,9 @@ impl Assembler {
                     FragKind::Repeat {
                         pattern, resolved, ..
                     } => {
+                        if pattern.fixups.is_empty() {
+                            continue;
+                        }
                         // Each copy gets its own relocation site. The
                         // expressions still refer to the start of TIMES.
                         stride = pattern.bytes.len() as u32;
@@ -3307,8 +3310,8 @@ impl Assembler {
         sym
     }
 
-    /// Turns alignment, `.org` and LEB128 fragments into real bytes so the
-    /// output writers only ever see byte runs.
+    /// Encode instruction padding and variable-length integers. The output
+    /// writer can expand all other padding directly into its buffer.
     fn materialize(&mut self) {
         for si in 0..self.sections.len() {
             if self.sections[si].kind == SectionKind::Nobits {
@@ -3318,7 +3321,6 @@ impl Assembler {
             for fi in 0..self.sections[si].frags.len() {
                 let size = self.sections[si].frags[fi].size() as usize;
                 let bytes = match &self.sections[si].frags[fi].kind {
-                    FragKind::Bytes { .. } => continue,
                     FragKind::Align {
                         fill, nop_state, ..
                     } => {
@@ -3336,15 +3338,11 @@ impl Assembler {
                                 .flatten()
                                 .unwrap_or_else(|| arch.nop_fill(state, size as u64))
                         } else {
-                            let pattern: &[u8] = if fill.is_empty() { &[0] } else { fill };
-                            pattern.iter().copied().cycle().take(size).collect()
+                            continue;
                         }
                     }
-                    FragKind::Repeat { .. } => continue, // expanded with fixups
-                    FragKind::Org { fill, .. } => vec![*fill; size],
-                    // Space fills were handled alongside byte fixups above.
-                    FragKind::Space { .. } => continue,
                     FragKind::Leb128 { encoded, .. } => encoded.clone(),
+                    _ => continue,
                 };
                 debug_assert_eq!(bytes.len(), size, "materialized fragment changed size");
                 self.sections[si].frags[fi].kind = FragKind::Bytes {
@@ -3375,7 +3373,23 @@ impl Assembler {
                 FragKind::Bytes { variants, chosen } => {
                     out.extend_from_slice(&variants[*chosen].bytes)
                 }
-                _ => out.resize(out.len() + f.size() as usize, 0),
+                FragKind::Fill { pattern, size }
+                | FragKind::Align {
+                    fill: pattern,
+                    pad: size,
+                    ..
+                } => {
+                    crate::section::append_pattern(out, pattern, *size as usize);
+                }
+                FragKind::Repeat {
+                    pattern, resolved, ..
+                } => {
+                    crate::section::append_pattern(out, &pattern.bytes, *resolved as usize);
+                }
+                FragKind::Org { fill, size, .. } => out.resize(out.len() + *size as usize, *fill),
+                FragKind::Space { .. } | FragKind::Leb128 { .. } => {
+                    out.resize(out.len() + f.size() as usize, 0)
+                }
             }
         }
     }

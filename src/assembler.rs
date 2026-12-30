@@ -2392,6 +2392,26 @@ impl Assembler {
         self.cur_section().emit_bytes(bytes, span);
     }
 
+    /// Keep short runs in the current data fragment. A long fill only
+    /// needs its pattern until the output writer allocates the final image.
+    pub(crate) fn emit_pattern(&mut self, pattern: Vec<u8>, size: usize, span: Span) {
+        if self.check_nobits(span) {
+            return;
+        }
+        let section = self.cur_section();
+        if size <= 256 {
+            crate::section::append_pattern(&mut section.data_run(span).bytes, &pattern, size);
+        } else {
+            section.push(Fragment::new(
+                FragKind::Fill {
+                    pattern,
+                    size: size as u64,
+                },
+                span,
+            ));
+        }
+    }
+
     /// `.bss`-style sections hold no data, so anything but zero fill is an
     /// error rather than being silently dropped.
     pub(crate) fn check_nobits(&mut self, span: Span) -> bool {

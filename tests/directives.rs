@@ -89,6 +89,47 @@ fn space_fill_and_zero() {
 }
 
 #[test]
+fn fills_keep_their_own_pattern_and_the_following_fixup_offsets() {
+    let src = "\
+        .byte 0xf0
+        .fill 137, 3, 0xabcdef
+        .space 17, -2
+        .org 435, 0x5d
+        .balign 8, 0x4b
+        .byte 0xee
+        .space 3, external+2
+        .long next
+        next: ret
+    ";
+    let asm = assemble(src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let mut want = vec![0xf0];
+    want.extend([0xef, 0xcd, 0xab].repeat(137));
+    want.extend([0xfe; 17]);
+    want.resize(435, 0x5d);
+    want.resize(440, 0x4b);
+    want.extend([0xee, 0, 0, 0, 0, 0, 0, 0, 0xc3]);
+    assert_eq!(section(&asm, ".text"), want);
+    let fields: Vec<_> = asm
+        .relocs
+        .iter()
+        .map(|r| (r.offset, r.kind, r.addend))
+        .collect();
+    // ELF x86-64 uses R_X86_64_8 at each symbolic fill and R_X86_64_32
+    // against the section for the local address that follows them.
+    assert_eq!(
+        fields,
+        [(441, 14, 2), (442, 14, 2), (443, 14, 2), (444, 10, 448)]
+    );
+    let obj = rsasm::output::elf::build(&asm).unwrap();
+    assert!(obj.windows(want.len()).any(|b| b == want));
+}
+
+#[test]
 fn space_requires_an_absolute_size_and_a_resolvable_fill() {
     assert!(errors(".byte 7\nlab: .space lab").contains("absolute"));
     assert!(errors("a: nop\n.data\nb: .space b-a").contains("absolute"));

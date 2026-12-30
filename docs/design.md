@@ -53,6 +53,14 @@ layout pass picks an index into that list. Most backends only increase
 the index. Some targets, including RX and ARM, allow shrinking too.
 A pass limit catches layouts that keep changing. The parser runs only once.
 
+**Repeated data can stay compact through layout.** For a long `.fill` or a
+fixed NASM `times` with no symbolic fields, the fragment stores the pattern
+and its total byte count. A deferred `times` count can change as branches
+grow. After layout, the output writer copies the pattern directly into the
+image. Constant `.space` fills, `.org` gaps and explicit alignment bytes
+use the same approach. Symbolic fills still need a relocation at each
+position, and executable alignment can require target-specific no-ops.
+
 ## Adding an architecture
 
 Implement `arch::Architecture` and register it in `arch::lookup`. The trait is

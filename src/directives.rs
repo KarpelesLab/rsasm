@@ -929,7 +929,7 @@ impl Assembler {
         };
         let mut unit = self.arch.endian().bytes(value as u64, width as usize);
         unit.resize(size as usize, 0);
-        self.emit_bytes(&unit.repeat(count as usize), span);
+        self.emit_pattern(unit, total as usize, span);
         true
     }
 

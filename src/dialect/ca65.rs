@@ -147,7 +147,7 @@ pub(crate) fn remember_size(
     };
     let fixed = frags.iter().try_fold(0u64, |total, f| {
         let n = match f.kind {
-            FragKind::Bytes { .. } if f.is_plain_data() => f.size(),
+            _ if f.is_plain_data() => f.size(),
             FragKind::Space { size, .. } => {
                 u64::try_from(asm.eval_ref(size).ok()?.as_abs()?).ok()?
             }

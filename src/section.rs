@@ -658,6 +658,9 @@ pub enum FragKind {
         variants: Vec<Variant>,
         chosen: usize,
     },
+    /// A fixed number of bytes from a repeating pattern with no fixups.
+    /// The writer expands this directly in the output buffer.
+    Fill { pattern: Vec<u8>, size: u64 },
     /// Pad to a multiple of `align`, at most `max_skip` bytes.
     Align {
         align: u64,
@@ -736,6 +739,7 @@ impl Fragment {
             FragKind::Bytes { variants, chosen } => {
                 variants.get(*chosen).map_or(0, |v| v.bytes.len() as u64)
             }
+            FragKind::Fill { size, .. } => *size,
             FragKind::Align { pad, .. } => *pad,
             FragKind::Repeat { resolved, .. } => *resolved,
             FragKind::Org { size, .. } => *size,
@@ -745,7 +749,26 @@ impl Fragment {
     }
 
     pub fn is_plain_data(&self) -> bool {
-        matches!(&self.kind, FragKind::Bytes { variants, .. } if variants.len() == 1)
+        matches!(self.kind, FragKind::Fill { .. })
+            || matches!(&self.kind, FragKind::Bytes { variants, .. } if variants.len() == 1)
+    }
+}
+
+/// Append exactly `size` bytes. Start copying at this pattern's first
+/// byte even when the output already contains earlier sections.
+pub(crate) fn append_pattern(out: &mut Vec<u8>, pattern: &[u8], size: usize) {
+    if pattern.len() <= 1 {
+        out.resize(out.len() + size, pattern.first().copied().unwrap_or(0));
+        return;
+    }
+    let start = out.len();
+    out.reserve(size);
+    let mut written = size.min(pattern.len());
+    out.extend_from_slice(&pattern[..written]);
+    while written < size {
+        let n = written.min(size - written);
+        out.extend_from_within(start..start + n);
+        written += n;
     }
 }
 

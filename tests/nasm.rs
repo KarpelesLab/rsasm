@@ -428,6 +428,31 @@ mod nasm {
     }
 
     #[test]
+    fn fixed_and_deferred_times_preserve_the_whole_pattern() {
+        let fixed = text_dialect(
+            "x86-64",
+            Nasm,
+            "db 0xaa\nstart: times 137 db 1,2,3\ntimes 414-($-start) db 7\ndw $-start",
+        );
+        let mut want = vec![0xaa];
+        want.extend([1, 2, 3].repeat(137));
+        want.extend([7, 7, 7, 0x9e, 1]);
+        assert_eq!(fixed, want);
+
+        // The jump grows to five bytes, so the original repeat count
+        // computed with a short jump must be recomputed before writing.
+        let deferred = text_dialect(
+            "x86-64",
+            Nasm,
+            "jmp done\ntimes 142-($-$$) db 1,2,3\ndone: ret",
+        );
+        let mut want = vec![0xe9, 0x9b, 1, 0, 0];
+        want.extend([1, 2, 3].repeat(137));
+        want.push(0xc3);
+        assert_eq!(deferred, want);
+    }
+
+    #[test]
     fn times_repeats_whole_patterns_after_layout() {
         assert_eq!(
             flat("times 8-($-$$) db 1,2"),
