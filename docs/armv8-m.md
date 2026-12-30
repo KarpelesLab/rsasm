@@ -130,3 +130,26 @@ Each additional `t` or `e` on the block opener specifies the suffix of
 one more instruction. Use `t` for matching lanes and `e` for the remaining
 lanes. The suffix precedes the element type. Blocks are tracked separately
 in each section. An IT block cannot contain a vector operation.
+
+### Shifts, conversions and complex arithmetic
+
+An immediate left shift takes zero through one less than the element
+width. Right shifts and widening left shifts take 1 through the element
+width. A narrowing shift takes 1 through half the source width. For
+example, `vshllt.u16 q0, q1, #16` uses the full-width widening encoding
+and `vqrshrnb.s32 q2, q3, #16` rounds and saturates to 16 bits.
+
+Single-register and long scalar shifts such as `urshr` and `lsll` also
+require MVE. These use IT conditions. Immediate counts range from 1 to
+32. For `sqrshrl` and `uqrshll`, specify a saturation width of 48 or 64
+and a separate count register.
+
+For fixed-point `vcvt` the number of fractional bits ranges from 1 to the
+element width. For example, `vcvt.f16.s16 q0, q1, #8` converts signed
+16-bit values with eight fractional bits to half precision. The `t` on
+`vcvtt.f16.f32` selects the top half. Inside a VPT block add a second
+suffix, as in `vcvttt.f16.f32`.
+
+Complex adds take a rotation of 90 or 270 degrees. Complex multiplies
+and multiply-accumulates also allow 0 or 180. The increment for `vidup`,
+`vddup`, `viwdup` and `vdwdup` is 1, 2, 4 or 8.

@@ -191,3 +191,23 @@ vpselt q0,q1,q2
 vfmae.f16 q0,q1,r2
 vmaxnmav.f16 r11,q3
 vrintx.f32 q4,q2
+=== MVE shifts, strides, rotations and conversions
+.arch armv8.1-m.main
+.arch_extension mve.fp
+lsll lr,r7,r0
+sqrshrl r2,r3,#48,r5
+it eq
+urshreq r2,#1
+vddup.u16 q0,lr,#4
+viwdup.u8 q0,r2,r5,#8
+vshllt.u16 q0,q1,#16
+vshllb.s8 q0,q1,#7
+vqrshrunt.s32 q4,q7,#16
+vhcadd.s32 q0,q0,q1,#90
+vcmla.f16 q0,q1,q2,#180
+vcmul.f32 q0,q1,q2,#90
+vcvt.u16.f16 q0,q1,#16
+vcvt.f32.s32 q1,q7,#32
+vpste
+vcvtt.f16.s16 q0,q1
+vcvtte.f16.f32 q0,q1

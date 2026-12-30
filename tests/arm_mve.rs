@@ -160,3 +160,107 @@ fn predication_on_comparisons_cde_and_across_sections() {
         rejects(FP, src);
     }
 }
+
+#[test]
+fn scalar_shifts_include_long_pairs_and_saturation() {
+    for (src, expected) in [
+        ("asrl r2,r11,#32", "52ea2f0b"),
+        ("lsll lr,r7,r0", "5eea0d07"),
+        ("lsrl r0,r3,#31", "50eadf73"),
+        ("sqrshrl r2,r3,#48,r5", "53eaad53"),
+        ("uqrshll r8,r1,#64,lr", "59ea0de1"),
+        ("sqrshr r2,r5", "52ea2d5f"),
+        ("uqshl lr,#32", "5eea0f0f"),
+        ("it eq\nurshreq r2,#1", "08bf52ea5f0f"),
+    ] {
+        assert_eq!(bytes(MVE, src), expected, "{src}");
+        rejects(".arch armv8.1-m.main", src);
+    }
+    for src in [
+        "asrl r2,r3,#0",
+        "asrl r2,r3,#33",
+        "asrl r1,r3,r5",
+        "lsll r2,r4,#5",
+        "lsrl r2,sp,#5",
+        "lsrl r2,r3,r5",
+        "sqrshrl r2,r3,#64,r3",
+        "sqrshr r2,r2",
+        "uqrshll r2,r3,#48,r2",
+        "uqrshll r2,r3,#40,r5",
+        "uqrshl r2,#12",
+        "sqshll r4,r5,r6",
+        "urshr sp,#1",
+    ] {
+        rejects(MVE, src);
+    }
+}
+
+#[test]
+fn left_right_widening_and_narrowing_shifts() {
+    for (src, expected) in [
+        ("vshl.s8 q0,q1,#7", "8fef5205"),
+        ("vshllt.u16 q0,q1,#16", "35fe031e"),
+        ("vshllb.s8 q0,q1,#7", "afee420f"),
+        ("vshr.u16 q0,q1,#16", "90ff5200"),
+        ("vshrnb.i16 q0,q1,#1", "8feec30f"),
+        ("vqrshrunt.s32 q4,q7,#16", "90fece9f"),
+        ("vshlc q0,r4,#32", "a0eec40f"),
+    ] {
+        assert_eq!(bytes(MVE, src), expected, "{src}");
+    }
+    for src in [
+        "vshl.i8 q0,q1,#8",
+        "vshllb.s8 q0,q1,#0",
+        "vshllt.u16 q0,q1,#17",
+        "vshr.u32 q0,q1,#0",
+        "vshr.s8 q0,q1,#9",
+        "vqrshrnt.u16 q1,q2,#9",
+        "vshlc q1,r2,#33",
+        "vshlc q1,r2,#0",
+        "vsli.32 q0,q1,#32",
+        "vsri.32 q0,q1,#-1",
+    ] {
+        rejects(MVE, src);
+    }
+}
+
+#[test]
+fn duplicate_strides_rotations_and_conversions() {
+    for (src, expected) in [
+        ("vddup.u16 q0,lr,#4", "1feeee1f"),
+        ("viwdup.u8 q0,r2,r5,#8", "03eee50f"),
+        ("vcadd.s8 q0,q1,q2,#270", "02fe041f"),
+        ("vhcadd.s32 q0,q0,q1,#90", "20ee020f"),
+    ] {
+        assert_eq!(bytes(MVE, src), expected, "{src}");
+    }
+    for (src, expected) in [
+        ("vcmla.f16 q0,q1,q2,#180", "22fd4408"),
+        ("vcmul.f32 q0,q1,q2,#90", "32fe050e"),
+        ("vcvt.u16.f16 q0,q1,#16", "b0ff520d"),
+        ("vcvt.f32.s32 q1,q7,#32", "a0ef5e2e"),
+        ("vcvtt.f32.f16 q6,q0", "3ffe01de"),
+        ("vcvtn.u32.f32 q7,q5", "bbffcae1"),
+        (
+            "vpste\nvcvtt.f16.s16 q0,q1\nvcvtte.f16.f32 q0,q1",
+            "71fe4d8fb7ff42063fee031e",
+        ),
+    ] {
+        assert_eq!(bytes(FP, src), expected, "{src}");
+        rejects(MVE, src);
+    }
+    for src in [
+        "vddup.u8 q0,r3,#2",
+        "vidup.u16 q0,r0,#3",
+        "viwdup.u32 q0,r0,r4,#1",
+        "vcadd.i16 q1,q2,q3,#0",
+        "vhcadd.s32 q1,q2,q1,#90",
+        "vcmul.f32 q1,q2,q1,#0",
+        "vcmla.f16 q1,q1,q1,#360",
+        "vcvt.f16.s16 q0,q1,#17",
+        "vcvt.u32.f32 q0,q1,#0",
+        "vcvt.s32.f16 q0,q1",
+    ] {
+        rejects(FP, src);
+    }
+}

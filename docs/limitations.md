@@ -37,9 +37,12 @@ and the relevant format guide before using compiler-generated input.
   `-mimplicit-it=never` and `=thumb` can warn about a conditional ARM
   instruction that GNU as accepts silently in divided source.
 - On ARMv8.1-M, [MVE arithmetic and predication](armv8-m.md#mve-vectors-and-predication)
-  support register operands. Vector immediates, conversions, lane transfers
-  and vector memory operands remain unsupported. A VPT block that runs
-  past the end of its section receives no diagnostic.
+  support register operands, shifts, conversions and complex arithmetic.
+  Modified immediates, lane transfers and vector memory operands remain
+  unsupported. A VPT block that runs past the end of its section receives
+  no diagnostic. Use `.i16` or `.i32` on `vshrnb` and `vshrnt`. On unsigned
+  suffixes rsasm and LLVM encode a plain narrowing shift, while GNU as
+  2.47 can emit a rounding shift.
 - AArch64: SME beyond `smstart`, `smstop` and `zero {za}` — the ZA array and
   its tiles, `zt0`, the multi-vector and strided register lists, predicates as
   counters and `psel`. That operand grammar is unlike anything else in the

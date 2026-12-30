@@ -8,9 +8,9 @@
 
 mod table;
 
-use super::mprofile::instruction;
+use super::mprofile::{even, instruction, odd, register as core};
 use super::operand::{Operand, Parser, VecKind};
-use super::{cpu, cpu_data, encode, insn, reg, thumb};
+use super::{cpu, cpu_data, encode, insn, thumb};
 use crate::arch::{AsmCtx, InsnRequest};
 use crate::lexer::TokKind;
 use crate::section::Variant;
@@ -101,16 +101,6 @@ fn q(cx: &mut AsmCtx<'_>, op: &Operand) -> Option<u32> {
         return None;
     };
     Some(u32::from(v.n))
-}
-
-fn core(cx: &mut AsmCtx<'_>, op: &Operand) -> Option<u32> {
-    match encode::reg_of(cx, op)? {
-        reg::SP | reg::PC => {
-            cx.error(op.span, "expected r0-r12 or lr");
-            None
-        }
-        r => Some(u32::from(r)),
-    }
 }
 
 fn check_fp(cx: &mut AsmCtx<'_>, span: Span) -> Option<()> {
@@ -232,17 +222,34 @@ enum Field {
     Rn,
     Rm,
     EvenD,
+    EvenN,
     OddH,
+    OddM,
+    Stride,
+    RotateAdd,
+    RotateAddFp,
+    RotateMla,
+    RotateMul,
+    Left(u32),
+    Right(u32),
+    Widen(u32),
+    Full(u32),
+    Narrow(u32),
+    Fraction(u32),
+    Carry,
 }
 
 struct Form(&'static str, u32, &'static [Field]);
 
 impl Field {
-    fn accepts(self, op: &Operand) -> bool {
+    fn accepts(self, cx: &AsmCtx<'_>, op: &Operand) -> bool {
         use Field::*;
         match self {
             Qd | Qn | Qm | Qnm => op.vec().is_some_and(|v| v.kind == VecKind::Q),
-            _ => op.reg().is_some(),
+            Rd | Rn | Rm | EvenD | EvenN | OddH | OddM => op.reg().is_some(),
+            // Full-width widening shifts have a separate encoding.
+            Full(width) => op.imm().and_then(|e| cx.constant(e)) == Some(width.into()),
+            _ => op.imm().is_some(),
         }
     }
 
@@ -259,24 +266,65 @@ impl Field {
             Rd => core(cx, op)? << 12,
             Rn => core(cx, op)? << 16,
             Rm => core(cx, op)?,
-            EvenD => {
-                let n = core(cx, op)?;
-                if n % 2 != 0 {
-                    cx.error(op.span, "expected an even-numbered core register");
+            EvenD => even(cx, op)? << 12,
+            EvenN => even(cx, op)? << 16,
+            OddH => (odd(cx, op)? >> 1) << 20,
+            OddM => odd(cx, op)? & !1,
+            Stride => match encode::imm_of(cx, op)? {
+                1 => 0,
+                2 => 1,
+                4 => 1 << 7,
+                8 => (1 << 7) | 1,
+                _ => {
+                    cx.error(op.span, "expected an increment of 1, 2, 4 or 8");
                     return None;
                 }
-                n << 12
+            },
+            RotateAdd | RotateAddFp => {
+                let bit = if matches!(self, RotateAdd) { 12 } else { 24 };
+                match encode::imm_of(cx, op)? {
+                    90 => 0,
+                    270 => 1 << bit,
+                    _ => {
+                        cx.error(op.span, "expected a rotation of 90 or 270 degrees");
+                        return None;
+                    }
+                }
             }
-            OddH => {
-                let n = core(cx, op)?;
-                if n % 2 != 1 {
-                    cx.error(op.span, "expected an odd register r1-r11");
+            RotateMla | RotateMul => {
+                let angle = encode::imm_of(cx, op)?;
+                if !matches!(angle, 0 | 90 | 180 | 270) {
+                    cx.error(op.span, "expected a rotation of 0, 90, 180 or 270 degrees");
                     return None;
                 }
-                (n >> 1) << 20
+                let turns = angle as u32 / 90;
+                if matches!(self, RotateMla) {
+                    turns << 23
+                } else {
+                    (turns & 1) | ((turns & 2) << 11)
+                }
             }
+            Left(n) => (n + amount(cx, op, 0, n - 1)?) << 16,
+            Right(n) => (2 * n - amount(cx, op, 1, n)?) << 16,
+            Widen(n) => (n + amount(cx, op, 1, n)?) << 16,
+            Full(_) => 0,
+            Narrow(n) => (n - amount(cx, op, 1, n / 2)?) << 16,
+            Fraction(n) => (64 - amount(cx, op, 1, n)?) << 16,
+            Carry => (amount(cx, op, 1, 32)? & 31) << 16,
         })
     }
+}
+
+fn amount(cx: &mut AsmCtx<'_>, op: &Operand, lo: u32, hi: u32) -> Option<u32> {
+    let value = encode::imm_of(cx, op)?;
+    if !(i64::from(lo)..=i64::from(hi)).contains(&value) {
+        cx.error(
+            op.span,
+            format!("expected an immediate in the range {lo} to {hi}"),
+        );
+        return None;
+    }
+    Some(value as u32)
 }
 
 fn forms(name: &str) -> &'static [Form] {
@@ -299,7 +347,13 @@ fn regular(
             "vand" | "vorr" | "vorn" | "vbic" | "veor" | "vpsel" | "vmov" | "vmvn" => {
                 key = Cow::Borrowed(name);
             }
-            "vbrsr" | "vdup" | "vrev16" | "vrev32" | "vrev64" => {
+            "vshl"
+                if ops.last().is_some_and(|op| op.imm().is_some())
+                    && ty.starts_with(['s', 'u']) =>
+            {
+                key = Cow::Owned(format!("vshl.i{}", &ty[1..]));
+            }
+            "vbrsr" | "vdup" | "vrev16" | "vrev32" | "vrev64" | "vsli" | "vsri" => {
                 let size = ty.trim_start_matches(['i', 's', 'u', 'p', 'f']);
                 key = Cow::Owned(format!("{name}.{size}"));
             }
@@ -342,6 +396,11 @@ fn regular(
                 | "vrhadd"
                 | "vrshl"
                 | "vshl"
+                | "vshr"
+                | "vrshr"
+                | "vqshlu"
+                | "vsli"
+                | "vsri"
                 | "vsub"
         );
     for Form(key, base, fields) in candidates {
@@ -351,7 +410,11 @@ fn regular(
         }
         // The two-operand form reuses the destination as the first source.
         let arg = |i: usize| &ops[i - usize::from(abbreviated && i != 0)];
-        if !fields.iter().enumerate().all(|(i, f)| f.accepts(arg(i))) {
+        if !fields
+            .iter()
+            .enumerate()
+            .all(|(i, f)| f.accepts(cx, arg(i)))
+        {
             continue;
         }
         if key.contains(".f") {
@@ -363,13 +426,24 @@ fn regular(
         }
         if name == "vrev64"
             || (key.ends_with("32")
-                && matches!(name, "vmullb" | "vmullt" | "vqdmullb" | "vqdmullt"))
+                && matches!(
+                    name,
+                    "vmullb" | "vmullt" | "vqdmullb" | "vqdmullt" | "vcmul"
+                ))
         {
             let dest = arg(0).vec();
             if ops[1..].iter().any(|op| op.vec() == dest) {
                 cx.error(span, "the destination must differ from the vector sources");
                 return None;
             }
+        }
+        if key.ends_with("32") && matches!(name, "vcadd" | "vhcadd") && arg(0).vec() == arg(2).vec()
+        {
+            cx.error(
+                span,
+                "the destination must differ from the last vector source",
+            );
+            return None;
         }
         return Some(word);
     }

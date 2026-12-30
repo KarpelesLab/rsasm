@@ -46,6 +46,8 @@ SU = S + " " + U
 F = "f16 f32"
 SIZES = "8 16 32"
 LONG = "s16 s32 u16 u32"
+TO_INT = "s16.f16 s32.f32 u16.f16 u32.f32"
+CVT = TO_INT + " f16.s16 f32.s32 f16.u16 f32.u32"
 
 # Mnemonics, element types, operand fields. The type on a bitwise
 # operation is optional and has no effect on its instruction word.
@@ -79,6 +81,22 @@ GROUPS = [
     ("vdup", SIZES, "Qn Rd"),
     ("vshl vqshl vrshl vqrshl", SU, "Qd Qm Qn"),
     ("vshl vqshl vrshl vqrshl", SU, "Qd Rm"),
+    ("vddup vidup", U, "Qd EvenN Stride"),
+    ("vdwdup viwdup", U, "Qd EvenN OddM Stride"),
+    ("vcadd", I, "Qd Qn Qm RotateAdd"),
+    ("vhcadd", S, "Qd Qn Qm RotateAdd"),
+    ("vshl", I, "Qd Qm Left(N)"),
+    ("vqshl", SU, "Qd Qm Left(N)"),
+    ("vqshlu", S, "Qd Qm Left(N)"),
+    ("vrshr vshr", SU, "Qd Qm Right(N)"),
+    ("vsli", SIZES, "Qd Qm Left(N)"),
+    ("vsri", SIZES, "Qd Qm Right(N)"),
+    ("vshlc", "", "Qd Rm Carry"),
+    ("vshllb vshllt", "s8 s16 u8 u16", "Qd Qm Widen(N)"),
+    ("vshllb vshllt", "s8 s16 u8 u16", "Qd Qm Full(N)"),
+    ("vqrshrnb vqrshrnt vqshrnb vqshrnt", LONG, "Qd Qm Narrow(N)"),
+    ("vqrshrunb vqrshrunt vqshrunb vqshrunt", "s16 s32", "Qd Qm Narrow(N)"),
+    ("vshrnb vshrnt vrshrnb vrshrnt", "i16 i32", "Qd Qm Narrow(N)"),
     # Reductions use either a single core destination or two independently
     # selected registers. An odd high register need not follow the low one.
     ("vmaxv vminv", SU, "Rd Qm"),
@@ -99,6 +117,13 @@ GROUPS = [
     ("vadd vsub vmul vfma vfmas", F, "Qd Qn Rm"),
     ("vabs vneg vmaxnma vminnma vrinta vrintm vrintn vrintp vrintx vrintz", F, "Qd Qm"),
     ("vmaxnmv vmaxnmav vminnmv vminnmav", F, "Rd Qm"),
+    ("vcadd", F, "Qd Qn Qm RotateAddFp"),
+    ("vcmul", F, "Qd Qn Qm RotateMul"),
+    ("vcmla", F, "Qd Qn Qm RotateMla"),
+    ("vcvt", CVT, "Qd Qm"),
+    ("vcvt", CVT, "Qd Qm Fraction(N)"),
+    ("vcvta vcvtm vcvtn vcvtp", TO_INT, "Qd Qm"),
+    ("vcvtb vcvtt", "f16.f32 f32.f16", "Qd Qm"),
 ]
 
 
@@ -107,16 +132,38 @@ def entries():
         for name in names.split():
             for ty in types.split() or [""]:
                 key = name + ("." + ty if ty else "")
-                yield key, tuple(fields.split())
+                width = ty.split(".")[0].lstrip("isuf")
+                yield key, tuple(fields.replace("(N)", f"({width})").split())
 
 
 def sample(field, which):
     if field == "Qnm":
         operand, v = sample("Qm", which)
         return operand, v | (v << 16)
+    if "(" in field:
+        name, n = field[:-1].split("(")
+        size = int(n)
+        if name == "Full":
+            # The largest widening shift has a distinct encoding.
+            return f"#{size}", 0
+        limit = size // 2 if name == "Narrow" else size
+        amount = limit - int(name in ("Left", "Widen")) if which else 1
+        bits = {"Left": size + amount, "Right": 2 * size - amount,
+                "Narrow": size - amount, "Widen": size + amount,
+                "Fraction": 64 - amount}[name]
+        return f"#{amount}", bits << 16
+    if field == "Carry":
+        return ("#32", 0) if which else ("#31", 31 << 16)
+    if field == "Stride":
+        return ("#8", 0x81) if which else ("#1", 0)
+    if field.startswith("Rotate"):
+        if which:
+            return "#270", {"RotateAdd": 1 << 12, "RotateAddFp": 1 << 24,
+                            "RotateMul": 0x1001, "RotateMla": 3 << 23}[field]
+        return ("#90" if field.startswith("RotateAdd") else "#0"), 0
     bank, shift, first, second = REG[field]
     n = second if which else first
-    val = n >> 1 if field == "OddH" else n
+    val = n >> 1 if field == "OddH" else n & ~1 if field == "OddM" else n
     return bank + str(n), val << shift
 
 
@@ -156,7 +203,7 @@ def render(forms, rows):
             if base & bits or (base | bits) != words[j]:
                 sys.exit(f"{source} encoded as {words[j]:08x}, fields gave {base:08x} | {bits:08x}")
         lines.append(f'    Form("{name}", 0x{base:08x}, &[{", ".join(fields)}]),')
-    return "\n".join(lines + ["];",""])
+    return "\n".join(lines + ["];", ""])
 
 
 def main(cmd):

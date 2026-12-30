@@ -3,7 +3,7 @@
 
 mod cde;
 
-use super::encode::{arity, odd_addend, reg_of};
+use super::encode::{arity, imm_of, odd_addend, reg_of};
 use super::insn::{AL, condition};
 use super::operand::Operand;
 use super::{Insn, reg, reloc};
@@ -16,7 +16,8 @@ pub(super) const NAMES: &[&str] = &[
     "wlstp.16", "wlstp.32", "wlstp.64", "csel", "csinc", "csinv", "csneg", "cset", "csetm", "cinc",
     "cinv", "cneg", "bf", "bfl", "bfx", "bflx", "bfcsel", "cx1", "cx1a", "cx1d", "cx1da", "cx2",
     "cx2a", "cx2d", "cx2da", "cx3", "cx3a", "cx3d", "cx3da", "vcx1", "vcx1a", "vcx2", "vcx2a",
-    "vcx3", "vcx3a",
+    "vcx3", "vcx3a", "asrl", "lsll", "lsrl", "sqrshrl", "uqrshll", "uqshll", "urshrl", "srshrl",
+    "sqshll", "uqrshl", "sqrshr", "uqshl", "urshr", "srshr", "sqshl",
 ];
 
 /// A 32-bit Thumb opcode in manual order, emitted high halfword first.
@@ -28,6 +29,9 @@ pub(super) fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<V
     let name = NAMES[at as usize];
     if name.starts_with("cx") || name.starts_with("vcx") {
         return Some(vec![instruction(cde::assemble(cx, ins, name)?)]);
+    }
+    if let Some((base, count)) = shift_form(name) {
+        return Some(vec![instruction(scalar_shift(cx, ins, name, base, count)?)]);
     }
     if (ins.in_it || ins.cond_written) && !matches!(name, "lctp" | "bf" | "bfl" | "bfx" | "bflx") {
         cx.error(ins.span, format!("`{name}` cannot be predicated"));
@@ -46,13 +50,103 @@ pub(super) fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<V
     Some(vec![v])
 }
 
-fn register(cx: &mut AsmCtx<'_>, op: &Operand) -> Option<u32> {
+pub(super) fn register(cx: &mut AsmCtx<'_>, op: &Operand) -> Option<u32> {
     match reg_of(cx, op)? {
         reg::SP | reg::PC => {
             cx.error(op.span, "expected r0-r12 or lr");
             None
         }
         r => Some(u32::from(r)),
+    }
+}
+
+pub(super) fn even(cx: &mut AsmCtx<'_>, op: &Operand) -> Option<u32> {
+    let n = register(cx, op)?;
+    if n % 2 != 0 {
+        cx.error(op.span, "expected an even-numbered core register");
+        return None;
+    }
+    Some(n)
+}
+
+pub(super) fn odd(cx: &mut AsmCtx<'_>, op: &Operand) -> Option<u32> {
+    let n = register(cx, op)?;
+    if n % 2 != 1 {
+        cx.error(op.span, "expected an odd register r1-r11");
+        return None;
+    }
+    Some(n)
+}
+
+fn shift_form(name: &str) -> Option<(u32, usize)> {
+    let shift = match name {
+        "lsll" => (0xea50_000d, 3),
+        "lsrl" => (0xea50_001f, 3),
+        "asrl" => (0xea50_002d, 3),
+        "uqrshll" => (0xea51_000d, 4),
+        "sqrshrl" => (0xea51_002d, 4),
+        "uqshll" => (0xea51_000f, 3),
+        "urshrl" => (0xea51_001f, 3),
+        "srshrl" => (0xea51_002f, 3),
+        "sqshll" => (0xea51_003f, 3),
+        "uqrshl" => (0xea50_000d, 2),
+        "sqrshr" => (0xea50_002d, 2),
+        "uqshl" => (0xea50_000f, 2),
+        "urshr" => (0xea50_001f, 2),
+        "srshr" => (0xea50_002f, 2),
+        "sqshl" => (0xea50_003f, 2),
+        _ => return None,
+    };
+    Some(shift)
+}
+
+/// The long shifts take an even low register and an odd high register.
+/// Short shifts encode 15 in the high register field.
+fn scalar_shift(
+    cx: &mut AsmCtx<'_>,
+    ins: &Insn<'_>,
+    name: &str,
+    base: u32,
+    count: usize,
+) -> Option<u32> {
+    arity(cx, ins, &[count])?;
+    let (lo, hi) = if count == 2 {
+        (register(cx, &ins.ops[0])?, 15)
+    } else {
+        (even(cx, &ins.ops[0])?, odd(cx, &ins.ops[1])?)
+    };
+    let mut word = base | (lo << 16) | (hi << 8);
+    if count == 4 {
+        word |= match imm_of(cx, &ins.ops[2])? {
+            48 => 1 << 7,
+            64 => 0,
+            _ => {
+                cx.error(ins.ops[2].span, "expected a saturation width of 48 or 64");
+                return None;
+            }
+        };
+    }
+    let by = &ins.ops[count - 1];
+    if matches!(name, "uqrshll" | "sqrshrl" | "uqrshl" | "sqrshr")
+        || (matches!(name, "lsll" | "asrl") && by.reg().is_some())
+    {
+        let rm = register(cx, by)?;
+        if rm == lo || rm == hi {
+            cx.error(
+                by.span,
+                "the shift count must differ from the destination registers",
+            );
+            return None;
+        }
+        Some(word | (rm << 12))
+    } else {
+        let n = imm_of(cx, by)?;
+        if !(1..=32).contains(&n) {
+            cx.error(by.span, "expected a shift in the range 1 to 32");
+            return None;
+        }
+        let n = n as u32;
+        Some(word | ((n & 28) << 10) | ((n & 3) << 6) | 2)
     }
 }
 
