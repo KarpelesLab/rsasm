@@ -85,6 +85,7 @@ esac
 cargo build --quiet --manifest-path "$root/Cargo.toml" --all-features --example hexdump --bin rsasm || exit 1
 built_root=$root
 . "$here/../built.sh"
+. "$here/compare-object.sh"
 hexdump=$(built examples/hexdump) || exit 1
 rsasm=$(built rsasm) || exit 1
 
@@ -141,47 +142,21 @@ compare() { # arch, rsasm_arch, triple, flags, header, name, source
 # carry a mark is checked against GNU as in `tests/riscv.rs`, and what the
 # marks do is checked by `tools/link-diff`, which links every RISC-V program a
 # second time with `--relax`.
-canon() { # arch, object
-  case "$1" in
-    arm | thumb) "$here/canon.sh" --ignore .ARM.attributes "$2" ;;
-    riscv32 | riscv64) "$here/canon.sh" --ignore-reloc R_RISCV_RELAX "$2" ;;
-    *) "$here/canon.sh" "$2" ;;
-  esac
-}
-
 compare_object() { # arch, rsasm_arch, triple, flags, header, name, source
   local arch=$1 rs=$2 triple=$3 flags=$4 name=$6 src m r d
   src=$(with_header "$5" "$7")
-  d=$(mktemp -d)
+  d=$(mktemp -d) || exit 1
   printf '%s\n' "$src" > "$d/in.s"
-  if llvm-mc -triple="$triple" $flags -filetype=obj -o "$d/m.o" "$d/in.s" 2> "$d/err"; then
-    m=$(canon "$arch" "$d/m.o")
-  else
-    m="MC-ERROR: $(head -3 "$d/err" | tr '\n' ' ')"
-  fi
-  if "$rsasm" -a "$rs" -o "$d/r.o" "$d/in.s" 2> "$d/err"; then
-    r=$(canon "$arch" "$d/r.o")
-  else
-    r="RSASM-ERROR: $(head -3 "$d/err" | tr '\n' ' ')"
-  fi
-  rm -rf "$d"
-  if [ "${name#refused: }" != "$name" ]; then
-    # Both have to refuse it; matching output would mean neither did.
-    if [ "${m#MC-ERROR}" != "$m" ] && [ "${r#RSASM-ERROR}" != "$r" ]; then
-      pass=$((pass + 1))
-      return
-    fi
-  elif [ "$m" = "$r" ]; then
-    pass=$((pass + 1))
-    return
-  fi
-  fail=$((fail + 1))
-  echo "### [$arch] $name (object)"
-  printf '%s\n' "$src" | sed 's/^/    /'
-  echo "  llvm-mc:"
-  printf '%s\n' "$m" | sed 's/^/    /'
-  echo "  rsasm:"
-  printf '%s\n' "$r" | sed 's/^/    /'
+  llvm-mc -triple="$triple" $flags -filetype=obj -o "$d/ref.o" "$d/in.s" 2> "$d/ref.log"
+  m=$?
+  "$rsasm" -a "$rs" -o "$d/rs.o" "$d/in.s" 2> "$d/rs.log"
+  r=$?
+  case "$arch" in
+    arm | thumb) set -- --ignore .ARM.attributes ;;
+    riscv32 | riscv64) set -- --ignore-reloc R_RISCV_RELAX ;;
+    *) set -- ;;
+  esac
+  compare_elf_objects "$d" "$arch" "$name" "$m" "$r" "$@"
 }
 
 # Compares a batch of one-instruction lines at once. A fixed-width

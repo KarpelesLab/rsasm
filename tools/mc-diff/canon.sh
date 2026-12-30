@@ -56,7 +56,7 @@
 # same build differs from run to run and host to host.
 #
 # Plain POSIX awk: no strtonum, so hex is converted by hand.
-set -u
+set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 full=0
 zero_name=
@@ -115,8 +115,12 @@ sort -k2,2 "$tmp/sections" | while read -r idx name type flags size align; do
   echo "section $name $type $flags $size $align"
   [ "$type" = SHT_NOBITS ] && continue
   llvm-objcopy --dump-section "$name=$tmp/bytes" "$obj" "$tmp/copy" 2> /dev/null
-  hex=$(xxd -p "$tmp/bytes" | tr -d '\n')
-  if [ "$name" = "$zero_name" ]; then
+  if [ "$name" != "$zero_name" ]; then
+    printf '  '
+    xxd -p "$tmp/bytes" | tr -d '\n'
+    printf '\n'
+  else
+    hex=$(xxd -p "$tmp/bytes" | tr -d '\n')
     hex=$(llvm-readobj --relocations "$obj" |
       ${AWK:-awk} -v hex="$hex" -v want="$name" -v width="$zero_width" '
         function hexval(h,   i, c, n, d) {
@@ -138,8 +142,8 @@ sort -k2,2 "$tmp/sections" | while read -r idx name type flags size align; do
         }
         END { print hex }
       ')
+    printf '  %s\n' "$hex"
   fi
-  printf '  %s\n' "$hex"
 done
 
 llvm-readobj --file-headers "$obj" |

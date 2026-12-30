@@ -169,6 +169,7 @@ cargo build --quiet --manifest-path "$root/Cargo.toml" --all-features --example 
   exit 1
 built_root=$root
 . "$here/../built.sh"
+. "$root/tools/mc-diff/compare-object.sh"
 hexdump=$(built examples/hexdump) || exit 1
 rsasm=$(built rsasm) || exit 1
 
@@ -191,7 +192,7 @@ prelude() { # key
 
 reference() { # command, extraction; source on stdin
   local cmd=$1 extract=$2 d tool
-  d=$(mktemp -d)
+  d=$(mktemp -d) || exit 1
   cat > "$d/in.s"
   tool=${cmd%% *}
   if [ ! -x "$bin/$tool" ]; then
@@ -254,7 +255,7 @@ reference() { # command, extraction; source on stdin
 
 rsasm_ihex() { # arch dialect source: rsasm's Intel HEX, one line
   local d
-  d=$(mktemp -d)
+  d=$(mktemp -d) || exit 1
   printf '%s\n' "$3" > "$d/in.s"
   if "$rsasm" -a "$1" -d "$2" -f ihex -o "$d/out.hex" "$d/in.s" > "$d/log" 2>&1; then
     tr '\n' ' ' < "$d/out.hex" | sed 's/ $//'
@@ -309,40 +310,13 @@ compare_object() { # key arch dialect cmd name source
     arm | thumb | aarch64) full=--full ;;
     avr*) full="--zero-relocated .avr.prop=4" ;;
   esac
-  d=$(mktemp -d)
+  d=$(mktemp -d) || exit 1
   printf '%s\n' "$6" > "$d/in.s"
-  if [ ! -x "$bin/$tool" ]; then
-    m="REF-MISSING: $tool"
-  elif (cd "$d" && "$bin/$tool" ${4#"$tool"} $flags -o ref.o in.s > log 2>&1); then
-    m=$("$root/tools/mc-diff/canon.sh" $full "$d/ref.o")
-  else
-    m="REF-ERROR: $(head -3 "$d/log" | tr '\n' ' ')"
-  fi
-  if "$rsasm" -a "$2" -d "$3" -o "$d/rs.o" "$d/in.s" > "$d/log" 2>&1; then
-    r=$("$root/tools/mc-diff/canon.sh" $full "$d/rs.o")
-  else
-    r="RSASM-ERROR: $(head -3 "$d/log" | tr '\n' ' ')"
-  fi
-  rm -rf "$d"
-  if [ "${5#refused: }" != "$5" ]; then
-    # Both have to refuse it; matching output would mean neither did.
-    if [ "${m#REF-ERROR}" != "$m" ] && [ "${r#RSASM-ERROR}" != "$r" ]; then
-      pass=$((pass + 1))
-      return
-    fi
-  elif [ "$m" = "$r" ] && [ "${m#REF-}" = "$m" ]; then
-    pass=$((pass + 1))
-    return
-  fi
-  fail=$((fail + 1))
-  echo "### [$1] $5 (object)"
-  printf '%s\n' "$6" | sed 's/^/    |/'
-  if [ "${m#REF-}" != "$m" ] || [ "${r#RSASM-}" != "$r" ] || [ "$m" = "$r" ]; then
-    echo "  reference: ${m:0:300}"
-    echo "  rsasm:     ${r:0:300}"
-  else
-    diff <(printf '%s\n' "$m") <(printf '%s\n' "$r") | sed -n 's/^< /  reference: /p; s/^> /  rsasm:     /p'
-  fi
+  (cd "$d" && "$bin/$tool" ${4#"$tool"} $flags -o ref.o in.s) > "$d/ref.log" 2>&1
+  m=$?
+  "$rsasm" -a "$2" -d "$3" -o "$d/rs.o" "$d/in.s" > "$d/rs.log" 2>&1
+  r=$?
+  compare_elf_objects "$d" "$1" "$5" "$m" "$r" $full
 }
 
 run_target() { # key arch dialect cmd extract corpus
