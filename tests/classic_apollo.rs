@@ -71,3 +71,45 @@ fn prefix_and_coprocessor_words_advance_fixup_offsets() {
         [4, 12]
     );
 }
+
+#[test]
+fn apollo_fpu_result_registers_and_banks() {
+    for (src, expected) in [
+        (
+            " fadd.x e0,e7,e8\n fsub.x e17,e10,fp4\n fmul.x fp5,e12,e6\n fdiv.d 8(a2),fp1,fp2",
+            "7f 35 f2 00 03 a2 7d 2e f2 00 05 28 75 32 f2 00 16 23 77 00 f2 2a 54 a0 00 08",
+        ),
+        (
+            " fdadd.x fp1,fp2,fp3\n fsdiv.x fp1,fp2,fp3\n fadd.x fp1,fp2,fp2\n fadd fp0,fp1,fp2",
+            "73 00 f2 00 05 66 73 00 f2 00 05 60 71 00 f2 00 05 22 77 00 f2 00 00 a2",
+        ),
+        (
+            " fmove.x e8,(a2)\n fmove.d (a0),e17\n fmove.l e1,d2\n fmove.d fp1,e9\n fmove.d e9,d3",
+            "71 08 f2 12 68 00 71 03 f2 10 54 80 71 04 f2 02 60 80 71 02 f2 01 74 80 71 08 f2 03 74 80",
+        ),
+        (
+            " fsqrt.x e17\n fneg.x e9\n ftst.x e8\n fcmp.x e8,fp1",
+            "71 0f f2 00 04 84 71 0a f2 00 04 9a 71 08 f2 00 00 3a 71 08 f2 00 00 b8",
+        ),
+    ] {
+        assert_eq!(hex(&text_dialect("68080", Motorola, src)), expected);
+    }
+    assert_eq!(
+        hex(&text_dialect("68080", Gas, "fadd.x %e0,%e7,%e8")),
+        "7f 35 f2 00 03 a2"
+    );
+    for s in [
+        " fadd.x fp1,fp2,e24",
+        " fadd.x fp1,fp2,d3",
+        " fadd.x fp1,e24,e1",
+        " fmove.x fp1,fp2,fp3",
+        " fneg.x e0,e1,e2",
+        " fmove.d e1,e2",
+    ] {
+        errors_dialect("68080", Motorola, s);
+    }
+    errors_dialect("68060", Motorola, " fadd.x fp1,fp2,fp3");
+    let a = assemble_dialect("68080", Motorola, " fadd.d value,e1,e2");
+    assert!(!a.diags.has_errors(), "{}", a.diags.render(&a.sm, false));
+    assert_eq!(a.relocs.iter().map(|r| r.offset).collect::<Vec<_>>(), [6]);
+}

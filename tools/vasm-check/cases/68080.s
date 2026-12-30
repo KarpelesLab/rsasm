@@ -15,3 +15,10 @@
  pmull e10,e5,d3
  store.q e2,(a1)+
  vperm #$12345678,e8,e9,e10
+ fadd.x e0,e7,e8
+ fsub.x e17,e10,fp4
+ fmul.x fp5,e12,e6
+ fdiv.d 8(a2),fp1,fp2
+ fmove.d fp1,e9
+ fsqrt.x e17
+ ftst.x e8
