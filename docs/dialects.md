@@ -257,6 +257,10 @@ x86 hand-written code targets. It supports these features.
   `write`, `align=`), `bits 16/32/64`, `org`, `global`/`extern`/`common`/
   `static` with `:function`/`:data` and sizes, `default rel`/`abs`, `$`/`$$`
   and `.local`/`..@` labels
+- Direct far jumps and calls in 16- and 32-bit code take `segment:offset`.
+  The optional `word` or `dword` specifies the offset width. For a far pointer
+  in memory, use `far` explicitly, as in `jmp far [bx]` or `call far dword [eax]`.
+  Long mode accepts indirect far pointers and defaults to a 64-bit offset.
 - x87 register names `st0` through `st7`, implicit `st0` for comparisons and
   conditional moves, and the popping arithmetic shorthands. For example,
   `fsub` with no operands means `fsubp st1, st0`, while `fsub st1`

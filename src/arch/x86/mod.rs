@@ -720,6 +720,27 @@ fn prefix_kind(mnemonic: &str) -> Option<PrefixKind> {
     })
 }
 
+/// NASM places FAR on either side of the offset size. A far memory
+/// reference uses the same FF /3 or /5 rows as AT&T lcall or ljmp.
+fn nasm_far_memory(cx: &AsmCtx<'_>, cur: &mut Cursor<'_>) -> Option<u8> {
+    let word = |i| cur.nth(i).ident().map(|n| cx.name(n)).unwrap_or("");
+    let far_first = word(0).eq_ignore_ascii_case("far");
+    if !far_first && !word(1).eq_ignore_ascii_case("far") {
+        return None;
+    }
+    let size = operand::size_keyword(&word(usize::from(far_first)).to_ascii_lowercase());
+    if !far_first && size.is_none() {
+        return None;
+    }
+    cur.advance();
+    if let Some(w) = size {
+        cur.advance();
+        Some(w.saturating_mul(8))
+    } else {
+        Some(cx.state.bits)
+    }
+}
+
 fn assemble_inner(
     cx: &mut AsmCtx<'_>,
     req: &InsnRequest<'_>,
@@ -865,7 +886,18 @@ fn assemble_inner(
     let syntax = cx.state.syntax;
     let bits = cx.state.bits;
 
-    let Some(resolved) = resolve_mnemonic(mnemonic, syntax) else {
+    let mut cur = req.cursor();
+    let mut far_width = None;
+    let lookup = if cx.dialect == crate::lexer::Dialect::Nasm
+        && matches!(mnemonic, "call" | "jmp")
+        && let Some(w) = nasm_far_memory(cx, &mut cur)
+    {
+        far_width = Some(w);
+        if mnemonic == "call" { "lcall" } else { "ljmp" }
+    } else {
+        mnemonic
+    };
+    let Some(mut resolved) = resolve_mnemonic(lookup, syntax) else {
         cx.error(
             req.mnemonic_span,
             format!("unknown instruction `{mnemonic}`"),
@@ -894,7 +926,6 @@ fn assemble_inner(
     // of a displacement, so they are offered to the parser for an instruction
     // that has a relative form and are an unknown name anywhere else, as they
     // are to NASM.
-    let mut cur = req.cursor();
     // `{dfv=...}` qualifies the instruction rather than an operand, and GNU as
     // writes it between the mnemonic and the first operand with no comma, so
     // it is read here instead of being parsed as one.
@@ -933,6 +964,16 @@ fn assemble_inner(
             return None;
         }
         ops.push(o);
+    }
+    if let Some(width) = far_width {
+        if !matches!(ops.as_slice(), [o] if o.is_mem() && o.size_hint.is_none()) {
+            cx.error(
+                req.span,
+                "`far` needs a memory pointer, use `segment:offset` for a direct branch",
+            );
+            return None;
+        }
+        resolved.opsize = Some(width);
     }
     for o in &mut ops {
         fold_operand(cx, o);
@@ -1837,7 +1878,10 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
             }
             _ => false,
         },
-        Op::Far => matches!(o.kind, OperandKind::FarPtr { .. }),
+        Op::Far => {
+            matches!(o.kind, OperandKind::FarPtr { .. })
+                && o.size_hint.is_none_or(|w| w == def.opsize / 8)
+        }
         // Neither reference checks that a string operand names `si` or `di`:
         // the registers only give the address size.
         Op::StrSrc(w) | Op::StrDst(w) => o.is_mem() && o.size_hint.is_none_or(|h| h == w),
@@ -1851,7 +1895,10 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
                 && match *pat {
                     Op::Fword => o.size_hint == Some(6),
                     Op::FarDword => {
-                        o.size_hint == Some(4) && bits != 32 && cx.state.syntax == Syntax::Intel
+                        o.size_hint == Some(4)
+                            && bits != 32
+                            && cx.state.syntax == Syntax::Intel
+                            && cx.dialect != crate::lexer::Dialect::Nasm
                     }
                     _ => o.size_hint.is_none_or(|h| h == 6),
                 }
@@ -1869,6 +1916,10 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
         },
         Op::Rel(_) => encode::rel_expr(o).is_some(),
         Op::IndirectRm(w) => {
+            // In long mode a near indirect branch uses a 64-bit target.
+            if cx.dialect == crate::lexer::Dialect::Nasm && bits == 64 && w != 8 {
+                return false;
+            }
             // AT&T marks indirect branches with `*`; Intel does not.
             // Without it GNU as still reads an address in parentheses as
             // one, with a warning, but a bare address is a direct target.
@@ -1880,10 +1931,7 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
             match encode::indirect_inner(o) {
                 Some(inner) => match inner.kind {
                     OperandKind::Reg(r) => r.is_gpr() && r.size == w,
-                    OperandKind::Mem(_) => {
-                        let _ = bits;
-                        o.size_hint.is_none_or(|h| h == w)
-                    }
+                    OperandKind::Mem(_) => o.size_hint.is_none_or(|h| h == w),
                     _ => false,
                 },
                 None => false,

@@ -90,3 +90,8 @@ target:
         section .rodata
         section .data
         db      1
+=== direct far pointer fields
+bits 32
+extern seg1, dest
+jmp seg1:dest+7
+call word seg1:dest-4

@@ -682,6 +682,7 @@ impl OperandParser<'_, '_> {
             }
         }
 
+        let mut distance_keyword = false;
         // NASM names a branch's width in front of the target instead, with
         // `short` for the one-byte displacement and `near` for the mode's
         // full-width one. Both are the width of the displacement, so they
@@ -705,7 +706,10 @@ impl OperandParser<'_, '_> {
                 && !next.is_punct(Punct::Comma)
             {
                 cur.advance();
-                size_hint = Some(w);
+                distance_keyword = true;
+                if text != "near" || !next.is_punct(Punct::LBracket) {
+                    size_hint = Some(w);
+                }
             }
         }
 
@@ -780,6 +784,22 @@ impl OperandParser<'_, '_> {
         let e = self.expr(cur)?;
         // `seg:offset`, a direct far branch target.
         if !offset && cur.eat_punct(Punct::Colon).is_some() {
+            if distance_keyword {
+                self.cx
+                    .error(start, "a far pointer cannot be short or near");
+                return None;
+            }
+            if self.cx.dialect == crate::lexer::Dialect::Nasm
+                && let Some(name) = cur.peek().ident()
+                && let Some(w) = size_keyword(&self.cx.name(name).to_ascii_lowercase())
+            {
+                if size_hint.is_some_and(|h| h != w) {
+                    self.cx.error(start, "conflicting far pointer offset sizes");
+                    return None;
+                }
+                size_hint = Some(w);
+                cur.advance();
+            }
             let off = self.expr(cur)?;
             return Some(Operand {
                 kind: OperandKind::FarPtr { seg: e, off },

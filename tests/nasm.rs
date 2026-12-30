@@ -124,6 +124,65 @@ mod nasm {
     }
 
     #[test]
+    fn near_and_far_control_transfers() {
+        // Intel SDM Vol. 2, CALL/JMP. EA and 9A store the offset first
+        // and always end in a 16-bit selector. The 66 prefix changes
+        // only the offset width.
+        assert_eq!(
+            flat("bits 16\njmp 0x1234:0x5678\ncall dword 0x1234:0x56789abc"),
+            "ea 78 56 34 12 66 9a bc 9a 78 56 34 12"
+        );
+        assert_eq!(
+            flat("bits 32\njmp word 1:2\ncall 1:word 2"),
+            "66 ea 02 00 01 00 66 9a 02 00 01 00"
+        );
+        // FF /2 and /4 are near, /3 and /5 are far. A NASM size
+        // qualifier alone never changes the operation.
+        assert_eq!(
+            flat("bits 16\njmp dword [bx]\njmp far [bx]\ncall far dword [bx]"),
+            "66 ff 27 ff 2f 66 ff 1f"
+        );
+        assert_eq!(
+            flat("bits 32\ncall word far [eax]\njmp far [eax]\ncall near [eax]"),
+            "66 ff 18 ff 28 ff 10"
+        );
+        assert_eq!(
+            flat("bits 64\ncall far [rax]\njmp far dword [rax]\njmp near [rax]"),
+            "48 ff 18 ff 28 ff 20"
+        );
+        for bad in [
+            "bits 64\njmp 1:2",
+            "bits 64\ncall dword [rax]",
+            "bits 32\njmp far eax",
+            "jmp near 1:2",
+            "jmp 0x10000:0",
+            "jmp word 0:0x10000",
+            "call word 0:dword 1",
+            "call byte 0:1",
+            "call far zword [bx]",
+        ] {
+            assert!(!errors_dialect("x86-64", Nasm, bad).is_empty(), "{bad}");
+        }
+        let asm = assemble_dialect(
+            "i386",
+            Nasm,
+            "bits 32\nextern seg1, dest\njmp seg1:dest+7\ncall word seg1:dest-4",
+        );
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(
+            asm.relocs
+                .iter()
+                .map(|r| (r.offset, r.kind))
+                .collect::<Vec<_>>(),
+            [(1, 1), (5, 20), (9, 20), (11, 20)]
+        );
+    }
+
+    #[test]
     fn x87_stack_operands_and_popping_shorthands() {
         // Intel SDM Vol. 2, FSUB/FSUBR and FDIV/FDIVR. D8 writes ST0
         // and DC writes ST(i). The two encodings reverse /4 and /5

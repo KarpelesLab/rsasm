@@ -936,7 +936,16 @@ pub fn encode(
         for (e, width) in [(off, width), (seg, 2)] {
             let offset = bytes.len() as u32;
             match cx.constant(e) {
-                Some(v) => bytes.extend_from_slice(&v.to_le_bytes()[..width as usize]),
+                Some(v) => {
+                    if !FixupKind::data(width).fits(v as i128) {
+                        cx.error(
+                            cx.exprs.span(e),
+                            format!("far pointer field does not fit {} bits", width * 8),
+                        );
+                        return None;
+                    }
+                    bytes.extend_from_slice(&v.to_le_bytes()[..width as usize]);
+                }
                 None => {
                     bytes.extend(std::iter::repeat_n(0u8, width as usize));
                     fixups.push(Fixup {

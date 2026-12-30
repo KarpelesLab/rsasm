@@ -285,3 +285,20 @@ jmp done
 times ($-$$)-5 db 1,2
 times 200 db 0
 done: ret
+=== direct and indirect far pointers
+bits 16
+jmp 0x1234:0x5678
+call dword 0x1234:0x56789abc
+jmp dword [bx]
+jmp far [bx]
+call far dword [bx]
+bits 32
+jmp word 1:2
+call 1:word 2
+call word far [eax]
+jmp far [eax]
+call near [eax]
+bits 64
+call far [rax]
+jmp far dword [rax]
+jmp near [rax]
