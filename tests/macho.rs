@@ -87,6 +87,117 @@ fn darwin_triples_choose_mach_o() {
     assert_eq!(Format::from_name("macho"), Some(Format::MachO));
 }
 
+/// Read the load command independently of the assembler's deployment parser.
+#[cfg(any(feature = "x86", feature = "aarch64"))]
+fn deployment(arch: &str, triple: &str, src: &str) -> Option<(u32, u32, u32, u32)> {
+    let b = macho_for_triple(arch, Some(triple), src).unwrap();
+    let word = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+    let mut at = if b[0] == 0xcf { 32 } else { 28 };
+    let mut found = None;
+    for _ in 0..word(16) {
+        let cmd = word(at);
+        if cmd == 0x32 {
+            assert!(found.is_none());
+            found = Some((cmd, word(at + 8), word(at + 12), word(at + 16)));
+        } else if matches!(cmd, 0x24 | 0x25 | 0x2f | 0x30) {
+            assert!(found.is_none());
+            found = Some((cmd, 0, word(at + 8), word(at + 12)));
+        }
+        at += word(at + 4) as usize;
+    }
+    found
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
+fn arm64_darwin_deployment_platforms_and_minimum_versions() {
+    for (suffix, platform, version) in [
+        ("macos10.6", 1, 0x0b0000),
+        ("darwin25", 1, 0x1a0000),
+        ("ios17.2.3", 2, 0x110203),
+        ("tvos12", 3, 0x0c0000),
+        ("watchos11", 4, 0x1a0000),
+        ("bridgeos4", 5, 0x040000),
+        ("ios13-macabi", 6, 0x0e0000),
+        ("ios12-simulator", 7, 0x0e0000),
+        ("tvos13-simulator", 8, 0x0e0000),
+        ("watchos5-simulator", 9, 0x070000),
+        ("driverkit19", 10, 0x140000),
+        ("xros1.1", 11, 0x010100),
+        ("visionos2.0-simulator", 12, 0x020000),
+    ] {
+        let triple = format!("arm64-apple-{suffix}");
+        assert_eq!(
+            deployment("aarch64", &triple, "ret"),
+            Some((0x32, platform, version, 0)),
+            "{triple}"
+        );
+    }
+    for os in ["ios", "watchos-simulator", "tvos0", "xros"] {
+        assert_eq!(
+            deployment("aarch64", &format!("arm64-apple-{os}"), "ret"),
+            None
+        );
+    }
+    // The directive replaces both the triple's platform and version.
+    assert_eq!(
+        deployment(
+            "aarch64",
+            "arm64-apple-ios17",
+            ".build_version tvos, 14, 2 sdk_version 15, 0\nret"
+        ),
+        Some((0x32, 3, 0x0e0200, 0x0f0000))
+    );
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn apple_platform_version_cutovers_and_simulator_unwind() {
+    for (suffix, command, platform, version) in [
+        ("ios11.4-simulator", 0x25, 0, 0x0b0400),
+        ("ios12-simulator", 0x32, 7, 0x0c0000),
+        ("tvos11", 0x2f, 0, 0x0b0000),
+        ("tvos12", 0x32, 3, 0x0c0000),
+        ("watchos4", 0x30, 0, 0x040000),
+        ("watchos5", 0x32, 4, 0x050000),
+        ("ios13-macabi", 0x32, 6, 0x0d0000),
+    ] {
+        let triple = format!("i386-apple-{suffix}");
+        assert_eq!(
+            deployment("i386", &triple, "nop"),
+            Some((command, platform, version, 0)),
+            "{triple}"
+        );
+    }
+    let code = ".cfi_startproc\npushq %rbp\n.cfi_def_cfa_offset 16\nret\n.cfi_endproc\n";
+    for (os, compact, eh) in [
+        ("ios", true, true),
+        ("ios17-simulator", true, false),
+        ("watchos8", false, true),
+    ] {
+        let triple = format!("x86_64-apple-{os}");
+        let b = macho_for_triple("x86-64", Some(&triple), code).unwrap();
+        for (section, present) in [("__compact_unwind", compact), ("__eh_frame", eh)] {
+            assert_eq!(
+                b.windows(section.len()).any(|w| w == section.as_bytes()),
+                present,
+                "{triple} {section}"
+            );
+        }
+    }
+    for os in [
+        "ios65536",
+        "macos12.256",
+        "tvos14.1.256",
+        "darwin4294967295",
+        "ios15..4",
+    ] {
+        let triple = format!("x86_64-apple-{os}");
+        let err = macho_for_triple("x86-64", Some(&triple), "nop").unwrap_err();
+        assert!(err.contains("deployment version"), "{triple} {err}");
+    }
+}
+
 /// A C `main` calling `printf` with a string literal.
 #[cfg(feature = "x86")]
 #[test]

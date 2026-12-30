@@ -1,0 +1,26 @@
+# Triple | source
+arm64-apple-ios11.4|ret
+arm64-apple-ios17.2.1|ret
+arm64-apple-ios11-simulator|ret
+arm64-apple-ios13-macabi|ret
+arm64-apple-tvos12|ret
+arm64-apple-tvos12-simulator|ret
+arm64-apple-watchos10|ret
+arm64-apple-watchos4-simulator|ret
+arm64-apple-bridgeos5|ret
+arm64-apple-driverkit19|ret
+arm64-apple-xros1|ret
+arm64-apple-visionos2-simulator|ret
+arm64-apple-darwin19|ret
+arm64-apple-darwin25|ret
+arm64-apple-ios17|.build_version tvos, 14, 2 sdk_version 15, 0; ret
+i386-apple-ios11-simulator|nop
+i386-apple-watchos4|nop
+i386-apple-watchos5-simulator|.cfi_startproc; pushl %ebp; .cfi_def_cfa_offset 8; ret; .cfi_endproc
+x86_64-apple-ios|.cfi_startproc; pushq %rbp; .cfi_def_cfa_offset 16; ret; .cfi_endproc
+x86_64-apple-ios17-simulator|.cfi_startproc; pushq %rbp; .cfi_def_cfa_offset 16; ret; .cfi_endproc
+x86_64-apple-ios13-macabi|.cfi_startproc; pushq %rbp; .cfi_def_cfa_offset 16; ret; .cfi_endproc
+x86_64-apple-tvos11-simulator|.cfi_startproc; pushq %rbp; .cfi_def_cfa_offset 16; ret; .cfi_endproc
+x86_64-apple-tvos12-simulator|.cfi_startproc; pushq %rbp; .cfi_def_cfa_offset 16; ret; .cfi_endproc
+x86_64-apple-watchos9|.cfi_startproc; pushq %rbp; .cfi_def_cfa_offset 16; ret; .cfi_endproc
+x86_64-apple-xros1-simulator|.cfi_startproc; pushq %rbp; .cfi_def_cfa_offset 16; ret; .cfi_endproc

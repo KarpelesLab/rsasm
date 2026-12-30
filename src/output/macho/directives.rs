@@ -475,7 +475,7 @@ impl Assembler {
         let Some(pname) = self.macho_word(cur, "platform name") else {
             return true;
         };
-        let Some(platform) = platform(&pname) else {
+        let Some(platform) = super::deployment::Platform::named(&pname) else {
             self.diags
                 .error(span, format!("unknown Mach-O platform `{pname}`"));
             return true;
@@ -499,7 +499,7 @@ impl Assembler {
         }
         self.macho.build_version = Some(BuildVersion {
             command: LC_BUILD_VERSION,
-            platform,
+            platform: platform as u32,
             minos,
             sdk,
         });
@@ -653,23 +653,4 @@ impl Assembler {
         }
         Some((parts[0] << 16) | (parts[1] << 8) | parts[2])
     }
-}
-
-/// The `PLATFORM_*` number a `.build_version` platform name stands for.
-fn platform(name: &str) -> Option<u32> {
-    Some(match name {
-        "macos" => 1,
-        "ios" => 2,
-        "tvos" => 3,
-        "watchos" => 4,
-        "bridgeos" => 5,
-        "macCatalyst" => 6,
-        "iossimulator" => 7,
-        "tvossimulator" => 8,
-        "watchossimulator" => 9,
-        "driverkit" => 10,
-        "xros" => 11,
-        "xrsimulator" => 12,
-        _ => return None,
-    })
 }

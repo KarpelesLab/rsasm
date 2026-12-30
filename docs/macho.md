@@ -40,21 +40,14 @@ The source is Darwin's assembly, as llvm-mc reads it for those triples:
   `__DATA,__thread_vars` (`.tlv`), and the initial value goes in
   `__DATA,__thread_data` (`.tdata`) or, where it is zero,
   `__DATA,__thread_bss`, which `.tbss symbol,size[,align]` reserves.
-- **The deployment target** is the release of the system the object is for,
-  and a macOS version in the target triple names it:
-  `-a x86_64-apple-macos10.6` writes `LC_VERSION_MIN_MACOSX`, and from macOS
-  10.14 on the newer `LC_BUILD_VERSION`, which names its platform as well. A
-  Darwin kernel version (`x86_64-apple-darwin19`) names the release that
-  shipped with it, and on arm64, which no macOS before 11.0 ran, an older
-  version is raised to that. The triple is also what decides whether the
-  object has a compact unwind table at all; see
-  [Compact unwind](#compact-unwind).
+- **The [deployment target](#deployment-targets)** identifies the platform
+  and minimum OS version. The triple also sets the
+  [compact unwind](#compact-unwind) policy.
 - `.build_version` writes `LC_BUILD_VERSION` and `.macosx_version_min`,
   `.ios_version_min`, `.tvos_version_min` and `.watchos_version_min` write the
-  older `LC_VERSION_MIN_*`; the last of them wins, and replaces the triple's,
-  since llvm-mc keeps one deployment target and writes it either way. What a
-  directive cannot change is the compact unwind table, which llvm-mc settles
-  before it reads a line of source. `.data_region` with
+  older `LC_VERSION_MIN_*` commands. The last such directive replaces the
+  triple's version command. The unwind policy stays the same.
+- `.data_region` with
   `.end_data_region` writes `LC_DATA_IN_CODE`, `.linker_option "-lfoo"` an
   `LC_LINKER_OPTION` of arguments for the linker, and `.indirect_symbol` fills
   the indirect symbol table `LC_DYSYMTAB` points at -- one entry per pointer
@@ -120,6 +113,34 @@ relocation for something ELF can express — `adr` or a conditional branch to
 another atom, a 32-bit absolute address on x86-64, a page reference without
 `@PAGE` — the reference is refused, as llvm-mc refuses it.
 
+## Deployment targets
+
+A Darwin triple can specify a deployment version, for example
+`-a arm64-apple-ios17.2`. The environment suffix selects a simulator
+or Mac Catalyst. Without a version, the assembler omits the deployment
+load command unless the source sets one.
+
+| Platform | Example triple | First release using `LC_BUILD_VERSION` |
+|---|---|---|
+| macOS | `x86_64-apple-macos10.14` | 10.14 |
+| iOS | `arm64-apple-ios17` | 12 |
+| tvOS | `arm64-apple-tvos16-simulator` | 12 |
+| watchOS | `x86_64-apple-watchos9-simulator` | 5 |
+| Mac Catalyst | `arm64-apple-ios16-macabi` | All |
+| bridgeOS | `arm64-apple-bridgeos5` | All |
+| DriverKit | `arm64-apple-driverkit21` | All |
+| visionOS | `arm64-apple-xros2-simulator` or `arm64-apple-visionos2` | All |
+
+Earlier releases use the corresponding `LC_VERSION_MIN_*` command.
+A Darwin kernel number such as `darwin19` selects the macOS release
+that shipped with it. Versions use 16 bits for the major component
+and eight bits each for the minor and patch components.
+
+For explicit arm64 deployment targets, the minimum versions follow
+LLVM 22. They are macOS 11, iOS and tvOS simulators 14, Mac Catalyst
+14, watchOS simulator 7, watchOS device 26 and DriverKit 20.
+A lower request is raised to the minimum for that platform.
+
 ## Compact unwind
 
 Darwin's linker does not read the frame table first. For each function it
@@ -154,12 +175,12 @@ reads the directives in the order a compiler writes them:
   word that also puts the frame in `__TEXT,__eh_frame`, which is written for
   those frames and no others.
 
-On x86-64 the table arrives with the deployment target: llvm-mc writes one
-only where the triple names a macOS of 10.6 or later (`useCompactUnwind`),
-the release whose linker first read one, so `-a x86_64-apple-macos` has none
-and `-a x86_64-apple-macos10.6` has. Unlike arm64's, x86-64's word never
-describes a frame on its own (`getSupportsCompactUnwindWithoutEHFrame`), so
-every frame stays in `__TEXT,__eh_frame` as well.
+On x86-64 and i386, macOS 10.6 introduced compact unwind support.
+For example, `-a x86_64-apple-macos` omits the table and
+`-a x86_64-apple-macos10.6` enables it. The iOS, tvOS, visionOS,
+Mac Catalyst and simulator triples also enable it. On simulators,
+a compact entry can describe the frame on its own. Other x86 targets
+retain the frame in `__TEXT,__eh_frame` as well.
 
 The word is `DarwinX86AsmBackend::generateCompactUnwindEncoding`'s, and where
 arm64 gives each pair of saved registers a bit, x86-64 writes the registers
@@ -191,12 +212,12 @@ themselves — `%rbx`, `%r12` to `%r15` and `%rbp`, numbered 1 to 6:
 A frame with no directives at all gets no word and no entry, where arm64
 gives it a frameless one; a table that would hold no entries is not written.
 
-`tools/macho-diff/run.sh` compares 3,085 cases against llvm-mc 22: single
+`tools/macho-diff/run.sh` compares 3,110 cases against llvm-mc 22: single
 statements and whole programs in Clang's style of its own, line tables, frame
 tables and compact unwind tables, and the `tools/mc-diff` corpora for all
 three machines, every instruction of which has to come out the same in a
 Mach-O object. Every header and load command, section, symbol and relocation
-matches, and each of the 3,001 objects both assemblers write is identical
+matches, and each of the 3,026 objects both assemblers write is identical
 byte for byte; the other 84 cases are refused by both.
 
 Five differences remain, and the corpora leave them out:

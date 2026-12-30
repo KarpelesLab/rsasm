@@ -8,6 +8,7 @@
 #
 #   tools/macho-diff/run.sh              # every machine with a corpus
 #   tools/macho-diff/run.sh arm64        # just one
+#   tools/macho-diff/run.sh deployment   # deployment triples and frames
 #
 # Corpora live in tools/macho-diff/<arch>.txt, one statement per line, each
 # assembled as a file of its own, and in tools/macho-diff/<arch>-programs.txt
@@ -191,6 +192,17 @@ while IFS='|' read -r arch target triple mc flags; do
   fi
   run_arch "$arch" "$target" "$triple" "$mc" "${flags:-}"
 done <<< "$ARCHES"
+
+# One source per deployment triple. The command and unwind sections
+# depend on the version and environment, even with identical instructions.
+if [ -z "$wanted" ] || [[ " $wanted " == *" deployment "* ]]; then
+  before=$((pass + fail))
+  while IFS='|' read -r triple src; do
+    case "$triple" in ""|\#*) continue ;; esac
+    compare deployment "$triple" "$triple" "" "$triple" "${src//;/$'\n'}"
+  done < "$here/deployment.txt"
+  echo "[deployment] $((pass + fail - before)) cases"
+fi
 
 echo "--- $pass matched, $fail differed ($identical of the objects byte for byte)"
 [ "$skipped" -gt 0 ] && echo "    $skipped lines of the shared corpora skipped; see <arch>-skip.txt"

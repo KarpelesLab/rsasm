@@ -259,12 +259,10 @@ impl Options {
     /// The target triple the architecture and the format were chosen from,
     /// which both have to be given here as well.
     ///
-    /// Only Mach-O output reads it, and only for the deployment target a
-    /// Darwin triple names: `x86_64-apple-macos10.6` writes an
-    /// `LC_VERSION_MIN_MACOSX`, and on x86 a deployment target of macOS 10.6
-    /// or later gives the linker a compact unwind table as well. llvm-mc
-    /// takes both from the triple, so rsasm has to have it to write the same
-    /// object.
+    /// Mach-O output uses the deployment target to select the platform,
+    /// minimum OS version and compact unwind policy. For example,
+    /// `arm64-apple-ios17` selects iOS 17 and `x86_64-apple-ios17-simulator`
+    /// selects its simulator.
     pub fn with_target_triple(mut self, triple: impl Into<String>) -> Options {
         self.target_triple = Some(triple.into());
         self
@@ -630,8 +628,13 @@ impl Assembler {
             // the compact unwind table, which `__TEXT,__text` and every
             // later section is created knowing about.
             if let Some(cpu) = crate::output::macho::Cpu::for_arch(asm.arch.as_ref()) {
-                asm.macho.deployment =
-                    crate::output::macho::Deployment::of(cpu, asm.options.target_triple.as_deref());
+                match crate::output::macho::Deployment::of(
+                    cpu,
+                    asm.options.target_triple.as_deref(),
+                ) {
+                    Ok(deployment) => asm.macho.deployment = deployment,
+                    Err(message) => asm.diags.error(Span::DUMMY, message),
+                }
             }
             asm.macho_section("__TEXT", "__text", None)
         } else {

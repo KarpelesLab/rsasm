@@ -57,10 +57,10 @@ options:
   -o <file>          write output to <file> (default: a.out)
   -a, --arch <name>  target architecture (default: the host, if supported),
                      or a target triple: `x86_64-apple-macos` also picks
-                     Mach-O output, `x86_64-pc-windows-msvc` PE/COFF. A
-                     macOS version in a Darwin triple is the object's
-                     deployment target (`x86_64-apple-macos10.6`), which is
-                     what asks for a compact unwind table on x86-64
+                     Mach-O output, `x86_64-pc-windows-msvc` PE/COFF.
+                     A Darwin triple can also set the deployment target,
+                     e.g. `x86_64-apple-macos10.6`, `arm64-apple-ios17`
+                     or `arm64-apple-ios17-simulator`
   -f, --format <fmt> output format: elf (default), elf32, elf64, coff,
                      win64, win32, macho, vobj, o65, bin or ihex. An explicit word
                      size must agree with the selected architecture

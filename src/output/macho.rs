@@ -45,9 +45,10 @@
 //! section already has an address, most of what an ELF object relocates is a
 //! number here; see the `dwarf` module. A frame is also described by one word
 //! in `__LD,__compact_unwind`, which the linker reads in preference to the
-//! frame table: always on arm64, and on x86-64 where the deployment target
-//! is a macOS whose linker read one; see `CompactUnwind` and `Deployment`.
+//! frame table. The machine and deployment target decide when the linker
+//! reads one. See `CompactUnwind` and `Deployment`.
 
+mod deployment;
 mod directives;
 mod relocations;
 
@@ -85,10 +86,6 @@ pub(crate) const LC_LINKER_OPTION: u32 = 0x2d;
 pub(crate) const LC_VERSION_MIN_TVOS: u32 = 0x2f;
 pub(crate) const LC_VERSION_MIN_WATCHOS: u32 = 0x30;
 pub(crate) const LC_BUILD_VERSION: u32 = 0x32;
-
-/// `PLATFORM_MACOS`, the only platform `LC_BUILD_VERSION` is written for
-/// here; see [`Deployment`].
-pub(crate) const PLATFORM_MACOS: u32 = 1;
 
 const SEGMENT_COMMAND_SIZE: u32 = 56;
 const SEGMENT_COMMAND_64_SIZE: u32 = 72;
@@ -311,94 +308,6 @@ pub(crate) struct Deployment {
     /// The compact unwind table the object has, where it has one; see
     /// [`CompactUnwind`].
     pub(crate) compact_unwind: Option<CompactUnwind>,
-}
-
-impl Deployment {
-    /// What `triple` says about an object for `cpu`. The triple is the whole
-    /// `-a` argument, since the machine is only its first component.
-    pub(crate) fn of(cpu: Cpu, triple: Option<&str>) -> Deployment {
-        // arm64 macOS begins at 11.0, and llvm-mc raises an older deployment
-        // target to it rather than name a release no arm64 Mac ever ran
-        // (`Triple::getMinimumSupportedOSVersion`).
-        let floor = match cpu {
-            Cpu::Arm64 => (11, 0, 0),
-            _ => (0, 0, 0),
-        };
-        let macos = triple.and_then(macos_version).map(|v| v.max(floor));
-        Deployment {
-            version: macos.map(|(major, minor, patch)| BuildVersion {
-                // `LC_BUILD_VERSION` names its platform and came in with the
-                // releases that needed one; before macOS 10.14 llvm-mc
-                // writes the command that does not.
-                command: if (major, minor) >= (10, 14) {
-                    LC_BUILD_VERSION
-                } else {
-                    LC_VERSION_MIN_MACOSX
-                },
-                platform: PLATFORM_MACOS,
-                minos: (major << 16) | (minor << 8) | patch,
-                sdk: 0,
-            }),
-            compact_unwind: match cpu {
-                // llvm-mc writes the table for x86 only from macOS 10.6 on,
-                // the release whose linker first read one, and leaves every
-                // frame in the frame table as well, since the compact word
-                // alone describes a frame only on arm64.
-                Cpu::X86_64 | Cpu::I386 => {
-                    macos
-                        .is_some_and(|v| v >= (10, 6, 0))
-                        .then_some(CompactUnwind {
-                            dwarf_only: 0x0400_0000,
-                            without_eh_frame: false,
-                        })
-                }
-                Cpu::Arm64 => Some(CompactUnwind {
-                    dwarf_only: 0x0300_0000,
-                    without_eh_frame: true,
-                }),
-            },
-        }
-    }
-}
-
-/// The macOS version a Darwin target triple names, in the spellings llvm-mc
-/// reads: `macos10.6` and `macosx14.1` name the release outright, and
-/// `darwin10` the kernel that shipped with it.
-///
-/// A kernel version is translated as `Triple::getMacOSXVersion` translates
-/// it, and only its major part is: macOS 10.(N-4) up to Darwin 19, N-9 from
-/// Darwin 20, and N+1 from Darwin 25, which is where macOS skipped from 15 to
-/// 26. A kernel older than Darwin 4 predates the table and is read as a
-/// release number as it stands.
-///
-/// Only macOS is read. The other Darwin platforms have deployment targets
-/// too, but a version for one of them is left out of the object rather than
-/// guessed at.
-fn macos_version(triple: &str) -> Option<(u32, u32, u32)> {
-    let lower = triple.to_ascii_lowercase();
-    let (os, version) = lower.split('-').find_map(|part| {
-        ["macosx", "macos", "darwin"]
-            .into_iter()
-            .find_map(|os| part.strip_prefix(os).map(|rest| (os, rest)))
-    })?;
-    let mut parts = version.split('.').map(|n| n.parse::<u32>());
-    let major = parts.next()?.ok()?;
-    let minor = parts.next().unwrap_or(Ok(0)).ok()?;
-    let patch = parts.next().unwrap_or(Ok(0)).ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    // A triple whose major version is zero names no release, and llvm-mc
-    // writes no version command for it.
-    if major == 0 {
-        return None;
-    }
-    Some(match (os, major) {
-        ("darwin", 4..20) => (10, major - 4, 0),
-        ("darwin", 20..25) => (major - 9, 0, 0),
-        ("darwin", 25..) => (major + 1, 0, 0),
-        _ => (major, minor, patch),
-    })
 }
 
 // ---- assembler-side state ---------------------------------------------------

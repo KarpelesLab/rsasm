@@ -34,10 +34,7 @@ and the relevant format guide before using compiler-generated input.
   refused with the reason.
 - in Mach-O objects: armv7, whose relocations are a 32-bit object's with a
   set of its own above them (`ARM_RELOC_HALF` and its relatives) and whose
-  symbols carry a mark saying which instruction set they are in; and a
-  deployment version for a Darwin platform other than macOS, which llvm-mc
-  reads from a triple such as `arm64-apple-ios17` and writes an
-  `LC_BUILD_VERSION` for
+  symbols carry a mark saying which instruction set they are in.
 
 ## ISA extensions and debugging
 
