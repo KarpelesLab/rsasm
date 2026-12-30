@@ -32,6 +32,18 @@ use crate::source::Span;
 /// The forms of a mnemonic GNU's table spells this way (no dot, size letter
 /// included), following its aliases.
 pub fn forms(name: &str) -> Option<&'static [Form]> {
+    // FBcc uses a word displacement unless written with an L. Accept
+    // vasm's explicit W spelling for precisely those branch forms.
+    if name.starts_with("fb")
+        && let Some(stem) = name.strip_suffix('w')
+    {
+        let forms = table_forms(stem)?;
+        return (forms[0].args == "IdBW").then_some(forms);
+    }
+    table_forms(name)
+}
+
+fn table_forms(name: &str) -> Option<&'static [Form]> {
     let name = match table::ALIASES.binary_search_by(|(a, _)| (*a).cmp(name)) {
         Ok(i) => table::ALIASES[i].1,
         Err(_) => name,
@@ -552,8 +564,10 @@ impl Encoder<'_, '_> {
         for kp in args.chunks(2) {
             let (k, p) = (kp[0], kp[1]);
             if k == b'I' {
-                // Coprocessor 1, the FPU: `m68k_float_copnum`.
-                self.install(p, 1);
+                // FNOP already carries the default ID in its base opcode.
+                // Replace the whole field so an even ID stays even.
+                self.words[0] &= !0x0e00;
+                self.install(p, self.cx.state.private as u16);
                 continue;
             }
             let Some(op) = ops.next() else {

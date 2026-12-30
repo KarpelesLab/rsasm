@@ -26,6 +26,7 @@
 
 mod apollo;
 pub mod branch;
+mod directive;
 pub mod encode;
 pub(crate) mod float;
 pub(crate) mod generic;
@@ -347,7 +348,8 @@ impl Architecture for M68k {
             cpu_features: [0; 3],
             intel_register_prefix: false,
             used: 0,
-            private: 0,
+            // Coprocessor number supplied to the FPU instruction forms.
+            private: 1,
         }
     }
 
@@ -488,12 +490,13 @@ impl Architecture for M68k {
         &self,
         cx: &mut AsmCtx<'_>,
         name: &str,
-        _cur: &mut crate::cursor::Cursor<'_>,
+        cur: &mut crate::cursor::Cursor<'_>,
     ) -> bool {
-        if name != ".even" {
-            return false;
+        match name {
+            ".even" => cx.requests.push(crate::arch::Request::AlignZero(2)),
+            ".fopt" => directive::fopt(cx, cur),
+            _ => return false,
         }
-        cx.requests.push(crate::arch::Request::AlignZero(2));
         true
     }
 

@@ -215,7 +215,8 @@ pub(super) fn transfer(
         return None;
     };
     let ext = (if load { 0x4000 } else { 0x6000 }) | (format << 10) | ((fp & 7) << 7) | round;
-    let mut out = build(0xf200, vec![Part::fixed(ext.to_be_bytes().to_vec()), ea]);
+    let first = 0xf000 | (cx.state.private as u16) << 9;
+    let mut out = build(first, vec![Part::fixed(ext.to_be_bytes().to_vec()), ea]);
     let banks = if load {
         bank << 2 | (fp >> 3)
     } else {

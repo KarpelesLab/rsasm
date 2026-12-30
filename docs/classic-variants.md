@@ -108,6 +108,16 @@ disables an extension, for example `--mcpu=68020,no-68851`.
         tblsn.l 4(a0),d4
 ```
 
+Use `.fopt id=3` to change the coprocessor ID in subsequent FPU
+instructions. The ID can be a constant expression from 0 to 7 and defaults
+to 1. This directive leaves the selected processor and optional units
+unchanged. On `FNOP` rsasm replaces all three ID bits. GNU as 2.47 leaves
+the low bit set on this instruction even when given an even ID.
+
+Floating-point branches accept `FBEQ.W` and `FBEQ` for a 16-bit
+displacement and `FBEQ.L` for 32 bits. This applies to all `FBcc`
+conditions.
+
 A 68020 full extension word can suppress the base with `za0`–`za7` or
 `zpc`, and the index with `zd0`–`zd7` or `za0`–`za7`. For instance,
 `move.l 4(za2,zd2.l*2),d0` encodes both suppression bits. Motorola syntax

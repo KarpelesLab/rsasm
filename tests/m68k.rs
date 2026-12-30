@@ -2975,3 +2975,51 @@ fn suppressed_68020_base_and_index_registers() {
         errors_dialect("68020", Motorola, src);
     }
 }
+
+#[test]
+fn fopt_id_applies_to_fpu_opcodes_only() {
+    // GNU as -m68020 with .fopt id=2, ID=3+1 and ID=0. For FNOP GNU
+    // leaves bit 9 set when given an even ID; vasm FPU 2 clears it.
+    gas(
+        ".fopt id=2\nfadd.x %fp0,%fp1\nfbeq.w here\nhere: fnop\n\
+         .fopt ID = 3 + 1\nfsave (%a1)\nfdbne %d1,here\n\
+         .fopt ID = 0\nfmove.d %fp2,(%a0)\n",
+        "f4 00 00 a2 f4 81 00 02 f4 80 00 00 f9 11 f8 49 00 0e ff f6 f0 10 75 00",
+    );
+    for id in 0..=7 {
+        let src = format!(".set idval,{id}\n.fopt id=idval\nfadd.x %fp0,%fp1\n");
+        let got = text_dialect("68020", Gas, &src);
+        assert_eq!(got, [0xf0 | (id << 1), 0, 0, 0xa2]);
+    }
+    assert_eq!(
+        hex(&text_dialect(
+            "68080",
+            Motorola,
+            " .fopt id=3\n fmove.d fp1,d2\n load.q (a0),e0"
+        )),
+        "f6 02 74 80 fe 10 08 01"
+    );
+    for src in [
+        ".fopt id=8",
+        ".fopt id=-1",
+        ".fopt id=unknown",
+        ".fopt id=",
+        ".fopt 3",
+        ".fopt id=1,2",
+    ] {
+        errors_dialect("68020", Gas, src);
+    }
+    errors_dialect("68000", Gas, ".fopt id=2\nfnop");
+}
+
+#[test]
+fn floating_word_branches_accept_explicit_size() {
+    mot(
+        "top: fbeq.w top\n fbne.w top\n fboge.w top",
+        "f2 81 ff fe f2 8e ff fa f2 83 ff f6",
+    );
+    gas("top: fbeqw top\nfbne.w top", "f2 81 ff fe f2 8e ff fa");
+    for src in [" fbeq.w *+40000", " fbeq.b *", " fbeql.w *", " fbeqww *"] {
+        errors_dialect("68020", Motorola, src);
+    }
+}
