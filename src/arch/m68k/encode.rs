@@ -339,6 +339,7 @@ fn need_020(cx: &mut AsmCtx<'_>, cpu: Cpu, span: Span, what: &str) -> Option<()>
 }
 
 /// A base displacement or outer displacement, sized.
+#[derive(Clone)]
 enum Field {
     Null,
     Word(Vec<u8>, Option<Fixup>),
@@ -461,7 +462,7 @@ pub fn ea(cx: &mut AsmCtx<'_>, op: &Operand, ecx: EaCtx) -> Option<Vec<Alt>> {
                 cx.error(span, "memory-indirect addressing is not available on CPU32");
                 return None;
             }
-            vec![mem_indirect(cx, *base, bd, index, od, span)?]
+            mem_indirect(cx, *base, bd, index, od)?
         }
         _ => {
             cx.error(
@@ -753,10 +754,7 @@ fn suppressed(
     span: Span,
 ) -> Option<Vec<Alt>> {
     need_020(cx, cpu, span, "a suppressed base or index register")?;
-    let bd = full_disp(cx, disp, base.is_pc())?;
-    let mut alt = full(index.as_ref(), base.suppressed(), bd, 0, Field::Null);
-    alt.field = base.full_field();
-    Some(vec![alt])
+    full_address(cx, base, disp, index.as_ref(), 0, Field::Null)
 }
 
 /// A 16-bit displacement or a 32-bit base displacement, for the no-base form.
@@ -941,9 +939,8 @@ fn pc_relative(
     Some(alts)
 }
 
-/// In full extension words, GNU represents an explicit zero by a null
-/// displacement. Motorola syntax keeps the word requested by the source.
-/// A missing displacement is null in both dialects.
+/// In a full extension word, an unsized zero offset can use the null
+/// displacement. A PC-relative target of address zero still needs a fixup.
 fn full_disp(cx: &mut AsmCtx<'_>, value: &Option<Value>, pc: bool) -> Option<Field> {
     let Some(v) = value else {
         return Some(Field::Null);
@@ -951,12 +948,12 @@ fn full_disp(cx: &mut AsmCtx<'_>, value: &Option<Value>, pc: bool) -> Option<Fie
     no_brief_word(cx, v);
     let n = cx.constant(v.e);
     let target = pc && pc_is_target(cx, v);
-    if n == Some(0) && v.width.is_none() && cx.dialect == Dialect::Gas {
+    if !target && n == Some(0) && v.width.is_none() {
         return Some(Field::Null);
     }
     let long = match v.width {
         Some(w) => w == Width::L,
-        None => n.is_none_or(|n| !fits_i16(n)),
+        None => target || n.is_none_or(|n| !fits_i16(n)),
     };
     if !target
         && let Some(n) = n
@@ -968,28 +965,47 @@ fn full_disp(cx: &mut AsmCtx<'_>, value: &Option<Value>, pc: bool) -> Option<Fie
     Some(disp_field(cx, v, long, target))
 }
 
+/// The location of the extension word determines whether an absolute
+/// Motorola PC target can use a word displacement. Supply both widths
+/// to layout, retaining a long relocation for unknown targets.
+fn full_address(
+    cx: &mut AsmCtx<'_>,
+    base: Base,
+    bd: &Option<Value>,
+    index: Option<&Index>,
+    iis: u16,
+    od: Field,
+) -> Option<Vec<Alt>> {
+    let make = |field, outer| {
+        let mut alt = full(index, base.suppressed(), field, iis, outer);
+        alt.field = base.full_field();
+        alt
+    };
+    let mut alts = Vec::new();
+    if base.is_pc()
+        && let Some(v) = bd
+        && v.width.is_none()
+        && pc_is_target(cx, v)
+        && cx.constant(v.e).is_some()
+    {
+        alts.push(make(disp_field(cx, v, false, true), od.clone()));
+    }
+    alts.push(make(full_disp(cx, bd, base.is_pc())?, od));
+    Some(alts)
+}
+
 fn mem_indirect(
     cx: &mut AsmCtx<'_>,
     base: Base,
     bd: &Option<Value>,
     index: &Option<(Index, IndexAt)>,
     od: &Option<Value>,
-    _span: Span,
-) -> Option<Alt> {
-    let bd_field = full_disp(cx, bd, base.is_pc())?;
+) -> Option<Vec<Alt>> {
     let od_field = full_disp(cx, od, false)?;
     let od_bits = od_field.bd_bits();
     let iis = match index {
         Some((ix, IndexAt::Post)) if !ix.suppressed => 4 | od_bits,
         _ => od_bits,
     };
-    let mut alt = full(
-        index.as_ref().map(|(i, _)| i),
-        base.suppressed(),
-        bd_field,
-        iis,
-        od_field,
-    );
-    alt.field = base.full_field();
-    Some(alt)
+    full_address(cx, base, bd, index.as_ref().map(|(i, _)| i), iis, od_field)
 }

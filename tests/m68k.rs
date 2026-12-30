@@ -243,6 +243,27 @@ fn memory_indirect_and_suppressed_base() {
     gas("movew %d0,%a0@(8)@(4)\n", "31 80 01 62 00 08 00 04");
 }
 
+#[test]
+fn full_extension_zero_offset_and_pc_target_zero() {
+    mot(
+        " move.l ([0,a1,d2.l],0),d0\n move.l ([0.w,a1,d2.l],0.w),d0\n move.l ([8,a1],d2.l,0),d0",
+        "20 31 29 11 20 31 29 22 00 00 00 00 20 31 29 25 00 08",
+    );
+    let src = " move.l ([0,pc],d1.w,0),d0";
+    for (base, want) in [
+        (0, "20 3b 11 25 ff fe"),
+        (0x10000, "20 3b 11 35 ff fe ff fe"),
+    ] {
+        let asm = assemble_flat_dialect("68020", Motorola, src, base);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(hex(&asm.section_bytes(SectionId(0))), want);
+    }
+}
+
 // ---- instruction selection ----------------------------------------------------
 
 #[test]
