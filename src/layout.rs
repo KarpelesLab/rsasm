@@ -46,7 +46,6 @@ enum Task {
     Repeat {
         count: ExprRef,
         stride: usize,
-        span: Span,
     },
     Org {
         target: ExprRef,
@@ -648,7 +647,6 @@ impl Assembler {
             FragKind::Repeat { count, pattern, .. } => Task::Repeat {
                 count: *count,
                 stride: pattern.bytes.len(),
-                span: f.span,
             },
             FragKind::Org { target, .. } => Task::Org {
                 target: *target,
@@ -683,17 +681,13 @@ impl Assembler {
                     _ => (pad, None),
                 }
             }
-            Task::Repeat {
-                count,
-                stride,
-                span,
-            } => {
-                let Some(n) = self.eval_absolute_quiet(count) else {
-                    self.diags
-                        .error(span, "`times` count must be an absolute value");
-                    return (0, None);
-                };
-                let size = self.nasm_repeat_size(n, stride, span).unwrap_or(0);
+            Task::Repeat { count, stride } => {
+                // A count involving $ can be negative until a preceding
+                // branch widens. Recheck provisional zeros after relaxation.
+                let size = self
+                    .eval_absolute_quiet(count)
+                    .and_then(|n| Self::nasm_repeat_size(n, stride).ok())
+                    .unwrap_or(0);
                 (size as u64, None)
             }
             Task::Org { target, span } => {
@@ -2049,6 +2043,25 @@ impl Assembler {
             let id = SectionId(si as u32);
             for fi in 0..self.sections[si].frags.len() {
                 let frag_off = self.sections[si].frags[fi].offset;
+                // A zero size during layout can also mean the count was
+                // invalid. Report it once, with the final label positions.
+                if let FragKind::Repeat {
+                    count,
+                    pattern,
+                    resolved: 0,
+                } = &self.sections[si].frags[fi].kind
+                {
+                    let (count, stride) = (*count, pattern.bytes.len());
+                    let span = self.sections[si].frags[fi].span;
+                    let result = self
+                        .eval_absolute_quiet(count)
+                        .ok_or_else(|| "`times` count must be an absolute value".to_string())
+                        .and_then(|n| Self::nasm_repeat_size(n, stride));
+                    if let Err(msg) = result {
+                        self.diags.error(span, msg);
+                    }
+                    continue;
+                }
                 let mut repeat = 1;
                 let mut stride = 1;
                 let list: Vec<(u32, ExprRef, FixupKind, Span)> =
@@ -2064,7 +2077,7 @@ impl Assembler {
                             // Each copy gets its own relocation site. The
                             // expressions still refer to the start of TIMES.
                             stride = pattern.bytes.len() as u32;
-                            repeat = (*resolved as u32).checked_div(stride).unwrap_or(0);
+                            repeat = *resolved as u32 / stride;
                             let fields: Vec<_> = pattern
                                 .fixups
                                 .iter()

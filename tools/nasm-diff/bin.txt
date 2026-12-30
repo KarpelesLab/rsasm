@@ -279,3 +279,9 @@ bits 64
 jmp done
 times 4-($-$$) db 2 dup (1,2)
 done: ret
+=== times count settles to zero after branch widening
+bits 64
+jmp done
+times ($-$$)-5 db 1,2
+times 200 db 0
+done: ret

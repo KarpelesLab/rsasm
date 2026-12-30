@@ -155,7 +155,16 @@ mod nasm {
             "eb 00 c3"
         );
         let error = errors_dialect("x86-64", Nasm, "jmp done\ntimes 1-($-$$) db 1,2\ndone: ret");
-        assert!(error.contains("negative"), "{error}");
+        assert_eq!(error.matches("negative").count(), 1, "{error}");
+
+        // The count is -3 with a short jump, then zero once it widens.
+        let wide = text_dialect(
+            "x86-64",
+            Nasm,
+            "jmp done\ntimes ($-$$)-5 db 1,2\ntimes 200 db 0\ndone: ret",
+        );
+        assert_eq!(wide.len(), 206);
+        assert_eq!(&wide[..5], &[0xe9, 200, 0, 0, 0]);
 
         let asm = assemble_dialect(
             "x86-64",

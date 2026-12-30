@@ -374,21 +374,17 @@ impl Assembler {
 
     /// Use the same bounds on an immediate and a deferred TIMES count.
     /// A fragment's fixup offsets must also fit in 32 bits.
-    pub(crate) fn nasm_repeat_size(&mut self, n: i64, stride: usize, span: Span) -> Option<usize> {
+    pub(crate) fn nasm_repeat_size(n: i64, stride: usize) -> Result<usize, String> {
         if n < 0 {
-            self.diags
-                .error(span, format!("`times` count {n} is negative"));
-            return None;
+            return Err(format!("`times` count {n} is negative"));
         }
         if n <= 1 << 28
             && let Some(size) = stride.checked_mul(n as usize)
             && u32::try_from(size).is_ok()
         {
-            return Some(size);
+            return Ok(size);
         }
-        self.diags
-            .error(span, format!("`times` count {n} is too large"));
-        None
+        Err(format!("`times` count {n} is too large"))
     }
 
     fn nasm_times(&mut self, toks: &[Token], span: Span) {
@@ -409,10 +405,14 @@ impl Assembler {
             .eval(count)
             .ok()
             .and_then(|v| v.as_abs().or_else(|| self.nasm_fixed_value(v)));
-        if let Some(n) = known
-            && (self.nasm_repeat_size(n, 1, span).is_none() || n == 0)
-        {
-            return;
+        if let Some(n) = known {
+            if let Err(msg) = Self::nasm_repeat_size(n, 1) {
+                self.diags.error(span, msg);
+                return;
+            }
+            if n == 0 {
+                return;
+            }
         }
         let Some(mnemonic) = rest[0].ident() else {
             self.diags.error(rest[0].span, "expected an instruction");
@@ -497,11 +497,9 @@ impl Assembler {
         if let Some(n) = known
             && pattern.fixups.is_empty()
         {
-            if self
-                .nasm_repeat_size(n, pattern.bytes.len(), span)
-                .is_some()
-            {
-                self.emit_bytes(&pattern.bytes.repeat(n as usize), span);
+            match Self::nasm_repeat_size(n, pattern.bytes.len()) {
+                Ok(_) => self.emit_bytes(&pattern.bytes.repeat(n as usize), span),
+                Err(msg) => self.diags.error(span, msg),
             }
             return;
         }
