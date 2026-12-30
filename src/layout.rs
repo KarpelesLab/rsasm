@@ -109,7 +109,8 @@ impl Assembler {
         if (self.emit_layout_records() || dwarf) && !self.settle_layout() {
             return false;
         }
-        if self.emit_coff_unwind() && !self.settle_layout() {
+        let codeview = self.emit_codeview_records();
+        if (self.emit_coff_unwind() || codeview) && !self.settle_layout() {
             return false;
         }
 

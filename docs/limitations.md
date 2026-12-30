@@ -17,11 +17,10 @@ and the relevant format guide before using compiler-generated input.
   string functions, `SIZEOF`/`TOPOF`, `__PID_REG`, big-endian sections, and
   bit length specifiers that ask for a longer form than the shortest (all
   refused with the reason)
-- in PE/COFF objects: the CodeView directives that describe more than line
-  and file information. `.cv_inline_site_id` and `.cv_inline_linetable`
+- in PE/COFF objects, `.cv_inline_site_id` and `.cv_inline_linetable`
   describe an inlined call site, whose rows belong to the caller's table at
-  the call site's own position and are encoded as binary annotations;
-  `.cv_def_range` says where a local variable lives; the `.cv_fpo_*` family
+  the call site's own position and are encoded as binary annotations.
+  The `.cv_fpo_*` family
   describes an i386 frame in a `DEBUG_S_FRAMEDATA` subsection of its own.
   A compiler supplies type records as data in `.debug$T`.
 

@@ -11,8 +11,9 @@
 //! stream are put in order. What a `.cv_loc` cannot know yet is where the
 //! code it names will be, so the line subsection's code offsets are written
 //! as differences of two labels and left to layout, and the function's own
-//! start is a `SECREL32`/`SECTION` relocation pair, which is the only thing
-//! in the stream a linker has to fill in.
+//! start is a `SECREL32`/`SECTION` relocation pair. A local variable's
+//! `.cv_def_range` records use the same pair for each range. Their number
+//! depends on code size, so they are filled in after relaxation.
 //!
 //! Two tables are shared by the whole object rather than by one subsection:
 //!
@@ -29,10 +30,10 @@
 //!
 //! Not written yet: the inline-site machinery (`.cv_inline_site_id`,
 //! `.cv_inline_linetable`), which re-attributes an inlinee's rows to the
-//! call site and encodes them as binary annotations; `.cv_def_range`, which
-//! says where a local variable lives; and the `.cv_fpo_*` frame data, which
-//! is a `DEBUG_S_FRAMEDATA` subsection of its own. Each refuses rather than
-//! writing something no reference checked.
+//! call site and encodes them as binary annotations, and the `.cv_fpo_*`
+//! frame data in `DEBUG_S_FRAMEDATA`.
+
+mod def_range;
 
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
@@ -131,6 +132,7 @@ pub(crate) struct State {
     /// Where each string already in the table starts.
     offsets: std::collections::HashMap<Vec<u8>, u32>,
     funcs: BTreeMap<u32, Func>,
+    ranges: Vec<def_range::DefRange>,
     /// The fragment `.cv_stringtable` reserved for the table itself.
     strings_at: Option<Pos>,
     /// How many files `.cv_filechecksums` wrote, or `None` where it has not
@@ -149,6 +151,7 @@ impl Default for State {
             strings: vec![0],
             offsets: std::collections::HashMap::new(),
             funcs: BTreeMap::new(),
+            ranges: Vec::new(),
             strings_at: None,
             checksums: None,
             offset_used: None,
@@ -206,9 +209,9 @@ impl Assembler {
             ".cv_filechecksumoffset" => self.cv_filechecksumoffset(cur, span),
             ".cv_string" => self.cv_string(cur, span),
             ".cv_stringtable" => self.cv_stringtable(span),
-            // The three families rsasm does not write. Each says what it
-            // would have taken, since a source that uses one was written for
-            // a compiler's output and will use the rest of the set too.
+            ".cv_def_range" => {
+                self.cv_def_range(cur, span);
+            }
             ".cv_inline_site_id" | ".cv_inline_linetable" => self.diags.error(
                 span,
                 format!(
@@ -216,11 +219,6 @@ impl Assembler {
                      its rows belong to the caller's line table under the call site's own \
                      position, encoded as binary annotations"
                 ),
-            ),
-            ".cv_def_range" => self.diags.error(
-                span,
-                "`.cv_def_range` says where a local variable lives, which rsasm does not \
-                 write yet",
             ),
             _ if name.starts_with(".cv_fpo_") => self.diags.error(
                 span,
@@ -443,7 +441,7 @@ impl Assembler {
         let mut b = Blob::new(self.target().endian());
         b.int(SUB_LINES, 4);
         let mut body = Blob::new(self.target().endian());
-        self.cv_secrel(&mut body, start, span);
+        self.cv_secrel(&mut body, start, 0, span);
         self.cv_secidx(&mut body, start, span);
         body.int(if have_columns { LINES_HAVE_COLUMNS } else { 0 }, 2);
         self.cv_distance(&mut body, start, end, span);
@@ -638,6 +636,56 @@ impl Assembler {
         }
     }
 
+    /// Fill the variable-length records reserved by their directives once
+    /// the instructions they describe have reached their final sizes.
+    pub(crate) fn emit_codeview_records(&mut self) -> bool {
+        let ranges = std::mem::take(&mut self.coff.cv.ranges);
+        let changed = !ranges.is_empty();
+        for range in ranges {
+            self.emit_cv_def_range(range);
+        }
+        changed
+    }
+
+    /// Resolve a code interval to offsets in one section.
+    fn cv_extent(
+        &mut self,
+        start: SymbolId,
+        end: SymbolId,
+        span: Span,
+    ) -> Option<(SectionId, u64, u64)> {
+        let mut resolve = |id| {
+            let Some((sec, addr)) = self.symbol_section(id).zip(self.symbol_addr(id)) else {
+                self.diags.error(
+                    span,
+                    format!(
+                        "expected a defined label for CodeView range, got `{}`",
+                        self.display_name(id)
+                    ),
+                );
+                return None;
+            };
+            let section = self.section(sec);
+            let offset = (addr as u64).wrapping_sub(section.addr);
+            if offset > section.size {
+                self.diags
+                    .error(span, "CodeView range extends outside its section");
+                return None;
+            }
+            Some((sec, offset))
+        };
+        let (sec, from) = resolve(start)?;
+        let (last, to) = resolve(end)?;
+        if sec != last || from > to {
+            self.diags.error(
+                span,
+                "CodeView range requires ordered labels in the same section",
+            );
+            return None;
+        }
+        Some((sec, from, to))
+    }
+
     /// Records that a directive has written file `num`'s offset in the
     /// checksum table, which only a `.cv_filechecksums` covering that file
     /// can give it.
@@ -649,8 +697,12 @@ impl Assembler {
 
     /// A four-byte field holding the offset of `sym` within its section,
     /// which an `IMAGE_REL_*_SECREL` fills in.
-    fn cv_secrel(&mut self, b: &mut Blob, sym: SymbolId, span: Span) {
-        let e = self.exprs.alloc(ExprKind::SymId(sym), span);
+    fn cv_secrel(&mut self, b: &mut Blob, sym: SymbolId, offset: u64, span: Span) {
+        let mut e = self.exprs.alloc(ExprKind::SymId(sym), span);
+        if offset != 0 {
+            let n = self.exprs.int(offset, span);
+            e = self.exprs.alloc(ExprKind::Binary(BinOp::Add, e, n), span);
+        }
         let kind = FixupKind::data(4)
             .with_reloc(self.target().data_reloc(4, false).unwrap_or(0))
             .with_class(RelocClass::SectionRelative)
@@ -772,6 +824,10 @@ impl Assembler {
             self.diags.error(cur.peek().span, "expected a comma");
             return None;
         }
+        self.cv_symbol(cur)
+    }
+
+    fn cv_symbol(&mut self, cur: &mut Cursor<'_>) -> Option<SymbolId> {
         let (name, span) = self.expect_name(cur)?;
         Some(self.symbols.intern(name, span))
     }

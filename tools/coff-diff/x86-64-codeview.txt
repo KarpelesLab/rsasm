@@ -287,3 +287,34 @@ fend:
         .cv_linetable 0, f, fend
         .cv_filechecksums
         .cv_stringtable
+=== variable locations with a gap
+        .text
+        .byte 0, 0
+.Lstart:
+        .space 3
+.L1:
+        .space 4
+.L2:
+        .space 5
+.Lend:
+        .section .debug$S,"dr"
+        .long 4
+        .long 0xf1
+        .long .Lfinish - .Lbegin
+.Lbegin:
+        .cv_def_range .Lstart .L1 .L2 .Lend, reg, 17
+        .cv_def_range .L1 .L2, frame_ptr_rel, -8
+        .cv_def_range .L1 .Lend, subfield_reg, 18, 12
+        .cv_def_range .Lstart .Lend, reg_rel, 335, 0x21, -16
+.Lfinish:
+=== variable locations after branch relaxation
+        .text
+        .byte 0
+.Lstart:
+        jmp .Lnext
+        .space 150
+.Lnext:
+        ret
+.Lend:
+        .section .debug$S,"dr"
+        .cv_def_range .Lstart .Lnext .Lnext .Lend, reg, 16+1

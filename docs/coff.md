@@ -76,6 +76,7 @@ What the source can say:
   does, so two in a row make two rows at one address. llvm-mc is the only
   reference here that writes any of this, since GNU as for mingw has no
   `.cv_*` directive at all; see `src/codeview.rs`
+- [CodeView variable locations](#codeview-variable-locations) with `.cv_def_range`
 
 Backends choose relocations as ELF numbers, the one numbering all of them
 share, and name in a `reloc::RelocClass` what a number cannot say;
@@ -218,3 +219,31 @@ It relies on the programmer to match each directive to the instruction.
 `.seh_handlerdata` switches to the associated `.xdata` section so the
 handler's data follows the record. See Microsoft's
 [ARM64 exception handling ABI](https://learn.microsoft.com/cpp/build/arm64-exception-handling).
+
+## CodeView variable locations
+
+In a `.debug$S` symbols subsection, follow a local variable's `S_LOCAL`
+record with one `.cv_def_range` per location. Each takes one or more
+pairs of start and end labels, then the location kind and its operands.
+
+```asm
+        .cv_def_range .Lbegin .Lcall .Lresume .Lend, reg, 17
+        .cv_def_range .Lcall .Lresume, frame_ptr_rel, -8
+```
+
+The first record places the variable in EAX, CodeView register 17, with a
+gap from `.Lcall` to `.Lresume`. The second places it eight bytes below
+the frame pointer during that gap. The assembler measures the ranges after
+branch relaxation, splits spans longer than `0xf000` bytes, and requires
+ordered, non-overlapping ranges in one section per directive.
+
+| Location | Operands |
+| --- | --- |
+| `reg` | CodeView register number |
+| `frame_ptr_rel` | Signed byte offset from the frame pointer |
+| `subfield_reg` | Register number, byte offset in the parent variable |
+| `reg_rel` | Base register number, flags, signed byte offset from the base |
+
+The numbers are absolute expressions. Register numbers and flags fit 16 bits,
+and offsets fit 32 bits. The compiler supplies subsection and symbol headers
+and type records in `.debug$T`.

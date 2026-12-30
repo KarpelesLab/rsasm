@@ -649,7 +649,7 @@ fn codeview_refusals_follow_llvm_mc() {
     }
 }
 
-/// The three families of `.cv_*` directive rsasm does not write yet say so
+/// The two families of `.cv_*` directive rsasm does not write yet say so
 /// rather than assembling into a stream that is missing what they described.
 #[test]
 fn codeview_families_rsasm_does_not_write_are_refused() {
@@ -657,10 +657,6 @@ fn codeview_families_rsasm_does_not_write_are_refused() {
         (
             ".cv_file 1 \"a.c\"\n.cv_func_id 0\n.cv_inline_site_id 1 within 0 inlined_at 1 7 3\n",
             "inlined call site",
-        ),
-        (
-            "f: nop\nfend:\n.cv_def_range f fend, reg, 17\n",
-            "local variable",
         ),
         (".cv_fpo_proc f 8\n", "i386 frame"),
     ] {
@@ -763,4 +759,121 @@ fn long_coff_names_share_string_table_suffixes() {
     assert_eq!(&b[strings + 4..], b"long_long_suffix\0");
     assert_eq!(u32at(&b, syms + 6 * 18 + 4), 9);
     assert_eq!(u32at(&b, syms + 7 * 18 + 4), 4);
+}
+
+/// Use the same input as the differential tests, and check the ABI fields
+/// directly so this suite also runs on hosts without LLVM.
+fn codeview_case(arch: &str, name: &str) -> Vec<u8> {
+    let corpus = match arch {
+        "i386" => include_str!("../tools/coff-diff/i386-codeview.txt"),
+        "x86-64" => include_str!("../tools/coff-diff/x86-64-codeview.txt"),
+        _ => unreachable!(),
+    };
+    let source = corpus
+        .split("=== ")
+        .filter_map(|s| s.split_once('\n'))
+        .find(|(title, _)| *title == name)
+        .unwrap()
+        .1;
+    coff(arch, source)
+}
+
+fn codeview_stream(obj: &[u8]) -> (&[u8], &[[u8; 10]]) {
+    let h = obj[20..]
+        .as_chunks::<40>()
+        .0
+        .iter()
+        .take(u16at(obj, 2) as usize)
+        .find(|h| h.starts_with(b".debug$S"))
+        .unwrap();
+    let data = u32at(h, 20) as usize;
+    let rel = u32at(h, 24) as usize;
+    (
+        &obj[data..data + u32at(h, 16) as usize],
+        &obj[rel..].as_chunks::<10>().0[..u16at(h, 32) as usize],
+    )
+}
+
+#[test]
+fn codeview_variable_locations_include_gaps_registers_and_offsets() {
+    let b = codeview_case("x86-64", "variable locations with a gap");
+    let (s, relocs) = codeview_stream(&b);
+    assert_eq!(u32at(s, 8), 76); // length of the Symbols subsection
+    assert_eq!(s.len(), 88);
+    assert_eq!(u16at(s, 12), 18);
+    assert_eq!(u16at(s, 14), 0x1141);
+    assert_eq!(u16at(s, 16), 17);
+    assert_eq!(u32at(s, 20), 2); // range starts at .text+2
+    assert_eq!(u16at(s, 26), 12);
+    assert_eq!(u16at(s, 28), 3); // gap start relative to the range
+    assert_eq!(u16at(s, 30), 4); // gap length
+    assert_eq!(u16at(s, 34), 0x1142);
+    assert_eq!(u32at(s, 36) as i32, -8);
+    assert_eq!(u16at(s, 50), 0x1143);
+    assert_eq!(u16at(s, 52), 18);
+    assert_eq!(u32at(s, 56), 12);
+    assert_eq!(u16at(s, 70), 0x1145);
+    assert_eq!(u16at(s, 72), 335);
+    assert_eq!(u16at(s, 74), 0x21);
+    assert_eq!(u32at(s, 76) as i32, -16);
+    assert_eq!(relocs.len(), 8);
+    for (pair, at) in relocs.as_chunks::<2>().0.iter().zip([20, 40, 60, 80]) {
+        assert_eq!(u32at(&pair[0], 0), at);
+        assert_eq!(u16at(&pair[0], 8), 11); // SECREL
+        assert_eq!(u32at(&pair[1], 0), at + 4);
+        assert_eq!(u16at(&pair[1], 8), 10); // SECTION
+    }
+
+    let b = codeview_case("x86-64", "variable locations after branch relaxation");
+    let (s, _) = codeview_stream(&b);
+    assert_eq!(u16at(s, 14), 156);
+    assert_eq!(u16at(s, 16), 155);
+    assert_eq!(u16at(s, 18), 0);
+}
+
+#[test]
+fn codeview_long_locations_split_at_the_maximum_range() {
+    let b = coff(
+        "x86-64",
+        concat!(
+            ".byte 0\n.Lstart: .space 61441\n.Lend: .space 65536\n.Lnext: nop\n.Lfinish:\n",
+            ".section .debug$S,\"dr\"\n.cv_def_range .Lstart .Lend .Lnext .Lfinish, reg, 17\n",
+        ),
+    );
+    let (s, relocs) = codeview_stream(&b);
+    assert_eq!(s.len(), 48);
+    assert_eq!(relocs.len(), 6);
+    for (row, (start, len)) in
+        s.as_chunks::<16>()
+            .0
+            .iter()
+            .zip([(1, 61440), (61441, 1), (126978, 1)])
+    {
+        assert_eq!(u32at(row, 8), start);
+        assert_eq!(u16at(row, 14), len);
+    }
+}
+
+#[test]
+fn codeview_rejects_invalid_locations_and_ranges() {
+    for (args, want) in [
+        ("a b, unknown, 0", "unknown location"),
+        ("a b, reg, -1", "register number out of range"),
+        ("a b, reg, 65536", "register number out of range"),
+        ("a b, reg_rel, 81, 0", "comma before base pointer"),
+        (
+            "a b, frame_ptr_rel, 2147483648",
+            "frame pointer offset out of range",
+        ),
+        ("a b, subfield_reg, 17, -1", "offset in parent out of range"),
+        ("a b, reg, other", "absolute value"),
+        ("b a, reg, 0", "ordered labels"),
+        ("a c b c, reg, 0", "non-overlapping"),
+        ("a data, reg, 0", "same section"),
+        ("a missing, reg, 0", "defined label"),
+    ] {
+        let src = format!("a: nop\nb: ret\nc:\n.data\ndata:\n.cv_def_range {args}\n");
+        let msg = errors("x86-64", Format::Coff, &src);
+        assert!(msg.contains(want), "{src}\n{msg}");
+    }
 }

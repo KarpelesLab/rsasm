@@ -38,3 +38,12 @@ main:
         .cv_linetable 0, main, .Lmain_end
         .cv_filechecksums
         .cv_stringtable
+=== variable location relative to the stack pointer
+        .text
+        nop
+.Lbegin:
+        nop
+        ret
+.Lend:
+        .section .debug$S,"dr"
+        .cv_def_range .Lbegin .Lend, reg_rel, 81, 0, 8
