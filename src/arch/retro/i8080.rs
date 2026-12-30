@@ -404,3 +404,22 @@ pub fn for_each_opcode(mut f: impl FnMut(&'static str, u8, u8)) {
         f(name, 0, opcode);
     }
 }
+
+/// The two additional documented instructions in Intel's 8085 instruction
+/// summary. The other ten formerly unassigned slots remain undocumented.
+pub(super) fn is_8085_mnemonic(name: &str) -> bool {
+    matches!(name, "rim" | "sim") || is_mnemonic(name)
+}
+
+pub(super) fn assemble_8085(
+    cx: &mut AsmCtx<'_>,
+    insn: &InsnRequest<'_>,
+    m: &str,
+) -> Option<Vec<Variant>> {
+    match m {
+        "rim" | "sim" if !insn.operands.is_empty() => common::bad_operands(cx, insn.span, m),
+        "rim" => Enc::op(&[0x20]).done(),
+        "sim" => Enc::op(&[0x30]).done(),
+        _ => assemble(cx, insn, m),
+    }
+}

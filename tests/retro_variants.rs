@@ -212,3 +212,41 @@ fn mega65_extended_addresses_and_q_register() {
         reject("45gs02", bad);
     }
 }
+
+#[test]
+fn intel_8085_interrupt_masks() {
+    enc("8085", "rim\nori $20\nsim\nhlt", "20 f6 20 30 76");
+    reject("8080", "rim");
+    reject("8085", "sim a");
+    reject("i8085", "jr start");
+}
+
+#[test]
+fn hd64180_extended_ed_page() {
+    enc(
+        "64180",
+        "mlt bc\nmlt de\nmlt hl\nmlt sp\nslp\notim\notdm\notimr\notdmr",
+        "ed 4c ed 5c ed 6c ed 7c ed 76 ed 83 ed 8b ed 93 ed 9b",
+    );
+    enc(
+        "z180",
+        "port = $21\nin0 a,(port)\nout0 ($45),b\ntst c\ntst a,(hl)\ntst $67\ntstio $89",
+        "ed 38 21 ed 01 45 ed 0c ed 34 ed 64 67 ed 74 89",
+    );
+    enc(
+        "z80",
+        "ld a,(data0)\nld (data0),hl\ndata0: nop",
+        "3a 06 00 22 06 00 00",
+    );
+    for bad in [
+        "mlt ix",
+        "in0 a,($100)",
+        "out0 (c),b",
+        "sll a",
+        "tst (ix+3)",
+        "ld e,ixh",
+    ] {
+        reject("z180", bad);
+    }
+    reject("z80", "mlt bc");
+}

@@ -37,6 +37,8 @@
 //! `EX AF,AF'` may also be written without the prime, which rsasm's lexer
 //! could once not read; GNU as accepts both too.
 
+pub(super) mod z180;
+
 use super::common::{self, Enc};
 use crate::arch::{AsmCtx, InsnRequest};
 use crate::expr::ExprRef;
@@ -363,7 +365,9 @@ fn parse_args(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>) -> Option<Vec<Arg>> {
 
 /// Parses the inside of a `( )` operand.
 fn parse_mem(cx: &mut AsmCtx<'_>, inner: &[Token], span: Span) -> Option<Arg> {
-    let mem = if let Some(name) = common::sole_ident(cx, inner) {
+    let mem = if let Some(name) = common::sole_ident(cx, inner)
+        && is_reserved(&name)
+    {
         Mem::Reg(name)
     } else if let Some(idx) = indexed(cx, inner, span)? {
         idx
