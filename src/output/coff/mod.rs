@@ -628,8 +628,15 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     let mut strtab = StrTab::new();
     let mut nsyms = 0u32;
     for s in &syms {
-        nsyms += 1 + s.aux.iter().map(|a| a.count() as u32).sum::<u32>();
-        write_symbol(&mut buf, s, &mut strtab, &secs, nasm);
+        let aux_count =
+            u8::try_from(s.aux.iter().map(Aux::count).sum::<usize>()).map_err(|_| {
+                OutputError::Unsupported(format!(
+                    "too many auxiliary records for COFF symbol `{}`",
+                    s.name
+                ))
+            })?;
+        nsyms += 1 + u32::from(aux_count);
+        write_symbol(&mut buf, s, aux_count, &mut strtab, &secs, nasm);
     }
     // A section name longer than eight bytes lives in the string table too,
     // and the header points at it by offset, so they go in before the table
@@ -656,11 +663,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         if s.name.len() <= 8 {
             name[..s.name.len()].copy_from_slice(s.name.as_bytes());
         } else {
-            // A long section name is `/` and its decimal offset in the
-            // string table, which is only written once the table is built.
-            let off = strtab.seen[&s.name];
-            let text = format!("/{off}");
-            name[..text.len()].copy_from_slice(text.as_bytes());
+            name = long_section_name(strtab.seen[&s.name]);
         }
         hdr.out.extend_from_slice(&name);
         hdr.u32(0); // VirtualSize: zero in an object
@@ -681,9 +684,36 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     Ok(buf.out)
 }
 
+/// The eight-byte Name field holds a slash and a decimal string table
+/// offset. For offsets beyond seven digits LLVM and GNU COFF use two
+/// slashes and six base64 digits, most significant digit first.
+fn long_section_name(mut offset: u32) -> [u8; 8] {
+    let mut name = [0; 8];
+    if offset < 10_000_000 {
+        let text = format!("/{offset}");
+        name[..text.len()].copy_from_slice(text.as_bytes());
+    } else {
+        const DIGITS: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        name[..2].copy_from_slice(b"//");
+        for digit in name[2..].iter_mut().rev() {
+            *digit = DIGITS[(offset & 63) as usize];
+            offset >>= 6;
+        }
+    }
+    name
+}
+
 /// A long name is written as four zero bytes and an offset into the string
 /// table; a short one sits in the eight bytes themselves.
-fn write_symbol(buf: &mut Buf, s: &OutSym, strtab: &mut StrTab, secs: &[OutSec], nasm: bool) {
+fn write_symbol(
+    buf: &mut Buf,
+    s: &OutSym,
+    aux_count: u8,
+    strtab: &mut StrTab,
+    secs: &[OutSec],
+    nasm: bool,
+) {
     if s.name.len() <= 8 {
         let mut name = [0u8; 8];
         name[..s.name.len()].copy_from_slice(s.name.as_bytes());
@@ -697,7 +727,7 @@ fn write_symbol(buf: &mut Buf, s: &OutSym, strtab: &mut StrTab, secs: &[OutSec],
     buf.i16(s.section);
     buf.u16(s.ty);
     buf.u8(s.class);
-    buf.u8(s.aux.iter().map(|a| a.count() as u8).sum());
+    buf.u8(aux_count);
     for a in &s.aux {
         match a {
             Aux::Section {
@@ -992,6 +1022,15 @@ fn out_symbol(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_section_offsets_use_the_coff_base64_extension() {
+        // LLVM 22 COFF::encodeSectionName.
+        assert_eq!(long_section_name(4), *b"/4\0\0\0\0\0\0");
+        assert_eq!(long_section_name(9_999_999), *b"/9999999");
+        assert_eq!(long_section_name(10_000_000), *b"//AAmJaA");
+        assert_eq!(long_section_name(u32::MAX), *b"//D/////");
+    }
 
     #[test]
     fn the_checksum_is_llvms_jamcrc() {

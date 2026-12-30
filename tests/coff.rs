@@ -674,3 +674,22 @@ fn codeview_directives_need_a_coff_object() {
     let e = errors("x86-64", Format::Elf, ".cv_file 1 \"a.c\"\n");
     assert!(e.contains("-f coff"), "{e}");
 }
+
+#[test]
+fn file_name_fits_the_auxiliary_record_count() {
+    let name = "a".repeat(255 * 18);
+    let b = coff("i386", &format!(".file \"{name}\"\n"));
+    assert_eq!(u32at(&b, 12), 6 + 1 + 255);
+    let file = u32at(&b, 8) as usize + 6 * 18;
+    assert_eq!(b[file + 17], 255);
+    assert_eq!(&b[file + 18..file + 18 + name.len()], name.as_bytes());
+
+    let asm = assemble(
+        "i386",
+        Dialect::Gas,
+        Format::Coff,
+        &format!(".file \"{name}b\"\n"),
+    );
+    let err = output::coff::build(&asm).unwrap_err().to_string();
+    assert!(err.contains("too many auxiliary records"), "{err}");
+}
