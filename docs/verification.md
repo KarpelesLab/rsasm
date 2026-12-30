@@ -65,6 +65,7 @@ $ tools/nasm-diff/run.sh    # tools/oracles/build.sh nasm x86_64-elf
 $ tools/multiarch-diff/run.sh  # needs all of the above
 $ tools/dwarf-diff/run.sh   # needs llvm-mc and tools/oracles/build.sh
 $ tools/coff-diff/run.sh    # needs llvm-mc and tools/oracles/build.sh
+$ tools/coff-diff/codeview.sh # live Clang and LLVM checks, optionally lld-link + llvm-pdbutil
 $ tools/macho-diff/run.sh   # needs llvm-mc, llvm-readobj and llvm-objdump
 ```
 
