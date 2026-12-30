@@ -54,11 +54,10 @@ and the relevant format guide before using compiler-generated input.
   beyond the common set (`.cfi_label`, `.cfi_val_encoded_addr`,
   `.cfi_inline_lsda`, `.cfi_fde_data` and llvm-mc's `.cfi_llvm_*`), and
   `.debug_macro`/`.debug_names`
-- ARM: the divided Thumb syntax GNU as reads without `.syntax unified`
-  (rsasm reads Thumb as unified syntax either way), which also means
-  `.syntax divided` is accepted and ignored rather than changing how an
-  operand is read, and that `-mimplicit-it=never` and `=thumb` warn about a
-  conditional ARM instruction where GNU as would not have in divided source
+- ARM defaults to unified syntax. [`.syntax divided`](classic-variants.md#armv1-through-armv4t)
+  enables Thumb-1 shorthand but still accepts some unified suffixes.
+  `-mimplicit-it=never` and `=thumb` can warn about a conditional ARM
+  instruction that GNU as accepts silently in divided source.
 - ARM vectors: the floating-point immediate of `vmov.f32 s0, #1.0` and
   `vmov.f64 d0, #0.5`, which needs a literal this assembler's GAS-dialect
   lexer does not read (`vcmp.f32 s0, 0` against the integer zero works);
@@ -207,11 +206,10 @@ and the relevant format guide before using compiler-generated input.
   (`$MOD51`, `$NOMOD51`), segments and relocatable output
 - [Apollo 68080](classic-variants.md#apollo-ac68080) has selected AMMX, banked
   register and floating-point forms. Check the guide for the current subset.
-- The m68k backend lacks the suppressed registers `zpc`,
-  `za0`-`za7` and `zd0`-`zd7`, and FPU coprocessor numbers other than 1
-  (`.fopt id=`); vasm's `MACHINE`, `FPU` and `CHIP` directives (use `.arch`);
-  vasm's sized `fbcc.w`, which GNU as does not take either (`fbcc` is 16
-  bits, `fbcc.l` 32). rsasm rejects a size on an operand whose width the
+- The m68k backend accepts only FPU coprocessor ID 1. It lacks `.fopt id=`
+  and vasm's `MACHINE`, `FPU` and `CHIP` directives (use `.arch`).
+  Use `fbcc` for a 16-bit displacement and `fbcc.l` for 32 bits. The
+  explicit `fbcc.w` spelling is unsupported. rsasm rejects a size on an operand whose width the
   instruction itself settles
   (`move.l #x:w,%d0`, `bra x:b`), one written in front of a suffix rather
   than after it (`x:w@GOT`, where `x@GOT:w` is the ordinary spelling), and
