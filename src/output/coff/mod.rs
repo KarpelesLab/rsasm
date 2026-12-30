@@ -562,6 +562,18 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
 
     // ---- symbols ----------------------------------------------------------
     let (syms, sym_index) = collect_symbols(asm, &secs, &sec_number, nasm);
+    for field in &asm.coff.indices {
+        let index = sym_index.get(&field.symbol).ok_or_else(|| {
+            OutputError::Unsupported(format!(
+                "no COFF symbol index for `{}`",
+                asm.display_name(field.symbol)
+            ))
+        })?;
+        let i = sec_number[&field.section] as usize - 1;
+        let offset = asm.section(field.section).frags[field.fragment as usize].offset as usize
+            + field.offset;
+        secs[i].data[offset..offset + 4].copy_from_slice(&index.to_le_bytes());
+    }
     if asm.addrsig.emit {
         let i = sec_number[&addrsig_id] as usize - 1;
         secs[i].data = asm.addrsig.bytes(|id| sym_index.get(&id).copied());
@@ -849,7 +861,7 @@ fn collect_symbols(
                     name,
                     value: 0,
                     section: SYM_UNDEFINED,
-                    ty: coff::symbol_type(asm, id),
+                    ty: 0,
                     class: SYM_CLASS_WEAK_EXTERNAL,
                     aux: vec![Aux::Weak { tag: at + 2 }],
                 },
@@ -865,7 +877,7 @@ fn collect_symbols(
                     name: alias,
                     value,
                     section,
-                    ty: 0,
+                    ty: coff::symbol_type(asm, id),
                     class: SYM_CLASS_EXTERNAL,
                     aux: Vec::new(),
                 },

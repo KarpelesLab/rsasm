@@ -139,6 +139,69 @@ fn coff_address_significance_indexes_symbols_and_private_sections() {
 }
 
 #[test]
+fn safe_seh_records_final_indices_and_marks_handlers_as_functions() {
+    let b = coff(
+        "i386",
+        concat!(
+            ".section .text$foo,\"xr\",discard,_foo\n.globl _foo\n_foo: ret\n",
+            ".safeseh _foo\n.weak w\nw: ret\n.safeseh _bar\n_bar: ret\n",
+            ".safeseh _foo\n.addrsig\n.addrsig_sym _bar\n",
+            ".safeseh _ext\n.set @feat.00,1\n",
+        ),
+    );
+    let h = 20 + 4 * 40;
+    let start = u32at(&b, h + 20) as usize;
+    assert_eq!(sections(&b)[4], (".sxdata".into(), 0x0030_0200));
+    assert_eq!(u32at(&b, h + 16), 12, "one entry per distinct handler");
+    assert_eq!(u16at(&b, h + 32), 0, "no relocations");
+    let symbols = u32at(&b, 8) as usize;
+    // The COMDAT key immediately follows its section and the weak
+    // definition takes three slots. The first handler has index 8.
+    for (i, (index, name, section)) in [(8, "_foo", 4), (16, "_bar", 4), (17, "_ext", 0)]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(u32at(&b, start + i * 4), index);
+        let at = symbols + index as usize * 18;
+        assert_eq!(&b[at..at + name.len()], name.as_bytes());
+        assert_eq!(u16at(&b, at + 12), section);
+        assert_eq!(u16at(&b, at + 14), 0x20);
+    }
+    let feat = symbols + 18 * 18;
+    assert_eq!(&b[feat..feat + 8], b"@feat.00");
+    assert_eq!(u32at(&b, feat + 8), 1);
+    assert_eq!(u16at(&b, feat + 12), 0xffff);
+}
+
+#[test]
+fn coff_symbol_indices_follow_relaxation_and_retain_private_labels() {
+    let b = coff(
+        "i386",
+        "jmp Lx\n.space 150\n.symidx Lx\nLx: ret\n.safeseh Lx\n",
+    );
+    let text = u32at(&b, 20 + 20) as usize;
+    let sxdata = u32at(&b, 20 + 3 * 40 + 20) as usize;
+    assert_eq!(u32at(&b, text + 5 + 150), 8);
+    assert_eq!(u32at(&b, sxdata), 8);
+    let at = u32at(&b, 8) as usize + 8 * 18;
+    assert_eq!(&b[at..at + 2], b"Lx");
+    assert_eq!(u32at(&b, at + 8), 159);
+
+    for src in [
+        ".symidx 1",
+        ".safeseh",
+        ".safeseh h+1",
+        ".safeseh h,h",
+        ".bss\n.symidx h",
+    ] {
+        errors("i386", Format::Coff, src);
+    }
+    assert!(errors("x86-64", Format::Coff, ".safeseh h").contains("i386"));
+    assert!(errors("i386", Format::Elf, ".safeseh h").contains("COFF"));
+    assert!(errors("i386", Format::Elf, ".symidx h").contains("COFF"));
+}
+
+#[test]
 fn a_hello_world_for_x86_64_matches_llvm_mc() {
     // llvm-mc -triple=x86_64-windows-msvc -filetype=obj
     let src = r#"        .text

@@ -50,12 +50,27 @@ pub(crate) struct Comdat {
 pub(crate) struct Def {
     pub(crate) storage_class: Option<u8>,
     pub(crate) ty: Option<u16>,
+    /// A table needs the symbol itself, even for a private label.
+    indexed: bool,
+    /// Multiple registrations of a handler produce one .sxdata entry.
+    safe_seh: bool,
+}
+
+/// A 32-bit symbol index in the section data. Neither a relocation nor
+/// a symbol address can stand in for the final index, which counts
+/// auxiliary records and depends on the placement of COMDAT keys.
+pub(crate) struct IndexField {
+    pub(crate) symbol: SymbolId,
+    pub(crate) section: SectionId,
+    pub(crate) fragment: u32,
+    pub(crate) offset: usize,
 }
 
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) sections: HashMap<SectionId, SectionInfo>,
     pub(crate) defs: HashMap<SymbolId, Def>,
+    pub(crate) indices: Vec<IndexField>,
     /// The `.file` names, which become file symbols at the end of the table.
     pub(crate) files: Vec<String>,
     /// The symbol an open `.def` is describing.
@@ -142,7 +157,15 @@ fn unwind_info_size(p: &Proc) -> usize {
 pub(crate) fn is_directive(name: &str) -> bool {
     matches!(
         name,
-        ".def" | ".endef" | ".scl" | ".linkonce" | ".rva" | ".secrel32" | ".secidx" | ".safeseh"
+        ".def"
+            | ".endef"
+            | ".scl"
+            | ".linkonce"
+            | ".rva"
+            | ".secrel32"
+            | ".secidx"
+            | ".safeseh"
+            | ".symidx"
     ) || name.starts_with(".seh_")
         || crate::codeview::is_directive(name)
 }
@@ -220,6 +243,7 @@ pub(crate) fn keeps_symbol(asm: &Assembler, id: SymbolId) -> bool {
         _ => ".L",
     };
     !(name.starts_with(private) && sym.binding == Binding::Local && sym.is_defined())
+        || asm.coff.defs.get(&id).is_some_and(|d| d.indexed)
 }
 
 /// The storage class a symbol is written with: what `.def` said, or the
@@ -282,22 +306,70 @@ impl Assembler {
             ".rva" => self.coff_reloc_data(cur, span, RelocClass::ImageRelative, 4),
             ".secrel32" => self.coff_reloc_data(cur, span, RelocClass::SectionRelative, 4),
             ".secidx" => self.coff_reloc_data(cur, span, RelocClass::SectionIndex, 2),
-            // `.safeseh` lists an i386 handler in `.sxdata` by its symbol
-            // table index, a field no relocation describes. GNU as, which is
-            // what checks the x86 PE objects rsasm writes, has no such
-            // directive at all, so there is no reference to write it against.
-            ".safeseh" => {
-                self.diags.error(
-                    span,
-                    "`.safeseh` is llvm-mc's; GNU as, which is what rsasm's x86 PE/COFF \
-                     objects are checked against, has no such directive",
-                );
-                cur.set_pos(cur.all().len());
-            }
+            ".safeseh" | ".symidx" => self.coff_symbol_index(cur, span, name == ".safeseh"),
             _ if crate::codeview::is_directive(name) => self.codeview_directive(name, cur, span),
             _ => self.seh_directive(name, cur, span),
         }
         true
+    }
+
+    /// `.symidx` writes here. `.safeseh` writes the same kind of field
+    /// into the i386 handler table, without changing the current section.
+    /// See the PE/COFF specification, "The .sxdata Section".
+    fn coff_symbol_index(&mut self, cur: &mut Cursor<'_>, span: Span, safe_seh: bool) {
+        if safe_seh && coff::machine(self.target()) != Some(coff::MACHINE_I386) {
+            self.diags.error(span, "`.safeseh` requires i386 PE/COFF");
+            return;
+        }
+        let token = cur.peek();
+        let name = if let TokKind::Str(i) = token.kind {
+            cur.advance();
+            let Ok(name) = std::str::from_utf8(self.pool.get(i)) else {
+                self.diags.error(token.span, "expected a UTF-8 symbol name");
+                return;
+            };
+            if name.is_empty() || name.contains('\0') {
+                self.diags
+                    .error(token.span, "expected a nonempty symbol name without NUL");
+                return;
+            }
+            self.interner.intern(name)
+        } else {
+            let Some((name, _)) = self.expect_name(cur) else {
+                return;
+            };
+            name
+        };
+        let symbol = self.symbols.intern(name, token.span);
+        self.symbols.get_mut(symbol).used = true;
+        let def = self.coff.defs.entry(symbol).or_default();
+        def.indexed = true;
+        let section = if safe_seh {
+            if def.safe_seh {
+                return;
+            }
+            def.safe_seh = true;
+            def.ty = Some(coff::SYM_TYPE_FUNCTION);
+            let name = self.interner.intern(".sxdata");
+            self.get_or_create_section(name, SectionKind::Progbits, Default::default(), 4)
+        } else {
+            if self.check_nobits(span) {
+                return;
+            }
+            self.cur
+        };
+        let sec = self.section_mut(section);
+        sec.align = sec.align.max(4);
+        let run = sec.data_run(span);
+        let offset = run.bytes.len();
+        run.bytes.extend([0; 4]);
+        let fragment = sec.next_frag_index() - 1;
+        self.coff.indices.push(IndexField {
+            symbol,
+            section,
+            fragment,
+            offset,
+        });
     }
 
     fn coff_def(&mut self, cur: &mut Cursor<'_>, span: Span) {

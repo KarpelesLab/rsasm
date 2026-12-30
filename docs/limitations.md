@@ -31,9 +31,7 @@ and the relevant format guide before using compiler-generated input.
   unwind data for ARM64, whose `.seh_*` directives are a different set from
   x86-64's and whose records are a packed word where one will do and an
   extended one with epilogue scopes where it will not. All of those are
-  refused with the reason. i386's `.safeseh` is refused for a reason of its
-  own: GNU as, the reference for x86 PE objects here, has no such directive,
-  so there is nothing to check an implementation of it against
+  refused with the reason.
 - in Mach-O objects: armv7, whose relocations are a 32-bit object's with a
   set of its own above them (`ARM_RELOC_HALF` and its relatives) and whose
   symbols carry a mark saying which instruction set they are in; and a

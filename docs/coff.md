@@ -37,6 +37,8 @@ What the source can say:
   `PAGEOFFSET_12L`, `ADDR64`, `ADDR32`, `ADDR32NB`, `REL32`, `SECTION` and
   `SECREL`; `.rva`, `@IMGREL` and NASM's `wrt ..imagebase` for image-relative
   addresses, `.secrel32` and `@SECREL32`, and `.secidx`
+- [i386 SafeSEH](#i386-safeseh) registrations with `.safeseh` and
+  four-byte COFF symbol indices with `.symidx` on all three machines
 - x86-64 unwind data: `.seh_proc`, `.seh_pushreg`, `.seh_stackalloc`,
   `.seh_setframe`, `.seh_savereg`, `.seh_savexmm`, `.seh_pushframe`,
   `.seh_handler`, `.seh_handlerdata`, `.seh_endprologue` and `.seh_endproc`
@@ -125,3 +127,25 @@ its section words (`code`, `data`, `rdata`, `bss`, `info`, `align=`) and
 characteristics, only the sections the source named or filled, no
 checksums, its `.file`, `.absolut` and (for i386) `@feat.00` symbols, and
 relocations against a defined symbol's section.
+
+## i386 SafeSEH
+
+Use `.safeseh symbol` to register a local or external exception handler
+in an i386 object. To mark the whole object as SafeSEH compatible, set bit
+zero of the absolute `@feat.00` symbol. As in llvm-mc, the source controls
+this declaration. The assembler cannot tell whether the list is complete.
+
+```asm
+        .set @feat.00, 1
+        .safeseh _external_handler
+```
+
+Each distinct handler contributes one 32-bit COFF symbol index to
+`.sxdata`, marked `IMAGE_SCN_LNK_INFO`. The directive preserves the
+current section. It diagnoses other architectures. Both `.safeseh` and
+`.symidx` retain a named private label so the linker sees its exact
+location. For an explicit table, `.symidx symbol` emits the same kind
+of index in the current section each time it appears.
+
+See Microsoft's [PE specification](https://learn.microsoft.com/windows/win32/debug/pe-format#the-sxdata-section)
+and [SafeSEH linker documentation](https://learn.microsoft.com/cpp/build/reference/safeseh-image-has-safe-exception-handlers).

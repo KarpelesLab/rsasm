@@ -32,3 +32,30 @@ Lx:     ret
 Label:  ret
         .long   Lx, .Ly, Label
         call    Label
+=== SafeSEH forward, repeated and external handlers
+        .set @feat.00,1
+        .text
+        .globl _entry
+_entry: call _handler@4
+        .safeseh _handler@4
+        .safeseh _external
+        .safeseh _handler@4
+_handler@4:
+        ret
+        .addrsig
+        .addrsig_sym _handler@4
+=== SafeSEH COMDAT and weak definition
+        .section .text$foo,"xr",discard,_foo
+        .globl _foo
+_foo:   ret
+        .safeseh _foo
+        .weak _other
+_other: ret
+        .safeseh _other
+        .safeseh _external
+=== Symbol indices in an explicit table
+        .section .gfids$y,"dr"
+        .symidx _foo
+        .symidx "_bar@4"
+        .text
+_foo:   ret

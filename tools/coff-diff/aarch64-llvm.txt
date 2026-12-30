@@ -119,3 +119,9 @@ f:
         .cfi_def_cfa_offset 0
         ret
         .cfi_endproc
+=== COFF symbol indices
+        .section .gfids$y,"dr"
+        .symidx target
+        .symidx external
+        .text
+target: ret
