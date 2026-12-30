@@ -860,7 +860,7 @@ impl Assembler {
             return;
         }
         let name = format!(".code{bits}");
-        if !self.arch_directive_tokens(&name, &[]) {
+        if !self.arch_directive_tokens(&name, &[], span) {
             self.diags.error(
                 span,
                 format!("the `{}` backend has no {bits}-bit mode", self.arch.name()),

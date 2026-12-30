@@ -377,7 +377,7 @@ impl Assembler {
     /// backend claimed it.
     pub(crate) fn arch_directive(&mut self, stmt: &Statement, text: &str) -> bool {
         let args = &stmt.toks[stmt.args.min(stmt.toks.len())..];
-        self.arch_directive_tokens(text, args)
+        self.arch_directive_tokens(text, args, stmt.span)
     }
 
     /// [`Assembler::arch_directive`], for arguments that are not a statement's.
@@ -385,12 +385,8 @@ impl Assembler {
         &mut self,
         text: &str,
         args: &[crate::lexer::Token],
+        span: Span,
     ) -> bool {
-        // Where a pool or padding the directive asks for is blamed.
-        let span = match (args.first(), args.last()) {
-            (Some(a), Some(b)) => a.span.to(b.span),
-            _ => Span::DUMMY,
-        };
         let mut cur = Cursor::new(args);
         let Assembler {
             arch,

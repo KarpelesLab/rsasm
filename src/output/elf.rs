@@ -46,6 +46,7 @@ const SHF_EXECINSTR: u64 = 0x4;
 const SHF_MERGE: u64 = 0x10;
 const SHF_STRINGS: u64 = 0x20;
 const SHF_INFO_LINK: u64 = 0x40;
+const SHF_LINK_ORDER: u64 = 0x80;
 const SHF_GROUP: u64 = 0x200;
 const SHF_TLS: u64 = 0x400;
 const SHF_EXCLUDE: u64 = 0x8000_0000;
@@ -408,6 +409,17 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             addralign: s.align.max(1),
             entsize: s.entsize,
         });
+    }
+
+    for &id in &emitted {
+        if let Some(target) = asm.section(id).link_order {
+            let header = &mut shdrs[sec_index[&id] as usize];
+            header.flags |= SHF_LINK_ORDER;
+            header.link =
+                u32::from(*sec_index.get(&target).ok_or_else(|| {
+                    OutputError::Unsupported("missing linked ELF section".into())
+                })?);
+        }
     }
 
     // ---- build the symbol table ------------------------------------------

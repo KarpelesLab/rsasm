@@ -136,6 +136,7 @@ pub(crate) mod attrs;
 pub(crate) mod cpu;
 #[doc(hidden)]
 pub mod cpu_data;
+pub(crate) mod ehabi;
 pub mod encode;
 pub(crate) mod generic;
 pub mod imm;
@@ -945,6 +946,12 @@ impl Architecture for Arm {
 
     fn directive(&self, cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -> bool {
         match name {
+            ".fnstart" | ".fnend" | ".cantunwind" | ".save" | ".vsave" | ".pad" | ".setfp" => {
+                if let Some(op) = ehabi::parse(cx, name, cur) {
+                    cx.requests.push(Request::ArmUnwind(op));
+                }
+                true
+            }
             ".arm" | ".code32" => {
                 set_mode(cx, false, cur.peek().span);
                 true

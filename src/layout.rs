@@ -62,6 +62,11 @@ impl Assembler {
     /// Resolves everything and prepares the sections for output. Returns false
     /// if errors were reported.
     pub fn finish(&mut self) -> bool {
+        #[cfg(feature = "arm")]
+        if let Some(frame) = &self.arm_frame {
+            self.diags
+                .error(frame.span, "missing `.fnend` after `.fnstart`");
+        }
         self.flush_all_literals();
         self.bind_section_names();
         self.report_undefined_locals();
@@ -2658,7 +2663,9 @@ impl Assembler {
             None => reloc,
         };
         let reloc = self.frag_arch(si, fi).0.reloc_at(reloc, place);
-        if reloc == 0 {
+        // A zero-width linker marker may deliberately name relocation
+        // zero (R_ARM_NONE keeps the EHABI personality routine alive).
+        if reloc == 0 && !(kind.size == 0 && kind.always_reloc) {
             self.diags.error(
                 span,
                 format!(

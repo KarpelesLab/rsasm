@@ -179,8 +179,8 @@ pub struct FixupKind {
     /// four bytes before the end of the instruction uses `adjust = 4`.
     pub adjust: i8,
     /// Relocation to emit if the value cannot be resolved at assembly time.
-    /// `0` means "no relocation available"; an unresolved fixup is then an
-    /// error.
+    /// Zero means no relocation is available, except for a zero-width
+    /// linker-only marker such as ARM's personality reference.
     pub reloc: u32,
     /// How many bits of the value the field can hold. `0` means the whole
     /// field, `size * 8`.
@@ -711,6 +711,8 @@ pub struct Section {
     pub group: Option<Name>,
     /// Whether the linker should discard duplicate groups with that signature.
     pub(crate) comdat: bool,
+    /// Associated input section for ELF SHF_LINK_ORDER.
+    pub(crate) link_order: Option<SectionId>,
     /// Where the backend that emitted this section's fragments changes, as
     /// (first fragment index, backend slot) pairs in order; see
     /// `Assembler::switch_arch`. Empty while every fragment is the first
@@ -756,6 +758,7 @@ impl Section {
             open_data: None,
             group: None,
             comdat: false,
+            link_order: None,
             arch_marks: Vec::new(),
             map_state: None,
             map_events: Vec::new(),

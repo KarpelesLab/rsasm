@@ -254,6 +254,9 @@ pub enum Request {
     Literal(LiteralRequest),
     /// Writes out the section's literal pool here: `.ltorg`.
     FlushLiterals,
+    /// An ARM EHABI unwind annotation for the current function.
+    #[cfg(feature = "arm")]
+    ArmUnwind(arm::ehabi::Directive),
     /// Bytes a directive stands for, with the fixups into them, which the
     /// backend built itself. MIPS's `.cpload` and its relatives are each a
     /// short instruction sequence that sets `$gp` up, and its `.gpword` and

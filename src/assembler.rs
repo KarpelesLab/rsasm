@@ -501,6 +501,9 @@ pub struct Assembler {
     pub(crate) nasm: crate::nasm::State,
     /// LLVM's address-significance directives, shared by ELF and COFF.
     pub(crate) addrsig: crate::output::AddrSig,
+    /// An open ARM exception index entry.
+    #[cfg(feature = "arm")]
+    pub(crate) arm_frame: Option<crate::arch::arm::ehabi::Frame>,
     /// What COFF output needs that ELF has no room for; see [`crate::coff`].
     pub(crate) coff: crate::coff::State,
     /// What the source said that only a Mach-O object records.
@@ -585,6 +588,8 @@ impl Assembler {
             mapping_symbols: Vec::new(),
             nasm: crate::nasm::State::default(),
             addrsig: crate::output::AddrSig::default(),
+            #[cfg(feature = "arm")]
+            arm_frame: None,
             coff: crate::coff::State::default(),
             macho: crate::output::macho::State::default(),
             arch_preludes: Vec::new(),
