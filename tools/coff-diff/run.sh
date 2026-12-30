@@ -27,6 +27,7 @@
 #   <target>-padding.txt   the same, for alignment padding in code
 #   <target>-codeview.txt  the same, for the `.cv_*` directives and the
 #                          `.debug$S` subsections they write
+#   <target>-unwind.txt    Windows runtime functions and unwind records
 #   <target>-compiler.txt  the same, for Clang's output (see compiler.sh)
 #
 # The CodeView cases are here rather than in tools/dwarf-diff, where the other
@@ -147,6 +148,7 @@ run_target() { # target, rsasm arch, triple, gas
   [ -f "$here/$target-llvm.txt" ] && snippets "$here/$target-llvm.txt" 0 "$@"
   [ -f "$here/$target-padding.txt" ] && snippets "$here/$target-padding.txt" 0 "$@"
   [ -f "$here/$target-codeview.txt" ] && snippets "$here/$target-codeview.txt" 0 "$@"
+  [ -f "$here/$target-unwind.txt" ] && snippets "$here/$target-unwind.txt" 0 "$@"
   [ -f "$here/$target-compiler.txt" ] && snippets "$here/$target-compiler.txt" 0 "$@"
   echo "[$target] $((pass + fail - before)) comparisons"
 }

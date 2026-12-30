@@ -3,7 +3,7 @@
 //! The writer is in [`crate::output::coff`]; this is the half that runs while
 //! the source is read — the directives COFF has and ELF does not (`.def`,
 //! `.secrel32`, `.rva`, `.linkonce`, the `.seh_*` family), the COMDAT and
-//! attribute arguments of `.section`, and the x86-64 unwind data those `.seh_*`
+//! attribute arguments of `.section`, and the x86-64 or ARM64 unwind data those `.seh_*`
 //! directives describe, which is written out once layout has settled. The
 //! `.cv_*` family is one of those directive sets too, and large enough to
 //! live in [`crate::codeview`].
@@ -11,6 +11,8 @@
 //! Nothing here runs unless `-f coff` (or `-f win64` / `-f win32`) was asked
 //! for: the directives refuse any other output format rather than quietly
 //! assembling into something that cannot hold them.
+
+mod arm64;
 
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
@@ -103,6 +105,7 @@ struct Proc {
     /// Where the prologue ends, which is its size.
     prologue_end: Option<SymbolId>,
     codes: Vec<Code>,
+    arm64: arm64::Frame,
     /// `.seh_setframe`: the frame register and its offset in 16-byte units.
     frame: Option<(u8, u8)>,
     /// `.seh_handler`, and whether it is an exception or a termination
@@ -542,17 +545,16 @@ impl Assembler {
     // ---- structured exception handling -------------------------------------
 
     fn seh_directive(&mut self, name: &str, cur: &mut Cursor<'_>, span: Span) {
-        if crate::output::coff::machine(self.target()) != Some(crate::output::coff::MACHINE_AMD64) {
-            self.diags.error(
-                span,
-                format!(
-                    "`{name}` writes x86-64 unwind data; `{}` has unwind data of its own, \
-                     with its own directives and a packed or extended record rather than \
-                     x86-64's unwind codes, which rsasm does not write yet",
-                    self.target().name()
-                ),
-            );
-            return;
+        match coff::machine(self.target()) {
+            Some(coff::MACHINE_ARM64) => return self.arm64_seh_directive(name, cur, span),
+            Some(coff::MACHINE_AMD64) => {}
+            _ => {
+                self.diags.error(
+                    span,
+                    format!("`{name}` requires x86-64 or ARM64 unwind data"),
+                );
+                return;
+            }
         }
         match name {
             ".seh_proc" => self.seh_proc(cur, span),
@@ -656,7 +658,11 @@ impl Assembler {
     }
 
     fn seh_proc(&mut self, cur: &mut Cursor<'_>, span: Span) {
-        let _ = self.expect_name(cur);
+        if matches!(cur.peek().kind, TokKind::Str(_)) {
+            cur.advance();
+        } else if self.expect_name(cur).is_none() {
+            return;
+        }
         if self.coff.open.is_some() {
             self.diags
                 .error(span, "`.seh_proc` inside another `.seh_proc` block");
@@ -669,6 +675,7 @@ impl Assembler {
             end: None,
             prologue_end: None,
             codes: Vec::new(),
+            arm64: arm64::Frame::default(),
             frame: None,
             handler: None,
             info_at: None,
@@ -921,6 +928,10 @@ impl Assembler {
         if procs.is_empty() {
             return false;
         }
+        if coff::machine(self.target()) == Some(coff::MACHINE_ARM64) {
+            self.emit_arm64_unwind(procs);
+            return true;
+        }
         // The image-relative fields of `.pdata` and of a handler's address
         // are four-byte data fields; their class is what makes them
         // image-relative. See `coff_reloc_data`.
@@ -937,24 +948,7 @@ impl Assembler {
                 Some(frag) => {
                     // The room `.seh_handlerdata` reserved, which is exactly
                     // this long.
-                    let fixups = info
-                        .fixups
-                        .into_iter()
-                        .map(|(offset, _, expr, kind)| crate::section::Fixup {
-                            offset,
-                            expr,
-                            kind,
-                            span,
-                        })
-                        .collect();
-                    self.sections[xdata.0 as usize].frags[frag as usize].kind =
-                        crate::section::FragKind::Bytes {
-                            variants: vec![crate::section::Variant {
-                                bytes: info.bytes,
-                                fixups,
-                            }],
-                            chosen: 0,
-                        };
+                    self.replace_coff_blob((xdata, frag), info, span);
                     (xdata, frag)
                 }
                 None => {
@@ -988,6 +982,33 @@ impl Assembler {
             self.push_blob(pdata, b, span);
         }
         true
+    }
+
+    /// Fill a reserved fragment after the addresses in a generated record
+    /// have settled. The next layout pass places any following fragments.
+    pub(crate) fn replace_coff_blob(
+        &mut self,
+        (section, fragment): crate::dwarf::Pos,
+        info: crate::dwarf::emit::Blob,
+        span: Span,
+    ) {
+        let fixups = info
+            .fixups
+            .into_iter()
+            .map(|(offset, _, expr, kind)| crate::section::Fixup {
+                offset,
+                expr,
+                kind,
+                span,
+            })
+            .collect();
+        self.section_mut(section).frags[fragment as usize].kind = crate::section::FragKind::Bytes {
+            variants: vec![crate::section::Variant {
+                bytes: info.bytes,
+                fixups,
+            }],
+            chosen: 0,
+        };
     }
 
     /// The `UNWIND_INFO` structure of one `.seh_proc` block; see

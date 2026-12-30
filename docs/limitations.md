@@ -23,12 +23,7 @@ and the relevant format guide before using compiler-generated input.
   the call site's own position and are encoded as binary annotations;
   `.cv_def_range` says where a local variable lives; the `.cv_fpo_*` family
   describes an i386 frame in a `DEBUG_S_FRAMEDATA` subsection of its own.
-  There is no `.debug$T` to write: no `.cv_*` directive makes a type record,
-  so llvm-mc writes a type stream only for one a compiler hands it. Also
-  unwind data for ARM64, whose `.seh_*` directives are a different set from
-  x86-64's and whose records are a packed word where one will do and an
-  extended one with epilogue scopes where it will not. All of those are
-  refused with the reason.
+  A compiler supplies type records as data in `.debug$T`.
 - in Mach-O objects: armv7, whose relocations are a 32-bit object's with a
   set of its own above them (`ARM_RELOC_HALF` and its relatives) and whose
   symbols carry a mark saying which instruction set they are in.

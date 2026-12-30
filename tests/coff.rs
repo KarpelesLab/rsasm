@@ -562,9 +562,9 @@ fn x86_64_unwind_directives_are_refused_for_arm64() {
     let e = errors(
         "aarch64",
         Format::Coff,
-        ".seh_proc f\nf: ret\n.seh_endproc\n",
+        ".seh_proc f\nf: ret\n.seh_pushreg rbp\n.seh_endproc\n",
     );
-    assert!(e.contains("x86-64 unwind data"), "{e}");
+    assert!(e.contains("not an ARM64 unwind directive"), "{e}");
 }
 
 /// CodeView line and file information: the `.debug$S` subsection stream, the

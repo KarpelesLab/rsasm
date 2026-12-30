@@ -52,6 +52,8 @@ What the source can say:
   with the copy of the code it describes. Those sections are numbered after
   every section that is not associative, since MSVC's linker cannot read a
   forward reference
+- [ARM64 unwind data](#arm64-unwind-data) for Windows, including packed
+  frames, epilogue scopes and exception handlers.
 - DWARF: `.file` and `.loc` write the `.debug_*` sections, `.cfi_*` writes
   `.eh_frame` or `.debug_frame`, and `-g` describes the source; see
   [Debug information](debug.md). A function can carry both
@@ -152,3 +154,64 @@ of index in the current section each time it appears.
 
 See Microsoft's [PE specification](https://learn.microsoft.com/windows/win32/debug/pe-format#the-sxdata-section)
 and [SafeSEH linker documentation](https://learn.microsoft.com/cpp/build/reference/safeseh-image-has-safe-exception-handlers).
+
+## ARM64 unwind data
+
+Use `.seh_proc` and `.seh_endproc` to describe one ARM64 function. Each
+prologue instruction needs a matching directive, including `.seh_nop` for
+an instruction that leaves the stack and saved registers alone. Give
+each epilogue a separate pair of markers. The return or tail branch goes
+after `.seh_endepilogue`.
+
+```asm
+        .text
+        .globl call_work
+call_work:
+        .seh_proc call_work
+        stp     x29, x30, [sp, #-32]!
+        .seh_save_fplr_x 32
+        mov     x29, sp
+        .seh_set_fp
+        .seh_endprologue
+        bl      work
+        .seh_startepilogue
+        ldp     x29, x30, [sp], #32
+        .seh_save_fplr_x 32
+        .seh_endepilogue
+        ret
+        .seh_endproc
+```
+
+The example fits in one eight-byte `.pdata` entry. A function with a
+handler, multiple epilogues or a layout that needs explicit unwind codes
+gets a full `.xdata` record. The assembler shares matching code sequences,
+uses extended counts when needed and splits functions longer than
+1,048,572 bytes into chained records without splitting an epilogue.
+A COMDAT function gets associated unwind sections.
+
+| Directive | Operands and effect |
+| --- | --- |
+| `.seh_stackalloc` | A positive byte count divisible by 16 |
+| `.seh_set_fp`, `.seh_add_fp` | Set the frame pointer from SP, optionally adding an offset divisible by 8 |
+| `.seh_save_fplr`, `.seh_save_fplr_x` | Byte offset of the x29 and LR pair |
+| `.seh_save_reg`, `.seh_save_regp` | First x register and byte offset for one register or a pair |
+| `.seh_save_freg`, `.seh_save_fregp` | First d register and byte offset for one register or a pair |
+| `.seh_save_r19r20_x`, `.seh_save_lrpair` | Byte count for x19 and x20, or an odd register from x19 to x29 and a byte offset for a pair with LR |
+| `.seh_save_next` | Continue a consecutive run of register pairs |
+| `.seh_save_any_reg` | Windows 11 general save of an x, d or q register and byte offset. Use `_p`, `_x` or `_px` for pairs and pre-indexing |
+| `.seh_allocz`, `.seh_save_zreg`, `.seh_save_preg` | SVE allocation or save in units of vector or predicate length |
+| `.seh_pac_sign_lr` | Return-address signing |
+| `.seh_trap_frame`, `.seh_pushframe`, `.seh_context`, `.seh_ec_context`, `.seh_clear_unwound_to_call` | Special machine frames and saved contexts |
+
+For saves with pre-indexed writeback, append `_x` to the integer or
+floating-point save name and give the positive magnitude of the stack
+adjustment. Use the same directive on the post-indexed restore.
+The assembler checks operand ranges, alignment and instruction counts.
+It relies on the programmer to match each directive to the instruction.
+
+`.seh_endfunclet` can mark the end of the code before handler data.
+`.seh_handler routine, @except` adds a handler RVA. Following LLVM,
+`@unwind` alone leaves the ARM64 exception-handler bit clear.
+`.seh_handlerdata` switches to the associated `.xdata` section so the
+handler's data follows the record. See Microsoft's
+[ARM64 exception handling ABI](https://learn.microsoft.com/cpp/build/arm64-exception-handling).

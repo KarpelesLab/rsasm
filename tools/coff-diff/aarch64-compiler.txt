@@ -9,9 +9,13 @@
 	.globl	sum                             // -- Begin function sum
 	.p2align	2
 sum:                                    // @sum
+.seh_proc sum
 // %bb.0:
 	sub	sp, sp, #112
+	.seh_stackalloc	112
 	str	x30, [sp, #32]                  // 8-byte Spill
+	.seh_save_reg	x30, 32
+	.seh_endprologue
 	str	x7, [sp, #104]
 	str	x6, [sp, #96]
 	str	x5, [sp, #88]
@@ -52,9 +56,15 @@ sum:                                    // @sum
 	bl	helper
 	ldr	w8, [sp, #4]                    // 4-byte Reload
 	add	w0, w8, w0
+	.seh_startepilogue
 	ldr	x30, [sp, #32]                  // 8-byte Reload
+	.seh_save_reg	x30, 32
 	add	sp, sp, #112
+	.seh_stackalloc	112
+	.seh_endepilogue
 	ret
+	.seh_endfunclet
+	.seh_endproc
                                         // -- End function
 	.def	helper;
 	.scl	3;
@@ -62,9 +72,13 @@ sum:                                    // @sum
 	.endef
 	.p2align	2                               // -- Begin function helper
 helper:                                 // @helper
+.seh_proc helper
 // %bb.0:
 	sub	sp, sp, #32
+	.seh_stackalloc	32
 	str	x30, [sp, #16]                  // 8-byte Spill
+	.seh_save_reg	x30, 16
+	.seh_endprologue
 	str	w0, [sp, #12]
 	ldr	w8, [sp, #12]
 	mov	w9, #3                          // =0x3
@@ -74,9 +88,15 @@ helper:                                 // @helper
 	bl	g
 	ldr	w8, [sp, #8]                    // 4-byte Reload
 	add	w0, w8, w0
+	.seh_startepilogue
 	ldr	x30, [sp, #16]                  // 8-byte Reload
+	.seh_save_reg	x30, 16
 	add	sp, sp, #32
+	.seh_stackalloc	32
+	.seh_endepilogue
 	ret
+	.seh_endfunclet
+	.seh_endproc
                                         // -- End function
 	.def	big;
 	.scl	2;
@@ -85,9 +105,15 @@ helper:                                 // @helper
 	.globl	big                             // -- Begin function big
 	.p2align	2
 big:                                    // @big
+.seh_proc big
 // %bb.0:
 	sub	sp, sp, #320
-	stp	x28, x30, [sp, #304]            // 16-byte Folded Spill
+	.seh_stackalloc	320
+	str	x28, [sp, #304]                 // 8-byte Spill
+	.seh_save_reg	x28, 304
+	str	x30, [sp, #312]                 // 8-byte Spill
+	.seh_save_reg	x30, 312
+	.seh_endprologue
 	add	x8, sp, #288
 	str	x8, [sp, #16]                   // 8-byte Spill
 	str	w1, [sp, #296]
@@ -140,9 +166,17 @@ big:                                    // @big
 	b	.LBB2_7
 .LBB2_7:
 	ldr	w0, [sp, #300]
-	ldp	x28, x30, [sp, #304]            // 16-byte Folded Reload
+	.seh_startepilogue
+	ldr	x30, [sp, #312]                 // 8-byte Reload
+	.seh_save_reg	x30, 312
+	ldr	x28, [sp, #304]                 // 8-byte Reload
+	.seh_save_reg	x28, 304
 	add	sp, sp, #320
+	.seh_stackalloc	320
+	.seh_endepilogue
 	ret
+	.seh_endfunclet
+	.seh_endproc
                                         // -- End function
 	.def	leaf;
 	.scl	2;

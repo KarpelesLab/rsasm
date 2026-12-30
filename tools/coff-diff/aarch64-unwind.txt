@@ -1,0 +1,184 @@
+=== ARM64 chained packed frame with nonvolatile integer and floating-point pairs
+.text
+.globl main
+main:
+.seh_proc main
+stp x19, x20, [sp, #-32]!
+.seh_save_regp_x x19, 32
+stp d8, d9, [sp, #16]
+.seh_save_fregp d8, 16
+stp x29, x30, [sp, #-48]!
+.seh_save_fplr_x 48
+mov x29, sp
+.seh_set_fp
+.seh_endprologue
+bl work
+.seh_startepilogue
+ldp x29, x30, [sp], #48
+.seh_save_fplr_x 48
+ldp d8, d9, [sp, #16]
+.seh_save_fregp d8, 16
+ldp x19, x20, [sp], #32
+.seh_save_regp_x x19, 32
+.seh_endepilogue
+ret
+.seh_endfunclet
+.seh_endproc
+=== ARM64 exception handler data plus a second function with a shared epilogue
+.text
+.globl work
+work:
+.seh_proc work
+sub sp,sp,#32
+.seh_stackalloc 32
+str x30,[sp,#16]
+.seh_save_reg lr,16
+.seh_endprologue
+bl helper
+.seh_startepilogue
+ldr x30,[sp,#16]
+.seh_save_reg x30,16
+add sp,sp,#32
+.seh_stackalloc 32
+.seh_endepilogue
+ret
+.seh_endfunclet
+.seh_handler handler,@except
+.seh_handlerdata
+.long 0
+.text
+.seh_endproc
+helper:
+.seh_proc helper
+stp x29,x30,[sp,#-16]!
+.seh_save_regp_x fp,16
+mov x29,sp
+.seh_set_fp
+.seh_endprologue
+cbz x0, .Lexit
+.seh_startepilogue
+ldp x29,x30,[sp],#16
+.seh_save_fplr_x 16
+.seh_endepilogue
+ret
+.Lexit:
+.seh_startepilogue
+ldp x29,x30,[sp],#16
+.seh_save_fplr_x 16
+.seh_endepilogue
+ret
+.seh_endproc
+handler:
+ret
+=== ARM64 COMDAT with non-canonical saves
+.section .text$func,"xr",discard,func
+.globl func
+func:
+.seh_proc func
+stp x29,x30,[sp,#-32]!
+.seh_save_fplr_x 32
+stp x19,x20,[sp,#16]
+.seh_save_regp x19,16
+mov x29,sp
+.seh_set_fp
+.seh_endprologue
+bl work
+.seh_startepilogue
+mov sp,x29
+.seh_set_fp
+ldp x19,x20,[sp,#16]
+.seh_save_regp x19,16
+ldp x29,x30,[sp],#32
+.seh_save_fplr_x 32
+.seh_endepilogue
+ret
+.seh_endproc
+=== ARM64 PAC signed LR and save_next
+.text
+.globl signed_frame
+signed_frame:
+.seh_proc signed_frame
+pacibsp
+.seh_pac_sign_lr
+stp x19,x20,[sp,#-32]!
+.seh_save_r19r20_x 32
+stp x21,x22,[sp,#16]
+.seh_save_next
+stp x29,x30,[sp,#-16]!
+.seh_save_fplr_x 16
+mov x29,sp
+.seh_set_fp
+.seh_endprologue
+bl work
+.seh_startepilogue
+ldp x29,x30,[sp],#16
+.seh_save_fplr_x 16
+ldp x21,x22,[sp,#16]
+.seh_save_regp x21,16
+ldp x19,x20,[sp],#32
+.seh_save_regp_x x19,32
+autibsp
+.seh_pac_sign_lr
+.seh_endepilogue
+ret
+.seh_endproc
+=== ARM64 Windows 11 register saves, SVE slots and large allocation
+.text
+f:
+.seh_proc f
+sub sp,sp,#4,lsl #12
+.seh_stackalloc 16384
+str q16,[sp,#16]
+.seh_save_any_reg q16,16
+stp d0,d1,[sp,#-16]!
+.seh_save_any_reg_px d0,16
+nop
+.seh_allocz 8
+nop
+.seh_save_zreg z23,255
+nop
+.seh_save_preg p15,224
+nop
+.seh_nop
+.seh_endprologue
+brk #1
+.seh_endproc
+=== ARM64 epilogue has its own sequence
+.text
+.globl code
+code:
+.seh_proc code
+sub sp, sp, #32
+.seh_stackalloc 32
+stp x29, x30, [sp]
+.seh_save_fplr 0
+mov x29, sp
+.seh_set_fp
+.seh_endprologue
+bl other
+.seh_startepilogue
+ldp x29, x30, [sp], #32
+.seh_save_fplr_x 32
+.seh_endepilogue
+ret
+.seh_endproc
+=== ARM64 large allocation and frame offset
+.text
+large:
+.seh_proc large
+sub sp, sp, #512
+.seh_stackalloc 512
+stp x29, x30, [sp, #32]
+.seh_save_fplr 32
+add x29, sp, #32
+.seh_add_fp 32
+.seh_endprologue
+bl work
+.seh_startepilogue
+ldp x29, x30, [sp, #32]
+.seh_save_fplr 32
+add sp, sp, #512
+.seh_stackalloc 512
+.seh_endepilogue
+ret
+.seh_endproc
