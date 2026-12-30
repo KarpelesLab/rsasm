@@ -36,6 +36,7 @@ const SHT_FINI_ARRAY: u32 = 15;
 const SHT_PREINIT_ARRAY: u32 = 16;
 const SHT_GROUP: u32 = 17;
 const GRP_COMDAT: u32 = 1;
+const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 const SHT_MIPS_DWARF: u32 = 0x7000_001e;
 const EM_MIPS: u16 = 8;
 
@@ -47,6 +48,7 @@ const SHF_STRINGS: u64 = 0x20;
 const SHF_INFO_LINK: u64 = 0x40;
 const SHF_GROUP: u64 = 0x200;
 const SHF_TLS: u64 = 0x400;
+const SHF_EXCLUDE: u64 = 0x8000_0000;
 
 const SHN_UNDEF: u16 = 0;
 const SHN_ABS: u16 = 0xfff1;
@@ -459,6 +461,17 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         });
     }
 
+    let addrsig = asm.addrsig.emit.then(|| {
+        let idx = shdrs.len();
+        shdrs.push(Shdr {
+            name: shstrtab.add(".llvm_addrsig"),
+            ty: SHT_LLVM_ADDRSIG,
+            flags: SHF_EXCLUDE,
+            addralign: 1,
+            ..Shdr::default()
+        });
+        idx
+    });
     let symtab_idx = shdrs.len() as u16;
     shdrs.push(Shdr {
         name: shstrtab.add(".symtab"),
@@ -582,6 +595,14 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                 buf.saddr(r.addend);
             }
         }
+    }
+
+    if let Some(idx) = addrsig {
+        let sh = &mut shdrs[idx];
+        sh.link = u32::from(symtab_idx);
+        sh.offset = buf.len();
+        buf.out.extend(asm.addrsig.bytes(&sym_index));
+        sh.size = buf.len() - sh.offset;
     }
 
     buf.pad_to(class.table_align());

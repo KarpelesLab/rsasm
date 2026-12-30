@@ -91,6 +91,53 @@ fn unique_sections_reopen_by_name_and_id_without_becoming_comdat() {
     }
 }
 
+/// LLVM's address-significance entries count COFF auxiliary records too.
+/// The section's own auxiliary record must describe its final contents.
+#[test]
+fn coff_address_significance_indexes_symbols_and_private_sections() {
+    let b = coff(
+        "x86-64",
+        concat!(
+            ".text\nf: ret\n.Ltmp: nop\n.data\n.Ld: .long 7\ng: .long f\n",
+            ".addrsig\n.addrsig_sym f\n.addrsig_sym .Ltmp\n.addrsig_sym .Ld\n",
+            ".addrsig_sym f\n.addrsig_sym g\n.addrsig_sym never_used\n",
+        ),
+    );
+    let symtab = u32at(&b, 8) as usize;
+    let strtab = symtab + 18 * u32at(&b, 12) as usize;
+    let secs = sections(&b);
+    let (i, (_, flags)) = secs
+        .iter()
+        .enumerate()
+        .find(|(_, (name, _))| {
+            let Some(off) = name.strip_prefix('/') else {
+                return false;
+            };
+            let start = strtab + off.parse::<usize>().unwrap();
+            b[start..].starts_with(b".llvm_addrsig\0")
+        })
+        .expect("address-significance table");
+    assert_eq!(
+        *flags, 0x0010_0800,
+        "one-byte alignment and IMAGE_SCN_LNK_REMOVE"
+    );
+    let h = 20 + i * 40;
+    let start = u32at(&b, h + 20) as usize;
+    assert_eq!(u32at(&b, h + 16), 5);
+    let entries = &b[start..start + 5];
+    for (&index, expected) in entries.iter().zip(["f", ".text", ".data", "f", "g"]) {
+        let offset = symtab + 18 * index as usize;
+        let name = std::str::from_utf8(&b[offset..offset + 8])
+            .unwrap()
+            .trim_end_matches('\0');
+        assert_eq!(name, expected);
+    }
+    let aux = symtab + 18 * (i * 2 + 1);
+    assert_eq!(u32at(&b, aux), 5, "section length");
+    assert_eq!(u32at(&b, aux + 8), 0x82f1_ad03, "JamCRC of the table");
+    assert!(errors("x86-64", Format::Coff, ".addrsig_sym\n").contains("symbol name"));
+}
+
 #[test]
 fn a_hello_world_for_x86_64_matches_llvm_mc() {
     // llvm-mc -triple=x86_64-windows-msvc -filetype=obj

@@ -86,6 +86,20 @@ impl Assembler {
                 self.coff_directive(&text, &mut cur, span)
             }
 
+            ".addrsig" | ".addrsig_sym"
+                if matches!(
+                    self.options.format,
+                    crate::output::Format::Elf | crate::output::Format::Coff
+                ) =>
+            {
+                if text == ".addrsig" {
+                    self.addrsig.emit = true;
+                } else if let Some((name, at)) = self.expect_name(&mut cur) {
+                    self.addrsig.symbols.push(self.symbols.intern(name, at));
+                }
+                true
+            }
+
             // ---- sections -------------------------------------------------
             ".text" | ".data" | ".bss" | ".rodata" => {
                 let id = self.standard_section(&text);

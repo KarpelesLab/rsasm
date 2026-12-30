@@ -207,7 +207,10 @@ pub(crate) fn keeps_symbol(asm: &Assembler, id: SymbolId) -> bool {
         return false;
     }
     if !sym.is_defined() && !sym.used {
-        return false;
+        // An explicit .globl has an index even with no relocations, so
+        // .addrsig_sym can refer to it. NASM omits unused externals.
+        return sym.binding == Binding::Global
+            && asm.options.dialect != crate::lexer::Dialect::Nasm;
     }
     if asm.options.dialect == crate::lexer::Dialect::Nasm {
         return true;

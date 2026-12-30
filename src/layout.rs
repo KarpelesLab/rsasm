@@ -115,6 +115,9 @@ impl Assembler {
         // After the fixups, which intern the symbols they name, so that these
         // follow them in the symbol table as they do in GNU as's.
         self.add_section_symbols();
+        if self.addrsig.emit {
+            self.bind_addrsig();
+        }
         self.place_mapping_symbols();
         // Data references only enter the symbol table when their fixups are
         // built, so NASM's "symbol not defined" check runs after that.
@@ -123,6 +126,23 @@ impl Assembler {
         }
         self.materialize();
         !self.diags.has_errors()
+    }
+
+    /// LLVM records the containing section for a private label that will
+    /// have no symbol table index of its own. Wait for forward definitions.
+    fn bind_addrsig(&mut self) {
+        for i in 0..self.addrsig.symbols.len() {
+            let id = self.addrsig.symbols[i];
+            let sym = self.symbols.get(id);
+            let private = if self.options.format.is_coff() {
+                !crate::coff::keeps_symbol(self, id)
+            } else {
+                sym.binding == Binding::Local && self.interner.get(sym.name).starts_with(".L")
+            };
+            if private && let Some(section) = self.symbol_section(id) {
+                self.addrsig.symbols[i] = self.section_symbol(section);
+            }
+        }
     }
 
     /// Makes a name that no symbol is defined by, but a section is, stand for

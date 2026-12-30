@@ -6,6 +6,27 @@ pub mod ihex;
 pub mod macho;
 pub mod raw;
 
+/// The address-significance table is a sequence of ULEB128 symbol indices.
+/// An explicit empty table is meaningful, so its presence is separate from
+/// the list of symbols. An entry alone does not force a symbol into the object.
+#[derive(Default)]
+pub(crate) struct AddrSig {
+    pub(crate) emit: bool,
+    pub(crate) symbols: Vec<crate::symbol::SymbolId>,
+}
+
+impl AddrSig {
+    fn bytes(&self, indices: &std::collections::HashMap<crate::symbol::SymbolId, u32>) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for id in &self.symbols {
+            if let Some(&index) = indices.get(id) {
+                crate::dwarf::push_uleb(&mut bytes, u64::from(index));
+            }
+        }
+        bytes
+    }
+}
+
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum Format {

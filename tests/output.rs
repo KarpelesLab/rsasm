@@ -199,6 +199,49 @@ fn elf_groups_link_their_signature_members_and_relocations() {
     assert!(errors(".section .a,\"aG\",@progbits,x,other\n").contains("comdat"));
 }
 
+/// LLVM Extensions, SHT_LLVM_ADDRSIG. Missing tables and explicit empty
+/// tables have different meanings, and the payload indexes the final symtab.
+#[test]
+fn elf_address_significance_uses_final_symbol_indices() {
+    let table = |b: &[u8]| {
+        let secs = sections_of(b);
+        let i = secs.iter().position(|s| s.0 == ".llvm_addrsig")?;
+        let sh = u64at(b, 0x28) as usize + i * 64;
+        assert_eq!(secs[i].1, 0x6fff_4c03, "SHT_LLVM_ADDRSIG");
+        assert_eq!(secs[i].2, 0x8000_0000, "SHF_EXCLUDE");
+        assert_eq!(secs[u32at(b, sh + 40) as usize].0, ".symtab");
+        let start = u64at(b, sh + 24) as usize;
+        Some(b[start..start + secs[i].3 as usize].to_vec())
+    };
+    assert_eq!(table(&elf("f: ret\n.addrsig_sym f\n")), None);
+    assert_eq!(table(&elf(".addrsig\n.addrsig_sym unused\n")), Some(vec![]));
+
+    let b = elf(concat!(
+        ".addrsig\n.addrsig_sym f\n.addrsig_sym .Lprivate\n",
+        ".addrsig_sym unused\n.addrsig_sym f\n",
+        ".globl f\nf: ret\n.data\n.Lprivate: .long 0\n",
+    ));
+    let entries = table(&b).unwrap();
+    assert_eq!(entries.len(), 3);
+    let symbols = symbols_of(&b);
+    assert_eq!(symbols[entries[0] as usize].0, "f");
+    let private = &symbols[entries[1] as usize];
+    assert_eq!(private.1 & 15, 3, "STT_SECTION");
+    assert_eq!(sections_of(&b)[private.2 as usize].0, ".data");
+    assert_eq!(entries[2], entries[0]);
+    assert!(!symbols.iter().any(|s| s.0 == "unused"));
+
+    // A symbol index of 128 needs two ULEB128 bytes.
+    let mut src = String::from(".addrsig\n");
+    for i in 1..=128 {
+        src.push_str(&format!("label{i}: nop\n"));
+    }
+    src.push_str(".addrsig_sym label128\n");
+    let b = elf(&src);
+    assert_eq!(symbols_of(&b)[128].0, "label128");
+    assert_eq!(table(&b), Some(vec![0x80, 1]));
+}
+
 #[test]
 fn built_in_section_names_carry_their_own_flags() {
     // Every expectation is `x86_64-elf-as --64`'s for the same source. GNU as

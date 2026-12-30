@@ -392,9 +392,9 @@ struct OutSym {
 enum Aux {
     /// A section definition, on a section's own symbol.
     Section {
-        length: u32,
-        relocs: u16,
-        checksum: u32,
+        /// Index in the section list. Its length and checksum are known
+        /// only after .llvm_addrsig has been filled in.
+        index: usize,
         number: u16,
         selection: u8,
     },
@@ -521,6 +521,15 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             },
         });
     }
+    // LLVM emits the table last among non-associative sections. Reserve
+    // its symbol before computing the indices that go into its contents.
+    let addrsig_id = SectionId(asm.sections.len() as u32);
+    if asm.addrsig.emit {
+        order.push(addrsig_id);
+    }
+    if order.len() + secs.len() > i16::MAX as usize {
+        return Err(OutputError::Unsupported("too many COFF sections".into()));
+    }
     // An associative COMDAT is numbered after every section that is not
     // one, so that it never points forward at the section it goes with
     // (`WinCOFFWriter::assignSectionNumbers`, which says MSVC's linker cannot
@@ -534,13 +543,29 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     });
     for id in order {
         number += 1;
-        secs.push(out_section(asm, id, number));
+        if id == addrsig_id {
+            secs.push(OutSec {
+                id,
+                name: ".llvm_addrsig".into(),
+                characteristics: SCN_LNK_REMOVE | align_bits(1),
+                data: Vec::new(),
+                relocs: Vec::new(),
+                number,
+                comdat: None,
+            });
+        } else {
+            secs.push(out_section(asm, id, number));
+        }
     }
     let sec_number: HashMap<SectionId, i16> =
         secs.iter().map(|s| (s.id, s.number as i16)).collect();
 
     // ---- symbols ----------------------------------------------------------
     let (syms, sym_index) = collect_symbols(asm, &secs, &sec_number, nasm);
+    if asm.addrsig.emit {
+        let i = sec_number[&addrsig_id] as usize - 1;
+        secs[i].data = asm.addrsig.bytes(&sym_index);
+    }
 
     // ---- lay the file out -------------------------------------------------
     let mut buf = Buf::default();
@@ -582,7 +607,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     let mut nsyms = 0u32;
     for s in &syms {
         nsyms += 1 + s.aux.iter().map(|a| a.count() as u32).sum::<u32>();
-        write_symbol(&mut buf, s, &mut strtab);
+        write_symbol(&mut buf, s, &mut strtab, &secs, nasm);
     }
     // A section name longer than eight bytes lives in the string table too,
     // and the header points at it by offset, so they go in before the table
@@ -639,7 +664,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
 
 /// A long name is written as four zero bytes and an offset into the string
 /// table; a short one sits in the eight bytes themselves.
-fn write_symbol(buf: &mut Buf, s: &OutSym, strtab: &mut StrTab) {
+fn write_symbol(buf: &mut Buf, s: &OutSym, strtab: &mut StrTab, secs: &[OutSec], nasm: bool) {
     if s.name.len() <= 8 {
         let mut name = [0u8; 8];
         name[..s.name.len()].copy_from_slice(s.name.as_bytes());
@@ -657,16 +682,22 @@ fn write_symbol(buf: &mut Buf, s: &OutSym, strtab: &mut StrTab) {
     for a in &s.aux {
         match a {
             Aux::Section {
-                length,
-                relocs,
-                checksum,
+                index,
                 number,
                 selection,
             } => {
-                buf.u32(*length);
-                buf.u16(*relocs);
+                let sec = &secs[*index];
+                buf.u32(sec.data.len() as u32);
+                buf.u16(sec.relocs.len().min(u16::MAX as usize) as u16);
                 buf.u16(0); // NumberOfLinenumbers
-                buf.u32(*checksum);
+                // NASM leaves the checksum out.
+                buf.u32(
+                    if sec.characteristics & SCN_CNT_UNINITIALIZED_DATA != 0 || nasm {
+                        0
+                    } else {
+                        jam_crc(&sec.data)
+                    },
+                );
                 buf.u16(*number);
                 buf.u8(*selection);
                 buf.zeros(3);
@@ -749,8 +780,7 @@ fn collect_symbols(
     let mut next = 0u32;
 
     let mut placed: Vec<SymbolId> = Vec::new();
-    for s in secs {
-        let uninitialized = s.characteristics & SCN_CNT_UNINITIALIZED_DATA != 0;
+    for (i, s) in secs.iter().enumerate() {
         // A relocation against a local label names the section's symbol,
         // which the assembler made when it needed one.
         if let Some(sym) = asm.sections.get(s.id.0 as usize).and_then(|x| x.sym) {
@@ -766,14 +796,7 @@ fn collect_symbols(
                 ty: 0,
                 class: SYM_CLASS_STATIC,
                 aux: vec![Aux::Section {
-                    length: s.data.len() as u32,
-                    relocs: s.relocs.len().min(u16::MAX as usize) as u16,
-                    // NASM leaves the checksum out.
-                    checksum: if uninitialized || nasm {
-                        0
-                    } else {
-                        jam_crc(&s.data)
-                    },
+                    index: i,
                     number: associated(asm, s, sec_number).unwrap_or(s.number),
                     selection: s.comdat.map_or(0, |c| c.selection),
                 }],

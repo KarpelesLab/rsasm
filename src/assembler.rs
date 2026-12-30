@@ -499,6 +499,8 @@ pub struct Assembler {
     pub mapping_symbols: Vec<crate::mapping::MappingSymbol>,
     /// The NASM dialect's preprocessor and assembler state.
     pub(crate) nasm: crate::nasm::State,
+    /// LLVM's address-significance directives, shared by ELF and COFF.
+    pub(crate) addrsig: crate::output::AddrSig,
     /// What COFF output needs that ELF has no room for; see [`crate::coff`].
     pub(crate) coff: crate::coff::State,
     /// What the source said that only a Mach-O object records.
@@ -582,6 +584,7 @@ impl Assembler {
             implicit_it_at: None,
             mapping_symbols: Vec::new(),
             nasm: crate::nasm::State::default(),
+            addrsig: crate::output::AddrSig::default(),
             coff: crate::coff::State::default(),
             macho: crate::output::macho::State::default(),
             arch_preludes: Vec::new(),
