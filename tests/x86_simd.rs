@@ -90,6 +90,22 @@ fn movq_is_mov_with_a_suffix_first_and_the_vector_move_second() {
     enc("movq %r8, %xmm9", "66 4d 0f 6e c8");
 }
 
+/// MOVQ's GPR occupies r/m in both directions. GNU as 2.47 uses the B
+/// extension bits, including B4 for APX registers, for this operand.
+#[test]
+fn movq_gpr_uses_rm_in_both_directions() {
+    enc("movq %mm3, %r10", "49 0f 7e da");
+    enc("movq %r11, %mm4", "49 0f 6e e3");
+    enc("movq %xmm10, %rbx", "66 4c 0f 7e d3");
+    enc("movq %xmm0, %r15", "66 49 0f 7e c7");
+    intel("movq r16, xmm0", "66 d5 98 7e c0");
+    intel("movq r24, xmm6", "66 d5 99 7e f0");
+    intel("movq r27, xmm7", "66 d5 99 7e fb");
+    intel("movq r30, xmm1", "66 d5 99 7e ce");
+    intel("movq r31, xmm15", "66 d5 9d 7e ff");
+    intel("movq xmm6, r24", "66 d5 99 6e f0");
+}
+
 /// 3DNow! is `0F 0F /r` followed by a byte that picks the operation, in the
 /// position an immediate would take — after any displacement.
 #[test]
