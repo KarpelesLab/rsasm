@@ -542,6 +542,19 @@ pub enum Relaxation {
     Shrinking,
 }
 
+/// How a target resolves a bare word before the dialect's directive table.
+/// Not API.
+#[doc(hidden)]
+#[derive(Copy, Clone)]
+pub enum BareWord {
+    /// Keep a mnemonic that would otherwise collide with a directive.
+    Instruction,
+    /// A dotted directive such as `.space`.
+    Directive(&'static str),
+    /// A data directive accepting strings and expressions of a given width.
+    Data(u8),
+}
+
 /// Mutable, architecture-specific assembler state.
 ///
 /// Kept outside the [`Architecture`] object so backends stay `&self` and can be
@@ -1250,6 +1263,13 @@ pub trait Architecture {
     /// instruction or a directive. `None`, the default, makes every such word
     /// that is not a directive a label.
     fn mnemonics(&self) -> Option<fn(&str) -> bool> {
+        None
+    }
+
+    /// Target-specific spellings in the 8-bit and Motorola dialects.
+    /// `word` is lowercased. The default delegates to the dialect table.
+    #[doc(hidden)]
+    fn bare_word(&self, _word: &str) -> Option<BareWord> {
         None
     }
 

@@ -1857,10 +1857,19 @@ impl Assembler {
                 // instruction; see `dialect::lookup`. Not in CC-RL, CC-RH or
                 // CC-RX, whose directives are all dotted and whose `BT` is a
                 // branch.
-                let alias = if self.options.dialect.renesas_cc() {
-                    None
-                } else {
-                    dialect::lookup(self.options.dialect, self.interner.get(*mnemonic))
+                let word = self.interner.get(*mnemonic);
+                let dialect = self.options.dialect;
+                let special = match dialect {
+                    Dialect::EightBit | Dialect::Motorola => self.arch.bare_word(word),
+                    _ => None,
+                };
+                use crate::arch::BareWord;
+                let alias = match special {
+                    Some(BareWord::Instruction) => None,
+                    Some(BareWord::Directive(name)) => Some(dialect::Alias::Gas(name)),
+                    Some(BareWord::Data(width)) => Some(dialect::Alias::Data(width)),
+                    None if dialect.renesas_cc() => None,
+                    None => dialect::lookup(dialect, word),
                 };
                 match alias {
                     Some(alias) => self.run_alias(stmt, alias),
