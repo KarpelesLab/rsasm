@@ -201,6 +201,9 @@ pub enum OperandKind {
     },
     /// An immediate or a branch target; which one depends on the instruction.
     Imm(ExprRef),
+    /// IEEE binary32 bits of a VFP or NEON floating literal. VMOV.F64
+    /// uses the same eight-bit immediate set, widened exactly.
+    Float(u32),
     Mem(Mem),
     /// `{r0-r3, lr}`, as a bitmask of registers. `user` is the `^` that
     /// makes an A32 block transfer read the user-mode register bank, or,
@@ -277,6 +280,7 @@ impl Operand {
             OperandKind::Reg(r) => format!("register `{}`", reg::name_of(*r)),
             OperandKind::Shifted { .. } => "a shifted register".into(),
             OperandKind::Imm(_) => "an immediate".into(),
+            OperandKind::Float(_) => "a floating-point immediate".into(),
             OperandKind::Mem(_) => "a memory operand".into(),
             OperandKind::List { .. } => "a register list".into(),
             OperandKind::Literal(_) => "a literal pool value".into(),
@@ -299,13 +303,31 @@ pub struct Parser<'c, 'a> {
 
 impl Parser<'_, '_> {
     /// Parses the whole operand list of one instruction.
-    pub fn parse_list(&mut self, cur: &mut Cursor<'_>) -> Option<Vec<Operand>> {
+    pub fn parse_list(&mut self, cur: &mut Cursor<'_>, stem: &str) -> Option<Vec<Operand>> {
         let mut out = Vec::new();
         if cur.at_end() {
             return Some(out);
         }
         loop {
-            let op = self.parse_one(cur)?;
+            let op = if out.len() == 1
+                && matches!(
+                    stem,
+                    "vmov"
+                        | "vmov.f"
+                        | "vmov.f32"
+                        | "vmov.f64"
+                        | "vcmp.f"
+                        | "vcmp.f32"
+                        | "vcmp.f64"
+                        | "vcmpe.f"
+                        | "vcmpe.f32"
+                        | "vcmpe.f64"
+                ) {
+                self.float_operand(cur, stem.starts_with("vcmp"))
+                    .or_else(|| self.parse_one(cur))?
+            } else {
+                self.parse_one(cur)?
+            };
             out.push(op);
             // A shift keyword after a comma continues the previous operand
             // rather than starting a new one.
@@ -324,6 +346,47 @@ impl Parser<'_, '_> {
             return None;
         }
         Some(out)
+    }
+
+    /// Read a decimal literal in the final operand of a floating VMOV
+    /// or VCMP. The GAS lexer splits a decimal point and may tokenize
+    /// an exponent as a bad integer. Its original span has both pieces.
+    /// Keep ordinary integer expressions on the shared expression path.
+    fn float_operand(&self, cur: &mut Cursor<'_>, compare: bool) -> Option<Operand> {
+        let span = cur.remaining_span();
+        let mut number = cur.clone();
+        number.eat_punct(Punct::Hash);
+        let neg = number.eat_punct(Punct::Minus).is_some();
+        if !neg {
+            number.eat_punct(Punct::Plus);
+        }
+        let text = self.cx.sources.span_text(number.remaining_span());
+        if !(text.contains(['.', 'e', 'E']) || compare && neg && text == "0")
+            || !matches!(text.as_bytes().first(), Some(b'0'..=b'9' | b'.'))
+        {
+            return None;
+        }
+        let value = text.parse::<f32>().ok()?;
+        // Do not round an underflowing nonzero literal to a valid zero
+        // comparison or a vector clear.
+        if !value.is_finite()
+            || value == 0.0
+                && text
+                    .split(['e', 'E'])
+                    .next()?
+                    .bytes()
+                    .any(|b| matches!(b, b'1'..=b'9'))
+        {
+            return None;
+        }
+        let bits = if neg { -value } else { value }.to_bits();
+        cur.set_pos(cur.all().len());
+        Some(Operand {
+            kind: OperandKind::Float(bits),
+            span,
+            word: None,
+            writeback: false,
+        })
     }
 
     /// The shift keyword `n` tokens ahead, if there is one.

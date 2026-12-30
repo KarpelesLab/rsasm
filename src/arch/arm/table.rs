@@ -41,9 +41,10 @@ pub enum Op {
     OptImm(Field),
     /// `nop`'s hint number, which may be left out and needs its braces.
     Hint(Field),
-    /// A VFP eight-bit floating-point immediate, which this assembler takes
-    /// only as the number the field holds.
+    /// A scalar VFP immediate, encoded as sign, exponent and four fraction bits.
     VfpImm(Field),
+    /// The NEON vector form of VMOV.F32, including its signed zero aliases.
+    NeonFloat,
     /// The `#lsb` of a bitfield instruction.
     Lsb(Field),
     /// Its `#width`, held as the most significant bit it reaches.
@@ -204,6 +205,9 @@ pub static SPELLINGS: &[(&str, &str)] = &[
     ("srsfa", "srsib"),
     ("srsfd", "srsdb"),
     ("swi", "svc"),
+    ("vcmp.f", "vcmp.f32"),
+    ("vcmpe.f", "vcmpe.f32"),
+    ("vmov.f", "vmov.f32"),
 ];
 
 /// Every form, sorted by name.
@@ -543,6 +547,54 @@ pub static FORMS: &[Form] = &[
         (12, 0),
     ),
     f("eret", Set::Arm, 0x0160006e, true, &[], &[], (13, 0)),
+    f(
+        "fconstd",
+        Set::T32,
+        0xeeb00b00,
+        false,
+        &[
+            Op::Vfp(1, &[(12, 4), (22, 1)]),
+            Op::Imm(&[(0, 4), (16, 4)], 1, 0),
+        ],
+        &[],
+        (29, 29),
+    ),
+    f(
+        "fconstd",
+        Set::Arm,
+        0x0eb00b00,
+        true,
+        &[
+            Op::Vfp(1, &[(12, 4), (22, 1)]),
+            Op::Imm(&[(0, 4), (16, 4)], 1, 0),
+        ],
+        &[],
+        (29, 29),
+    ),
+    f(
+        "fconsts",
+        Set::T32,
+        0xeeb00a00,
+        false,
+        &[
+            Op::Vfp(0, &[(22, 1), (12, 4)]),
+            Op::Imm(&[(0, 4), (16, 4)], 1, 0),
+        ],
+        &[],
+        (28, 28),
+    ),
+    f(
+        "fconsts",
+        Set::Arm,
+        0x0eb00a00,
+        true,
+        &[
+            Op::Vfp(0, &[(22, 1), (12, 4)]),
+            Op::Imm(&[(0, 4), (16, 4)], 1, 0),
+        ],
+        &[],
+        (28, 28),
+    ),
     f(
         "fldmdbx",
         Set::T32,
@@ -15016,6 +15068,18 @@ pub static FORMS: &[Form] = &[
     f(
         "vmov",
         Set::T32,
+        0xeeb00a00,
+        false,
+        &[
+            Op::Vfp(0, &[(22, 1), (12, 4)]),
+            Op::VfpImm(&[(0, 4), (16, 4)]),
+        ],
+        &[],
+        (1, 28),
+    ),
+    f(
+        "vmov",
+        Set::T32,
         0xeeb00a40,
         false,
         &[
@@ -15108,6 +15172,18 @@ pub static FORMS: &[Form] = &[
         &[Op::Reg(12, 4), Op::Vfp(0, &[(7, 1), (16, 4)])],
         &[],
         (14, 14),
+    ),
+    f(
+        "vmov",
+        Set::Arm,
+        0x0eb00a00,
+        true,
+        &[
+            Op::Vfp(0, &[(22, 1), (12, 4)]),
+            Op::VfpImm(&[(0, 4), (16, 4)]),
+        ],
+        &[],
+        (14, 28),
     ),
     f(
         "vmov",
@@ -15255,6 +15331,27 @@ pub static FORMS: &[Form] = &[
     ),
     f(
         "vmov.f32",
+        Set::T32,
+        0xef200110,
+        false,
+        &[
+            Op::Vfp(3, &[(12, 4), (22, 1)]),
+            Op::VfpTwice(3, &[(16, 4), (7, 1)], &[(0, 4), (5, 1)]),
+        ],
+        &[],
+        (1, 25),
+    ),
+    f(
+        "vmov.f32",
+        Set::T32,
+        0xef800010,
+        false,
+        &[Op::Vfp(3, &[(12, 4), (22, 1)]), Op::NeonFloat],
+        &[],
+        (1, 25),
+    ),
+    f(
+        "vmov.f32",
         Set::Arm,
         0x0eb00a00,
         true,
@@ -15276,6 +15373,27 @@ pub static FORMS: &[Form] = &[
         ],
         &[],
         (14, 14),
+    ),
+    f(
+        "vmov.f32",
+        Set::Arm,
+        0xf2200110,
+        false,
+        &[
+            Op::Vfp(3, &[(12, 4), (22, 1)]),
+            Op::VfpTwice(3, &[(16, 4), (7, 1)], &[(0, 4), (5, 1)]),
+        ],
+        &[],
+        (14, 25),
+    ),
+    f(
+        "vmov.f32",
+        Set::Arm,
+        0xf2800010,
+        false,
+        &[Op::Vfp(3, &[(12, 4), (22, 1)]), Op::NeonFloat],
+        &[],
+        (14, 25),
     ),
     f(
         "vmov.f64",

@@ -248,7 +248,8 @@ form by form and in random whole programs as well.
   extensions, and with it the floating-point unit up to VFPv4 and NEON --
   the vector arithmetic over `d` and `q` registers, the shifts, the widening
   and narrowing forms, scalars and lanes, `vmov`'s modified immediate with
-  the `cmode` GNU as picks for it, `vldm`/`vstm`/`vpush`/`vpop`, and the
+  the `cmode` GNU as picks for it, [floating-point constants](#arm-floating-point-constants),
+  `vldm`/`vstm`/`vpush`/`vpop`, and the
   `vld1`-`vld4` and `vst1`-`vst4` structure transfers with their lists,
   alignments and lane indices; and the `.ARM.attributes` GNU as writes into
   every ARM object, without which `objdump` disassembles it against a default
@@ -408,3 +409,19 @@ The following conventions matter when comparing object files.
   directive and disassembler have them — and a packed-decimal one it refuses;
   vasm writes both correctly, from a C `double`, and so does rsasm. The m68k
   backend follows GNU as otherwise.
+
+## ARM floating-point constants
+
+Scalar `vmov.f32 s0, #1.0` and `vmov.f64 d0, #0.5` take the 256 values
+representable by the VFP immediate field. Each value is a signed multiple
+of a power of two, with a significand from 16/16 through 31/16 and an
+exponent from −3 through 4. The vector forms `vmov.f32 d0, #1.0` and
+`vmov.f32 q0, #-2.5` broadcast a decimal constant across all lanes. They
+also accept `#0.0` and `#-0.0` via integer moves. Scalar `vcmp` and
+`vcmpe` accept positive zero.
+
+The scalar forms follow GNU as in accepting an integer such as `#1` or
+binary32 bits such as `#0x3f800000` for the same value. Use the older
+`fconsts s0, #0x70` or `fconstd d0, #0x70` spelling to specify the encoded
+eight-bit field directly. For other constants, load the bit pattern from
+a literal pool with `vldr s0, =0x3dcccccd`.

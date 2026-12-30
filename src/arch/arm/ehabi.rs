@@ -36,7 +36,7 @@ pub(super) fn parse(cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -> Op
         _ => {}
     }
     let span = cur.remaining_span();
-    let ops = Parser { cx, suffixes: &[] }.parse_list(cur)?;
+    let ops = Parser { cx, suffixes: &[] }.parse_list(cur, name)?;
     let offset = |arg: &super::Operand| {
         let n = i32::try_from(cx.constant(arg.imm()?)?).ok()?;
         (n % 4 == 0).then_some(n)

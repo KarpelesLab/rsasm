@@ -1017,6 +1017,7 @@ ALIASES = [
     ("srs", "srsia"), ("srsea", "srsia"), ("srsed", "srsda"),
     ("srsfa", "srsib"), ("srsfd", "srsdb"),
     ("swi", "svc"),
+    ("vcmp.f", "vcmp.f32"), ("vcmpe.f", "vcmpe.f32"), ("vmov.f", "vmov.f32"),
 ]
 
 
@@ -1058,6 +1059,13 @@ def derived(forms):
         # which move it is. The `d` spelling is the NEON `vorr` instead.
         if name == "vmov.f32" and all(o[0] == "Vfp" and o[1] == 0 for o in ops):
             out.append(dict(f, name="vmov"))
+        if name in ("vmov.f32", "vmov.f64") and kinds == ("Vfp", "VfpImm"):
+            # The legacy fconst instructions take the encoded imm8. VMOV
+            # takes the floating-point value represented by those bits.
+            if name == "vmov.f32":
+                out.append(dict(f, name="vmov"))
+            out.append(dict(f, name="fconsts" if name == "vmov.f32" else "fconstd",
+                            ops=(ops[0], ("Imm", ops[1][1], 1, 0)), legacy=True))
         # `vzip.32` and `vuzp.32` on `d` registers are both `vtrn.32`, which
         # is what GNU as assembles them as.
         if name == "vtrn.32" and kinds == ("Vfp", "Vfp") and ops[0][1] == 3:
@@ -1087,8 +1095,11 @@ for _which, _base in (("Arm", 0xF2800010), ("T32", 0xEF800010)):
                                ("NeonImm", _class, 8 << _size))))
     # `vmov dd, dm` is `vorr dd, dm, dm`, which is what GNU as assembles it
     # as and what the disassembler prints it back as.
-    EXTRA.append(("vmov", _which, (_base & 0xFF000000) | 0x00200110, False,
-                  (("Vfp", 3, VD), ("VfpTwice", 3, VN, VM))))
+    for _name in ("vmov", "vmov.f32"):
+        EXTRA.append((_name, _which, (_base & 0xFF000000) | 0x00200110, False,
+                      (("Vfp", 3, VD), ("VfpTwice", 3, VN, VM))))
+    EXTRA.append(("vmov.f32", _which, _base, False,
+                  (("Vfp", 3, VD), ("NeonFloat",))))
 
 
 # The structure transfers, `vld1` to `vld4` and `vst1` to `vst4`. Each has
@@ -1777,7 +1788,9 @@ def render_cpu(forms):
         return order[set_]
 
     feat_index = {}
-    for form in forms:
+    # Give the UAL forms their usual indices before adding older aliases.
+    # An alias near the start of the alphabet would renumber the whole table.
+    for form in sorted(forms, key=lambda f: f.get("legacy", False)):
         primary, unit = form_feats(form, variants, feats)
         feat_index[(form["name"], form["set"], form["feats"])] = (
             index(primary), index(unit))
@@ -1948,9 +1961,10 @@ pub enum Op {
     OptImm(Field),
     /// `nop`'s hint number, which may be left out and needs its braces.
     Hint(Field),
-    /// A VFP eight-bit floating-point immediate, which this assembler takes
-    /// only as the number the field holds.
+    /// A scalar VFP immediate, encoded as sign, exponent and four fraction bits.
     VfpImm(Field),
+    /// The NEON vector form of VMOV.F32, including its signed zero aliases.
+    NeonFloat,
     /// The `#lsb` of a bitfield instruction.
     Lsb(Field),
     /// Its `#width`, held as the most significant bit it reaches.
@@ -2150,7 +2164,7 @@ def rust_op(op):
     if k == "Named":
         return 'Op::Named("%s")' % op[1]
     if k in ("Barrier", "ApsrNzcv", "CoprocMem", "Distinct", "FirstDistinct",
-             "VfpNext", "VfpMem", "Zero"):
+             "VfpNext", "VfpMem", "Zero", "NeonFloat"):
         return "Op::%s" % k
     if k == "IdxMem":
         return "Op::IdxMem(%d, %d, %d)" % (op[1], op[2], op[3])

@@ -754,7 +754,35 @@ fn step(w: &mut Walk<'_, '_, '_>, form: &Form, op: Op) -> Option<()> {
         Op::VfpLane(kind, field, lane) => vfp_lane(w, kind, field, lane)?,
         Op::VfpList(kind, first, count) => vfp_list(w, kind, first, count)?,
         Op::VfpMem => vfp_mem(w, form.set == Set::T32)?,
-        Op::VfpImm(field) => w.immediate(field, 1, 0)?,
+        Op::VfpImm(field) => {
+            let imm = match w.op().map(|op| &op.kind) {
+                Some(OperandKind::Float(bits)) => super::vfp::float_immediate(*bits),
+                _ => super::vfp::integer_immediate(w.constant()?),
+            };
+            let Some(imm) = imm else {
+                return w.fail(|| "no VFP immediate holds this value".into());
+            };
+            place(&mut w.word, field, imm);
+            w.take();
+        }
+        Op::NeonFloat => {
+            let Some(OperandKind::Float(bits)) = w.op().map(|op| &op.kind) else {
+                return w.fail(|| "expected a floating-point literal".into());
+            };
+            // Vector zero and negative zero use the integer encoding.
+            let (cmode, imm) = match *bits {
+                0 => (0, 0),
+                0x8000_0000 => (6, 0x80),
+                v => match super::vfp::float_immediate(v) {
+                    Some(bits) => (15, bits),
+                    None => {
+                        return w
+                            .fail(|| "no NEON floating-point immediate holds this value".into());
+                    }
+                },
+            };
+            neon_bits(w, cmode, imm, 0, form.set == Set::T32);
+        }
         Op::VfpFix(field) => vfp_fix(w, field)?,
         Op::PosImm(field) => {
             let top = (1i64 << width_of(field)) - 1;
@@ -809,8 +837,11 @@ fn step(w: &mut Walk<'_, '_, '_>, form: &Form, op: Op) -> Option<()> {
             w.take();
         }
         Op::Zero => {
-            let v = w.constant()?;
-            if v != 0 {
+            let zero = match w.op().map(|op| &op.kind) {
+                Some(OperandKind::Float(bits)) => *bits == 0,
+                _ => w.constant()? == 0,
+            };
+            if !zero {
                 return w.fail(|| "this operand is the constant zero".into());
             }
             w.take();
@@ -1496,6 +1527,11 @@ fn neon_immediate(w: &mut Walk<'_, '_, '_>, class: u8, size: u32, thumb: bool) -
             None => return w.fail(|| "no vector immediate holds this value".into()),
         }
     };
+    neon_bits(w, cmode, immbits, op, thumb);
+    Some(())
+}
+
+fn neon_bits(w: &mut Walk<'_, '_, '_>, cmode: u32, immbits: u32, op: u32, thumb: bool) {
     w.word |= cmode << 8;
     w.word |= op << 5;
     w.word |= immbits & 0xF;
@@ -1504,7 +1540,6 @@ fn neon_immediate(w: &mut Walk<'_, '_, '_>, class: u8, size: u32, thumb: bool) -
     // instruction has a top byte of its own, where it is bit 28.
     w.word |= ((immbits >> 7) & 1) << if thumb { 28 } else { 24 };
     w.take();
-    Some(())
 }
 
 /// A NEON scalar, `d0[1]`. The register and the lane share bits 0-3 and

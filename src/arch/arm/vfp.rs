@@ -54,6 +54,22 @@ fn qfloat_bits(imm: u32) -> u32 {
     ((imm >> 19) & 0x7f) | ((imm >> 24) & 0x80)
 }
 
+/// The scalar and vector VMOV immediate has one sign bit, three
+/// exponent bits and four fraction bits. Decimal input has already
+/// rounded to binary32, including for a double-precision destination.
+pub(super) fn float_immediate(bits: u32) -> Option<u32> {
+    quarter_float(bits).then(|| qfloat_bits(bits))
+}
+
+/// GNU as accepts an integer-valued scalar constant such as #2, or
+/// binary32 bits such as #0x40000000, for either scalar precision.
+pub(super) fn integer_immediate(value: i64) -> Option<u32> {
+    if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&value) {
+        return None;
+    }
+    float_immediate(value as u32).or_else(|| float_immediate((value as f32).to_bits()))
+}
+
 /// Whether a double-precision number is a single-precision one widened,
 /// which is what lets `vmov.f64` hold it: `is_double_a_single`.
 fn double_is_single(v: u64) -> bool {

@@ -958,7 +958,7 @@ impl Architecture for Arm {
                 _ => &[],
             };
             let mut p = operand::Parser { cx, suffixes };
-            p.parse_list(&mut cur)?
+            p.parse_list(&mut cur, r.stem)?
         };
         // `!` requests writeback, which only the block transfers' base
         // register has, along with `srs` and `rfe` from the table; anywhere

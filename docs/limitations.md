@@ -58,11 +58,8 @@ and the relevant format guide before using compiler-generated input.
   enables Thumb-1 shorthand but still accepts some unified suffixes.
   `-mimplicit-it=never` and `=thumb` can warn about a conditional ARM
   instruction that GNU as accepts silently in divided source.
-- ARM vectors: the floating-point immediate of `vmov.f32 s0, #1.0` and
-  `vmov.f64 d0, #0.5`, which needs a literal this assembler's GAS-dialect
-  lexer does not read (`vcmp.f32 s0, 0` against the integer zero works);
-  half-precision arithmetic (the conversions `vcvt.f16.f32`, `vcvtb` and
-  `vcvtt` are there); and everything past ARMv7 and VFPv4 -- the ARMv8-A
+- ARM still lacks half-precision arithmetic. The conversions `vcvt.f16.f32`,
+  `vcvtb` and `vcvtt` are available. Other gaps include the ARMv8-A
   additions (`vrint`, `vcvta`/`vcvtn`/`vcvtp`/`vcvtm`, `vmaxnm`, `vsel`, the
   cryptographic and CRC instructions), ARMv8-M's security extension,
   ARMv8.1-M's low-overhead loops and MVE, the custom datapath extension and
