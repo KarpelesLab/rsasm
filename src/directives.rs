@@ -1158,10 +1158,13 @@ impl Assembler {
         // exists, and the description is ignored as it is for any section
         // named twice: `.section .data,"awT"` leaves `.data` the ordinary
         // data section rather than making it thread-local.
-        let standing = matches!(text.as_str(), ".text" | ".data" | ".bss");
+        let mut standing = matches!(text.as_str(), ".text" | ".data" | ".bss");
         if cur.eat_punct(Punct::Comma).is_some() {
             if let Some(s) = self.expect_string(cur, "of section flags") {
                 let written = parse_flags(&String::from_utf8_lossy(&s));
+                // A grouped .text, .data or .bss is distinct from the
+                // section of that name already open outside the group.
+                standing &= !written.group;
                 flags = match builtin {
                     Some((_, b)) if !standing => builtin_section_flags(b, written),
                     Some(_) => flags,
@@ -1191,7 +1194,33 @@ impl Assembler {
             }
         }
 
-        let id = self.get_or_create_section(name, kind, flags, 1);
+        // The group name follows the entry size when M and G are combined.
+        let mut group = None;
+        let mut comdat = false;
+        if flags.group {
+            if cur.eat_punct(Punct::Comma).is_none() {
+                self.diags
+                    .error(span, "missing ELF section group signature");
+                return true;
+            }
+            let Some((signature, at)) = self.expect_name(cur) else {
+                return true;
+            };
+            self.symbols.intern(signature, at);
+            group = Some(signature);
+            if cur.eat_punct(Punct::Comma).is_some() {
+                let Some((selection, at)) = self.expect_name(cur) else {
+                    return true;
+                };
+                if self.interner.get(selection) != "comdat" {
+                    self.diags
+                        .error(at, "expected `comdat` after the group signature");
+                    return true;
+                }
+                comdat = true;
+            }
+        }
+        let id = self.get_or_create_section_in_group(name, kind, flags, 1, group);
         if kind.is_pointer_array() {
             entsize = Some(u64::from(
                 self.target().pointer_bytes(&self.target().initial_state()),
@@ -1199,12 +1228,13 @@ impl Assembler {
         }
         // A bare reopen must not clear the original entry size.
         let section = self.section_mut(id);
-        if !section.explicit
-            && let Some(n) = entsize
-        {
-            section.entsize = n;
+        if !section.explicit {
+            if let Some(n) = entsize {
+                section.entsize = n;
+            }
+            section.comdat = comdat;
+            section.explicit = true;
         }
-        section.explicit = true;
         if section.flags.merge && section.entsize == 0 {
             self.diags
                 .error(span, "a mergeable section needs a positive entry size");
@@ -1972,8 +2002,8 @@ fn builtin_section_kind(name: &str) -> Option<(SectionKind, SectionFlags)> {
 /// `.section .rodata.str1.1,"aMS"` is still read-only; where they do not, it
 /// warns and takes what was written, so `.section .init,"aw"` is a writable
 /// section that nothing executes. `M` and `S` describe the contents rather
-/// than the mapping and never count as a disagreement, nor do the flags
-/// rsasm has no bit for (`G`, `R` and `e`).
+/// than the mapping and never count as a disagreement, nor do
+/// group membership and flags rsasm has no bit for (`R` and `e`).
 fn builtin_section_flags(builtin: SectionFlags, written: SectionFlags) -> SectionFlags {
     let disagrees = (written.alloc && !builtin.alloc)
         || (written.write && !builtin.write)

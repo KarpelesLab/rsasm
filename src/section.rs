@@ -707,9 +707,10 @@ pub struct Section {
     /// any. Cleared by anything that must not be merged across, such as a
     /// label definition.
     open_data: Option<usize>,
-    /// The `.subsection`-style saved location counter is not modelled yet;
-    /// this records the section's declared group name if it has one.
+    /// The signature name of the ELF section group, if any.
     pub group: Option<Name>,
+    /// Whether the linker should discard duplicate groups with that signature.
+    pub(crate) comdat: bool,
     /// Where the backend that emitted this section's fragments changes, as
     /// (first fragment index, backend slot) pairs in order; see
     /// `Assembler::switch_arch`. Empty while every fragment is the first
@@ -754,6 +755,7 @@ impl Section {
             sym: None,
             open_data: None,
             group: None,
+            comdat: false,
             arch_marks: Vec::new(),
             map_state: None,
             map_events: Vec::new(),

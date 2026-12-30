@@ -146,6 +146,60 @@ fn elf_types_and_entry_sizes_survive_section_switches() {
 }
 
 #[test]
+fn elf_groups_link_their_signature_members_and_relocations() {
+    let b = elf(concat!(
+        ".section .text.f,\"axG\",@progbits,f,comdat\n.weak f\nf: ret\n",
+        ".section .rodata,\"aMG\",@progbits,4,f,comdat\n.long f\n",
+        ".section .rodata,\"aG\",@progbits,other\n.byte 1\n",
+        ".section .rodata,\"aMG\",@progbits,4,f,comdat\n.long 2\n",
+    ));
+    let sections = sections_of(&b);
+    let symbols = symbols_of(&b);
+    let header = |i| u64at(&b, 0x28) as usize + i * 64;
+    let groups: Vec<_> = sections
+        .iter()
+        .enumerate()
+        .filter(|(_, section)| section.1 == 17)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(groups.len(), 2);
+    let check_group = |index, signature: &str, comdat, members: &[(&str, u64)]| {
+        let sh = header(index);
+        let offset = u64at(&b, sh + 24) as usize;
+        assert_eq!(sections[u32at(&b, sh + 40) as usize].0, ".symtab");
+        let symbol = &symbols[u32at(&b, sh + 44) as usize];
+        assert_eq!(symbol.0, signature);
+        assert_eq!(u32at(&b, offset), comdat);
+        assert_eq!(u64at(&b, sh + 32), (members.len() as u64 + 1) * 4);
+        for (n, &(name, size)) in members.iter().enumerate() {
+            let i = u32at(&b, offset + 4 + 4 * n) as usize;
+            assert!(i > index);
+            let section = &sections[i];
+            assert_eq!(section.0, name);
+            assert_ne!(section.2 & 0x200, 0, "SHF_GROUP");
+            assert_eq!(section.3, size);
+        }
+        (symbol.1, symbol.2 as usize)
+    };
+    let (info, index) = check_group(
+        groups[0],
+        "f",
+        1,
+        &[(".text.f", 1), (".rodata", 8), (".rela.rodata", 24)],
+    );
+    assert_eq!(info >> 4, 2, "weak definition");
+    assert_eq!(sections[index].0, ".text.f");
+    // A signature with no definition becomes a local on the group itself.
+    assert_eq!(
+        check_group(groups[1], "other", 0, &[(".rodata", 1)]),
+        (0, groups[1])
+    );
+
+    assert!(errors(".section .a,\"aG\",@progbits\n").contains("group signature"));
+    assert!(errors(".section .a,\"aG\",@progbits,x,other\n").contains("comdat"));
+}
+
+#[test]
 fn built_in_section_names_carry_their_own_flags() {
     // Every expectation is `x86_64-elf-as --64`'s for the same source. GNU as
     // opens `.text`, `.data` and `.bss` before it reads a line, so a

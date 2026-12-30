@@ -34,6 +34,8 @@ const SHT_NOTE: u32 = 7;
 const SHT_INIT_ARRAY: u32 = 14;
 const SHT_FINI_ARRAY: u32 = 15;
 const SHT_PREINIT_ARRAY: u32 = 16;
+const SHT_GROUP: u32 = 17;
+const GRP_COMDAT: u32 = 1;
 const SHT_MIPS_DWARF: u32 = 0x7000_001e;
 const EM_MIPS: u16 = 8;
 
@@ -42,6 +44,8 @@ const SHF_ALLOC: u64 = 0x2;
 const SHF_EXECINSTR: u64 = 0x4;
 const SHF_MERGE: u64 = 0x10;
 const SHF_STRINGS: u64 = 0x20;
+const SHF_INFO_LINK: u64 = 0x40;
+const SHF_GROUP: u64 = 0x200;
 const SHF_TLS: u64 = 0x400;
 
 const SHN_UNDEF: u16 = 0;
@@ -246,6 +250,15 @@ struct Shdr {
     entsize: u64,
 }
 
+/// An SHT_GROUP header precedes its member sections. The contents are a
+/// flags word and a list of section indices, always 32-bit even in ELF64.
+struct Group {
+    index: u16,
+    signature: SymbolId,
+    comdat: bool,
+    members: Vec<u32>,
+}
+
 /// An assembler symbol that made it into the ELF symbol table.
 struct OutSym {
     /// `None` for a mapping symbol, which no relocation names.
@@ -286,15 +299,16 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     let mut strtab = StrTab::new();
 
     // ---- decide which ELF sections exist ---------------------------------
-    // Index 0 is the null header; then one per assembler section that has
-    // content, then a .rela for each of those with relocations, then the
-    // symbol and string tables.
+    // Index 0 is the null header. Each group precedes its first member.
+    // Relocations and the symbol and string tables follow the source sections.
     let mut shdrs: Vec<Shdr> = vec![Shdr {
         ty: SHT_NULL,
         ..Shdr::default()
     }];
     let mut sec_index: HashMap<SectionId, u16> = HashMap::new();
     let mut emitted: Vec<SectionId> = Vec::new();
+    let mut groups: Vec<Group> = Vec::new();
+    let mut group_index = HashMap::new();
 
     // The sections the target writes of its own accord keep the type and
     // flags their psABI gives them. See `Architecture::elf_attributes`.
@@ -318,6 +332,37 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         let keep_empty = s.explicit || labelled.contains(&s.id);
         if s.size == 0 && s.frags.is_empty() && !keep_empty {
             continue;
+        }
+        if let Some(name) = s.group {
+            let signature = asm
+                .symbols
+                .lookup(name)
+                .ok_or_else(|| OutputError::Unsupported("missing ELF group signature".into()))?;
+            let i = *group_index.entry(name).or_insert_with(|| {
+                let index = shdrs.len() as u16;
+                shdrs.push(Shdr {
+                    name: shstrtab.add(".group"),
+                    ty: SHT_GROUP,
+                    addralign: 4,
+                    entsize: 4,
+                    ..Shdr::default()
+                });
+                groups.push(Group {
+                    index,
+                    signature,
+                    comdat: s.comdat,
+                    members: Vec::new(),
+                });
+                groups.len() - 1
+            });
+            let group = &mut groups[i];
+            if group.comdat != s.comdat {
+                return Err(OutputError::Unsupported(format!(
+                    "inconsistent COMDAT selection for group `{}`",
+                    asm.interner.get(name)
+                )));
+            }
+            group.members.push(shdrs.len() as u32);
         }
         let idx = shdrs.len() as u16;
         sec_index.insert(s.id, idx);
@@ -359,7 +404,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     }
 
     // ---- build the symbol table ------------------------------------------
-    let (syms, first_global) = collect_symbols(asm, &sec_index, &mut strtab);
+    let (syms, first_global) = collect_symbols(asm, &sec_index, &mut strtab, &groups);
     let sym_index: HashMap<SymbolId, u32> = syms
         .iter()
         .enumerate()
@@ -389,10 +434,15 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         );
         let idx = shdrs.len() as u16;
         rela_for.push((sid, idx));
+        let mut flags = SHF_INFO_LINK;
+        if let Some(name) = asm.section(sid).group {
+            groups[group_index[&name]].members.push(u32::from(idx));
+            flags |= SHF_GROUP;
+        }
         shdrs.push(Shdr {
             name: shstrtab.add(&name),
             ty: if rela { SHT_RELA } else { SHT_REL },
-            flags: 0,
+            flags,
             addr: 0,
             offset: 0,
             size: list.len() as u64 * rel_size,
@@ -444,6 +494,10 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         entsize: 0,
     });
 
+    // Indices at or above SHN_LORESERVE need ELF extended section numbering.
+    if shdrs.len() >= 0xff00 {
+        return Err(OutputError::Unsupported("too many ELF sections".into()));
+    }
     shdrs[symtab_idx as usize].link = strtab_idx as u32;
     for (_, idx) in &rela_for {
         shdrs[*idx as usize].link = symtab_idx as u32;
@@ -457,6 +511,19 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         class,
     };
     buf.out.resize(class.ehdr_size() as usize, 0);
+
+    for group in groups {
+        let sh = &mut shdrs[group.index as usize];
+        sh.link = u32::from(symtab_idx);
+        sh.info = sym_index[&group.signature];
+        buf.pad_to(4);
+        sh.offset = buf.len();
+        buf.u32(if group.comdat { GRP_COMDAT } else { 0 });
+        for member in group.members {
+            buf.u32(member);
+        }
+        sh.size = buf.len() - sh.offset;
+    }
 
     for &sid in &emitted {
         let i = sec_index[&sid] as usize;
@@ -616,6 +683,9 @@ fn elf_flags(f: &crate::section::SectionFlags) -> u64 {
     if f.strings {
         v |= SHF_STRINGS;
     }
+    if f.group {
+        v |= SHF_GROUP;
+    }
     if f.tls {
         v |= SHF_TLS;
     }
@@ -630,6 +700,7 @@ fn collect_symbols(
     asm: &Assembler,
     sec_index: &HashMap<SectionId, u16>,
     strtab: &mut StrTab,
+    groups: &[Group],
 ) -> (Vec<OutSym>, u32) {
     let mut locals = Vec::new();
     let mut globals = Vec::new();
@@ -766,6 +837,27 @@ fn collect_symbols(
             locals.push(out);
         } else {
             globals.push(out);
+        }
+    }
+
+    // A signature need not be a label. If the symbol is otherwise absent,
+    // GNU as defines a local symbol on the group itself. This also covers
+    // assembler-local .L names that were omitted above.
+    if !groups.is_empty() {
+        let written: std::collections::HashSet<_> =
+            locals.iter().chain(&globals).filter_map(|s| s.id).collect();
+        for group in groups {
+            if !written.contains(&group.signature) {
+                locals.push(OutSym {
+                    id: Some(group.signature),
+                    name: strtab.add(asm.interner.get(asm.symbols.get(group.signature).name)),
+                    info: (STB_LOCAL << 4) | STT_NOTYPE,
+                    other: 0,
+                    shndx: group.index,
+                    value: 0,
+                    size: 0,
+                });
+            }
         }
     }
 

@@ -385,7 +385,7 @@ pub struct Assembler {
     /// Not API.
     #[doc(hidden)]
     pub relocs: Vec<Relocation>,
-    section_ids: HashMap<Name, SectionId>,
+    section_ids: HashMap<(Name, Option<Name>), SectionId>,
     pub(crate) cur: SectionId,
     /// Where `.previous` goes back to.
     previous: Option<SectionId>,
@@ -700,11 +700,24 @@ impl Assembler {
         flags: SectionFlags,
         align: u64,
     ) -> SectionId {
-        if let Some(&id) = self.section_ids.get(&name) {
+        self.get_or_create_section_in_group(name, kind, flags, align, None)
+    }
+
+    /// ELF may have multiple sections of the same name, one per group.
+    pub(crate) fn get_or_create_section_in_group(
+        &mut self,
+        name: Name,
+        kind: SectionKind,
+        flags: SectionFlags,
+        align: u64,
+        group: Option<Name>,
+    ) -> SectionId {
+        if let Some(&id) = self.section_ids.get(&(name, group)) {
             return id;
         }
         let id = SectionId(self.sections.len() as u32);
         let mut s = Section::new(id, name, kind, flags);
+        s.group = group;
         // The backend active where a section is first named decides its
         // starting alignment, as the reference for that backend would. In a
         // COFF or Mach-O object the format decides instead: llvm-mc aligns
@@ -722,7 +735,7 @@ impl Assembler {
         s.align = align.max(default).max(1);
         s.mark_arch(self.arch_slot);
         self.sections.push(s);
-        self.section_ids.insert(name, id);
+        self.section_ids.insert((name, group), id);
         id
     }
 
