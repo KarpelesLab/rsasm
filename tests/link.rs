@@ -104,6 +104,96 @@ fn links_a_freestanding_program_in_memory() {
     assert!(segment(&image, 3).is_none(), "no PT_INTERP");
 }
 
+/// Translate a linked virtual address through its file-backed PT_LOAD.
+fn mapped_offset(image: &[u8], address: u64) -> usize {
+    let phoff = u64at(image, 32) as usize;
+    let phentsize = u16at(image, 54) as usize;
+    let phnum = u16at(image, 56) as usize;
+    for ph in (0..phnum).map(|i| phoff + i * phentsize) {
+        if u32at(image, ph) == 1
+            && let Some(offset) = address.checked_sub(u64at(image, ph + 16))
+            && offset < u64at(image, ph + 32)
+        {
+            return (u64at(image, ph + 8) + offset) as usize;
+        }
+    }
+    panic!("address {address:#x} is outside the loadable image");
+}
+
+#[test]
+fn cli_links_apx_got_references_without_losing_register_bits() {
+    let base = std::env::temp_dir().join(format!("rsasm-link-{}-apx", std::process::id()));
+    let source = base.with_extension("s");
+    std::fs::write(
+        &source,
+        ".globl _start
+_start: movq sym@GOTPCREL(%rip), %r17
+        movq sym@GOTPCREL(%rip), %r28
+        addq sym@GOTPCREL(%rip), %r17
+        {nf} addq sym@GOTPCREL(%rip), %r24
+        ret
+.data
+.globl sym
+sym:    .quad 0x1122334455667788
+",
+    )
+    .unwrap();
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_rsasm"))
+        .args(["-a", "x86-64", "--link", "-o"])
+        .arg(&base)
+        .arg(&source)
+        .output()
+        .unwrap();
+    std::fs::remove_file(source).unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let image = std::fs::read(&base).unwrap();
+    std::fs::remove_file(base).unwrap();
+    let entry = executable_header(&image, 2);
+    let code = &image[mapped_offset(&image, entry)..];
+
+    // Intel APX Architecture Specification, REX2 and extended EVEX.
+    // ModRM.reg is extended by R4 and R3, inverted in EVEX.
+    for (i, op, reg) in [(0, 0x8d, 17), (8, 0x8d, 28), (16, 0x03, 17)] {
+        assert_eq!(code[i], 0xd5);
+        let rex2 = code[i + 1];
+        assert_eq!(rex2 & 0x88, 0x08, "map 0, W=1");
+        assert_eq!(code[i + 2], op);
+        let modrm = code[i + 3];
+        assert_eq!(modrm & 0xc7, 5, "RIP-relative");
+        let dst = ((rex2 & 0x40) >> 2) | ((rex2 & 4) << 1) | ((modrm >> 3) & 7);
+        assert_eq!(dst, reg);
+    }
+    assert_eq!(code[24], 0x62);
+    let p0 = code[25];
+    assert_eq!(p0 & 7, 4, "APX map 4");
+    assert_eq!(code[26] & 0x80, 0x80, "W=1");
+    assert_eq!(code[27] & 0x14, 4, "NF=1, ND=0");
+    assert_eq!(code[28], 3, "ADD");
+    assert_eq!(code[29] & 0xc7, 5, "RIP-relative");
+    let dst = (!p0 & 0x10) | ((!p0 & 0x80) >> 4) | ((code[29] >> 3) & 7);
+    assert_eq!(dst, 24);
+
+    // AMD64 psABI §4.4.1. A relaxed LEA addresses the symbol directly.
+    // Each ADD still addresses the GOT slot containing that symbol's address.
+    let target = |end: usize| {
+        let disp = u32at(code, end - 4) as i32;
+        (entry + end as u64).wrapping_add_signed(i64::from(disp))
+    };
+    let symbol = target(8);
+    assert_eq!(target(16), symbol);
+    assert_eq!(
+        u64at(&image, mapped_offset(&image, symbol)),
+        0x1122334455667788
+    );
+    let got = target(24);
+    assert_eq!(target(34), got);
+    assert_eq!(u64at(&image, mapped_offset(&image, got)), symbol);
+}
+
 #[test]
 fn an_empty_gnu_stack_section_sets_the_stack_permissions() {
     for (flags, permissions) in [("", 6), ("x", 7)] {

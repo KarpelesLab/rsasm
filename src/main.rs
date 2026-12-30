@@ -425,6 +425,11 @@ fn run(args: Args) -> Result<ExitCode, String> {
         return Ok(ExitCode::FAILURE);
     }
 
+    #[cfg(feature = "link")]
+    if args.link.wanted && args.format == Format::Elf {
+        prepare_elf_for_qld(&mut asm);
+    }
+
     #[allow(unused_mut)]
     let mut bytes = match args.format {
         Format::Elf => output::elf::build(&asm).map_err(|e| e.to_string())?,
@@ -485,6 +490,30 @@ fn format_name(format: Format) -> &'static str {
         Format::Binary => "bin",
         Format::IntelHex => "ihex",
         _ => "this",
+    }
+}
+
+/// qld 0.1.1 lacks APX GOT relaxation. Give only its in-memory input the
+/// ordinary GOTPCREL form, which computes the same displacement. qld can
+/// still replace a MOV with LEA by changing just the opcode, preserving
+/// both REX2 and extended EVEX register bits. TLS rewrites require prefix
+/// support, so leave those relocations for qld to diagnose.
+#[cfg(feature = "link")]
+fn prepare_elf_for_qld(asm: &mut Assembler) {
+    use qld::elf::read::consts::{
+        EM_X86_64,
+        x86_64::{R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_6_GOTPCRELX, R_X86_64_GOTPCREL},
+    };
+
+    if asm.target().elf_machine() == EM_X86_64 {
+        for reloc in &mut asm.relocs {
+            if matches!(
+                reloc.kind,
+                R_X86_64_CODE_4_GOTPCRELX | R_X86_64_CODE_6_GOTPCRELX
+            ) {
+                reloc.kind = R_X86_64_GOTPCREL;
+            }
+        }
     }
 }
 
