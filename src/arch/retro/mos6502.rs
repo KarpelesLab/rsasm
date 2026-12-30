@@ -803,9 +803,9 @@ pub(super) fn assemble_for(
                     wdc::track_width(cx, mnemonic, e, span);
                 }
                 if mnemonic == "phw" || (matches!(cpu, W802 | W816) && wdc::wide(cx, mnemonic)) {
-                    enc.imm16(e, span);
+                    enc.data(cx, 2, e, span);
                 } else {
-                    enc.imm8(e, span);
+                    enc.data(cx, 1, e, span);
                 }
                 enc.done()
             }
@@ -818,11 +818,12 @@ pub(super) fn assemble_for(
             Some(op) => {
                 let mut enc = Enc::op(&[op]);
                 if mode.operand_len() == 2 {
-                    enc.imm16(e, span);
+                    enc.data(cx, 2, e, span);
                 } else if matches!(mode, Stack | StackY) {
-                    enc.addr8(e, span);
+                    enc.direct_page(cx, e, span);
                 } else {
-                    enc.addr8(page_offset(cx, e, span), span);
+                    let offset = page_offset(cx, e, span);
+                    enc.direct_page(cx, offset, span);
                 }
                 enc.done()
             }
@@ -909,12 +910,12 @@ fn direct(
     let offset = page_offset(cx, e, span);
     let zero_page = |op: u8| {
         let mut enc = Enc::op(&[op]);
-        enc.addr8(offset, span);
+        enc.direct_page(cx, offset, span);
         enc
     };
     let absolute = |op: u8| {
         let mut enc = Enc::op(&[op]);
-        enc.imm16(e, span);
+        enc.data(cx, 2, e, span);
         enc
     };
 
@@ -1095,7 +1096,8 @@ fn encode_bit(
     let mut enc = Enc::op(&[op | bit << 4]);
     let span = common::span_of(parts[0], insn.span);
     let e = common::expr_of(cx, parts[0], span)?;
-    enc.addr8(page_offset(cx, e, span), span);
+    let offset = page_offset(cx, e, span);
+    enc.direct_page(cx, offset, span);
     if branch {
         let span = common::span_of(parts[1], insn.span);
         enc.rel8(common::expr_of(cx, parts[1], span)?, span);
@@ -1138,7 +1140,7 @@ fn test_memory(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>) -> Option<Vec<Varian
     };
     let mut memory = direct(cx, "tst", &forms, e, index, size, span)?;
     let mut enc = Enc::op(&[memory.bytes.remove(0)]);
-    enc.imm8(mask_value, mask_span);
+    enc.data(cx, 1, mask_value, mask_span);
     enc.bytes.extend(memory.bytes);
     for f in &mut memory.fixups {
         f.offset += 1;

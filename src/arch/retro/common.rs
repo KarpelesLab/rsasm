@@ -10,10 +10,9 @@ use crate::source::Span;
 /// One instruction being built: opcode bytes plus the fixups that fill in its
 /// operand fields.
 ///
-/// Operand fields always go through a fixup, even for a literal constant. The
-/// core already knows how to fold, range-check and report one, so a backend
-/// that resolved constants itself would only be duplicating (and eventually
-/// contradicting) that.
+/// All fields use the core fixup rules. Absolute integer literals which
+/// already fit can be written here, with every other value left as a fixup
+/// for normal resolution, relocation or diagnostics.
 #[derive(Default)]
 pub struct Enc {
     pub bytes: Vec<u8>,
@@ -52,6 +51,35 @@ impl Enc {
         self.bytes.extend(std::iter::repeat_n(0u8, size as usize));
     }
 
+    /// Only a literal is independent of symbol binding and layout. Use
+    /// the same range check and write as the later fixup pass. Retain an
+    /// invalid literal so it gets the usual diagnostic at the operand.
+    fn absolute(&mut self, cx: &AsmCtx<'_>, e: ExprRef, kind: FixupKind, span: Span) {
+        if let crate::expr::ExprKind::Int(v) = cx.exprs.get(e).kind
+            && kind.fits(v as i64 as i128)
+        {
+            let start = self.bytes.len();
+            self.bytes.resize(start + kind.size as usize, 0);
+            kind.write(
+                crate::arch::Endian::Little,
+                &mut self.bytes[start..],
+                v as i64,
+            );
+        } else {
+            self.field(kind.size, e, kind, span);
+        }
+    }
+
+    /// A little-endian immediate or absolute address.
+    pub(super) fn data(&mut self, cx: &AsmCtx<'_>, size: u8, e: ExprRef, span: Span) {
+        self.absolute(cx, e, FixupKind::data(size), span);
+    }
+
+    /// A direct-page offset, including the byte in an indirect operand.
+    pub(super) fn direct_page(&mut self, cx: &AsmCtx<'_>, e: ExprRef, span: Span) {
+        self.absolute(cx, e, FixupKind::data(1).with_limits(0, 0xff), span);
+    }
+
     /// An 8-bit operand: an immediate, or a zero-page / port address.
     pub fn imm8(&mut self, e: ExprRef, span: Span) {
         self.field(1, e, FixupKind::data(1), span);
@@ -60,7 +88,7 @@ impl Enc {
     /// An 8080/8085 immediate, with the source dialect's byte range.
     pub fn intel_imm8(&mut self, cx: &AsmCtx<'_>, e: ExprRef, span: Span) {
         if cx.intel_words {
-            self.field(1, e, FixupKind::intel_byte(), span);
+            self.absolute(cx, e, FixupKind::intel_byte(), span);
         } else {
             self.imm8(e, span);
         }

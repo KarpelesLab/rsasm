@@ -212,7 +212,7 @@ fn encode(
                     return common::bad_operands(cx, span, m);
                 };
                 let mut enc = Enc::op(&[z80::ld_rp_nn(p)]);
-                enc.imm16(e, nn.span);
+                enc.data(cx, 2, e, nn.span);
                 enc.done()
             }
             _ => common::bad_operands(cx, span, m),
@@ -339,7 +339,7 @@ fn addr_operand(
         return common::bad_operands(cx, span, m);
     };
     let mut enc = Enc::op(&[opcode]);
-    enc.imm16(e, arg.span);
+    enc.data(cx, 2, e, arg.span);
     enc.done()
 }
 

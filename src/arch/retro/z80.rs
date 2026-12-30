@@ -706,7 +706,7 @@ fn encode(
                 },
                 Some(Mem::Addr(e)) if dst.is("a") => {
                     let mut enc = Enc::op(&[0xdb]);
-                    enc.imm8(*e, src.span);
+                    enc.data(cx, 1, *e, src.span);
                     enc.done()
                 }
                 _ => common::bad_operands(cx, span, m),
@@ -736,7 +736,7 @@ fn encode(
                 },
                 Some(Mem::Addr(e)) if src.is("a") => {
                     let mut enc = Enc::op(&[0xd3]);
-                    enc.imm8(*e, dst.span);
+                    enc.data(cx, 1, *e, dst.span);
                     enc.done()
                 }
                 _ => common::bad_operands(cx, span, m),
@@ -833,7 +833,7 @@ fn jump(
         return common::bad_operands(cx, span, m);
     };
     let mut enc = Enc::op(&[opcode]);
-    enc.imm16(e, target.span);
+    enc.data(cx, 2, e, target.span);
     enc.done()
 }
 
@@ -900,7 +900,7 @@ fn alu(cx: &mut AsmCtx<'_>, m: &str, op: u8, args: &[Arg], span: Span) -> Option
     match src.expr {
         Some(e) => {
             let mut enc = Enc::op(&[alu_n(op)]);
-            enc.imm8(e, src.span);
+            enc.data(cx, 1, e, src.span);
             enc.done()
         }
         None => common::bad_operands(cx, span, m),
@@ -933,7 +933,7 @@ fn ld(cx: &mut AsmCtx<'_>, m: &str, dst: &Arg, src: &Arg) -> Option<Vec<Variant>
             Mem::Addr(e) => {
                 if src.is("a") {
                     let mut enc = Enc::op(&[0x32]);
-                    enc.imm16(*e, dst.span);
+                    enc.data(cx, 2, *e, dst.span);
                     return enc.done();
                 }
                 let Some((prefix, p)) = src.wide(&RP) else {
@@ -950,7 +950,7 @@ fn ld(cx: &mut AsmCtx<'_>, m: &str, dst: &Arg, src: &Arg) -> Option<Vec<Variant>
                     enc.byte(PREFIX_ED);
                     enc.byte(0x43 | p << 4);
                 }
-                enc.imm16(*e, dst.span);
+                enc.data(cx, 2, *e, dst.span);
                 return enc.done();
             }
             Mem::Reg(r) if (r == "bc" || r == "de") && src.is("a") => {
@@ -975,7 +975,7 @@ fn ld(cx: &mut AsmCtx<'_>, m: &str, dst: &Arg, src: &Arg) -> Option<Vec<Variant>
                 enc.byte(PREFIX_ED);
                 enc.byte(0x4b | p << 4);
             }
-            enc.imm16(*e, src.span);
+            enc.data(cx, 2, *e, src.span);
             return enc.done();
         }
         // `LD SP,HL` is the only register-to-register 16-bit move.
@@ -1000,7 +1000,7 @@ fn ld(cx: &mut AsmCtx<'_>, m: &str, dst: &Arg, src: &Arg) -> Option<Vec<Variant>
             enc.byte(x);
         }
         enc.byte(ld_rp_nn(p));
-        enc.imm16(e, src.span);
+        enc.data(cx, 2, e, src.span);
         return enc.done();
     }
 
@@ -1009,7 +1009,7 @@ fn ld(cx: &mut AsmCtx<'_>, m: &str, dst: &Arg, src: &Arg) -> Option<Vec<Variant>
         match mem {
             Mem::Addr(e) if dst.is("a") => {
                 let mut enc = Enc::op(&[0x3a]);
-                enc.imm16(*e, src.span);
+                enc.data(cx, 2, *e, src.span);
                 return enc.done();
             }
             Mem::Reg(r) if (r == "bc" || r == "de") && dst.is("a") => {
@@ -1069,7 +1069,7 @@ fn ld(cx: &mut AsmCtx<'_>, m: &str, dst: &Arg, src: &Arg) -> Option<Vec<Variant>
     };
     let mut enc = Enc::new();
     emit_slot(&mut enc, &d, ld_r_n(d.field));
-    enc.imm8(e, src.span);
+    enc.data(cx, 1, e, src.span);
     enc.done()
 }
 
