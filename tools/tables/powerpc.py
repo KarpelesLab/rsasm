@@ -44,7 +44,7 @@ BASE = os.path.join(ROOT, "src", "arch", "powerpc", "insn.rs")
 # ============================================================================
 
 
-def read_binutils():
+def read_binutils(profiles=False):
     """The operand table, name -> {mask, shift, insert, flags}, and the opcode
     entries, each {name, word, mask, cpu, ops}, with every expression
     evaluated."""
@@ -98,7 +98,7 @@ def read_binutils():
             if len(parts) >= 4:
                 ops = [o.strip() for o in m.group(3).split(",") if o.strip() not in ("", "0")]
                 out.append({"name": m.group(1), "word": parts[0], "mask": parts[1],
-                            "cpu": parts[2], "ops": ops})
+                            "cpu": parts[2], "deprecated": parts[3], "ops": ops})
         return out
 
     ops = opcodes(tab_start, pfx_start) + opcodes(pfx_start, vle_start)
@@ -107,6 +107,8 @@ def read_binutils():
     # macro definitions.
     exprs = [e[k] for e in ops for k in ("word", "mask")] + \
         [e[k] for e in entries for k in ("mask", "shift")]
+    if profiles:
+        exprs += [e[k] for e in ops for k in ("cpu", "deprecated")]
     macros = "\n".join(line for line in open(hdr).read().split("\n") + lines[:tab_start]
                        if not line.startswith("#include"))
     probe = macros + "\n" + "\n".join(f"@@@ {e}" for e in exprs) + "\n"
@@ -129,6 +131,9 @@ def read_binutils():
         e["word"], e["mask"] = next(it), next(it)
     for e in entries:
         e["mask"], e["shift"] = next(it), next(it)
+    if profiles:
+        for e in ops:
+            e["required"], e["excluded"] = next(it), next(it)
     return operands, ops
 
 

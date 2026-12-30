@@ -17,6 +17,8 @@
 //! rather than a rewriting pass, so a bad operand is reported against the
 //! mnemonic the programmer actually wrote.
 
+mod classic;
+mod classic_table;
 pub mod encode;
 pub mod insn;
 pub mod operand;
@@ -25,8 +27,8 @@ pub mod reloc;
 pub mod vector;
 
 use crate::arch::{
-    ArchState, Architecture, AsmCtx, Endian, FlatModifier, InsnRequest, ModifierSymbols, Request,
-    Syntax,
+    ArchState, Architecture, AsmCtx, CpuOption, Endian, FlatModifier, InsnRequest, ModifierSymbols,
+    Request, Syntax,
 };
 use crate::dwarf::{CfiTarget, DwarfTarget, Flavor, cfi, numbered_register};
 use crate::lexer::Punct;
@@ -35,13 +37,30 @@ use crate::section::Variant;
 pub const NAMES: &[&str] = &["powerpc", "powerpc64", "powerpc64le"];
 
 pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
+    let mut profile = 0;
     let target = match name {
         "powerpc" | "ppc" | "powerpc32" | "ppc32" => Target::Ppc32,
         "powerpc64" | "ppc64" => Target::Ppc64,
         "powerpc64le" | "ppc64le" | "powerpcle" => Target::Ppc64Le,
-        _ => return None,
+        _ => {
+            if !(name.starts_with("ppc")
+                || name.starts_with("power")
+                || matches!(
+                    name,
+                    "pwr" | "pwr2" | "pwrx" | "booke" | "book-e" | "e300" | "e500" | "e500mc"
+                ))
+            {
+                return None;
+            }
+            profile = classic::profile(name)?;
+            if Some(profile) == classic::profile("620") {
+                Target::Ppc64
+            } else {
+                Target::Ppc32
+            }
+        }
     };
-    Some(Box::new(PowerPc { target }))
+    Some(Box::new(PowerPc { target, profile }))
 }
 
 #[derive(Copy, Clone, PartialEq, Eq)]
@@ -53,6 +72,7 @@ enum Target {
 
 pub struct PowerPc {
     target: Target,
+    profile: u32,
 }
 
 impl PowerPc {
@@ -74,7 +94,33 @@ impl Architecture for PowerPc {
     }
 
     fn aliases(&self) -> &'static [&'static str] {
-        &["ppc", "ppc32", "ppc64", "ppc64le", "powerpc32", "powerpcle"]
+        &[
+            "ppc",
+            "ppc32",
+            "ppc64",
+            "ppc64le",
+            "powerpc32",
+            "powerpcle",
+            "power",
+            "power2",
+            "ppc403",
+            "ppc405",
+            "ppc440",
+            "ppc460",
+            "ppc601",
+            "ppc603",
+            "ppc604",
+            "ppc620",
+            "ppc750",
+            "ppc750cl",
+            "ppc7400",
+            "ppc7450",
+            "ppc860",
+            "booke",
+            "e300",
+            "e500",
+            "e500mc",
+        ]
     }
 
     fn endian(&self) -> Endian {
@@ -93,11 +139,65 @@ impl Architecture for PowerPc {
             bits: self.bits(),
             syntax: Syntax::Att,
             features: 0,
-            cpu_features: [0; 3],
+            cpu_features: [u64::from(self.profile), 0, 0],
             intel_register_prefix: false,
             used: 0,
             private: 0,
         }
+    }
+
+    fn selects_cpu(&self, state: &mut ArchState, name: &str, _cpu: bool) -> Result<bool, String> {
+        let Some(profile) = classic::profile(name) else {
+            return Ok(false);
+        };
+        if Some(profile) == classic::profile("620") && self.bits() == 32 {
+            return Err("select -a ppc620 for 64-bit PowerPC 620 code".into());
+        }
+        state.cpu_features[0] = u64::from(profile);
+        Ok(true)
+    }
+
+    fn select_option(
+        &self,
+        state: &mut ArchState,
+        opt: CpuOption,
+        name: &str,
+    ) -> Result<(), String> {
+        if opt == CpuOption::Fpu {
+            return Err("PowerPC floating-point support follows the selected CPU".into());
+        }
+        if !self.selects_cpu(state, &name.to_ascii_lowercase(), true)? {
+            return Err(format!("unknown PowerPC CPU `{name}`"));
+        }
+        Ok(())
+    }
+
+    fn directive(
+        &self,
+        cx: &mut AsmCtx<'_>,
+        name: &str,
+        cur: &mut crate::cursor::Cursor<'_>,
+    ) -> bool {
+        use crate::lexer::TokKind;
+        if name != ".machine" {
+            return false;
+        }
+        let token = cur.advance();
+        let model = match token.kind {
+            TokKind::Ident(n) => cx.name(n).to_string(),
+            TokKind::Str(n) => String::from_utf8_lossy(cx.pool.get(n)).into_owned(),
+            TokKind::Int(n) => n.to_string(),
+            _ => {
+                cx.error(token.span, "expected a PowerPC CPU name");
+                return true;
+            }
+        };
+        if !cur.at_end() {
+            cx.error(cur.remaining_span(), "unexpected tokens after CPU name");
+        } else if let Err(e) = self.select_option(cx.state, CpuOption::Cpu, &model) {
+            cx.error(token.span, e);
+        }
+        true
     }
 
     /// PowerPC has one operand syntax. Refusing Intel here keeps an
@@ -241,11 +341,17 @@ impl Architecture for PowerPc {
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
         let mnemonic = cx.name(req.mnemonic).to_ascii_lowercase();
-        let Some(resolved) = insn::lookup(&mnemonic) else {
-            cx.error(
-                req.mnemonic_span,
-                format!("unknown instruction `{mnemonic}`"),
-            );
+        let Some(resolved) =
+            classic::lookup(cx.state, &mnemonic, req.cursor().split_commas().len())
+        else {
+            let message = if let Some(model) = classic::selected(cx.state)
+                && classic::known(&mnemonic)
+            {
+                format!("`{mnemonic}` is not available on {model}")
+            } else {
+                format!("unknown instruction `{mnemonic}`")
+            };
+            cx.error(req.mnemonic_span, message);
             return None;
         };
 

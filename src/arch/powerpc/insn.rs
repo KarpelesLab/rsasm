@@ -32,6 +32,19 @@ pub enum F {
     /// One GPR written into both 6:10 and 16:20, which is how `mr rA, rS`
     /// becomes `or rA, rS, rS`.
     RtRb,
+    /// Duplicate a GPR into RA and RB (SPE EVMR/EVNOT).
+    RaRb,
+    /// SPE EVSEL's condition field in the bottom three bits.
+    CrfLo,
+    /// Displaced memory operand with a five-bit SPE element index.
+    MemSpe(u8),
+    /// Paired-single displacement in the low 12 bits.
+    MemPs,
+    /// BAT pair index and general SPR bank selector.
+    SprBat,
+    SprG,
+    /// String transfer count, with zero denoting 32 bytes.
+    ByteCount,
     /// FPR in bits 6:10, 11:15, 16:20 and 21:25.
     Ft,
     Fa,
@@ -203,6 +216,8 @@ pub enum Rot {
 /// Extended rotate mnemonics taking a field width `n` and a start bit `b`.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Rot2 {
+    Clrlslwi,
+    Clrlsldi,
     Extlwi,
     Extrwi,
     Inslwi,
@@ -429,6 +444,8 @@ static DEFS: &[Def] = &[
     d("rotlwi",  op(21), &[Ra, Rt, RotN(Rotlwi)], RC),
     d("rotrwi",  op(21), &[Ra, Rt, RotN(Rotrwi)], RC),
     d("rotlw",   op(23) | (31 << 1), &[Ra, Rt, Rb], RC),
+    d("clrlslwi", op(21), &[Ra, Rt, RotNB(Clrlslwi)], RC),
+    d("clrlsldi", op(30) | (2 << 2), &[Ra, Rt, RotNB(Clrlsldi)], RC | P64),
     d("extlwi",  op(21), &[Ra, Rt, RotNB(Extlwi)], RC),
     d("extrwi",  op(21), &[Ra, Rt, RotNB(Extrwi)], RC),
     d("inslwi",  op(20), &[Ra, Rt, RotNB(Inslwi)], RC),

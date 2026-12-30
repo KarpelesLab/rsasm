@@ -109,6 +109,23 @@ impl<'c, 'a> Encoder<'c, 'a> {
         for (f, group) in groups {
             self.field(f, group);
         }
+        if !self.failed && matches!(self.mnemonic, "lswi" | "lswx") {
+            let rt = (self.word >> RT) & 31;
+            let ra = (self.word >> RA) & 31;
+            let rb = (self.word >> RB) & 31;
+            let overlap = if self.mnemonic == "lswx" {
+                rt == ra || rt == rb
+            } else {
+                // NB=0 transfers 32 bytes. The register sequence wraps at R31.
+                let count = if rb == 0 { 32 } else { rb };
+                (ra + 32 - rt) % 32 < count.div_ceil(4)
+            };
+            if overlap {
+                self.cx
+                    .error(span, "string load would overwrite an address register");
+                self.failed = true;
+            }
+        }
         if r.def.ops.contains(&F::Pcrel) {
             self.check_pcrel(span);
         }
@@ -199,6 +216,40 @@ impl<'c, 'a> Encoder<'c, 'a> {
                 self.put(RT, v);
                 self.put(RB, v);
             }
+            F::RaRb => {
+                let v = self.gpr(op);
+                self.put(RA, v);
+                self.put(RB, v);
+            }
+            F::CrfLo => {
+                let v = self.crf(op);
+                self.put(0, v);
+            }
+            F::SprBat => {
+                let v = self.small(op, 3, "BAT index");
+                self.put(17, v);
+            }
+            F::SprG => {
+                let max = if super::classic::supports_extra_sprg(self.cx.state) {
+                    7
+                } else {
+                    3
+                };
+                if let Some(n) = self.small(op, max, "SPRG index") {
+                    // SPRG4..7 read through the non-privileged aliases.
+                    if n < 4 || self.mnemonic == "mtsprg" {
+                        self.word |= 0x10_0000;
+                    }
+                    self.put(16, Some(n));
+                }
+            }
+            F::ByteCount => match self.small(op, 32, "byte count") {
+                Some(0) => self.reject(op, "byte count must be 1 to 32"),
+                Some(n) => self.put(11, Some(n & 31)),
+                None => {}
+            },
+            F::MemSpe(step) => self.short_memory(op, step),
+            F::MemPs => self.short_memory(op, 1),
             F::Ft => {
                 let v = self.fpr(op);
                 self.put(RT, v);
@@ -306,6 +357,11 @@ impl<'c, 'a> Encoder<'c, 'a> {
             }
             F::Crm => {
                 let v = self.small(op, 255, "CR mask");
+                if matches!(self.mnemonic, "mfocrf" | "mtocrf")
+                    && v.is_some_and(|mask| mask.count_ones() != 1)
+                {
+                    self.reject(op, "a single CR field must be selected");
+                }
                 self.put(CRM, v);
             }
             F::Flm => {
@@ -322,6 +378,9 @@ impl<'c, 'a> Encoder<'c, 'a> {
             }
             F::Spr => {
                 if let Some(n) = self.spr(op) {
+                    if self.mnemonic == "mftb" && !matches!(n, 268 | 269) {
+                        self.reject(op, "the time base register must be 268 or 269");
+                    }
                     // The ten-bit SPR number is stored with its two five-bit
                     // halves swapped, a quirk inherited from POWER.
                     self.word |= ((((n & 0x1f) << 5) | (n >> 5)) as u64) << SPRF;
@@ -752,6 +811,48 @@ impl<'c, 'a> Encoder<'c, 'a> {
                     ),
                 );
             }
+        }
+    }
+
+    /// Paired-single accesses take a signed byte displacement. SPE
+    /// accesses use an unsigned five-bit displacement in units of step.
+    fn short_memory(&mut self, op: &Operand, step: u8) {
+        let OperandKind::Mem(Mem {
+            disp,
+            base,
+            base_span,
+        }) = op.kind
+        else {
+            self.expected(op, "a memory operand of the form `d(rA)`");
+            return;
+        };
+        let v = self.gpr(&Operand {
+            kind: OperandKind::Value(base),
+            span: base_span,
+        });
+        self.put(RA, v);
+        let Some(e) = disp else { return };
+        let Some(displacement) = self.cx.constant(e) else {
+            self.reject(op, "a constant displacement is required");
+            return;
+        };
+        let unit = i64::from(step);
+        if step == 1 {
+            if !(-2048..=2047).contains(&displacement) {
+                self.reject(op, "paired-single displacement must be -2048 to 2047");
+                return;
+            }
+            self.word |= displacement as u64 & 0xfff;
+        } else if displacement % unit != 0 || !(0..=31 * unit).contains(&displacement) {
+            self.reject(
+                op,
+                format!(
+                    "SPE displacement must be a multiple of {unit} in 0..={}",
+                    31 * unit
+                ),
+            );
+        } else {
+            self.word |= ((displacement / unit) as u64) << 11;
         }
     }
 
@@ -1803,9 +1904,15 @@ fn rot1(kind: Rot, n: i64) -> Result<RotFields, String> {
 /// `b`, counting from the most significant bit as the ISA does.
 fn rot2(kind: Rot2, n: i64, b: i64) -> Result<RotFields, String> {
     use Rot2::*;
-    let wide = matches!(kind, Extldi | Extrdi | Insrdi);
+    let wide = matches!(kind, Extldi | Extrdi | Insrdi | Clrlsldi);
     let w: i64 = if wide { 64 } else { 32 };
-    if !(1..=w).contains(&n) {
+    // CLRLSL takes the number of high bits to clear followed by a
+    // shift count. Both are independent unsigned fields.
+    if matches!(kind, Clrlslwi | Clrlsldi) {
+        if !(0..w).contains(&n) || !(0..w).contains(&b) {
+            return Err(format!("clear and shift counts must be 0 to {}", w - 1));
+        }
+    } else if !(1..=w).contains(&n) {
         return Err(format!("field width {n} is out of range: must be 1 to {w}"));
     }
     if !(0..w).contains(&b) {
@@ -1814,13 +1921,22 @@ fn rot2(kind: Rot2, n: i64, b: i64) -> Result<RotFields, String> {
             w - 1
         ));
     }
-    if n + b > w {
+    if !matches!(kind, Clrlslwi | Clrlsldi) && n + b > w {
         return Err(format!(
             "a {n}-bit field starting at bit {b} runs past the end of a {w}-bit register"
         ));
     }
     let (n, b, w) = (n as u32, b as u32, w as u32);
     Ok(match kind {
+        Clrlslwi => RotFields::M {
+            sh: b,
+            mb: (n + w - b) % w,
+            me: 31 - b,
+        },
+        Clrlsldi => RotFields::Md {
+            sh: b,
+            m: (n + w - b) % w,
+        },
         Extlwi => RotFields::M {
             sh: b,
             mb: 0,
