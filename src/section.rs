@@ -356,6 +356,16 @@ pub enum RelocSymbol {
 }
 
 impl FixupKind {
+    /// Intel 8080/8085 Assembly Language Programming Manual, p. 2-15.
+    /// Accept -256..255, including the 16-bit two's-complement values
+    /// produced by word operators such as `NOT 0FFH`.
+    pub(crate) fn intel_byte() -> FixupKind {
+        Self::data(1)
+            .with_field(16, 1)
+            .accepting(|v| matches!(v, -256..=255 | 0xff00..=0xffff))
+            .with_range_hint("expected an Intel byte in -256..255 or 0xff00..0xffff")
+    }
+
     pub fn data(size: u8) -> FixupKind {
         FixupKind {
             size,

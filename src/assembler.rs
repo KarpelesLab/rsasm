@@ -2146,6 +2146,8 @@ impl Assembler {
             star_is_here: self.options.dialect.star_is_here(),
             dialect: self.options.dialect,
             bit_dot: self.arch.bit_addressing(),
+            intel_words: self.options.dialect == Dialect::EightBit
+                && self.arch.intel_word_operators(),
             strings: Some(&self.pool),
             paren_modifiers: suffixes,
             upper_modifiers: self.arch.uppercase_modifiers(),
@@ -2544,6 +2546,7 @@ impl Assembler {
             dialect,
             format: options.format,
             bit_dot,
+            intel_words: dialect == Dialect::EightBit && arch.intel_word_operators(),
             upper_modifiers,
             implicit_it,
             implicit_it_here,

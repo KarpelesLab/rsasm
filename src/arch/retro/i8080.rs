@@ -198,7 +198,7 @@ fn encode(
                     return common::bad_operands(cx, span, m);
                 };
                 let mut enc = Enc::op(&[z80::ld_r_n(r)]);
-                enc.imm8(e, n.span);
+                enc.intel_imm8(cx, e, n.span);
                 enc.done()
             }
             _ => common::bad_operands(cx, span, m),
@@ -321,7 +321,7 @@ fn byte_operand(
         return common::bad_operands(cx, span, m);
     };
     let mut enc = Enc::op(&[opcode]);
-    enc.imm8(e, arg.span);
+    enc.intel_imm8(cx, e, arg.span);
     enc.done()
 }
 

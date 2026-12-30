@@ -52,6 +52,15 @@ impl Enc {
         self.field(1, e, FixupKind::data(1), span);
     }
 
+    /// An 8080/8085 immediate, with the source dialect's byte range.
+    pub fn intel_imm8(&mut self, cx: &AsmCtx<'_>, e: ExprRef, span: Span) {
+        if cx.intel_words {
+            self.field(1, e, FixupKind::intel_byte(), span);
+        } else {
+            self.imm8(e, span);
+        }
+    }
+
     /// An 8-bit address with no negative spelling: an MCS-51 direct or bit
     /// address, where `-1` is refused rather than read as FFH.
     pub fn addr8(&mut self, e: ExprRef, span: Span) {

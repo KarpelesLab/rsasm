@@ -687,6 +687,8 @@ pub struct AsmCtx<'a> {
     /// [`Architecture::bit_addressing`] for the active backend, which decides
     /// whether `P1.3` in an expression is a bit address.
     pub bit_dot: bool,
+    /// Whether to read Intel 8080/8085 word operators in this source.
+    pub(crate) intel_words: bool,
     /// [`Architecture::uppercase_modifiers`] for the active backend, which
     /// decides whether `x@tlsgd` names a relocation modifier at all.
     pub upper_modifiers: bool,
@@ -759,6 +761,7 @@ impl AsmCtx<'_> {
             star_is_here: self.dialect.star_is_here(),
             dialect: self.dialect,
             bit_dot: self.bit_dot,
+            intel_words: self.intel_words,
             strings: Some(self.pool),
             paren_modifiers: &[],
             upper_modifiers: self.upper_modifiers,
@@ -1980,6 +1983,12 @@ pub trait Architecture {
     /// does on the MCS-51; see `expr::BinOp::BitAddr`. Off
     /// everywhere else, so `.` keeps its usual meaning.
     fn bit_addressing(&self) -> bool {
+        false
+    }
+
+    /// Whether the 8-bit dialect uses Intel's 16-bit word operators and
+    /// byte operand range, as on the 8080 and 8085.
+    fn intel_word_operators(&self) -> bool {
         false
     }
 }

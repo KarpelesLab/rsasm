@@ -114,8 +114,11 @@ $ rsasm -a z80 -f bin --hex hello.asm
 - **The location counter in a data list is each item's address**: `.word
   *, *` is two different values, as in ca65, vasm and GNU as. AS keeps the
   statement's address.
-- A comparison is 1 when true, as in ca65 and AS; GNU as and vasm give -1.
-  The operators have C's precedence, where ca65 binds `&` as tightly as `*`.
+- Punctuation comparisons such as `=` give 1 when true, as in ca65 and AS.
+  These operators have C's precedence, where ca65 binds `&` as tightly as `*`.
+- [8080 and 8085 source](retro-variants.md#z80-family) also accepts Intel's
+  word operators. For example, `MVI A,HIGH target` loads the high byte of
+  an address and `IF size GT 255` tests an unsigned 16-bit value.
 
 The 8051 adds what its source needs, with AS as the reference and SDCC's
 sdas8051 as the second:

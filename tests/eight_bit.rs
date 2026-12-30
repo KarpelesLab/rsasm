@@ -1,6 +1,6 @@
 //! The 8-bit dialect, which the 6502, Z80 and 8080 backends read by default.
 //!
-//! Every expected image here was produced by the reference assembler named in
+//! Reference images were produced by the reference assembler named in
 //! its case, from the same source, by `tools/xas-diff/run.sh`'s recipes:
 //! cc65's ca65 with ld65 for the 6502, GNU as for the Z80 linked at address 0,
 //! vasm's oldstyle syntax for both, and the Macro Assembler AS with p2bin for
@@ -577,4 +577,78 @@ fn ca65_labels_have_local_visibility_and_require_definitions() {
         let report = asm.diags.render(&asm.sm, false);
         assert!(report.contains("undefined local label"), "{report}");
     }
+}
+
+#[test]
+fn intel_word_operators() {
+    // Intel 8080/8085 Assembly Language Programming Manual, 9800301-04,
+    // pp. 2-12 to 2-16. AS uses different expression spellings.
+    for cpu in ["i8080", "i8085"] {
+        check(
+            cpu,
+            &[
+                Case {
+                    name: "forward label, byte extraction, location and composition",
+                    reference: "Intel",
+                    src: r#"        ORG 1200H
+        MVI A,HIGH target
+        MVI B,LoW target
+        LXI H,(HIGH target) SHL 8 OR low target
+target: DB HIGH $, LOW $
+flags   EQU NOT 0FFH
+        MVI C,flags
+        OUT -256
+        ADI 0FFFFH
+"#,
+                    bytes: "3e 12 06 07 21 07 12 12 08 0e 00 d3 00 c6 ff",
+                },
+                Case {
+                    name: "Intel precedence and 16-bit logical shifts",
+                    reference: "Intel",
+                    src: r#"        DB 1+2 SHL 3, 8 SHR 2 * 3, 1 OR 3 XOR 1, 15 XOR 7 AND 4
+        DW NOT 1 EQ 2, NOT 2 EQ 2, NOT 0 AND 7
+        DW -1 SHR 1, -1 MOD 10, 0FFFFH SHL 8, 1 SHL 16, -1 SHR 16
+"#,
+                    bytes: "11 06 02 0b ff ff 00 00 07 00 ff 7f 05 00 00 ff 00 00 00 00",
+                },
+                Case {
+                    name: "Intel comparisons use magnitude and set all 16 bits",
+                    reference: "Intel",
+                    src: r#"        DW -1 GT 0, 0 LT -1, -1 EQ 0FFFFH, 1 LE 1, 2 GE 3, 1 NE 2
+        DB (4=4), (4 EQ 4), NOT 0FFH
+        IF (2 SHL 2) GE 8
+        DB 19
+        ENDIF
+"#,
+                    bytes: "ff ff ff ff ff ff ff ff 00 00 ff ff 01 ff 00 13",
+                },
+                Case {
+                    name: "word operator spellings alone can still refer to symbols",
+                    reference: "8bit",
+                    src: "high EQU 3\nlow EQU 4\n DB high,low\n",
+                    bytes: "03 04",
+                },
+            ],
+        );
+        for operand in ["-257", "256", "0FEFFH", "10000H", "1 SHL 8"] {
+            errors(cpu, &format!(" MVI A,{operand}\n"));
+            errors(cpu, &format!(" DB {operand}\n"));
+        }
+        assert!(errors(cpu, " DW 7 MOD 0\n").contains("remainder by zero"));
+    }
+}
+
+#[test]
+fn intel_words_are_scoped_to_the_intel_8bit_dialect() {
+    errors("z80", " db 4 SHL 1\n");
+    errors("6502", " .byte NOT 100\n");
+    let mut asm = Assembler::new(
+        arch::lookup("i8080").unwrap(),
+        Options::new()
+            .with_dialect(rsasm::lexer::Dialect::Gas)
+            .with_relocatable(false),
+    );
+    asm.assemble_str("gas.s", " mvi a,HIGH 512\n");
+    asm.finish();
+    assert!(asm.diags.has_errors());
 }

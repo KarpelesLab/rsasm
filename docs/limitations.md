@@ -191,8 +191,9 @@ and the relevant format guide before using compiler-generated input.
 - The [Motorola 8-bit targets](motorola.md) omit vasm's optional
   optimizer switches. HC12 uses the original CPU12 move rules.
 - [6502 variants](retro-variants.md) lack ca65’s `.proc`, `.scope` and `.struct`.
-- 8080: Intel's word operators (`AND`, `SHR`, `HIGH`, `MOD`), which AS does
-  not read either
+- The [8080 and 8085](retro-variants.md#z80-family) support Intel word
+  operators. The macro-only `NUL` operator is missing, and ordinary arithmetic
+  uses rsasm’s full expression width without Intel’s implicit 16-bit wrap.
 - 8051: the 8052's timer 2 names and the extended parts (80C320, 80C390,
   80251 and the rest); address spaces for `DATA`, `BIT`, `CODE` and the other
   defining words, which define plain values; and ASM51's controls

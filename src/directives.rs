@@ -413,6 +413,7 @@ impl Assembler {
             dialect,
             format: options.format,
             bit_dot,
+            intel_words: dialect == Dialect::EightBit && arch.intel_word_operators(),
             upper_modifiers,
             implicit_it,
             implicit_it_here,
@@ -652,7 +653,14 @@ impl Assembler {
         }
         self.bind_here_to_item(e);
         let mut reloc = self.arch.data_reloc(size, false).unwrap_or(0);
-        let mut kind = crate::section::FixupKind::data(size);
+        let mut kind = if size == 1
+            && self.options.dialect == Dialect::EightBit
+            && self.arch.intel_word_operators()
+        {
+            crate::section::FixupKind::intel_byte()
+        } else {
+            crate::section::FixupKind::data(size)
+        };
         // A modifier the target does not recognise used to fall back to the
         // plain data relocation, so `.long foo@got` quietly became an
         // absolute reference to `foo`. That is a different program, so it is

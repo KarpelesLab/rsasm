@@ -282,6 +282,10 @@ impl Architecture for Retro {
         }
     }
 
+    fn intel_word_operators(&self) -> bool {
+        matches!(self, I8080 | I8085)
+    }
+
     fn bit_addressing(&self) -> bool {
         // Only the MCS-51 numbers bit addresses, so only there does `P1.3`
         // mean one; see [`mcs51`].

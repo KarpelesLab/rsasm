@@ -154,6 +154,16 @@ in memory and copies the result into A. `RES` and `SET` support the same
 writeback, while `BIT` only tests flags. GNU as enables these forms with
 `-march=z80+xdcb`. The undocumented `SLL` also accepts `SLI` and `SL1`.
 
+The 8080 and 8085 accept Intel's case-insensitive word operators in the
+`8bit` dialect. In decreasing precedence, the groups are `HIGH LOW`,
+`MOD SHL SHR` (with `* /`), addition and subtraction, `EQ NE LT LE GT GE`,
+`NOT`, `AND`, then `OR XOR`. Word comparisons treat their inputs as unsigned
+16-bit values and return `0FFFFH` for true or 0 for false. Shifts insert
+zeros and discard bits shifted out of the word. Byte operands accept
+−256 through 255, including the 16-bit spellings `0FF00H` through `0FFFFH`.
+See Intel’s [8080/8085 Assembly Language Programming Manual](https://bitsavers.trailing-edge.com/components/intel/MCS80/9800301D_8080_8085_Assembly_Language_Programming_Manual_May81.pdf),
+pages 2-12 through 2-16.
+
 The 8085 additionally accepts `DSUB`, `ARHL`, `RDEL`, `LDHI`, `LDSI`,
 `RSTV`, `SHLX`, `LHLX`, `JX5` and `JNX5`. The last two also accept
 `JK` and `JNK`. These are undocumented silicon operations, and code

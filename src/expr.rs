@@ -722,6 +722,8 @@ pub struct ExprParser<'a> {
     /// see [`BinOp::BitAddr`]. Only a backend that has bit addressing asks
     /// for it, so `.` keeps its usual meaning everywhere else.
     pub bit_dot: bool,
+    /// Intel 8080/8085 word operators, enabled only in the 8-bit dialect.
+    pub intel_words: bool,
     /// The string literals, where a quoted string can stand for a number: in
     /// NASM, `'ab'` is `0x6261`.
     pub strings: Option<&'a crate::lexer::LitPool>,
@@ -788,31 +790,75 @@ impl<'a> ExprParser<'a> {
         Some(self.arena.alloc(ExprKind::Modifier(name, e), span))
     }
 
+    fn intel_binop(&self, cur: &Cursor<'_>) -> Option<BinOp> {
+        if !self.intel_words {
+            return None;
+        }
+        let word = self.interner.get(cur.peek().ident()?);
+        use BinOp::*;
+        [
+            ("MOD", Rem),
+            ("SHL", Shl),
+            ("SHR", Shr),
+            ("EQ", Eq),
+            ("NE", Ne),
+            ("LT", Lt),
+            ("LE", Le),
+            ("GT", Gt),
+            ("GE", Ge),
+            ("AND", And),
+            ("OR", Or),
+            ("XOR", Xor),
+        ]
+        .into_iter()
+        .find_map(|(name, op)| word.eq_ignore_ascii_case(name).then_some(op))
+    }
+
+    /// Intel word operators work on unsigned 16-bit terms. Keep the
+    /// extraction in the tree so forward references work like constants.
+    fn intel_word(&mut self, e: ExprRef) -> ExprRef {
+        self.arena
+            .alloc(ExprKind::Unary(UnOp::LowW, e), self.arena.span(e))
+    }
+
     fn parse_bp(&mut self, cur: &mut Cursor<'_>, min_prec: u8) -> Option<ExprRef> {
         let mut lhs = self.parse_prefix(cur)?;
         // A modifier binds to the term it follows, so `foo@GOT+4` is the
         // symbol's GOT entry plus four.
         lhs = self.parse_postfix(cur, lhs);
-        while let Some(op) = peek_binop(cur, self.dialect) {
-            let prec = op.precedence(self.dialect);
+        while let Some(op) = peek_binop(cur, self.dialect).or_else(|| self.intel_binop(cur)) {
+            let intel = cur.peek().ident().is_some();
+            // Intel 8080/8085 manual, pp. 2-15 to 2-16. SHL and SHR
+            // share the multiplicative tier, unlike << and >>.
+            let prec = if intel && matches!(op, BinOp::Shl | BinOp::Shr) {
+                BinOp::Mul.precedence(self.dialect)
+            } else {
+                op.precedence(self.dialect)
+            };
             if prec < min_prec {
                 break;
             }
             cur.advance();
             // All operators here are left-associative.
-            let rhs = self.parse_bp(cur, prec + 1)?;
+            let mut rhs = self.parse_bp(cur, prec + 1)?;
+            if intel && !matches!(op, BinOp::And | BinOp::Or | BinOp::Xor) {
+                lhs = self.intel_word(lhs);
+                rhs = self.intel_word(rhs);
+            }
             let span = self.arena.span(lhs).to(self.arena.span(rhs));
             lhs = self.arena.alloc(ExprKind::Binary(op, lhs, rhs), span);
-            // GNU as, and llvm-mc with it, make a true comparison -1 rather
-            // than 1 (`!`, `&&` and `||` still give 1); NASM, the Renesas
-            // assemblers and the 8-bit ones give 1.
-            if self.dialect == Dialect::Gas
+            // GAS comparisons and Intel's relational words set every
+            // bit on success. The 8-bit punctuation operators still give 1.
+            if (self.dialect == Dialect::Gas || intel)
                 && matches!(
                     op,
                     BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge
                 )
             {
                 lhs = self.arena.alloc(ExprKind::Unary(UnOp::Neg, lhs), span);
+            }
+            if intel && !matches!(op, BinOp::Rem | BinOp::Shr) {
+                lhs = self.intel_word(lhs);
             }
         }
         Some(self.parse_postfix(cur, lhs))
@@ -968,6 +1014,30 @@ impl<'a> ExprParser<'a> {
             TokKind::Punct(Punct::Lt) if self.dialect == Dialect::EightBit => Some(UnOp::Low),
             TokKind::Punct(Punct::Gt) if self.dialect == Dialect::EightBit => Some(UnOp::High),
             TokKind::Punct(Punct::Caret) if self.dialect == Dialect::EightBit => Some(UnOp::Bank),
+            TokKind::Ident(n)
+                if self.intel_words
+                    && (starts_term(cur.nth(1).kind)
+                        || matches!(
+                            cur.nth(1).kind,
+                            TokKind::Punct(Punct::Dollar | Punct::Star)
+                        )) =>
+            {
+                let name = self.interner.get(n);
+                if name.eq_ignore_ascii_case("HIGH") {
+                    Some(UnOp::High)
+                } else if name.eq_ignore_ascii_case("LOW") {
+                    Some(UnOp::Low)
+                } else if name.eq_ignore_ascii_case("NOT") {
+                    cur.advance();
+                    // NOT binds below comparisons and above AND.
+                    let inner = self.parse_bp(cur, BinOp::Eq.precedence(self.dialect))?;
+                    let span = tok.span.to(self.arena.span(inner));
+                    let result = self.arena.alloc(ExprKind::Unary(UnOp::Not, inner), span);
+                    return Some(self.intel_word(result));
+                } else {
+                    None
+                }
+            }
             TokKind::Ident(n)
                 if (self.dialect.is_cc() || self.dialect == Dialect::CcRx)
                     && starts_term(cur.nth(1).kind) =>
@@ -1307,6 +1377,7 @@ mod tests {
                 star_is_here: false,
                 dialect: Dialect::Gas,
                 bit_dot: false,
+                intel_words: false,
                 strings: None,
                 paren_modifiers: &[],
                 upper_modifiers: false,
