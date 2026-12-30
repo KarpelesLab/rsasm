@@ -304,6 +304,19 @@ fn ca65_cpu_selection_switches_only_within_the_mos_family() {
     errors("65c02", ".p02\nstz $12\n");
     errors("6502", ".setcpu \"Z80\"\n");
     errors("z80", ".pc02\n");
+    let asm = assemble(
+        "6502",
+        ".p816\n.a16\nlda #$4321\n.setcpu \"65816\"\nlda #$21\n.setcpu \"hu6280\"\nlda $2012\n.p02\nlda $2012\n",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(
+        hex(&asm.section_bytes(SectionId(0))),
+        "a9 21 43 a9 21 a5 12 ad 12 20"
+    );
 }
 
 #[test]

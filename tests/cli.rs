@@ -69,3 +69,15 @@ fn flat_targets_report_the_format_before_a_relocation_failure() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("-f bin"));
 }
+
+#[test]
+fn advertised_targets_are_unique_and_selectable() {
+    let mut names = std::collections::HashSet::new();
+    for name in rsasm::arch::available() {
+        assert!(names.insert(name), "duplicate --list-arch entry {name}");
+        assert!(
+            rsasm::arch::lookup(name).is_some(),
+            "unrecognized --list-arch entry {name}"
+        );
+    }
+}

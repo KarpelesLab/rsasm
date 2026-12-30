@@ -300,3 +300,15 @@ fn flat_only_targets_cannot_emit_an_elf_with_no_machine() {
         assert!(err.to_string().contains("-f bin"), "{cpu}: {err}");
     }
 }
+
+#[test]
+fn aligned_instruction_labels_follow_embedded_bytes() {
+    check("pdp11", ".byte 1\nentry: br entry\n", "01 a0 ff 01");
+    check("jaguar-dsp", ".byte 1\nentry: jr entry\n", "01 e4 d7 e0");
+    check(
+        "tr3200",
+        ".byte 1\nentry: rjmp entry\n",
+        "01 00 00 00 ff ff bf 27",
+    );
+    check("sweet16", "db 1\nentry: br entry\n", "01 01 fe");
+}

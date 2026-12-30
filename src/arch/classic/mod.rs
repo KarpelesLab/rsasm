@@ -23,6 +23,7 @@ pub(super) struct Target {
     aliases: &'static [&'static str],
     endian: Endian,
     bytes: u8,
+    alignment: u8,
     padding: &'static [u8],
     encode: Encoder,
     mnemonic: Option<fn(&str) -> bool>,
@@ -31,6 +32,7 @@ pub(super) struct Target {
 pub(super) const TARGETS: &[Target] = &[
     Target {
         name: "unsp",
+        alignment: 2,
         aliases: &[
             "unsp1.0",
             "unsp10",
@@ -48,6 +50,7 @@ pub(super) const TARGETS: &[Target] = &[
     },
     Target {
         name: "unsp11",
+        alignment: 2,
         aliases: &["unsp1.1", "unsp-1.1", "unsp-v1.1"],
         endian: Endian::Little,
         bytes: 4,
@@ -57,6 +60,7 @@ pub(super) const TARGETS: &[Target] = &[
     },
     Target {
         name: "spc700",
+        alignment: 1,
         aliases: &["spc-700", "sony-spc700", "smp"],
         endian: Endian::Little,
         bytes: 2,
@@ -66,6 +70,7 @@ pub(super) const TARGETS: &[Target] = &[
     },
     Target {
         name: "pdp11",
+        alignment: 2,
         aliases: &["pdp-11", "dec-pdp11"],
         endian: Endian::Little,
         bytes: 2,
@@ -75,6 +80,7 @@ pub(super) const TARGETS: &[Target] = &[
     },
     Target {
         name: "jaguar-gpu",
+        alignment: 2,
         aliases: &["jaguar", "jagrisc", "jaggpu", "jaguar_gpu", "tom"],
         endian: Endian::Big,
         bytes: 4,
@@ -84,6 +90,7 @@ pub(super) const TARGETS: &[Target] = &[
     },
     Target {
         name: "jaguar-dsp",
+        alignment: 2,
         aliases: &["jagdsp", "jaguar_dsp", "jerry"],
         endian: Endian::Big,
         bytes: 4,
@@ -93,6 +100,7 @@ pub(super) const TARGETS: &[Target] = &[
     },
     Target {
         name: "tr3200",
+        alignment: 4,
         aliases: &[],
         endian: Endian::Little,
         bytes: 4,
@@ -102,6 +110,7 @@ pub(super) const TARGETS: &[Target] = &[
     },
     Target {
         name: "sweet16",
+        alignment: 1,
         aliases: &["sweet-16"],
         endian: Endian::Little,
         bytes: 2,
@@ -200,8 +209,8 @@ impl Architecture for Target {
     fn assemble(&self, cx: &mut AsmCtx<'_>, i: &InsnRequest<'_>) -> Encoding {
         let m = cx.name(i.mnemonic).to_ascii_lowercase();
         let variants = (self.encode)(cx, i, &m)?;
-        if self.mnemonic.is_none() {
-            let align = self.padding.len() as u64;
+        if self.alignment > 1 {
+            let align = u64::from(self.alignment);
             cx.requests.push(super::Request::AlignCode {
                 align,
                 max_skip: align - 1,
