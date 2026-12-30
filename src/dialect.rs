@@ -209,7 +209,7 @@ pub(crate) fn lookup_dotted(dialect: Dialect, word: &str) -> Option<Alias> {
         "bankbytes" => ByteOf(16),
         "export" | "exportzp" | "globalzp" => Gas(".globl"),
         "import" | "importzp" => Extern,
-        "setcpu" | "p02" => SetCpu,
+        "setcpu" | "p02" | "pc02" | "p816" => SetCpu,
         _ => return lookup(dialect, word),
     })
 }
@@ -446,9 +446,8 @@ impl Assembler {
         }
     }
 
-    /// `.setcpu "6502"` and `.p02`. Only the NMOS 6502's documented
-    /// instructions are implemented, so any other choice is refused rather
-    /// than quietly assembling a different instruction set.
+    /// ca65 CPU selectors change the active MOS instruction set and reset
+    /// CPU-specific state, including direct page and immediate widths.
     fn alias_setcpu(&mut self, stmt: &Statement, cur: &mut Cursor<'_>) {
         let word = stmt
             .toks
@@ -456,26 +455,34 @@ impl Assembler {
             .and_then(|t| t.ident())
             .map(|n| self.interner.get(n).to_ascii_lowercase())
             .unwrap_or_default();
-        if word == ".p02" {
-            return;
-        }
-        let tok = cur.peek();
-        let TokKind::Str(i) = tok.kind else {
-            self.diags
-                .error(tok.span, "expected a CPU name in double quotes");
-            cur.set_pos(cur.all().len());
-            return;
+        let name = match word.as_str() {
+            ".p02" => "6502".into(),
+            ".pc02" => "65c02".into(),
+            ".p816" => "65816".into(),
+            _ => {
+                let tok = cur.peek();
+                let TokKind::Str(i) = tok.kind else {
+                    self.diags
+                        .error(tok.span, "expected a CPU name in double quotes");
+                    cur.set_pos(cur.all().len());
+                    return;
+                };
+                cur.advance();
+                String::from_utf8_lossy(self.pool.get(i)).into_owned()
+            }
         };
-        cur.advance();
-        let name = String::from_utf8_lossy(self.pool.get(i)).into_owned();
-        if name != "6502" || self.arch.name() != "6502" {
-            self.diags.error(
-                tok.span,
-                format!(
-                    "`.setcpu \"{name}\"` is not supported; only the NMOS 6502's documented \
-                     instruction set is"
-                ),
-            );
+        let mos = |cpu: &str| {
+            matches!(
+                cpu,
+                "6502" | "65c02" | "65ce02" | "6502dtv" | "45gs02" | "huc6280" | "65802" | "65816"
+            )
+        };
+        match crate::arch::lookup(&name) {
+            Some(a) if mos(self.arch.name()) && mos(a.name()) => self.switch_arch(a),
+            _ => self.diags.error(
+                stmt.span,
+                format!("CPU selection `{name}` is not supported here"),
+            ),
         }
     }
 

@@ -290,18 +290,20 @@ fn org_cannot_go_back_before_the_section_start() {
 }
 
 #[test]
-fn only_the_nmos_6502_instruction_set_is_offered() {
-    let err = errors("6502", "        .setcpu \"65C02\"\n");
-    assert!(err.contains("not supported"), "got: {err}");
+fn ca65_cpu_selection_switches_only_within_the_mos_family() {
     let asm = assemble(
         "6502",
-        "        .setcpu \"6502\"\n        .p02\n        nop\n",
+        ".setcpu \"65C02\"\nstz $12\n.p02\nnop\n.pc02\nphx\n",
     );
     assert!(
         !asm.diags.has_errors(),
         "{}",
         asm.diags.render(&asm.sm, false)
     );
+    assert_eq!(hex(&asm.section_bytes(SectionId(0))), "64 12 ea da");
+    errors("65c02", ".p02\nstz $12\n");
+    errors("6502", ".setcpu \"Z80\"\n");
+    errors("z80", ".pc02\n");
 }
 
 #[test]
