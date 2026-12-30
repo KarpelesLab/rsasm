@@ -482,6 +482,54 @@ static EXTS_6: &[Ext] = &[
         clear: [0x0, 0x0],
         allowed: &[],
     },
+    Ext {
+        key: "cdecp0",
+        merge: [0xc0000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp1",
+        merge: [0x140000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp2",
+        merge: [0x240000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp3",
+        merge: [0x440000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp4",
+        merge: [0x840000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp5",
+        merge: [0x1040000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp6",
+        merge: [0x2040000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp7",
+        merge: [0x4040000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
 ];
 
 /// One architecture's or CPU's own extensions.
@@ -513,6 +561,54 @@ static EXTS_7: &[Ext] = &[
     Ext {
         key: "mve.fp",
         merge: [0x30002027c9b7c0, 0x8b14200000000000],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp0",
+        merge: [0xc0000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp1",
+        merge: [0x140000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp2",
+        merge: [0x240000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp3",
+        merge: [0x440000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp4",
+        merge: [0x840000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp5",
+        merge: [0x1040000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp6",
+        merge: [0x2040000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp7",
+        merge: [0x4040000000000000, 0x0],
         clear: [0x0, 0x0],
         allowed: &[],
     },
@@ -928,10 +1024,140 @@ static EXTS_22: &[Ext] = &[
         clear: [0x30000000000000, 0x0],
         allowed: &[],
     },
+    Ext {
+        key: "cdecp0",
+        merge: [0xc0000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp1",
+        merge: [0x140000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp2",
+        merge: [0x240000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp3",
+        merge: [0x440000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp4",
+        merge: [0x840000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp5",
+        merge: [0x1040000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp6",
+        merge: [0x2040000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp7",
+        merge: [0x4040000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
 ];
 
 /// One architecture's or CPU's own extensions.
 static EXTS_23: &[Ext] = &[
+    Ext {
+        key: "pacbti",
+        merge: [0x0, 0x0],
+        clear: [0x0, 0x1],
+        allowed: &[],
+    },
+    Ext {
+        key: "mve.fp",
+        merge: [0x0, 0x0],
+        clear: [0x20000000000000, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "mve",
+        merge: [0x0, 0x0],
+        clear: [0x30000000000000, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "fp",
+        merge: [0x0, 0x0],
+        clear: [0x20082000000000, 0x7fffffff00000000],
+        allowed: &[],
+    },
+    Ext {
+        key: "dsp",
+        merge: [0x0, 0x0],
+        clear: [0x30000000000000, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp0",
+        merge: [0xc0000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp1",
+        merge: [0x140000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp2",
+        merge: [0x240000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp3",
+        merge: [0x440000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp4",
+        merge: [0x840000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp5",
+        merge: [0x1040000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp6",
+        merge: [0x2040000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+    Ext {
+        key: "cdecp7",
+        merge: [0x4040000000000000, 0x0],
+        clear: [0x0, 0x0],
+        allowed: &[],
+    },
+];
+
+/// One architecture's or CPU's own extensions.
+static EXTS_24: &[Ext] = &[
     Ext {
         key: "fp",
         merge: [0x0, 0x0],
@@ -2175,21 +2401,21 @@ pub static CPUS: &[Named] = &[
         set: [0x807c23c9b5c0, 0x0],
         ext: [0x30002027c9b7c0, 0x8f96200000000001],
         fpu: [0x0, 0x8000000000000000],
-        exts: EXTS_21,
+        exts: EXTS_23,
     },
     Named {
         key: "cortex-m35p",
         set: [0x5c23c9b5c0, 0x0],
         ext: [0x4000200, 0x8f94000000000000],
         fpu: [0x0, 0x8f80000000000000],
-        exts: EXTS_23,
+        exts: EXTS_24,
     },
     Named {
         key: "cortex-m33",
         set: [0x5c23c9b5c0, 0x0],
         ext: [0x4000200, 0x8f94000000000000],
         fpu: [0x0, 0x8f80000000000000],
-        exts: EXTS_23,
+        exts: EXTS_24,
     },
     Named {
         key: "cortex-m23",
@@ -3801,6 +4027,18 @@ pub const V7M: Set = [0x400000, 0x0];
 pub const V8M: Set = [0x400000000, 0x0];
 pub const V8M_MAIN: Set = [0x4000000000, 0x0];
 pub const PACBTI: Set = [0x0, 0x1];
+pub const MVE: Set = [0x10000000000000, 0x0];
+pub const CDE_CP: [Set; 8] = [
+    [0x80000000000000, 0x0],
+    [0x100000000000000, 0x0],
+    [0x200000000000000, 0x0],
+    [0x400000000000000, 0x0],
+    [0x800000000000000, 0x0],
+    [0x1000000000000000, 0x0],
+    [0x2000000000000000, 0x0],
+    [0x4000000000000000, 0x0],
+];
+pub const V8M_FP: Set = [0x0, 0x8b14200000000000];
 
 // Register file size and the constant moves available to VLDR.
 pub const D32: Set = [0x0, 0x20000000000000];

@@ -632,6 +632,12 @@ fn step(w: &mut Walk<'_, '_, '_>, form: &Form, op: Op) -> Option<()> {
             if n > 15 {
                 return w.fail(|| format!("there is no coprocessor `p{n}`"));
             }
+            if let Some(&cp) = super::cpu_data::CDE_CP.get(n as usize)
+                && super::cpu::has(w.cx.state, cp)
+                && !super::cpu::is_any(w.cx.state)
+            {
+                return w.fail(|| format!("p{n} is configured for custom datapath instructions"));
+            }
             w.word |= n << lsb;
             w.take();
         }

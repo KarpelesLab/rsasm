@@ -137,3 +137,25 @@ dlstp.64 lr,r3
 letp lr,body
 end:
 lctp
+=== ARMv8-M custom datapath instructions and register pairs
+.arch armv8-m.main
+.arch_extension cdecp0
+.arch_extension cdecp7
+cx1 p0,r2,#8191
+cx1da p7,r10,r11,#44
+cx2d p7,r10,r11,r3,#322
+cx3da p7,r10,r11,lr,r12,#63
+cx3 p0,r3,r4,apsr_nzcv,#54
+it eq
+cx1aeq p0,lr,#1
+=== ARMv8.1-M custom vector operations
+.arch armv8.1-m.main
+.arch_extension cdecp0
+.arch_extension cdecp7
+.arch_extension mve
+vcx1a p7,q7,#4095
+vcx2 p7,q6,q1,#18
+vcx3 p0,q1,q2,q3,#15
+vcx2a p0,d1,d5,#63
+vcx3a p7,d15,d13,d14,#5
+vcx2 p7,s31,s29,#63

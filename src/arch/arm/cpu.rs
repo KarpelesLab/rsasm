@@ -225,6 +225,11 @@ pub(crate) fn has(state: &ArchState, want: Set) -> bool {
     any(variant(state), want)
 }
 
+/// Whether every feature of a composite requirement is present.
+pub(super) fn has_all(state: &ArchState, want: Set) -> bool {
+    subset(want, variant(state))
+}
+
 /// Whether the target has an instruction whose feature set is `idx`.
 pub(crate) fn supports(state: &ArchState, idx: u16) -> bool {
     idx == UNGATED || (idx != ABSENT && any(variant(state), FEATS[idx as usize]))
@@ -388,6 +393,9 @@ fn apply_extension(state: &mut ArchState, e: &Ext, adding: bool) {
     };
     state.cpu_features[EXT_LO] = next[0];
     state.cpu_features[EXT_HI] = next[1];
+    // Rebuilding selected_cpu from the architecture and its extensions
+    // after .fpu restores the feature bits those extensions supply.
+    state.cpu_features[WHICH] &= !FPU_REPLACES;
 }
 
 /// `.arch` and `.cpu`, which take a bare name: `s_arm_arch` and `s_arm_cpu`

@@ -1,5 +1,7 @@
-//! ARMv8.1-M instructions specific to Thumb. The mnemonic table already
+//! M-profile instructions specific to Thumb. The mnemonic table already
 //! supplies the feature tests, including MVE for tail predication.
+
+mod cde;
 
 use super::encode::{arity, odd_addend, reg_of};
 use super::insn::{AL, condition};
@@ -12,7 +14,9 @@ use crate::section::{Fixup, FixupKind, Variant};
 pub(super) const NAMES: &[&str] = &[
     "dls", "wls", "le", "lctp", "letp", "dlstp.8", "dlstp.16", "dlstp.32", "dlstp.64", "wlstp.8",
     "wlstp.16", "wlstp.32", "wlstp.64", "csel", "csinc", "csinv", "csneg", "cset", "csetm", "cinc",
-    "cinv", "cneg", "bf", "bfl", "bfx", "bflx", "bfcsel",
+    "cinv", "cneg", "bf", "bfl", "bfx", "bflx", "bfcsel", "cx1", "cx1a", "cx1d", "cx1da", "cx2",
+    "cx2a", "cx2d", "cx2da", "cx3", "cx3a", "cx3d", "cx3da", "vcx1", "vcx1a", "vcx2", "vcx2a",
+    "vcx3", "vcx3a",
 ];
 
 /// A 32-bit Thumb opcode in manual order, emitted high halfword first.
@@ -22,6 +26,9 @@ pub(super) fn instruction(word: u32) -> Variant {
 
 pub(super) fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<Vec<Variant>> {
     let name = NAMES[at as usize];
+    if name.starts_with("cx") || name.starts_with("vcx") {
+        return Some(vec![instruction(cde::assemble(cx, ins, name)?)]);
+    }
     if (ins.in_it || ins.cond_written) && !matches!(name, "lctp" | "bf" | "bfl" | "bfx" | "bflx") {
         cx.error(ins.span, format!("`{name}` cannot be predicated"));
         return None;

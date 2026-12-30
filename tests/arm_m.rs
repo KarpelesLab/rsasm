@@ -271,3 +271,98 @@ fn armv81m_selection_and_future_branches() {
     let relocs: Vec<_> = asm.relocs.iter().map(|r| (r.offset, r.kind)).collect();
     assert_eq!(relocs, [(0, 136), (4, 138), (8, 137)]);
 }
+
+#[test]
+fn cde_core_and_vector_fields() {
+    for name in ["armv8-m.main", "armv8.1-m.main"] {
+        let head = format!(".arch {name}\n.arch_extension cdecp0\n.arch_extension cdecp7\n");
+        let src = format!(
+            "{head}cx1 p0,r2,#8191\ncx1da p7,r10,r11,#44\ncx2d p7,r10,r11,r3,#322\n\
+            cx3da p7,r10,r11,lr,r12,#63\ncx3 p0,r3,r4,apsr_nzcv,#54\nit eq\ncx1aeq p0,lr,#1"
+        );
+        assert_eq!(
+            hex(&text_for("thumb", &src)),
+            "3f ee bf 20 00 fe 6c a7 63 ee c2 a7 fe fe fa c7 e4 ee a3 f0 08 bf 00 fe 01 e0"
+        );
+        for fp in [
+            ".arch_extension fp",
+            ".fpu fpv5-sp-d16",
+            ".fpu softvfp\n.arch_extension fp",
+        ] {
+            let src =
+                format!("{head}{fp}\nvcx1 p0,s0,#6\nvcx1 p7,d15,#2047\nvcx3a p7,s31,s30,s25,#7");
+            assert_eq!(
+                hex(&text_for("thumb", &src)),
+                "20 ec 06 00 2f ed bf f7 ff fc 3c f7"
+            );
+        }
+    }
+    let head = ".arch armv8.1-m.main\n.arch_extension mve\n.arch_extension cdecp0\n.arch_extension cdecp7\n";
+    for (src, bytes) in [
+        ("vcx1a p7,q7,#4095", "2f fd ff e7"),
+        ("vcx2 p7,q6,q1,#18", "34 ec c2 c7"),
+        ("vcx3 p0,q1,q2,q3,#15", "b4 ed 56 20"),
+        ("vcx2a p0,d1,d5,#63", "3f fd 95 10"),
+        ("vcx3a p7,d15,d13,d14,#5", "ad fd 1e f7"),
+        ("vcx2 p7,s31,s29,#63", "7f ec be f7"),
+    ] {
+        assert_eq!(
+            hex(&text_for("thumb", &format!("{head}{src}"))),
+            bytes,
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn cde_requires_the_selected_coprocessor_and_its_register_bank() {
+    for cp in 0..8 {
+        let head = format!(".arch armv8-m.main\n.arch_extension cdecp{cp}\n");
+        assert_eq!(
+            text_for("thumb", &format!("{head}cx1 p{cp},r2,0")),
+            [0, 0xee, 0, 0x20 | cp]
+        );
+        errors_for("thumb", &format!("{head}cx1 p{},r2,0", cp ^ 1));
+        errors_for("thumb", &format!("{head}mcr p{cp},0,r1,c1,c2"));
+        errors_for(
+            "thumb",
+            &format!("{head}.arch armv8-m.main\ncx1 p{cp},r2,0"),
+        );
+    }
+    for src in [
+        "cx1 p0,r2,0",
+        ".arch_extension cdecp0\nvcx1 p0,s0,0",
+        ".arch_extension fp\n.arch_extension cdecp0\nvcx1 p0,q0,0",
+    ] {
+        errors_for("thumb", &format!(".arch armv8-m.main\n{src}"));
+    }
+    let head = ".arch armv8.1-m.main\n.arch_extension cdecp0\n.arch_extension mve\n";
+    for src in [
+        "cx1 p8,r0,#0",
+        "cx1 p1,r0,#0",
+        "cx1 p0,r0,#8192",
+        "cx1a p0,sp,#0",
+        "cx1 p0,pc,#0",
+        "cx1d p0,r1,r2,#0",
+        "cx1d p0,r10,r9,#0",
+        "cx1d p0,r12,r13,#0",
+        "cx2d p0,r0,r1,r2,#512",
+        "cx3 p0,r1,r2,r3,#64",
+        "cx3 p0,r1,r2,r3,#-1",
+        "it ne\ncx1ne p0,r0,#1",
+        "it ne\nvcx1ane p0,s0,#1",
+        "vcx1 p0,s0,#2048",
+        "vcx1a p0,q8,#1",
+        "vcx1 p0,d16,#1",
+        "vcx1 p0,q0[0],#1",
+        "vcx1 p0,q0,#4096",
+        "vcx2 p0,d0,s0,#1",
+        "vcx2a p0,d0,d0,#64",
+        "vcx2 p0,q0,q1,#128",
+        "vcx3a p0,d1,d2,d3,#8",
+        "vcx3 p0,q1,q2,q3,#16",
+        "vcx1 p0,r0,#0",
+    ] {
+        errors_for("thumb", &format!("{head}{src}"));
+    }
+}

@@ -1710,10 +1710,13 @@ def ext_tables(text, feats):
     out = {}
     for m in re.finditer(r"static const struct arm_ext_table (\w+)_ext_table\[\] =\s*\{"
                          r"(.*?)\n\};", text, re.S):
+        # The custom datapath extensions are shared across CPUs and
+        # architectures through one macro containing eight ARM_ADD rows.
+        body = m.group(2).replace("CDE_EXTENSIONS", feats.defs["CDE_EXTENSIONS"])
         rows = []
         for macro, merge, clear in (("ARM_EXT", 1, 2), ("ARM_ADD", 1, None),
                                     ("ARM_REMOVE", None, 1)):
-            for at, args in macro_calls(m.group(2), macro):
+            for at, args in macro_calls(body, macro):
                 rows.append((at, args[0].strip('"'),
                              feats.value(args[merge]) if merge else NO_FEATS,
                              feats.value(args[clear]) if clear else NO_FEATS))
@@ -2033,8 +2036,14 @@ def render_cpu(forms):
     out.append("\n// M-profile special registers and their architecture levels.\n")
     for name, bit in (("V6M", "ARM_EXT_V6M"), ("V7M", "ARM_EXT_V7M"),
                       ("V8M", "ARM_EXT2_V8M"), ("V8M_MAIN", "ARM_EXT2_V8M_MAIN"),
-                      ("PACBTI", "ARM_EXT3_PACBTI")):
+                      ("PACBTI", "ARM_EXT3_PACBTI"),
+                      ("MVE", "ARM_EXT2_MVE")):
         out.append("pub const %s: Set = %s;\n" % (name, rust_set(feats.of_names([bit]))))
+    out.append("pub const CDE_CP: [Set; 8] = [\n")
+    for n in range(8):
+        out.append("    %s,\n" % rust_set(feats.of_names(["ARM_EXT2_CDE%d" % n])))
+    out.append("];\n")
+    out.append("pub const V8M_FP: Set = %s;\n" % rust_set(feats.value("FPU_ARCH_VFP_V5_SP_D16")))
     out.append("\n// Register file size and the constant moves available to VLDR.\n")
     for name, bit in (("D32", "FPU_VFP_EXT_D32"), ("NEON", "FPU_NEON_EXT_V1"),
                       ("VFP3_SINGLE", "FPU_VFP_EXT_V3xD"), ("VFP3_DOUBLE", "FPU_VFP_EXT_V3")):

@@ -43,3 +43,35 @@ An external target on `bf`, `bfl` or `bfcsel` uses `R_ARM_THM_BF16`,
 a source. These instructions take a condition as their final operand
 outside an IT block. Use a condition from `eq` through `le`. GNU as 2.47
 also accepts `al` here, which LLVM and rsasm reject.
+
+## Custom Datapath Extension
+
+On ARMv8-M Mainline and ARMv8.1-M Mainline, enable each custom coprocessor
+individually with `.arch_extension cdecp0` through `cdecp7` or use a command
+line such as `-march=armv8.1-m.main+cdecp0+cdecp7+mve`.
+
+```asm
+.thumb
+.arch armv8.1-m.main
+.arch_extension cdecp0
+.arch_extension cdecp7
+.arch_extension mve
+cx1 p0, r2, #8191
+cx2da p7, r10, r11, r3, #322
+vcx3 p0, q1, q2, q3, #15
+```
+
+`cx1`, `cx2` and `cx3` encode 13, 9 and 6 immediate bits. The `d` suffix
+writes a consecutive register pair starting at an even register from r0
+to r10. A final `a` selects accumulation and permits a condition in an IT
+block. Single core registers may be r0–r12, lr or `apsr_nzcv`.
+
+`vcx1`, `vcx2` and `vcx3` accept S or D registers with ARMv8-M floating
+point or MVE. Their immediate fields hold 11, 6 and 3 bits. Q registers
+require MVE and allow one additional immediate bit. All register operands
+must be from the same bank, within s0–s31, d0–d15 or q0–q7.
+
+A coprocessor selected for CDE cannot also serve ordinary coprocessor
+instructions such as `mcr`. LLVM enforces the same restriction. GNU as
+2.47 accepts both spellings and can emit a different operation from the
+one the source intended.
