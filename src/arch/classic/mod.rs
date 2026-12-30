@@ -5,6 +5,7 @@ mod pdp11;
 mod spc700;
 mod sweet16;
 mod tr3200;
+mod unsp;
 
 use super::retro::common::{bad_operands, expr_of, operands, sole_ident, span_of};
 use super::{ArchState, Architecture, AsmCtx, CommentSyntax, Endian, InsnRequest, Syntax};
@@ -28,6 +29,32 @@ pub(super) struct Target {
 }
 
 pub(super) const TARGETS: &[Target] = &[
+    Target {
+        name: "unsp",
+        aliases: &[
+            "unsp1.0",
+            "unsp10",
+            "unsp-1.0",
+            "unsp-v1.0",
+            "sunplus",
+            "µnsp",
+            "μnsp",
+        ],
+        endian: Endian::Little,
+        bytes: 4,
+        padding: &[0x65, 0xf1],
+        encode: unsp::encode,
+        mnemonic: None,
+    },
+    Target {
+        name: "unsp11",
+        aliases: &["unsp1.1", "unsp-1.1", "unsp-v1.1"],
+        endian: Endian::Little,
+        bytes: 4,
+        padding: &[0x65, 0xf1],
+        encode: unsp::encode,
+        mnemonic: None,
+    },
     Target {
         name: "spc700",
         aliases: &["spc-700", "sony-spc700", "smp"],

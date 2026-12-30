@@ -231,3 +231,43 @@ fn spc700_all_256_opcode_slots() {
     }
     assert_eq!(count, 256);
 }
+
+#[test]
+fn unsp_word_addresses_and_isa_10_11() {
+    for cpu in ["unsp", "unsp1.1"] {
+        check(
+            cpu,
+            "ld r1,#0x1234\nld r1,[bp+3]\nld r1,[r3++]\nst r1,ds:[++r3]\nadd r1,r2 lsl 2\npush r1-r4,[sp]\npop r1,r4,(sp)\n",
+            "09 93 34 12 03 92 d3 92 fb d2 4a 03 a0 d8 a0 90",
+        );
+        check(
+            cpu,
+            "start: jne done\ncall 0x321234\ngoto 0x123456\ndone: jmp start\nbreak\nretf\nreti\n",
+            "04 4e 72 f0 34 12 92 fe 56 34 46 ee 60 f1 90 9a 98 9a",
+        );
+        check(
+            cpu,
+            "call here\ngoto here+1\nhere: nop\n",
+            "40 f0 04 00 80 fe 05 00 65 f1",
+        );
+        check(
+            cpu,
+            "ljne 0x1234\nljmp 0x1234\n",
+            "02 5e 80 fe 34 12 80 fe 34 12",
+        );
+        reject(
+            cpu,
+            &[
+                "push r4,r1,[sp]",
+                "ld r1,[bp+64]",
+                "jmp 65",
+                "st r1,#4",
+                "add r1,r2 asr 5",
+                "call 0x400000",
+                "mul.uu r1,r2",
+                "mac r1,r2,17",
+                "ld r1,#65536",
+            ],
+        );
+    }
+}
