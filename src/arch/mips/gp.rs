@@ -371,7 +371,7 @@ impl Mips {
     /// Neither is aligned here. GNU as rounds `.gpword` up to four bytes
     /// and `.gpdword` to eight, as it rounds `.word` up on this target;
     /// llvm-mc aligns none of the three, and rsasm follows llvm-mc for
-    /// MIPS data as the README's Verification section says.
+    /// MIPS data as docs/verification.md describes.
     fn gp_data(&self, cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>, span: Span, size: u8) {
         if !pic(cx) {
             let reloc = if size == 4 { reloc::R32 } else { reloc::R64 };

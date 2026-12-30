@@ -58,7 +58,7 @@ TARGETS = {
                    addr_bits=32, branches=BRANCHES, reaches=REACHES),
 }
 
-# The RL78-S3 multiply-divide-accumulate unit, which README.md does not
+# The RL78-S3 multiply-divide-accumulate unit, which docs/limitations.md does not
 # claim. Adding it to the backend is what takes it off this list.
 NOT_IMPLEMENTED = re.compile(r"^(mulhu?|divhu|divwu|machu?)$")
 

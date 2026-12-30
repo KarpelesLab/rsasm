@@ -23,7 +23,7 @@ The two-bit `op` field is drawn rather than left to chance: uniformly random
 words are nearly all loads and stores, and the arithmetic set is behind one
 value of it.
 
-`NOT_IMPLEMENTED` lists what README.md's "SPARC V8 / V9" does not claim --
+`NOT_IMPLEMENTED` lists what docs/architectures.md's "SPARC V8 / V9" does not claim --
 the VIS extensions, the privileged and hyperprivileged set, the quad-precision
 floating point and the coprocessor instructions -- which is skipped by name so
 that a whole extension cannot read as thousands of identical findings. Nothing
@@ -89,7 +89,7 @@ TARGETS = {
                       rewrite=gasfuzz.dot_relative(BRANCHES, ALIGN)),
 }
 
-# What the backend does not claim (README.md: "SPARC V8 / V9"): the VIS
+# What the backend does not claim (docs/architectures.md: "SPARC V8 / V9"): the VIS
 # graphics sets, quad-precision floating point, the privileged and
 # hyperprivileged instructions, the cache and coprocessor set, and the
 # vendor additions. Adding one to the backend is what takes it off this list.

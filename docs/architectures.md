@@ -1,0 +1,383 @@
+# Architectures and coverage
+
+[Documentation](README.md) · [Project overview](../README.md)
+
+Run `rsasm --list-arch` to see which targets your build includes. The table
+counts cases in the instruction comparison suites at the time of the survey.
+One case can exercise several instructions. See [verification](verification.md)
+for the ISA and ABI checks and [limitations](limitations.md) for known gaps.
+
+| Target | Names | Checked against | Cases |
+|---|---|---|---|
+| x86-64, i386, i8086, with x87, MMX, 3DNow!, SSE–SSE4.2, AVX, AVX2, AVX-512 with every subset and FP16, AVX10.2, FMA4, XOP, BMI, AMX, CET, Key Locker, APX | `x86-64` `i386` `i8086` | GNU as, llvm-mc | 24860 |
+| AArch64, with AdvSIMD (NEON), the cryptographic extensions, SVE and SVE2 up to SVE2.3, the exclusives and the LSE atomics, the floating-point atomics, pointer authentication, memory tagging, the CRC32 checksums, the unprivileged and unscaled accesses, the acquire-release pair, the condition-flag instructions, the memory copies and sets, compare-and-branch, the 64-byte accesses, the guarded call stack, transactional memory, the system instructions and literal pools | `aarch64` | llvm-mc, GNU as | 24822 |
+| ARM A32 / Thumb, with the floating-point unit (VFPv4) and NEON | `arm` `thumb` | llvm-mc, GNU as | 3252 |
+| RISC-V RV32/RV64 IMAFDC | `riscv32` `riscv64` | llvm-mc | 582 |
+| PowerPC 32-bit big-endian and 64-bit in both byte orders, with AltiVec, VSX and POWER8–10 | `powerpc` `powerpc64` `powerpc64le` | llvm-mc, GNU as | 9545 |
+| MIPS 32/64, both endians | `mips` `mipsel` `mips64` `mips64el` | llvm-mc | 880 |
+| SPARC V8 / V9 | `sparc` `sparcv9` | llvm-mc | 344 |
+| m68k: 68000–68060, CPU32, 68881/68882, 68851, ColdFire, GNU and Motorola syntax | `m68k` `68000` … `68060` `cpu32` `5475` … | GNU as, vasm | 3791 |
+| SuperH SH-1 to SH-4A, both endians | `sh` `shl` | GNU as | 1285 |
+| Renesas RX (RXv1), GNU and CC-RX syntax | `rx` | GNU as | 647 |
+| Renesas RL78, GNU and CC-RL syntax | `rl78` | GNU as | 531 |
+| TI MSP430 and MSP430X | `msp430` `msp430x` `msp430xv2` | GNU as | 5560 |
+| NEC/Renesas V850 and RH850, GNU and CC-RH syntax | `v850` `rh850` | GNU as | 565 |
+| NEC 78K0, in CA78K0 syntax | `78k0` | AS | 1276 |
+| Microchip AVR, every core GNU as knows | `avr` `avr1`–`avr6` `avrxmega2`–`avrxmega7` `avrtiny` | GNU as | 1940 |
+| Zilog Z80, with the undocumented `IXH`/`IXL` forms, Zilog and GNU syntax | `z80` | GNU as, vasm | 2572 |
+| MOS 6502, in ca65 syntax | `6502` | ca65, vasm | 551 |
+| Intel 8080, in Intel mnemonics | `i8080` | AS | 278 |
+| Intel 8051 (MCS-51), in Intel mnemonics | `8051` | AS, sdas8051 | 960 |
+
+The 8-bit targets are checked against the assemblers their source is written
+for: cc65's ca65 for the 6502, GNU as and vasm for the Z80, and the Macro
+Assembler AS for the 8080 — GNU as has no Intel mnemonics, and vasm's `RST`
+takes a Zilog address — and for the 8051, AS and SDCC's sdas8051. Tests also
+walk each complete opcode space and assert that exactly the documented
+encodings exist. They are for flat binaries, or Intel HEX; ELF has no class
+for a 16-bit target. See [the 8-bit dialect](dialects.md#the-8-bit-dialect).
+
+The 78K0's table was extracted from NEC's instruction manual, checked against
+the byte counts in a second NEC manual, and cross-checked against MAME's
+disassembler, which agrees on all but 18 forms where both manuals show MAME to
+be wrong. CA78K0 itself is a proprietary Windows tool, but AS assembles the
+family too, under the CPU name `78070`, so the table is checked against it
+form by form and in random whole programs as well.
+
+## Source and object formats
+
+- AT&T and Intel syntax on x86, switchable mid-file; `.code16`/`.code32`/`.code64`
+  and `.code16gcc`
+- NASM source (`-d nasm`): its preprocessor (`%macro`, `%rep`, `%if`, `%define`,
+  `%assign`, contexts, `%include`), `db`/`resb`/`times`/`equ`/`struc`, sections
+  with attributes, `default rel`, and NASM's operand syntax and `wrt`
+  relocations; see [Dialects](dialects.md)
+- several targets in one file, switched with `.arch`; see
+  [Multi-architecture files](multiarch.md)
+- ELF relocatable objects, 32- and 64-bit, REL or RELA as each psABI requires,
+  flat binaries, and flat images as Intel HEX (`-f ihex`); a GOT load on one
+  of the instruction forms a linker may rewrite into a direct reference takes
+  the relaxable relocation GNU as gives it — `R_386_GOT32X`, or
+  `R_X86_64_GOTPCRELX` and its REX, REX2 and extended EVEX forms
+- ELF section groups and COMDAT selection, pointer arrays, explicit empty
+  sections and address-significance tables. See [ELF objects](elf.md).
+
+## Addressing, relocation and storage
+
+- MIPS position-independent code, which reaches everything outside the object
+  through a global offset table `$gp` points into: the operators `%got`,
+  `%call16`, `%got_disp`, `%got_page`, `%got_ofst`, `%got_hi`, `%got_lo`,
+  `%call_hi`, `%call_lo`, `%gp_rel` (also spelled `%gprel`) and `%neg`, and
+  with them the rest of what GNU as's operand parser reads — `%half`, and
+  `%higher` and `%highest` for the two fields above `%hi` that a 64-bit
+  address needs — each in any 16-bit field, an instruction's own immediate or
+  a memory operand's displacement; the nesting that composes them, which is
+  grammar rather than a special case, since an n64 `r_info` holds three
+  relocation types and `%hi(%neg(%gp_rel(f)))` fills all three; the `$gp`
+  prologue directives, each the instruction sequence GNU as expands it to —
+  `.cpload` and `.cprestore` in o32, `.cpsetup`, `.cpreturn` and `.cplocal`
+  in n32 and n64, with the ones belonging to the other ABI read and ignored
+  as both references read them; `.abicalls` and `.option pic2`, which turn
+  all of that on and set `EF_MIPS_PIC`, and `.option pic0`, which takes it
+  back; and `.gpword` and `.gpdword`, a symbol's distance from `_gp` in four
+  bytes or eight, which outside position-independent code are the plain
+  absolute words GNU as makes them
+- `x@SIZE` on x86, the size of a symbol rather than its address:
+  `R_386_SIZE32`, `R_X86_64_SIZE32` and, in an eight-byte field,
+  `R_X86_64_SIZE64`. A symbol the file defines and does not export has a size
+  nothing can change afterwards, so GNU as works it out and writes the number
+  with no relocation at all; that is what rsasm does, down to the `.size`
+  given after the reference and the one a `.set` alias carries from the
+  symbol it names
+- thread-local storage: a symbol defined in a section carrying `SHF_TLS` is
+  `STT_TLS` whatever a `.type` said, on every target; `.tdata` and `.tbss`
+  are such sections whether the flag string or the built-in name says so, and
+  `.tls_common` declares a thread-local common block. x86-64 and i386
+  assemble the access models GNU as accepts for each — `@TLSGD`, `@TLSLD`,
+  `@TLSLDM`, `@DTPOFF`, `@TPOFF`, `@NTPOFF`, `@GOTTPOFF`, `@GOTNTPOFF`,
+  `@INDNTPOFF`, `@TLSDESC` and `@TLSCALL` — in code and in data, each only in
+  the instruction forms a linker knows how to rewrite. AArch64 does the same
+  with its operators: the local-exec and local-dynamic offsets (`:tprel_g2:`
+  to `:tprel_g0_nc:`, `:tprel_hi12:`, `:tprel_lo12:`, `:tprel_lo12_nc:` and
+  the `:dtprel_*:` twins), initial exec (`:gottprel:`, `:gottprel_lo12:`,
+  `:gottprel_g1:`, `:gottprel_g0_nc:`), general and local dynamic
+  (`:tlsgd:`, `:tlsgd_lo12:`, `:tlsldm:`, `:tlsldm_lo12_nc:` and their
+  move-wide forms), TLS descriptors (`:tlsdesc:`, `:tlsdesc_lo12:`,
+  `:tlsdesc_off_g1:`), the `.tlsdesccall`, `.tlsdescadd` and `.tlsdescldr`
+  marks, and `.xword %dtprel(sym)`, each on the instructions GNU as takes it
+  on; none has an ILP32 form here, since the backend writes LP64 objects
+  only. ARM and Thumb assemble GNU as's — `(TLSGD)`, `(TLSLDM)`, `(TLSLDO)`,
+  `(GOTTPOFF)`, `(TPOFF)` and `(TLSDESC)` in data, with the distance from the
+  `add` a compiler writes after them, `bl sym(tlscall)`, and the
+  `.tlsdescseq` mark on the instructions of a descriptor sequence. PowerPC
+  assembles them for both word sizes: `@tprel` and `@dtprel`
+  with every half the object has (`@l`, `@ha`, `@higher`…), their DS forms
+  and, on POWER10, the 34-bit field; the GOT entries `@got@tprel`,
+  `@got@dtprel`, `@got@tlsgd` and `@got@tlsld` and their halves, with the
+  prefixed `@got@…@pcrel` forms; `@dtpmod`, `@tprel` and `@dtprel` in a
+  pointer-sized data word; and the markers that cover no field, `add rD, rA,
+  sym@tls` (and `@tls@pcrel`) on the instructions that take it and the
+  `(sym@tlsgd)` or `(sym@tlsld)` argument of `bl __tls_get_addr`, which comes
+  out as a relocation ahead of the call's own. RISC-V has the four models the
+  psABI names, in RV32 and RV64: local exec (`%tprel_hi`, `%tprel_lo` and the
+  `%tprel_add` that marks the `add` of the thread pointer), initial exec
+  (`%tls_ie_pcrel_hi`), general dynamic (`%tls_gd_pcrel_hi`) and descriptors
+  (`%tlsdesc_hi`, `%tlsdesc_load_lo`, `%tlsdesc_add_lo` and the
+  `%tlsdesc_call` mark on the `jalr`), each `auipc` form completed by the
+  same `%pcrel_lo(label)` an ordinary PC-relative pair takes, with
+  `la.tls.ie` and `la.tls.gd` expanding to such a pair; there is no
+  thread-local modifier in a RISC-V data word, since GNU as has none. MIPS
+  reads the seven operators
+  GNU as has, in o32 and n64 alike and in any 16-bit field: `%tlsgd` and
+  `%tlsldm` for the GOT entries `__tls_get_addr` is given, `%gottprel` for
+  the one initial exec reads, `%dtprel_hi`/`%dtprel_lo` for an offset within
+  a module's block and `%tprel_hi`/`%tprel_lo` for one from the thread
+  pointer; an n64 `r_info` holds one of them and leaves its other two types
+  `R_MIPS_NONE`, which is what both references compose. Its three data
+  directives are there too — `.dtprelword` and `.tprelword` for a four-byte
+  offset and `.dtpreldword` for an eight-byte one, which a `.word` cannot
+  spell since both references refuse an access-model operator in one.
+  SPARC reads the eighteen operators its GNU as reads, the same in V8 and
+  V9: the local-exec halves `%tle_hix22()` and `%tle_lox10()`, initial
+  exec's `%tie_hi22()` and `%tie_lo10()`, general dynamic's `%tgd_hi22()`
+  and `%tgd_lo10()`, and local dynamic's `%tldm_hi22()`, `%tldm_lo10()`,
+  `%tldo_hix22()` and `%tldo_lox10()`, each of which names a step of a model
+  rather than a part of a value and so goes in whichever field the
+  instruction has; and the eight
+  that fill no field at all and are written after the last operand —
+  `%tie_ld()`, `%tie_ldx()`, `%tie_add()`, `%tgd_add()`, `%tldm_add()`,
+  `%tldo_add()`, and `%tgd_call()` and `%tldm_call()`, which take the place of
+  the displacement of the `call __tls_get_addr` they mark instead of sitting
+  beside it, since the linker finds the function by name. On every target a
+  thread-local model on a symbol defined outside a thread-local section is
+  refused, as GNU as refuses it
+- a relocation modifier the target has no relocation for is refused, in an
+  instruction operand as well as in a data directive, rather than relocated
+  as if it were not written: `movl x@FOOBAR(%rip), %eax` is an error, where
+  writing the plain `R_X86_64_PC32` would have been a different program
+
+## Object writers and directives
+
+- PE/COFF relocatable objects for x86-64, i386 and ARM64 (`-f coff`, or NASM's
+  `-f win64` and `-f win32`): COMDAT sections, weak externals, `.def`, `.rva`,
+  `.secrel32` and `@IMGREL`, x86-64 unwind data from `.seh_*`, DWARF, and
+  CodeView line and file information from `.cv_*`; see [PE/COFF](coff.md)
+- Mach-O relocatable objects for x86-64, i386 and arm64 (`-f macho`, or a
+  Darwin triple such as `-a arm64-apple-macos`), with Darwin's section, symbol
+  and data-in-code directives and its `__DWARF` segment, byte for byte as
+  llvm-mc writes them; see [Mach-O objects](macho.md)
+- branch relaxation, alignment, `.org`, symbol arithmetic, conditionals
+- macros: `.macro` with defaults, `:req` and `:vararg`, plus `.rept`, `.irp`,
+  `.irpc`, `.exitm` and `.purgem`
+- DWARF: line tables from `.file` and `.loc`, versions 2 to 5, call frame
+  information from `.cfi_*` in `.eh_frame` or `.debug_frame`, and `-g` to
+  describe the assembly source itself, in ELF, PE/COFF and Mach-O objects
+  alike; see [Debug information](debug.md)
+- each target's own comment syntax, so ARM's `@`, AArch64's `//` and SPARC's
+  `!` work, and `#` stays an immediate prefix where it is one
+
+## Instruction sets
+
+- the x86 instruction-set extensions both GNU as and llvm-mc assemble: AVX-512
+  and all its subsets (BW, DQ, CD, IFMA, VBMI, VBMI2, VNNI, BITALG, VPOPCNTDQ,
+  VP2INTERSECT, BF16, FP16, ER, PF) with writemasks, `{z}`, `{1toN}`, rounding
+  and disp8\*N at every tuple type, AVX10.2, the VEX additions (F16C, FMA,
+  GFNI, VAES, VPCLMULQDQ, SHA, SHA512, SM3, SM4, AVX-VNNI, AVX-IFMA,
+  AVX-NE-CONVERT, AVX-VNNI-INT8/16), FMA4 and XOP, BMI1/2, TBM, LWP, AMX, CET,
+  Key Locker, and the newer system instructions; APX -- `r16`-`r31` under the
+  REX2 prefix, the new destination register, `{nf}`, `ccmp`/`ctest` with their
+  `{dfv=...}` mask, `cfcmov`, `setzu`/`imulzu`, the paired and hinted pushes
+  and `jmpabs`; the named compare predicates (`vcmpneq_oqps`, `vpcmpnltuq`),
+  AT&T length spellings (`vcvtpd2psx`) and the `{vex}`, `{vex3}`, `{evex}`,
+  `{rex}`, `{rex2}` and `{nf}` pseudo-prefixes
+- ARM and Thumb as GNU as assembles them: literal pools (`ldr r0, =x`,
+  `.ltorg`) down to the four-byte slots GNU as keeps them in -- the byte and
+  halfword loads take an entry as well, `vldr d0, =x` takes two slots and
+  aligns the pool to eight, that eight-byte entry taking a difference of
+  labels GNU as's parser folds to a number as readily as a written one, and a
+  number a `mov`, `mvn`, `movw`, `vmov.i64`, `vmov.f32` or `vmov.f64` can
+  hold is moved instead of loaded --
+  the PC-relative loads that name a label rather than a pool entry
+  (`ldr r0, label`, the byte, halfword, doubleword and preload forms, and in
+  ARM state the stores as well), which in Thumb pick between a 16-bit form
+  reaching a word-aligned label 1020 bytes ahead and a 32-bit one reaching
+  4095 bytes either way,
+  `adr` and `adrl`, `it` blocks -- written, or made up for a conditional
+  instruction that has none of its own as `-mimplicit-it` asks, each
+  instruction after the first widening the `it` it joins --
+  `.thumb_func`, `.thumb_set` and calls between
+  the two instruction sets, the position-independent operands
+  (`.word sym(GOT)`, `(GOTOFF)`, `(GOT_PREL)`, `(PLT)`, `(SBREL)`,
+  `(TARGET1)`, `(TARGET2)`,
+  `.word _GLOBAL_OFFSET_TABLE_`, `bl sym(PLT)`, and
+  `movw`/`movt` with `:lower16:` and `:upper16:`, absolute or measured
+  against a label), the thread-local ones (`.word sym(TLSGD)` and the other
+  access models, `bl sym(tlscall)` and `.tlsdescseq`), `$a`/`$t`/`$d`
+  mapping symbols, and the
+  `.ARM.attributes` section the linker reads to decide what the program may
+  contain — without it GNU ld assumes the oldest architecture and routes
+  every interworking call through a veneer; the whole
+  ARMv7-A/R/M instruction set with the security, virtualization and divide
+  extensions, and with it the floating-point unit up to VFPv4 and NEON --
+  the vector arithmetic over `d` and `q` registers, the shifts, the widening
+  and narrowing forms, scalars and lanes, `vmov`'s modified immediate with
+  the `cmode` GNU as picks for it, `vldm`/`vstm`/`vpush`/`vpop`, and the
+  `vld1`-`vld4` and `vst1`-`vst4` structure transfers with their lists,
+  alignments and lane indices; and the `.ARM.attributes` GNU as writes into
+  every ARM object, without which `objdump` disassembles it against a default
+  CPU -- with `.arch`, `.cpu`, `.fpu`, `.arch_extension`, `.object_arch` and
+  `.eabi_attribute` to change it
+- AArch64 the same way: literal pools (`ldr x0, =0x123456789`, `ldr w0, =sym`,
+  `.ltorg`, `.pool`) with `$x`/`$d` mapping symbols, and the system
+  instructions with every operand name GNU as knows — `dc`, `ic`, `at`,
+  `tlbi`, `sys`/`sysl`, 1,619 `mrs`/`msr` registers and the PSTATE fields.
+  Mapping symbols are an ELF convention, so a COFF or Mach-O object has none
+  of them, and nothing raises a section's alignment for them there
+- what the target selected *has*, on both ARM and AArch64: every
+  architecture, CPU, unit and extension name GNU as knows, through `.arch`,
+  `.cpu`, `.fpu` and `.arch_extension` or `-march=`, `-mcpu=` and `-mfpu=`,
+  deciding which instructions assemble as well as what the object says. An
+  `.arch armv4t` refuses a `clz`, an `.arch armv5te` an `sdiv`, and an
+  `.arch armv8-a+nolse` an AArch64 `casp`, each naming what it would take.
+  Each backend's own feature set and test are GNU as's -- any bit in common
+  on ARM, every bit on AArch64 -- and each instruction's is the one its own
+  row of binutils' tables carries; `src/arch/arm/cpu.rs` and
+  `src/arch/aarch64/cpu.rs` say where every number comes from. With nothing
+  selected the target is what the differential harnesses run the references
+  as: `-march=armv7ve -mfpu=neon-vfpv4` on ARM, and ARMv9.5-A with every
+  extension on AArch64
+- the whole 680x0 family as GNU as knows it: the 68881/68882 FPU with float
+  immediates in every size (`#1.5` in Motorola source, `#0r1.5` in GNU's), the
+  68851 and on-chip MMUs, `cas2`, `callm`, `move16`, CPU32 and ColdFire,
+  chosen by GNU as's CPU names (`-a 68040`, `.arch 5475`, `.arch 68000,68881`),
+  with what the chosen CPU lacks refused by a message naming what it needs;
+  the nine `@` suffixes an operand takes, which are `m68k-parse.h`'s
+  `enum pic_relocation` -- the position-independent `@GOT`, `@PLT`, `@GOTPC`
+  and `@PLTPC` and the thread-local `@TLSGD`, `@TLSLDM`, `@TLSLDO`, `@TLSIE`
+  and `@TLSLE` -- each relocated by the width of the field the operand
+  landed in, and `@TLSLDO` in a `.long`, which is the one data directive GNU
+  as reads a suffix in; and a `:b`, `:s`, `:w` or `:l` displacement size,
+  the byte one going in a brief extension word where the operand has one and
+  widening to a word where it does not
+- AVR as `avr-elf-as` assembles it: each core's own instruction set, chosen
+  by family (`avr5`) or by device (`atmega328p`) with `-a` or `.arch`; the
+  `lo8()`/`hi8()`/`pm()`/`gs()` modifiers in instructions and data; and
+  objects prepared for linker relaxation, with every branch relocated, local
+  labels in the relocations, `EF_AVR_LINKRELAX_PREPARED` in `e_flags`, and
+  `.align` and `.org` in code recorded in `.avr.prop`
+
+## Target metadata and relaxation
+
+- the sections a reference writes into every object of its own accord, which
+  say what a linker and a loader may do with it: ARM's `.ARM.attributes`,
+  RISC-V's `.riscv.attributes` (the ISA string, and `.attribute` to change
+  it), MIPS's `.reginfo` or `.MIPS.options` with the register masks and its
+  `.MIPS.abiflags` (which `.module` changes), V850's `.note.renesas`,
+  MSP430's `.MSP430.attributes`, and the `.gnu.attributes` that
+  `.gnu_attribute` asks for, which on PowerPC is where the floating-point ABI
+  is recorded
+- MSP430 objects as GNU as writes them for a linker that relaxes code: every
+  reference from code relocated, differences of code labels as
+  `R_MSP430_SYM_DIFF` pairs (in the line table too), the `.MSP430.attributes`
+  section and the `__crt0_*` references; and GNU as's polymorphic branches
+  (`beq`, `bgt`, `jump`, …) in their long form
+- RISC-V objects likewise: linker relaxation is on as GNU as has it, so an
+  `R_RISCV_RELAX` marks every relocation a linker may rewrite — the two halves
+  of an address, the `call` pair, the local-exec and descriptor thread-local
+  sequences, and the GOT reference `la` and `lga` expand to, though not one
+  the source wrote itself with `%got_pcrel_hi`, which is read here too — an
+  `R_RISCV_ALIGN` hands an alignment in code to the linker with the padding it
+  may delete, and a reference to a label in the same section is relocated
+  rather than resolved, since the linker may shorten what lies between. So is
+  a *difference* of two labels with something shortenable between them: an
+  `R_RISCV_ADD`/`R_RISCV_SUB` pair at the field, chosen by its width, an
+  `R_RISCV_SET_ULEB128`/`R_RISCV_SUB_ULEB128` pair in a `.uleb128`, and the
+  same in the line table's address advances, the `.eh_frame` and
+  `.debug_frame` advances (`R_RISCV_SET6` and its relatives) and the ranges a
+  frame table and `.debug_aranges` record. A difference across code nothing
+  can shorten is folded, as llvm-mc folds it. `.option relax`, `.option
+  norelax` and `.option push`/`.option pop` turn all of that off and on again
+  for the statements they cover
+- diagnostics with source snippets that name the real limit, and assembly that
+  continues past the first error
+
+## Compatibility choices
+
+The architecture and ABI define the required result. Assemblers can make
+different choices about syntax, padding and metadata within those rules.
+The following conventions matter when comparing object files.
+
+- **Which references are left to the linker.** A PC-relative reference to a
+  global or weak symbol is relocated even when the symbol is in the same
+  section, since the linker may bind the name elsewhere; a local one, or a
+  local `.set` alias of a global one, is resolved. That is what both
+  references do on nearly every target. The exceptions follow GNU as for
+  x86, m68k, SuperH, RL78, AVR, MSP430 and RISC-V (a jump GNU as relaxes to a
+  global symbol is resolved on x86; only weak symbols are left to the linker on
+  m68k; nothing in the same section is on SuperH and RL78; and everything is
+  on AVR, MSP430 and, once relaxation is on, RISC-V, whose linkers may delete
+  code between a branch and its target). The distance as written still picks
+  the instruction on RISC-V, as it does in both references, and is no longer
+  range-checked, since it is not the distance the linker will write; the field
+  is left empty, as llvm-mc leaves it and as every relocated field here is,
+  where GNU as fills it in for a reader's benefit. Such a reference names the
+  label rather than its section plus an offset, as both references name it:
+  a linker that deletes bytes moves the label and adjusts the symbol, and
+  would leave an offset into the section behind. On ARM GNU as is followed for
+  whole objects: a `bl` to a local label is resolved, and made a `blx` where
+  the label is a Thumb function, where llvm-mc relocates every `bl`.
+- **Default section alignment.** Sections start with the alignment the
+  reference gives them: 16 for MIPS `.text`, `.data` and `.bss` (llvm-mc; GNU
+  as aligns only `.text`, to 4), 4 for `.text` on PowerPC and SPARC and for
+  every executable section on AArch64 (llvm-mc; GNU as gives 1, or aligns
+  once an instruction is assembled), on ARM what GNU as gives (a section is
+  aligned by the first instruction in it, to 4 for ARM and 2 for Thumb), 2 or 4 for RISC-V `.text` depending on
+  compressed instructions, 4 for m68k `.text`, `.data` and `.bss`, and 1
+  otherwise, including on x86, where GNU as is followed and llvm-mc's `.text`
+  is 4.
+- **The build attributes.** The section a reference writes of its own accord
+  is the one that reference's, and where they differ so does rsasm: ARM's
+  `.ARM.attributes` is GNU as's, which llvm-mc does not write at all unless
+  the source asks for one, and MIPS's `.reginfo` and `.MIPS.abiflags` are
+  llvm-mc's: GNU as writes the same `.MIPS.abiflags`, a `.reginfo` without
+  `SHF_ALLOC`, and beside them a `.pdr` and a `.gnu.attributes` that rsasm
+  writes neither of. The two also work the register masks out differently
+  where the floating-point file is 32 bits wide and a double therefore fills
+  a register pair: llvm-mc counts the pair for each operand that holds a
+  double, and GNU as counts it for every floating-point operand of any
+  instruction with a double-precision form, so they part company on
+  `cvt.d.s` and the other mixed conversions. rsasm counts what llvm-mc
+  counts. RISC-V's `.riscv.attributes` is the same in both.
+  `tools/mc-diff` leaves `.ARM.attributes` out of its comparison for that
+  reason, and `tools/xas-diff` compares it.
+- **Common blocks, and symbols only a directive names.** On every ELF
+  target GNU as is followed, since it is the assembler a GNU toolchain runs
+  and aligning less than it does can misalign what the linker places. A
+  `.comm` or `.tls_common` that names no alignment (or 0) is aligned to its
+  size rounded up to a power of two, at most 16, where llvm-mc aligns it to
+  1. `.lcomm`, and a `.comm` of a symbol `.local` named first, reserve the
+  object in `.bss`, as both references do; `.lcomm` aligns it to 8, 4 or 2 by
+  its size (to 8 whatever the size on PowerPC, and not at all on AVR and
+  MSP430), where llvm-mc packs `.bss`. A name only `.type`, `.size`,
+  `.globl`, `.local` or a visibility mentions is written as a global
+  undefined symbol, and one only `.weak` mentions is left out, even after a
+  `.globl`, which leaves it weak; llvm-mc keeps the weak one, leaves out the
+  one only `.size` names, makes the `.local` one local, and refuses `.globl`
+  after `.weak`. The NASM dialect keeps an `extern` nothing refers to out of
+  the object, as NASM does. Mach-O and COFF objects follow llvm-mc here,
+  as they do elsewhere: a common block's alignment is Darwin's power of two
+  in the one and makes the block larger in the other, and `.lcomm` packs
+  `.bss` in both, where the mingw GNU as aligns by size as on ELF.
+- **ARM's thread-local fields.** GNU as is followed. Against a variable
+  defined in the object, `x(TLSLDO) + n` leaves the variable's offset in the
+  field as well as `n`, which GNU ld then counts twice, and `x(TLSLDM) + n`
+  leaves zero where `n` is that offset; a Thumb `bl x(tlscall)` has a
+  displacement of zero; and `.tlsdescseq` in Thumb code writes
+  `R_ARM_THM_TLS_DESCSEQ`. llvm-mc writes `n` alone, the usual -4, and
+  `R_ARM_TLS_DESCSEQ`.
+- **m68k floating-point immediates.** Both references write a single or
+  double precision `#1.5` the same way. An extended-precision one GNU as 2.47
+  writes without the 16 zero bits of the 68881 format — its own `.extend`
+  directive and disassembler have them — and a packed-decimal one it refuses;
+  vasm writes both correctly, from a C `double`, and so does rsasm. The m68k
+  backend follows GNU as otherwise.

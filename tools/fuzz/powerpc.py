@@ -88,7 +88,7 @@ FLAG = {
 CPUS = {"PPCVEC", "PPCVEC2", "PPCVEC3", "PPCVSX", "PPCVSX2", "PPCVSX3", "PPCVSXF",
         "POWER8", "POWER9", "POWER10"}
 
-# What rsasm does not implement, and says so in README.md: the MMA
+# What rsasm does not implement, and says so in docs/limitations.md: the MMA
 # accumulators, POWER11's AES and Galois-field instructions, quadword atomics
 # and loads, decimal floating point, the BCTAR branches with their hints, and
 # the privileged, hypervisor, cache and synchronisation instructions.

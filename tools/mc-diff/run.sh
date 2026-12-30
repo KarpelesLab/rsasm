@@ -75,7 +75,7 @@ command -v llvm-mc >/dev/null || { echo "llvm-mc not found; skipping" >&2; exit 
 command -v llvm-objcopy >/dev/null || { echo "llvm-objcopy not found; skipping" >&2; exit 0; }
 command -v llvm-readobj >/dev/null || { echo "llvm-readobj not found; skipping" >&2; exit 0; }
 # The corpora are verified against a specific LLVM, and other versions really do
-# answer differently (see README.md). Say which one this run is using, so a
+# answer differently (see docs/verification.md). Say which one this run is using, so a
 # difference can be told apart from version drift at a glance.
 echo "oracle: $(llvm-mc --version | grep -m1 -oE 'LLVM version [0-9.]+')"
 case "$(llvm-mc --version)" in

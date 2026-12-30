@@ -362,7 +362,7 @@ their range, displacements at the multiple their form requires, the R bit,
 and `sym@l` and `sym@pcrel` references. `--mutations` (default 0.25) makes a
 fraction invalid: out-of-range or misaligned values, a register past its bank
 or from another one, an odd VSX pair, an operand too many or too few, an R of
-1 with a base register. The instructions README.md lists as not implemented
+1 with a base register. The [unsupported instructions](../../docs/limitations.md)
 (the MMA accumulators, POWER11's AES instructions, the privileged set) are left
 out of the table.
 
@@ -555,7 +555,7 @@ of a branch it relocates in with the distance as it stands and llvm-mc leaves
 it empty, GNU as does not run an alias through compression, and it expands
 `li` into a longer sequence for some values; llvm-mc truncates a value past
 the end of a field where GNU as refuses it. rsasm follows llvm-mc, which is
-what README.md records RISC-V as checked against, except for the relaxation
+the [RISC-V comparison tool](../../docs/architectures.md), except for the relaxation
 markers, which are GNU as's. That mixture is the first deviation listed --
 GNU as's relocations with llvm-mc's bytes, which is also why the section's
 tail is not padded -- and the other two are that rsasm takes a bare symbol in

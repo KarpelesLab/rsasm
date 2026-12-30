@@ -64,8 +64,8 @@ TARGETS = {
                   rewrite=to_dot_relative),
 }
 
-# The Z180, eZ80 and Z80N additions, which README.md's "Zilog Z80" does not
-# claim. `z80-elf-as` defaults to the plain Z80, so its disassembler is the
+# Omit Z180, eZ80 and Z80N extensions (see docs/limitations.md).
+# `z80-elf-as` defaults to the plain Z80, so its disassembler is the
 # only place these can come from.
 NOT_IMPLEMENTED = re.compile(r"""^(
     in0 | out0 | tst | tstio | mlt | otim | otdm | otimr | otdmr | slp

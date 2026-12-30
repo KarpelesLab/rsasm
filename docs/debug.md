@@ -1,0 +1,94 @@
+# Debug information
+
+[Documentation](README.md) · [Project overview](../README.md)
+
+`.file N "name"` (with a directory and `md5` in DWARF 5) and `.loc` with all of
+its options, `view` included, write `.debug_line` and `.debug_line_str`; the
+`.cfi_*` directives write `.eh_frame` or `.debug_frame`, as `.cfi_sections`
+says. Where the source brings no `.debug_info`, the compilation unit an
+assembler makes up for the table is written too. `-g` (or `--gdwarf-<n>`)
+instead describes the assembly source: a row for each instruction, at its
+line, and a unit naming the file.
+
+The two references agree on the formats and disagree on nearly everything
+inside them, so each target follows the one that checks its encodings: GNU as
+for x86, m68k, SuperH, RX, RL78, V850, AVR and MSP430, and llvm-mc for the rest. That
+decides, among other things, the default version (3 for GNU as, 4 for
+llvm-mc, 5 for either once a `.file 0` appears), how a path splits into a
+directory, whether a column carries over to the next `.loc`, which directives
+end a pending `.loc`, how CIEs are shared, and how padding and relocations are
+written. Each backend supplies its DWARF register numbers and names, return
+address column, alignment factors, initial instructions and FDE encoding; RX,
+RL78, V850 and MSP430, whose GNU as has no CFI, refuse `.cfi_*` as it does. For `-g`,
+GNU as places an instruction from a macro on the line that called it, one
+from `.rept` or `.irp` on its line in the block, and one from an included file
+on its line there; llvm-mc puts every instruction in the main file at the
+outermost line that expanded it, and describes each label as well.
+
+Which of the two that is depends on the object format as well, since for some
+formats only one of them writes anything: GNU as for mingw writes x86's PE
+objects and llvm-mc writes ARM64's, and llvm-mc alone writes Mach-O. So
+x86-64's DWARF is GNU as's in an ELF or a PE object and llvm-mc's in a Mach-O
+one.
+
+The sections go wherever the format puts them, and so does the work a
+relocation would otherwise do. ELF and PE/COFF keep DWARF's own names;
+PE/COFF gives each section the characteristics the mingw assembler gives it,
+`IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_DISCARDABLE |
+IMAGE_SCN_MEM_READ`, and writes an offset from one of them into another as
+`IMAGE_REL_*_SECREL`, which is the relocation COFF has for an offset within a
+section. A Mach-O object gathers them into a `__DWARF` segment
+(`__debug_line`, `__debug_line_str`, `__debug_info`, `__debug_abbrev`,
+`__debug_str`, `__debug_aranges`, `__debug_ranges`, `__debug_rnglists` and
+`__debug_frame`, each marked `S_ATTR_DEBUG`) and puts the frame table in
+`__TEXT,__eh_frame`, with the compact unwind table beside it on arm64 (see
+[Compact unwind](macho.md#compact-unwind)), and needs far fewer relocations than
+either format: every section in the object already has an address there, so an
+offset into another debugging section is a number, and on x86-64 an FDE's
+address and its language-specific data area are distances the assembler works
+out. What is left is the addresses of code, which name the section they are in
+rather than the function, since a debugger reads a debugging section expecting
+the values in it to be filled in already; on arm64, where every relocation
+has to name a symbol, an FDE's address is instead the difference of the
+function and the field, a `SUBTRACTOR` pair. The CIE moves with the format
+too: GNU as numbers the return address column 32 in a PE object on x86-64
+rather than the psABI's 16, llvm-mc gives an FDE in a PE object a plain
+pointer where ELF has a four-byte PC-relative one and a pointer-sized
+PC-relative one in a Mach-O object, Darwin reaches the personality routine
+through the GOT whatever the encoding byte says, and an AArch64 CIE's data
+alignment is -8 there against ELF's -4, since Darwin alone gives
+`CalleeSaveStackSlotSize` the width a saved register really has.
+
+A target whose linker deletes instructions cannot write a distance as a
+number. On MSP430 every address advance in the line table is a 16-bit field
+the linker fills in, as GNU as writes them; on RISC-V only the advances whose
+span the linker may shorten are, and the frame tables go the same way — an
+advance left to the linker keeps its `DW_CFA_advance_loc` opcode and has the
+bits beside it set by an `R_RISCV_SET6`, `SET8`, `SET16` or `SET32`, and the
+range an FDE or `.debug_aranges` records is an `R_RISCV_ADD`/`R_RISCV_SUB`
+pair.
+
+Four differences remain:
+
+- GNU as gives a `view -0` row an address of its own wherever its frag
+  obstack happened to start a new chunk, which depends on the host's memory
+  allocation; rsasm does so only where the row is at the address of the one
+  before, which is when the view count needs it.
+- On RL78, GNU as leaves every distance in the line table to the linker as a
+  stack of relocation operations; rsasm writes the distances, which are final
+  since it lays out the section itself. On AVR GNU as writes the distances
+  too, and adds an `R_AVR_DIFF*` relocation to each, for linker relaxation;
+  rsasm writes the distances alone.
+- For `-g` on llvm-mc's targets, llvm-mc numbers the last statement of an
+  included file against the file that included it, reading past that file's
+  buffer; rsasm gives its line in the included file.
+- `-g` writes DWARF into a PE object. GNU as for mingw writes STABS there
+  unless `--gdwarf-<n>` asks for DWARF, and rsasm has no STABS to write.
+
+The producer named in the unit is `rsasm` and its version, or the value of
+`DEBUG_PRODUCER`, which llvm-mc also reads.
+
+A Windows object can carry CodeView instead, which is the format MSVC's
+toolchain reads and not a dialect of DWARF: the `.cv_*` directives write
+subsections of a `.debug$S` stream, with a string table and file checksums of
+their own. See [PE/COFF](coff.md).

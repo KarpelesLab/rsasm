@@ -1,0 +1,127 @@
+# PE/COFF
+
+[Documentation](README.md) · [Project overview](../README.md)
+
+`-f coff` writes a Windows object file for the target: an AMD64 object for
+`x86-64`, I386 for `i386` and ARM64 for `aarch64`. `-f win64` and `-f win32`
+are NASM's names for the same thing, and choose `x86-64` or `i386` when `-a`
+does not:
+
+```console
+$ rsasm -f win64 -o hello.obj hello.s     # then link.exe, lld-link or mingw ld
+```
+
+What the source can say:
+
+- sections with `.section name,"flags"`, in llvm-mc's reading of the flag
+  letters (`x`, `r`, `d`, `w`, `b`, `n`, `s`, `y`, `i`, `D`), `$`-grouped
+  names such as `.text$mn` and `.CRT$XCU`, and COMDATs: `.section
+  name,"flags",<selection>,<symbol>` with `discard`, `one_only`, `same_size`,
+  `same_contents`, `associative`, `largest` or `newest`, and `.linkonce`.
+  Sections of one name told apart by their COMDAT symbol stay apart, as a
+  compiler's one `.rdata` per folded constant needs
+- Clang's `.section .CRT$XCU,"dr",unique,0` syntax. An ID distinguishes
+  same-named sections, and reusing the ID reopens the original section.
+- `.addrsig` and `.addrsig_sym` for an LLVM address-significance table.
+  Entries encode the COFF symbol indices, including the slots occupied
+  by auxiliary records.
+- symbols: `.def`/`.scl`/`.type`/`.endef`, `.weak` as a weak external,
+  `.comm` (with its alignment as a power of two) and `.lcomm` (into `.bss`),
+  absolute and `.set` symbols, `.file`, and names with `@` in them, such as
+  MSVC's mangled ones
+- relocations for all three machines, with COFF's convention of keeping the
+  addend in the relocated bytes: `IMAGE_REL_AMD64_ADDR64`, `ADDR32`,
+  `ADDR32NB`, `REL32`, `SECTION` and `SECREL`; `IMAGE_REL_I386_DIR32`,
+  `DIR32NB`, `REL32`, `SECTION` and `SECREL`; and `IMAGE_REL_ARM64_BRANCH26`,
+  `BRANCH19`, `BRANCH14`, `PAGEBASE_REL21`, `REL21`, `PAGEOFFSET_12A`,
+  `PAGEOFFSET_12L`, `ADDR64`, `ADDR32`, `ADDR32NB`, `REL32`, `SECTION` and
+  `SECREL`; `.rva`, `@IMGREL` and NASM's `wrt ..imagebase` for image-relative
+  addresses, `.secrel32` and `@SECREL32`, and `.secidx`
+- x86-64 unwind data: `.seh_proc`, `.seh_pushreg`, `.seh_stackalloc`,
+  `.seh_setframe`, `.seh_savereg`, `.seh_savexmm`, `.seh_pushframe`,
+  `.seh_handler`, `.seh_handlerdata`, `.seh_endprologue` and `.seh_endproc`
+  write `.xdata` and `.pdata`, counting the prologue from the final lengths
+  of its instructions. A function outside `.text` gets a pair of its own under
+  the same COFF name, and one in a COMDAT section an associative COMDAT keyed
+  on that section's symbol, so that the linker keeps or drops the unwind data
+  with the copy of the code it describes. Those sections are numbered after
+  every section that is not associative, since MSVC's linker cannot read a
+  forward reference
+- DWARF: `.file` and `.loc` write the `.debug_*` sections, `.cfi_*` writes
+  `.eh_frame` or `.debug_frame`, and `-g` describes the source; see
+  [Debug information](debug.md). A function can carry both
+  descriptions at once, `.seh_*` for the Windows unwinder and `.cfi_*` for a
+  DWARF one, as it can in the mingw assembler
+- CodeView line and file information, which is what an MSVC-targeted
+  toolchain reads rather than DWARF: `.cv_file`, `.cv_func_id`, `.cv_loc`,
+  `.cv_linetable`, `.cv_filechecksums`, `.cv_filechecksumoffset`,
+  `.cv_string` and `.cv_stringtable` write the `DEBUG_S_LINES`,
+  `DEBUG_S_FILECHKSMS` and `DEBUG_S_STRINGTABLE` subsections of a `.debug$S`
+  stream. Each goes where its directive stands, in whatever section is
+  current, since that is the only thing that puts the subsections of a stream
+  in order; a line subsection names the function it describes with an
+  `IMAGE_REL_*_SECREL` and an `IMAGE_REL_*_SECTION` against its start and
+  holds each row's offset as a number the layout works out. A `.cv_loc` makes
+  its row where it stands rather than at the next instruction, as `.loc`
+  does, so two in a row make two rows at one address. llvm-mc is the only
+  reference here that writes any of this, since GNU as for mingw has no
+  `.cv_*` directive at all; see `src/codeview.rs`
+
+Backends choose relocations as ELF numbers, the one numbering all of them
+share, and name in a `reloc::RelocClass` what a number cannot say;
+`src/output/coff/reloc.rs` translates both into COFF's numbering, and says
+where each COFF relocation measures its PC from, which is what the addend in
+the field has to make up for. Nothing in a backend knows COFF exists, and ELF
+output does not go through the translation. `@IMGREL`, `.rva`, `.secrel32`
+and `.secidx` name something no psABI has a number for, so they travel as
+classes of their own; they are refused outside COFF output.
+
+llvm-mc is the reference: it writes COFF for all three machines, and it is
+the assembler of the LLVM Windows toolchains. GNU as for mingw agrees with it
+on relocations — which ones, where, of what type, against what, and what the
+field holds — and on almost nothing else, so where the two differ rsasm
+follows llvm-mc:
+
+- `.text`, `.data` and `.bss` are always present and four-byte aligned, and a
+  section is not padded at its end; GNU as aligns them to 16 and pads.
+- Section symbols carry a checksum of the section, and there is no `.file`
+  symbol unless the source has a `.file`; GNU as writes no checksum and a
+  `.file` named `fake`.
+- A relocation against a local label names the label, which is in the symbol
+  table; GNU as names its section and puts the label's offset in the field. A
+  linker reads the two the same.
+- Nothing is preempted in a COFF object, so a reference to a symbol in its own
+  section is resolved whatever its binding, except a call to a function
+  (`.type 32`), which llvm-mc leaves to the linker for incremental linking and
+  control flow guard; GNU as resolves that and relocates a call to a weak
+  definition instead.
+- A weak definition hides behind `.weak.<name>.default.<first global>`, where
+  GNU as leaves out `.default`.
+- A sign-extended 32-bit field is `IMAGE_REL_AMD64_ADDR32`, the only 32-bit
+  absolute type the PE specification has; GNU as writes type 17.
+- Code is padded with llvm-mc's no-ops: up to fifteen bytes at once for
+  x86-64, one-byte `nop`s for i386, whose default Windows CPU has no `nopl`.
+- On i386, a local label spelled with a leading `L` is private, as in
+  llvm-mc's Microsoft conventions; elsewhere `.L` is.
+
+The debugging sections are the exception: they follow whichever assembler
+checks the target's DWARF in any format, which for x86 is GNU as, so an x86
+PE object's `.debug_*` and `.eh_frame` are GNU as's and differ from llvm-mc's
+in version, file table and CIE alike. Everything else in the object still
+follows llvm-mc, and on ARM64, which mingw has no assembler for, so do the
+debugging sections.
+
+Neither reference writes `IMAGE_REL_AMD64_REL32_1` to `_5`: both measure every
+PC-relative field from four bytes past it and put the difference in the field,
+so rsasm does the same. Four things differ on purpose: ELF's `.type
+foo,@function` is accepted and says nothing, where llvm-mc refuses it; and
+three are refused where llvm-mc 22 cannot answer either, but answers with a
+crash or an unhelpful diagnostic — a `.comm` alignment past 32 bytes, a
+`.cv_filechecksums` whose file table has a number skipped, and a CodeView
+field naming a file's place in a checksum table the source never asked for.
+
+In NASM source the object follows NASM's COFF writer rather than llvm-mc's:
+its section words (`code`, `data`, `rdata`, `bss`, `info`, `align=`) and
+characteristics, only the sections the source named or filled, no
+checksums, its `.file`, `.absolut` and (for i386) `@feat.00` symbols, and
+relocations against a defined symbol's section.

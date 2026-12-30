@@ -2,9 +2,8 @@
 //! accord: `.reginfo` or `.MIPS.options`, which say which registers the code
 //! touches, and `.MIPS.abiflags`, which says what it needs of a processor.
 //!
-//! llvm-mc is the reference for MIPS (see the README's Verification
-//! section), and `tools/mc-diff` compares these sections along with the rest
-//! of the object. GNU as writes `.MIPS.abiflags` identically, and a
+//! The MIPS suite in `tools/mc-diff` checks these sections against llvm-mc
+//! along with the rest of the object (see docs/verification.md). GNU as writes `.MIPS.abiflags` identically, and a
 //! `.reginfo` whose `sh_flags` leave out `SHF_ALLOC` and whose masks it
 //! works out almost the same way; the one place the two differ is below. It
 //! also writes an empty `.pdr` and a `.gnu.attributes` recording the
@@ -48,8 +47,7 @@
 //! $f4, $f6` pairs only `$f4`; GNU as pairs every floating-point operand of
 //! any instruction that has a double-precision form, which its own source
 //! calls "overly pessimistic for things like cvt.d.s". rsasm follows
-//! llvm-mc, as the README's Verification section says it does for these
-//! sections.
+//! llvm-mc, as described in docs/architectures.md.
 //!
 //! They part company again where the register written is odd, which both
 //! warn about: GNU as keeps the number and marks the one above it, while

@@ -19,7 +19,7 @@ does not generate is skipped rather than guessed at, so an extension the
 backend does not claim cannot turn into a wall of findings.
 
 The rows used are the ones for the base I set and the M, A, F and D
-extensions, plus Zicsr and Zifencei, which is what README.md claims
+extensions, plus Zicsr and Zifencei, which is what docs/architectures.md claims
 (RV32/RV64 IMAFDC). The C extension is not a set of mnemonics here: rsasm,
 llvm-mc and GNU as all shorten what they emit, so compression is exercised
 by every case rather than by `c.*` rows, which none of the three accepts
@@ -73,7 +73,7 @@ TARGETS = {
 }
 XLEN = {"riscv32": 32, "riscv64": 64}
 
-# The extensions README.md claims, by the name riscv-opc.c gives each row's
+# The extensions docs/architectures.md claims, by the name riscv-opc.c gives each row's
 # INSN_CLASS. Everything else -- the vector set, the bit-manipulation and
 # crypto extensions, the vendor sets, the hypervisor instructions -- is left
 # out, because the backend does not claim it.

@@ -5,12 +5,10 @@
 #   tools/coff-diff/run.sh              # every target with a corpus
 #   tools/coff-diff/run.sh aarch64      # just one
 #
-# llvm-mc is the reference for whole objects on all three machines: it is the
-# one assembler here that writes COFF for x86-64, i386 and ARM64 alike, and
-# rsasm follows it in everything the two references disagree on (see
-# README.md). Each case is assembled by both and compared as canon.sh prints
-# it: every section's characteristics and bytes, every symbol with its
-# auxiliary records, and every relocation.
+# llvm-mc writes COFF for x86-64, i386 and ARM64. The comparison uses
+# canon.sh to inspect every section's characteristics and bytes, every
+# symbol with its auxiliary records, and every relocation. See docs/coff.md
+# for the format choices.
 #
 # GNU as (x86_64-w64-mingw32-as and i686-w64-mingw32-as, from
 # tools/oracles/build.sh) disagrees with llvm-mc about nearly everything else

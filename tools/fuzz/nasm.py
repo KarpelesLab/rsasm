@@ -22,7 +22,7 @@ assemblers the way `tools/nasm-diff/run.sh` gives its corpus to them --
                   section characteristics and bytes, every symbol with its
                   auxiliary records, and every relocation.
 
-What is generated is what the `### NASM` section of README.md claims: sections
+The generator covers the NASM dialect in docs/dialects.md, including sections
 (`.text`, `.data`, `.bss`, `.rodata`/`.rdata` and named ones with attributes),
 `bits`, `org`, `default rel`, `extern`/`global`/`common`, `db` through `dq`
 with strings and expressions, the `resb` family, `equ`, `times`,

@@ -142,7 +142,7 @@ CPUS = VEC | VSX | {"POWER8", "POWER9", "POWER10"}
 
 # The POWER8-10 scalar instructions a user program may execute that the base
 # table in insn.rs does not already have. Privileged, hypervisor, cache and
-# synchronisation instructions are left out, as README.md says.
+# synchronisation instructions are left out, as docs/limitations.md says.
 SCALAR = set("""maddhd maddhdu maddld addpcis subpcis lnia cntlzdm cnttzdm brw brd
 brh pdepd pextd cfuged addex cmprb cmpeqb setb setbc setbcr setnbc setnbcr
 modud moduw modsd modsw cnttzw cnttzd extswsli copy paste. darn mcrxrx

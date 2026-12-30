@@ -1,0 +1,156 @@
+# Command line and Rust API
+
+[Documentation](README.md) · [Project overview](../README.md)
+
+## Choosing a target
+
+Use `-a` for a backend name or a triple. Without it, rsasm selects the host
+backend if compiled in, then falls back to the first available one. A
+hyphenated name such as `x86-64-linux-gnu` selects the longest matching
+backend, here `x86-64`. A Darwin triple selects Mach-O and a Windows triple
+selects COFF. An explicit `-f` overrides that format.
+
+With no `-a`, the `elf32` and `win32` formats select i386, while `elf64` and
+`win64` select x86-64 in builds with x86 support. With an explicit target,
+the requested width must match the target. NASM flat images default to
+16-bit mode. The RISC-V backends implement IMAFDC with a double-float ABI.
+Use `riscv32` or `riscv64` (also `rv32gc` or `rv64gc`). The narrower
+`rv32i`, `rv64i`, `rv32g` and `rv64g` profiles are unsupported.
+
+## Output
+
+| Format | Result | Guide |
+|---|---|---|
+| `elf` (default), `elf32`, `elf64` | Relocatable object with target-specific metadata | [ELF](elf.md) |
+| `coff`, `win32`, `win64` | Windows object for i386, x86-64 or ARM64 | [PE/COFF](coff.md) |
+| `macho` | Darwin object for i386, x86-64 or arm64 | [Mach-O](macho.md) |
+| `bin`, `ihex` | Binary image or Intel HEX records | [Flat images](#flat-images) |
+| `--link` | Executable or shared library for supported ELF and PE targets | [Linking](linking.md) |
+
+## Flat images
+
+`--base` sets the initial address for `bin` and `ihex`. Giving a base,
+including zero, is an error with object output or `--link`. The assembler
+resolves references during layout. An unresolved external reference
+requires an object and a linker.
+
+Layout skips non-allocatable sections when any allocatable section has
+content. A file containing only non-allocatable data uses those sections.
+Overlaps are errors. Gaps become zero bytes and a trailing `.bss` adds no
+file bytes. Intel HEX encodes the same image at its load address, up to
+the 32-bit address limit.
+
+NASM `org` sets the origin *before* alignment. For example, `org 0x1001`
+followed by `align 16` places the first aligned byte at file offset 15.
+Other dialects start the image at the lowest selected section address
+after alignment. The [8-bit dialect](dialects.md#the-8-bit-dialect) lets
+an initial `ORG` set that address separately for each section.
+
+## Options
+
+```text
+rsasm [options] <input.s>...
+
+options:
+  -o <file>          write output to <file> (default: a.out)
+  -a, --arch <name>  target architecture (default: the host, if supported),
+                     or a target triple: `x86_64-apple-macos` also picks
+                     Mach-O output, `x86_64-pc-windows-msvc` PE/COFF. A
+                     macOS version in a Darwin triple is the object's
+                     deployment target (`x86_64-apple-macos10.6`), which is
+                     what asks for a compact unwind table on x86-64
+  -f, --format <fmt> output format: elf (default), elf32, elf64, coff,
+                     win64, win32, macho, bin or ihex. An explicit word size
+                     must agree with the selected architecture
+  -s, --syntax <s>   initial operand syntax: att (default) or intel
+  -d, --dialect <d>  source dialect: gas, nasm, motorola, renesas (CA78K0),
+                     ccrl (Renesas CC-RL), ccrh (Renesas CC-RH),
+                     ccrx (Renesas CC-RX) or 8bit (6502, Z80, 8080, 8051)
+                     (default: the architecture's usual one)
+      --march=<name> ARM and AArch64: the architecture to assemble for, which
+                     decides which instructions are accepted -- `armv5te`,
+                     `armv9.5-a+sve2+nolse` -- spelled as GNU as spells it,
+                     `-march=<name>`, as well
+      --mcpu=<name>  the same for a named CPU, which wins over `--march`
+      --mfpu=<name>  ARM: the floating-point and SIMD unit, `neon-vfpv4`
+      --mimplicit-it=<m>
+                     ARM: when a conditional Thumb instruction with no `it`
+                     block of its own gets one made up for it -- never, arm
+                     (default), thumb or always -- spelled as GNU as spells
+                     it, `-mimplicit-it=<m>`, as well
+  -I <dir>           add <dir> to the .include search path
+  -D <sym>[=<val>]   define <sym> before assembling (default value 1)
+      --base <addr>  base address for `bin` and `ihex` output (default 0)
+      --hex          print the output as hex instead of writing a file
+  -g                 describe the assembly source in DWARF line information
+      --gdwarf-<n>   the same, as DWARF version <n> (2 to 5); the version
+                     also applies to `.loc` source
+      --list-arch    list the architectures this build supports
+      --no-color     do not colorize diagnostics
+  -h, --help         show this message
+
+linking (`--link`, x86-64 and AArch64 ELF or PE32+ only):
+      --link         link the object into a runnable program instead of
+                     writing it, and write that to <file>
+  -e, --entry <sym>  entry symbol (default: the target's, `_start`)
+  -l <name>          link against lib<name>; `-l:<file>` names a file in the
+                     search path, which is how `crt1.o` is reached
+  -L <dir>           add <dir> to the library search path
+      --dynamic-linker <path>
+                     record <path> as the program interpreter
+      -shared        link a shared library
+      -pie           link a position-independent executable
+```
+
+## Cargo features
+
+Architectures are cargo features, all on by default — `x86`, `aarch64`, `arm`,
+`riscv`, `powerpc`, `mips`, `sparc`, `retro` (the Z80, 6502, 8080 and 8051),
+`m68k`, `superh`, `rx`, `rl78`, `v850`, `k78`, `avr` and `msp430` — and so is
+`link`, described in [Linking](linking.md). This example selects two backends.
+
+```console
+$ cargo build --no-default-features --features x86,aarch64
+```
+
+## As a library
+
+```rust
+use rsasm::assembler::{Assembler, Options};
+use rsasm::lexer::Dialect;
+use rsasm::section::SectionId;
+use rsasm::{arch, output};
+
+let options = Options::new()
+    .with_dialect(Dialect::Gas)
+    .with_include_path("include");
+
+let mut asm = Assembler::new(arch::lookup("x86-64").unwrap(), options);
+asm.assemble_str("example.s", "movq %rbx, %rax\nret\n");
+if !asm.finish() || asm.diags().has_errors() {
+    eprint!("{}", asm.diags().render(asm.source_map(), false));
+} else {
+    let text = asm.section_bytes(SectionId(0));
+    assert_eq!(text, [0x48, 0x89, 0xd8, 0xc3]);
+    let object = output::elf::build(&asm).unwrap();
+    assert_eq!(&object[..4], b"\x7fELF");
+}
+```
+
+The public API includes `Assembler` and the methods that drive
+it, `Options` and its `with_*` builders, `output::Format` and the writers'
+`build`, `arch::lookup` with the `Architecture` trait, `section::SectionId`,
+the diagnostics types, `lexer::Dialect`, and — with the `link` feature —
+`link::link` and what it takes. Everything else — the opcode
+tables, the operand parsers, the expression arena, the macro engine, the
+layout — is an implementation detail and is not documented on docs.rs; see
+"What is public API" there for the exact list. `Options` and the other types
+that will keep growing are `#[non_exhaustive]`, so build them with their
+constructors rather than with a struct literal.
+
+The default `Options` select relocatable ELF. Call `with_format` before
+assembling to choose both the format and its layout. For example, use
+`Options::new().with_format(output::Format::Binary).with_base_addr(0x7c00)`
+with `output::raw::build`. Use `Format::IntelHex` with
+`output::ihex::build`. A later `with_relocatable` overrides that choice.
+Writers reject incompatible layouts. Check `finish()` before writing.

@@ -19,7 +19,7 @@ relocations and the accept/reject decision are compared.
 A branch prints its target as an absolute address, so each case carries the
 `.skip` that puts it back at the offset it was disassembled at.
 
-`NOT_IMPLEMENTED` says what is left out: README.md claims RXv1, so the RXv2
+`NOT_IMPLEMENTED` says what is left out: docs/architectures.md claims RXv1, so the RXv2
 and RXv3 additions -- the double-precision floating point, the DSP
 instructions and the bit-manipulation additions -- are skipped by name.
 
@@ -51,7 +51,7 @@ TARGETS = {
                  branches=BRANCHES, reaches=REACHES),
 }
 
-# README.md claims RXv1. Everything RXv2 and RXv3 added is skipped by name,
+# docs/architectures.md claims RXv1. Everything RXv2 and RXv3 added is skipped by name,
 # so that a generation of the architecture the backend does not have cannot
 # read as thousands of identical findings.
 NOT_IMPLEMENTED = re.compile(r"""^(

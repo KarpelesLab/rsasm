@@ -21,8 +21,8 @@ the top half of the address space is written as the negative number it
 stands for.
 
 `NOT_IMPLEMENTED` and `UNIMPLEMENTED` say what is left out of the cases:
-the SH-2A, SH-4A-only and SH-DSP additions the README's "SH-1 to SH-4A"
-does not stretch to, and the PC-relative literal loads, which a
+the SH-2A, SH-4A-only and SH-DSP additions beyond the scope of the
+backend, and the PC-relative literal loads, which a
 disassembler prints as the address it read the literal from rather than as
 anything an assembler can be asked to produce again.
 
@@ -54,7 +54,7 @@ TARGETS = {
                   addr_bits=32, branches=BRANCHES, reaches=REACHES),
 }
 
-# What README.md's "SuperH SH-1 to SH-4A" does not claim: the SH-2A
+# What docs/architectures.md's "SuperH SH-1 to SH-4A" does not claim: the SH-2A
 # additions, the DSP set, and the privileged instructions after SH-4.
 # Adding one to the backend is what takes it off this list.
 NOT_IMPLEMENTED = re.compile(r"""^(

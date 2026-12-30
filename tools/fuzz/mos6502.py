@@ -60,7 +60,7 @@ are mutated, so that a vasm-only program has no reason to be refused and any
 disagreement there is a finding.
 
 What this deliberately does not generate, because the references part company
-by design and README.md says which side rsasm takes:
+by design and docs/dialects.md says which side rsasm takes:
 
   * a second `.org`: rsasm pads up to it and ca65 does not, so a mid-program
     `org` is only put in vasm programs, where both pad.
@@ -503,7 +503,7 @@ class Gen:
 
     def mid_org(self):
         """Only in vasm programs: rsasm and vasm pad up to a later `org`,
-        ca65 does not, which README.md's 8-bit dialect section records."""
+        ca65 does not, which docs/dialects.md's 8-bit dialect section records."""
         self.addr += self.rng.choice([1, 2, 16, 64, 100])
         self.emit(("org", self.addr), 0)
 

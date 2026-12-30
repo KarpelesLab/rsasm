@@ -1199,7 +1199,7 @@ def mc_drops_a_vfp_register_bit(g, m, ctx):
 
 def mc_relocates_every_branch(g, m, ctx):
     """A branch to a local label: GNU as resolves it and llvm-mc leaves it to
-    the linker. README says rsasm follows GNU as for whole objects."""
+    the linker. docs/verification.md says rsasm follows GNU as for whole objects."""
     return (g[0] == "ok" and m[0] == "ok" and not g[1][1] and m[1][1])
 
 

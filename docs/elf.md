@@ -1,0 +1,92 @@
+# ELF objects
+
+[Documentation](README.md) · [Project overview](../README.md)
+
+Run `rsasm -a x86-64 -o hello.o examples/hello.s` from the repository root
+to write a relocatable ELF object. Inspect the section headers, symbol
+table and relocations with `readelf -WSsr hello.o`. The architecture
+selected at startup determines the ELF class and machine number. Later
+mode changes such as `.code32` affect instruction encoding.
+
+## Sections and groups
+
+Explicit declarations survive even if a section is empty. For example,
+`.section .note.GNU-stack,"",@progbits` tells a GNU linker that the file
+does not require an executable stack. A section reopened by name retains
+its original entry size. Pointer arrays use the target pointer width as
+the entry size for `@init_array`, `@fini_array` and `@preinit_array`.
+
+A compiler can put each copy of an inline function in a COMDAT group.
+This x86-64 example names the group and its signature symbol `twice`.
+
+```asm
+.section .text.twice,"axG",@progbits,twice,comdat
+.weak twice
+.type twice,@function
+twice:
+    leal (%rdi,%rdi), %eax
+    ret
+.size twice, .-twice
+```
+
+Use `readelf --section-groups` to check the group members. The group
+header refers to the symbol table and its signature. A linker can
+discard duplicate groups as units, including their relocation sections.
+
+`.addrsig` requests an LLVM address-significance table. Use
+`.addrsig_sym symbol` to mark an address that must stay distinguishable
+when the linker folds identical code. The table holds ULEB128 indices
+into the final symbol table.
+
+## Relocation checks
+
+A relocation defines how a linker computes a value, the bits it may
+rewrite and which results it can represent. For example, an APX
+`addq $symbol,%rbx,%rax` sign-extends its 32-bit immediate. The ELF
+relocation `R_X86_64_32S` lets the linker diagnose a positive value of
+`0x80000000` that would change sign.
+
+For `movq sym@GOTPCREL(%rip),%r17`, `R_X86_64_CODE_4_GOTPCRELX`
+identifies the four bytes preceding the displacement. The linker can
+then preserve the REX2 register extension bits when it relaxes the
+instruction. See [linking](linking.md#apx-references) for qld support.
+
+## Arm exception handling
+
+The ARM and Thumb ELF backends use `.fnstart` and `.fnend` to delimit
+a function's unwind annotations. This example records the saved registers
+and eight bytes of stack space.
+
+```asm
+.syntax unified
+.text
+.type f,%function
+f:
+    .fnstart
+    .save {r4, lr}
+    push {r4, lr}
+    .pad #8
+    sub sp, sp, #8
+    bl work
+    add sp, sp, #8
+    pop {r4, pc}
+    .fnend
+.size f, .-f
+```
+
+Use `.vsave` for a contiguous list of up to 16 D registers. Use
+`.setfp fp,sp,#offset` to describe a frame pointer set relative to SP.
+Use `.cantunwind` before `.fnend` when the unwinder must stop at that
+function. The annotations describe the stack changes made by the
+instructions. The assembler does not infer a prologue from the code.
+
+Check the result with `readelf -SWru file.o`. Each `.ARM.exidx*`
+section has type `SHT_ARM_EXIDX`, carries `SHF_LINK_ORDER` and links
+to its code section. Each entry contains a place-relative reference
+to the function and one more word. That word holds the value 1 for
+`.cantunwind`, a compact program of up to three bytes, or an
+`R_ARM_PREL31` reference to a longer program in `.ARM.extab*`.
+An `R_ARM_NONE` relocation records the dependency on the required
+personality routine. See [EHABI32](https://github.com/ARM-software/abi-aa/blob/main/ehabi32/ehabi32.rst)
+for instruction meanings and [limitations](limitations.md#unwind-data-and-linking)
+for the supported subset.

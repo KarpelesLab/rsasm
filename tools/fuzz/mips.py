@@ -37,8 +37,8 @@ invents `nop`s, and the backend does not (see src/arch/mips/mod.rs). `-O0`
 keeps it from reordering anything else.
 
 The instructions the backend does not implement are skipped by name, in
-`NOT_IMPLEMENTED` below, which is the MIPS32r2-and-later set the README's
-"MIPS 32/64" does not claim: the bit-field and count-leading instructions,
+`NOT_IMPLEMENTED` below. The gaps include MIPS32r2 and later instructions
+(see docs/limitations.md), the bit-field and count-leading instructions,
 the rotates, the prefetches and the rest of the privileged set, together
 with coprocessors 2 and 3 and the DSP, MDMX, MIPS-3D and paired-single
 extensions.
@@ -153,7 +153,7 @@ TARGETS = {
                        rewrite=assemblable_target),
 }
 
-# What README.md's "MIPS 32/64" does not claim: everything MIPS32r2 and later
+# What docs/architectures.md's "MIPS 32/64" does not claim: everything MIPS32r2 and later
 # added, the second and third coprocessors, the privileged set, and the DSP,
 # MDMX, MIPS-3D and paired-single extensions. Skipping them by name keeps a
 # whole extension from reading as thousands of identical findings; adding one

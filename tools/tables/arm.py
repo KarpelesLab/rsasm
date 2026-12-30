@@ -81,7 +81,7 @@ ENTRY = re.compile(
 # tools/xas-diff checks the instructions gated behind SEC, VIRT and DIV
 # against. Everything else -- the ARMv8 additions, ARMv8-M's security
 # extension, ARMv8.1-M's low-overhead loops and MVE, and ARMv8.1-M PACBTI --
-# is out of scope, and README says so.
+# is out of scope, and docs/limitations.md says so.
 FEATURES = {
     "ARM_EXT_V1", "ARM_EXT_V2", "ARM_EXT_V2S", "ARM_EXT_V3", "ARM_EXT_V3M",
     "ARM_EXT_V4", "ARM_EXT_V4T", "ARM_EXT_V5", "ARM_EXT_V5T", "ARM_EXT_V5E",

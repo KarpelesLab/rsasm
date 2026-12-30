@@ -225,7 +225,7 @@
         moveq   #1, %d0
 .arch x86-64
         nop
-=== the example in README.md
+=== the example in docs/multiarch.md
 .arch i386
         movl    $0x10000, %esp          # x86: `#` starts a comment
         .arch   m68k

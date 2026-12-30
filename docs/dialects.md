@@ -1,0 +1,294 @@
+# Dialects
+
+[Documentation](README.md) · [Project overview](../README.md)
+
+Source syntax is chosen with `-d`, or defaults to what each architecture's
+source is normally written in.
+
+| Dialect | Looks like | Default for |
+|---|---|---|
+| `gas` | `.byte 1`, `# comment`, `0x10` | most targets |
+| `motorola` | `dc.b 1`, `; comment`, `$10`, `%1010` | m68k |
+| `renesas` | `DB 'A',1`, `; comment`, `10H` | 78K0 |
+| `ccrl` | `.DB "A",1`, `$IF`, `0x10` or `10H` (Renesas CC-RL) | — |
+| `ccrh` | `.dw #label`, `$IF`, `0x10` (Renesas CC-RH) | — |
+| `ccrx` | `.SECTION P,CODE`, `.LWORD 10H`, `#1:8` (Renesas CC-RX) | — |
+| `8bit` | `lda #$12`, `ld a,(ix+5)`, `MVI A,12H`, `SETB P1.3`, `DB 1`, `; comment` | 6502, Z80, 8080, 8051 |
+| `nasm` | `db 1`, `; comment`, `mov eax, [rel x]`, `%macro`, `0FFh` | — |
+
+## GNU as
+
+GAS expressions follow the [GNU assembler operator table](https://sourceware.org/binutils/docs/as/Infix-Ops.html).
+Shifts bind as tightly as multiplication. Bitwise operations bind more
+tightly than addition and subtraction. Comparisons come after addition.
+For example, `.long 1<<4-1` emits 15. Use parentheses to make the intended
+order portable across dialects.
+
+A `.set` assignment preserves earlier uses of the symbol. Reassigning a name cannot replace a label or a protected `.equiv`.
+A later `.comm` declaration with a conflicting size keeps the established
+nonzero size. An unresolved `.size` expression is an error.
+
+`.zero count,fill` accepts an optional byte value. Symbolic `.space`
+fills require a byte relocation for each copy. In a relocatable object
+the count must be absolute. Each item of a `.uleb128` or `.sleb128` list
+gets its own location counter. GAS `.fill` takes up to four bytes of the
+value and zero-extends the rest of a larger unit.
+
+## Motorola
+
+```console
+$ cat intena.s
+        move.w  #$7fff,$DFF096          ; disable all Amiga interrupts
+$ rsasm -a m68k -f bin --hex intena.s
+33 fc 7f ff 00 df f0 96
+```
+
+Motorola covers vasm, Devpac and ASM-One source and was checked against both
+vasm and GNU as `--mri`. Four rules in it catch people out:
+
+- **A word in the first column is a label**, with or without a colon, so
+  instructions have to be indented. `rts` written in column 0 assembles to no
+  code at all — in both reference assemblers, not just here — and so does a
+  dotted directive: `.section` in column 0 is a label, and the word after it
+  is what the line is read as.
+- **`.section` is GNU as's directive, `section` the Motorola one.** Neither
+  reference reads a dotted directive at all, so the dot can only be GNU as's
+  spelling: `section name[,type]` names a code, data or bss section, and
+  `.section .tbss,"awT",@nobits` takes GNU as's flag string and type. A `#`
+  where a line begins is a comment, as `*` is, which is what GNU as `--mri`
+  reads; vasm calls it an error.
+- **Word and long data, and instructions, are aligned to an even address.**
+  vasm on its own defaults leaves a `dc.w` after a `dc.b` at an odd address;
+  Devpac, GNU as and vasm's `-devpac` mode align it, and a 68000 faults on the
+  alternative. GNU as's own m68k syntax aligns nothing, so this is a property of
+  the dialect.
+- **Instructions are assembled as written.** vasm's default optimizer turns
+  `move.l #1,d0` into `moveq #1,d0`; rsasm, like GNU as, only chooses the
+  shortest encoding of the instruction you wrote.
+
+## The 8-bit dialect
+
+`8bit` reads the source people have for the 6502, the Z80, the 8080 and the
+8051: ca65's for the 6502, Zilog's as GNU as and vasm read it, and Intel's as
+AS reads it. Their spellings are one language — `$12`, `12H`, `%1010` and
+`0x12` numbers, `$` and `*` for the location counter, `<`, `>` and `^` for
+the bytes of an address, `DB`/`DEFB`/`.byte`, `DW`/`DEFW`/`.word`,
+`DS`/`DEFS`/`.res`, `EQU`, `=`, `DEFL`/`SET`, `IF`/`ENDIF`, `MACRO`/`ENDM` or
+`.macro`/`.endmacro`, ca65's `.segment` — and where the references disagree,
+rsasm picks one and says so:
+
+```console
+$ cat hello.asm
+bdos    equ 5
+        org 100h                ; a CP/M program
+start:  ld de,msg
+        ld c,9
+        call bdos
+        ret
+msg     db 'Hello$'
+$ rsasm -a z80 -f bin --hex hello.asm
+11 09 01 0e 09 cd 05 00 c9 48 65 6c 6c 6f 24
+```
+
+- **A word in the first column is a label, unless it is an instruction or a
+  directive.** vasm and AS take any first-column word as a label; ca65 and
+  GNU as want a colon and assemble `rts` written there. Both kinds of source
+  work, except a colonless label spelled like a mnemonic, or a macro called
+  from the first column.
+- **`ORG` says where code is loaded.** The first `ORG` in a section is its
+  address in the image, not padding: `ORG 100H` does not put 256 zeros in
+  front of a CP/M program. A later `ORG` pads up to its address, as vasm and
+  AS do; ca65 does not pad.
+- **Zero page is chosen as ca65 chooses it:** for a constant or `ORG`-placed
+  label known before its use, and for `<addr`; a forward reference is
+  absolute, and `z:`/`a:` override either way. vasm, a multi-pass assembler,
+  picks zero page for forward references too.
+- **The location counter in a data list is each item's address**: `.word
+  *, *` is two different values, as in ca65, vasm and GNU as. AS keeps the
+  statement's address.
+- A comparison is 1 when true, as in ca65 and AS; GNU as and vasm give -1.
+  The operators have C's precedence, where ca65 binds `&` as tightly as `*`.
+
+The 8051 adds what its source needs, with AS as the reference and SDCC's
+sdas8051 as the second:
+
+```console
+$ cat blink.asm
+LED     BIT     P1.0
+        ORG     30H
+MAIN:   MOV     TMOD,#01H
+LOOP:   CPL     LED
+        ACALL   DELAY
+        SJMP    LOOP
+DELAY:  DJNZ    R7,DELAY
+        RET
+$ rsasm -a 8051 -f ihex --hex blink.asm
+:0C003000758901B290113980FADFFE22C0
+:00000001FF
+```
+
+- **A bit is written `byte.bit`,** `P1.3` or `20H.5`, and the `.` splits the
+  whole operand as AS splits it, so `20H+1.3` is bit 3 of 21H. Only 20H to
+  2FH and the registers at a multiple of 8 have bits; AS warns about other
+  bytes, or for 30H to 3FH says nothing, and assembles a bit of some other
+  byte, where rsasm refuses them.
+- **The register and bit names are predefined,** as AS's `stddef51.inc`
+  defines them for the 8051, in upper and lower case, with its `USING` and
+  the `AR0`–`AR7` names; a label or `EQU` may take one over. `BIT`, `DATA`,
+  `IDATA`, `XDATA` and `CODE`, and AS's `SFR` and `SFRB`, define a name.
+- **`CY` is the carry flag wherever `C` could stand,** as in AS: `CPL CY` is
+  the one-byte `CPL C`, and `JB CY,$` tests bit D7H.
+- **`JMP` and `CALL` become the shortest jump that reaches,** `SJMP`, then
+  `AJMP` or `ACALL`, then `LJMP` or `LCALL`, with every size picked again on
+  each pass, as AS picks them.
+- **`AJMP` and `ACALL` reach the 2 KiB block of the address after them,**
+  which is where the CPU takes the block from. AS and sdas8051 test the
+  instruction's own address, and differ from rsasm, and the CPU, only for
+  one in the last two bytes of a block.
+- **`DW` is low byte first,** as in AS; sdas8051's `.dw` is high byte first.
+  A 16-bit instruction operand, `LJMP 1234H` or `MOV DPTR,#1234H`, is high
+  byte first in every assembler, as the CPU reads it.
+
+## Renesas CC-RL, CC-RH and CC-RX
+
+`ccrl`, `ccrh` and `ccrx` read source written for the assemblers of Renesas's
+RL78, RH850 and RX compiler packages. GNU as stays the default for those
+targets, because
+GNU-syntax source would not always be refused in the vendor dialects — it
+would sometimes mean something else — so the dialect has to be asked for:
+
+```console
+$ cat start.asm
+        .CSEG   TEXT
+_start: MOVW    SP, #LOWW(0xFFE00)
+        MOV     [HL], #0                ; CC-RL's shorthand for [HL+0]
+        BR      !!_main
+$ rsasm -a rl78 -d ccrl -o start.o start.asm
+```
+
+What is covered, from the *CC-RL Compiler User's Manual* (R20UT3123EJ0115)
+and the *CC-RH Compiler User's Manual* (R20UT3516EJ0113):
+
+- comments, both number notations (CC-RL), escapes in strings, `@` in symbols
+- each assembler's own operator precedence, 32-bit `>>`, and the `HIGH`,
+  `LOW`, `HIGHW`, `LOWW` and `HIGHW1` separators
+- `.CSEG`/`.DSEG`/`.SECTION` with their relocation attributes, default names
+  and alignments, `.ORG`, `.OFFSET`, `.ALIGN`, the `.DB` family, `.EQU` and a
+  redefinable `.SET`, `.PUBLIC`/`.EXTERN`/`.WEAK`
+- the `$IF`/`$IFDEF`/`$ELSEIFN` family, `$INCLUDE`, `$BINCLUDE`, and macros with
+  named parameters, `.LOCAL`, `?`/`~` concatenation, `.REPT` and `.IRP`
+- CC-RL's `[DE]`/`[HL]` zero-displacement shorthand
+- CC-RH's instruction expansions — `mov 0x10, r10` is a `movea`, `add
+  0x12345, r10` a load into `r1` — its `#label`/`!label` references, condition
+  suffixes (`setfgt`, `cmovz`, `cmpfeq.s`), `jr22`/`ld23.w`-style width
+  spellings, `push`/`pushm`, and byte-sized `prepare`/`dispose` frames
+
+CC-RX has a directive set of its own, covered from the *CC-RX Compiler User's
+Manual* (R20UT3248EJ0115): `B`/`O`/`H` number suffixes, names with `$` and
+`.`, `$` as the location symbol, its operator precedence, `.SECTION` with
+`CODE`/`ROMDATA`/`DATA` and `ALIGN=`, `.ORG` and `.OFFSET` with the NOP code
+or `FILL` as padding, `.ALIGN`, `.BLKB` to `.BLKD`, `.BYTE`/`.WORD`/`.LWORD`,
+`.EQU`, `.GLB`/`.WEAK`, `.INCLUDE`, `.END`, `.IF`/`.ELIF`, `.DEFINE`, `?:`
+temporary labels, the `__PID_R0`-`__PID_R15` register names, and macros with
+`..MACPARA`, `.MREPEAT`/`..MACREP`, `.LOCAL` and `@` concatenation.
+
+```console
+$ cat reset.src
+        .SECTION P,CODE
+        .GLB    _start
+_start: MOV.L   #0FFH:8, R1
+        ADD     400[R1], R2
+        BRA     ?+
+        NOP
+?:      RTS
+        .END
+$ rsasm -a rx -d ccrx -o reset.o reset.src
+```
+
+CC-RX honours a bit length specifier such as `#1:8` even where a shorter form
+fits; GNU as ignores it and rsasm, like GNU as, assembles the shortest form.
+So a specifier is accepted where it names the width of that form, and refused
+where CC-RX would have produced something else.
+
+No Renesas assembler can be run here, so rsasm's reading of the manuals is
+checked the only way it can be: each case in `tools/xas-diff/rl78-ccrl-pairs.txt`,
+`rh850-ccrh-pairs.txt` and `rx-ccrx-pairs.txt` pairs vendor source with the
+GNU-syntax program it means, and `tools/xas-diff/run.sh` requires rsasm's
+bytes for the first to equal GNU as's for the second. Placement is the
+linker's: an `AT` attribute or `.ORG` names the section (CC-RL, CC-RH) or pads
+it (CC-RX) as the manual says, but the start address is not recorded.
+
+## NASM
+
+`-d nasm` reads source written for NASM, the flat-binary and ELF assembler most
+x86 hand-written code targets. It supports these features.
+
+- a preprocessor run a line at a time as NASM's is — `%define`/`%xdefine`/
+  `%assign`/`%undef`, `%macro` with parameter ranges, defaults, greedy `+`
+  params, `%0`, `%rotate`, `%%` labels and `%00` label capture, `%rep`/
+  `%exitrep`, the `%if`/`%elif`/`%else` family (`%ifdef`, `%ifmacro`, `%ifidn`,
+  `%ifnum`, `%ifstr`, `%ifctx` …), `%include`, `%strlen`/`%substr`/`%defstr`,
+  `%push`/`%pop` contexts with `%$` locals, and `%error`/`%warning`
+- `db`/`dw`/`dd`/`dq`/`dt` with single-, double- and backquoted strings, the
+  `resb` family, `times n <stmt>` (including `times 510-($-$$) db 0`), `incbin`,
+  `equ`, `struc`/`endstruc`/`istruc`/`at`/`iend`, `align`/`alignb`, and
+  `absolute`
+- `section`/`segment` with attributes (`progbits`, `nobits`, `alloc`, `exec`,
+  `write`, `align=`), `bits 16/32/64`, `org`, `global`/`extern`/`common`/
+  `static` with `:function`/`:data` and sizes, `default rel`/`abs`, `$`/`$$`
+  and `.local`/`..@` labels
+- NASM's operand syntax: the `byte`/`word`/`dword`/`qword` size keywords with
+  no `ptr`, `short` and `near` on a branch, `[rel x]` and `[abs x]`, segment
+  overrides `[es:di]`, the moffs accumulator forms, and 8086 16-bit
+  addressing; and the `wrt ..plt`, `wrt ..got`, `wrt ..sym` and
+  `wrt ..gotoff` ELF relocations
+
+Much of what looks like NASM directive syntax — `section`, `global`, `struc`,
+`align` — is macros in NASM's standard macro set wrapping a bracketed
+primitive, `[section .data]`; rsasm defines the same macros, so `__SECT__` and
+the rest behave as they do there.
+
+```console
+$ cat boot.asm
+        org     0x7c00
+        bits    16
+start:  mov     ax, 0x1234
+        jmp     start
+        times   510-($-$$) db 0
+        dw      0xaa55
+$ rsasm -d nasm -f bin -o boot.bin boot.asm   # a 512-byte boot sector
+```
+
+### Addressing in 64-bit mode
+
+Under `default rel`, ordinary symbol references are RIP-relative. FS and
+GS keep absolute addressing unless the source explicitly requests `rel`.
+For a 64-bit absolute address, `mov rax,[qword 0x100000000]` uses the
+accumulator's full-width address field. An unqualified address outside
+the signed 32-bit range also uses this field where available. The usual
+64-bit addressing mode with a base register sign-extends its displacement.
+An out-of-range displacement is an error.
+
+### Repeating data
+
+`times 8-($-$$) db 1,2` evaluates the count after layout. At offset
+three this emits five complete copies of the pair. Fixed-size instructions
+and symbolic fields can also repeat. For a variable-width branch in
+`times`, use a count known at assembly time.
+
+`db 3 dup(0)` emits three zero bytes. The [NASM data declaration
+grammar](https://www.nasm.us/doc/nasm03.html) permits nested and typed
+lists. For example, `db 2 dup(1, 2 dup(3))` emits `01 03 03 01 03 03`.
+The count must be known when parsed and the list must be nonempty.
+Use `?` for uninitialized storage.
+
+### Comparison tests
+
+`tools/nasm-diff/run.sh` assembles a corpus of whole programs with rsasm
+`-d nasm` and with NASM 2.16.03 (built by `tools/oracles/build.sh`), and
+compares the flat binaries byte for byte and the ELF objects section by
+section, relocations and global symbols included. Local symbols are not
+compared in ELF objects: NASM writes every label into the symbol table, where
+rsasm, like GNU as, keeps them to itself, and a linker never sees the
+difference. `-f win64` and `-f win32` objects are compared whole, as
+`tools/coff-diff/canon.sh` prints them; see [PE/COFF](coff.md).

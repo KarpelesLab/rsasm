@@ -10,8 +10,7 @@ parser, and neither is rsasm's.
 Each line is assembled by `v850-elf-as` -- the only reference, since
 llvm-mc has no V850 backend -- and by rsasm, and the bytes, the
 relocations and the accept/reject decision are compared. The `v850` target
-is the base architecture and `rh850` is `-mv850e3v5`, which is what
-README.md claims.
+is the base architecture and `rh850` is `-mv850e3v5`.
 
     tools/fuzz/v850.py fuzz --count 10000
     tools/fuzz/v850.py fuzz --target rh850 --only '^ld' --seed 7
@@ -72,7 +71,7 @@ TARGETS = {
                     reaches=REACHES),
 }
 
-# The coprocessor and cache instructions, which README.md does not claim.
+# The coprocessor and cache instructions, which docs/limitations.md does not claim.
 NOT_IMPLEMENTED = re.compile(r"""^(
     cmov | c[a-z]*cc | cache | pref | pushsp | popsp | dispose | prepare
   | ldl\.w | stc\.w | snooze | syncm | syncp | synce | syncf | est | dst
