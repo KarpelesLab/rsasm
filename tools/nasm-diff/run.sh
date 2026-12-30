@@ -18,6 +18,9 @@
 #   tools/nasm-diff/run.sh                 # every corpus
 #   tools/nasm-diff/run.sh bin elf64       # just these formats
 #
+# The full run also verifies ELF32 and ELF64 GOT and TLS addresses with
+# x86_64-elf binutils. CI checks for REF-MISSING in the report.
+#
 # Corpora are tools/nasm-diff/<format>.txt, snippets separated by
 # `=== <name>` lines, and <format>-lines-<bits>.txt, one instruction per
 # line assembled after `bits <bits>`. A snippet may carry extra files for
@@ -162,8 +165,12 @@ for f in ${*:-bin elf32 elf64 win32 win64}; do
   run_format "$f"
 done
 
-if [ "$#" -eq 0 ] && [ -x "$bin/x86_64-elf-ld" ]; then
-  python3 "$here/pic.py" "$rsasm" "$bin" || exit 1
+if [ "$#" -eq 0 ]; then
+  if [ -x "$bin/x86_64-elf-ld" ]; then
+    python3 "$here/pic.py" "$rsasm" "$bin" || exit 1
+  else
+    echo "REF-MISSING: linked GOT and TLS checks need tools/oracles/build.sh x86_64-elf" >&2
+  fi
 fi
 echo "--- $pass matched, $fail differed"
 [ "$fail" -eq 0 ]

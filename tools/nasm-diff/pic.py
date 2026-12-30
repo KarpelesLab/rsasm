@@ -60,17 +60,21 @@ def check(rsasm, tools, bits, directory):
     def field(offset, width=4):
         return int.from_bytes(code[offset:offset + width], "little", signed=True)
 
+    def verify(label, actual, expected):
+        if actual != expected:
+            raise ValueError(f"ELF{bits} {label} expected {expected!r}, got {actual!r}")
+
     # Verify the psABI values using final addresses. The static link relaxes
     # the initial-exec TLS load to an immediate offset from the thread pointer.
-    assert start + field(1) == got
+    verify("GOT data expression", start + field(1), got)
     if bits == 32:
-        assert symbols["_start.here"] + field(13) == got
-        assert got + field(19) == symbols["item"]
-        assert code[23:] == bytes.fromhex("b8 fc ff ff ff")
+        verify("GOT base", symbols["_start.here"] + field(13), got)
+        verify("local data address", got + field(19), symbols["item"])
+        verify("relaxed TLS load", code[23:], bytes.fromhex("b8 fc ff ff ff"))
     else:
-        assert start + 12 + field(8) == got
-        assert got + field(12, 8) == symbols["item"]
-        assert code[20:] == bytes.fromhex("48 c7 c0 fc ff ff ff")
+        verify("GOT base", start + 12 + field(8), got)
+        verify("local data address", got + field(12, 8), symbols["item"])
+        verify("relaxed TLS load", code[20:], bytes.fromhex("48 c7 c0 fc ff ff ff"))
     print(f"[elf{bits}] linked GOT base, local data offset and TLS access verified")
 
 

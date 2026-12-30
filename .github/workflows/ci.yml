@@ -380,7 +380,7 @@ jobs:
           grep -qE -- "--- [1-9][0-9]* matched" nasm-diff.log \
             || { echo "::error::nasm-diff compared nothing"; exit 1; }
           grep -q "REF-MISSING" nasm-diff.log \
-            && { echo "::error::NASM is missing"; exit 1; }
+            && { echo "::error::NASM or the x86 ELF linker is missing"; exit 1; }
           exit $status
 
       # Flat binaries against the reference assembler's object linked by GNU
