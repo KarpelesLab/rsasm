@@ -27,6 +27,7 @@ fn cpu(arch: &dyn Architecture) -> Option<Cpu> {
         "6809" | "6309" | "turbo9" | "konami2" | "konami2ext" | "68hc12" => "6809",
         "jaguar-gpu" | "jaguar-dsp" => "jagrisc",
         "unsp" | "unsp11" => "unsp",
+        "8052" => "8051",
         n @ ("pdp11" | "spc700" | "sweet16" | "tr3200" | "8051" | "78k0") => n,
         _ => return None,
     };
