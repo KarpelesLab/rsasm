@@ -204,8 +204,13 @@ fn it_word(cond: u8, mask: u8) -> u16 {
 fn is_branch(ins: &Insn<'_>) -> bool {
     matches!(ins.mnem, Mnem::B | Mnem::Bl | Mnem::Bx | Mnem::Blx)
         || matches!(ins.mnem, Mnem::Ext(at)
-            if matches!(super::table::FORMS[at as usize].name, "bxns" | "blxns" | "bxaut"))
-        || (matches!(ins.mnem, Mnem::Mov | Mnem::Add | Mnem::Ldr)
+            if matches!(super::table::FORMS[at as usize].name, "bxns" | "blxns" | "bxaut" | "tbb" | "tbh"))
+        || (matches!(ins.mnem, Mnem::Pop | Mnem::Ldm(_))
+            && ins.ops.last().is_some_and(|op| {
+                matches!(op.kind,
+                OperandKind::List { mask, .. } if mask & (1 << reg::PC) != 0)
+            }))
+        || (matches!(ins.mnem, Mnem::Mov | Mnem::Add | Mnem::Sub | Mnem::Ldr)
             && ins.ops.first().and_then(|op| op.reg()) == Some(reg::PC))
 }
 
@@ -1160,6 +1165,10 @@ fn add_sub(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
             // `add r0, r3, r0` adds the other source, as `do_t_add_sub`
             // swaps them to reach this encoding.
             let other = if rd == rn { rm } else { rn };
+            if rd == reg::PC && other == reg::PC {
+                cx.error(ins.span, "Thumb ADD cannot use `pc` for both inputs");
+                return None;
+            }
             let rd = rd as u16;
             return Some(narrow(
                 0x4400 | ((rd & 8) << 4) | ((other as u16) << 3) | (rd & 7),
@@ -1193,12 +1202,18 @@ fn add_sub(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
         cx.relaxable = true;
     }
     let written = encode::imm_of(cx, src)?;
-    // A negative constant that the twelve-bit encoding holds as written is
-    // written that way: `adds r6, #-1` is `adds.w r6, r6, #0xffffffff`,
-    // which is not the same instruction as `subs r6, #1` -- it leaves a
-    // different carry. Only where the value has no encoding of its own does
-    // the other operation with the sign taken off stand in for it.
+    let Ok(v) = u32::try_from(written.unsigned_abs()) else {
+        cx.error(
+            src.span,
+            format!("immediate {written} does not fit in 32 bits"),
+        );
+        return None;
+    };
+    // Keep an encodable negative modified immediate as written. ADD/SUB
+    // (immediate) T3 with Rn == 15 is UNPREDICTABLE. Only the ADR forms
+    // below can use the word-aligned PC as their base.
     if written < 0
+        && rn != reg::PC
         && want_wide(ins)
         && let Some(imm12) = imm::thumb_expand(written as u32)
     {
@@ -1211,13 +1226,6 @@ fn add_sub(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
         ));
     }
     let sub = if written < 0 { !sub } else { sub };
-    let Ok(v) = u32::try_from(written.unsigned_abs()) else {
-        cx.error(
-            src.span,
-            format!("immediate {written} does not fit in 32 bits"),
-        );
-        return None;
-    };
 
     if want_narrow(ins) {
         // The 16-bit `add sp, #imm` leaves the flags alone, so `adds` takes
@@ -2403,13 +2411,8 @@ fn check_list(cx: &mut AsmCtx<'_>, span: Span, mask: u16, load: bool) -> Option<
     Some(())
 }
 
-/// A block transfer of one register, which GNU as writes as the load or
-/// store that means the same thing: `ldmia.w r0!, {r1}` is `ldr r1, [r0], #4`.
-/// Whether `ldm sp, {rt}` reaches the 16-bit stack-relative load or store.
-fn narrow_stack_transfer(ins: &Insn<'_>, rt: Reg) -> bool {
-    want_narrow(ins) && low(rt)
-}
-
+/// A block transfer of one register, e.g. `ldmia.w r0!, {r1}` is
+/// `ldr r1, [r0], #4`.
 fn single_transfer(
     cx: &mut AsmCtx<'_>,
     ins: &Insn<'_>,
@@ -2568,16 +2571,9 @@ fn block_transfer(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
     }
     check_list(cx, ins.ops[1].span, mask, load)?;
     if let Some(rt) = sole_register(mask) {
-        // GNU as writes a single-register block transfer as the load or
-        // store that means the same thing, which is how a `.n` reaches a
-        // 16-bit encoding at all. Through the stack pointer with no
-        // writeback its own rewrite only reaches the 16-bit form, and goes
-        // wrong where that does not fit, so the block form stays -- which
-        // is what llvm-mc writes for every one of these.
-        let narrow_only = rn == reg::SP && !writeback;
-        if !narrow_only || narrow_stack_transfer(ins, rt) {
-            return single_transfer(cx, ins, rt, rn, load, mode.before, writeback);
-        }
+        // Wide T32 LDM/STM and LDMDB/STMDB require at least two registers.
+        // Even with SP as base, use the corresponding scalar transfer.
+        return single_transfer(cx, ins, rt, rn, load, mode.before, writeback);
     }
     if !want_wide(ins) {
         return no_encoding(cx, ins);

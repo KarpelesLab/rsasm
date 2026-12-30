@@ -1672,3 +1672,46 @@ fn the_architecture_selected_decides_what_assembles() {
     assert!(errors_for("thumb", ".arch armv4t\nand r0, r1, r2").contains("32-bit Thumb encoding"));
     tenc(".arch armv4t\nbl far\nfar:", "00 f0 00 f8");
 }
+
+/// Arm ARM, ADD and SUB (immediate) T3 prohibit Rn=15. ADR T1/T2/T3
+/// use Align(PC,4) and a scaled imm8 or a plain, unsigned imm12.
+#[test]
+fn thumb_pc_immediates_use_adr() {
+    tenc("sub r12, pc, #-1", "0f f2 01 0c");
+    tenc("add r12, pc, #-1", "af f2 01 0c");
+    tenc("sub r7, pc, #-4", "01 a7");
+    tenc("sub.w r7, pc, #-4", "0f f2 04 07");
+    tenc("sub r7, pc, #-4095", "0f f6 ff 77");
+    tenc("add r3, pc, #-4095", "af f6 ff 73");
+    for src in [
+        "subs.w r0, pc, #-1",
+        "adds r0, pc, #-1",
+        "sub.n r0, pc, #-1",
+        "add r3, pc, #-4096",
+        "sub r0, pc, #-4096",
+        "add r0, r1, #-4294967297",
+        "sub r0, r1, #-4294967296",
+        // ADD (register) T2 prohibits both operands being PC.
+        "add pc, pc",
+        "add.n r15, pc, r15",
+    ] {
+        errors_for("thumb", src);
+    }
+}
+
+/// Arm ARM, LDM/STM T2 and LDMDB/STMDB T1 require at least two
+/// registers. A scalar transfer with the same direction and address
+/// preserves the single-register assembly shorthand.
+#[test]
+fn wide_sp_transfers_use_scalar_loads_and_stores_for_a_single_register() {
+    tenc("ldm.w sp, {r3}", "dd f8 00 30");
+    tenc("ldm sp, {r8}", "dd f8 00 80");
+    tenc("ldmfd r13, {pc}", "dd f8 00 f0");
+    tenc("stm sp, {lr}", "cd f8 00 e0");
+    tenc("stm.w sp, {r8}", "cd f8 00 80");
+    tenc("stmdb sp, {r9}", "4d f8 04 9c");
+    tenc("ldmdb sp, {r7}", "5d f8 04 7c");
+    tenc("ldm.w sp, {r8,r9}", "9d e8 00 03");
+    tenc("stm.w sp, {r8,r9}", "8d e8 00 03");
+    errors_for("thumb", "ldmdb.n sp, {r7}");
+}

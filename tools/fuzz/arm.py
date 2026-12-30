@@ -20,9 +20,9 @@ SHAPES below instead, written out by hand.
 `fuzz` classifies each case:
 
     agree       all three assemblers produced the same result.
-    rsasm       GNU as and llvm-mc agree and rsasm does not (or rsasm
-                panicked). These are the findings.
-    deviation   an independently checked rule in DEVIATIONS explains
+    rsasm       an encoding violates a checked rule, rsasm panicked,
+                or an unexplained difference needs investigation.
+    deviation   a rule in thumb_encodings or DEVIATIONS explains
                 why rsasm differs from one or both references.
     split       the references disagree. Listed with the one rsasm
                 follows (gas, mc or neither). Where a rule in
@@ -1088,9 +1088,8 @@ def key(res):
 
 
 def gas_negative_immediate(g, m, ctx):
-    """`add rd, rn, #-1` in Thumb: GNU as encodes the value as written where
-    it is an expandable constant, llvm-mc substitutes the opposite operation
-    with the sign taken off, and rsasm follows llvm-mc."""
+    """GNU as and llvm-mc can select different operations for negative
+    constants. A PC base requires ADR, including for a negative offset."""
     return ctx["thumb"] and "#-" in ctx["text"]
 
 
@@ -1165,18 +1164,9 @@ def gas_reads_p9_as_a_half_float(g, m, ctx):
     return re.match(r"^[ls]tc|^ldc", ctx["text"]) is not None and " p9," in ctx["text"]
 
 
-def gas_rewrites_a_stack_transfer(g, m, ctx):
-    """`ldm sp, {rt}` with one register: GNU as always writes the 16-bit
-    stack-relative load or store, even where the register does not reach it,
-    and refuses a `.w` outright. rsasm keeps the block form there, which is
-    what llvm-mc writes for all of them."""
-    return re.match(r"^(ldm|stm)\w*(\.[nw])? sp,", ctx["text"]) is not None
-
-
 def gas_rewrites_a_single_register_transfer(g, m, ctx):
-    """A block transfer of one register through anything but the stack
-    pointer: GNU as writes the load or store it is the same as, and llvm-mc
-    keeps the block form. rsasm follows GNU as."""
+    """GNU as generally substitutes the equivalent load or store. LLVM
+    can keep a wide block transfer with too few registers."""
     return re.match(r"^(ldm|stm)\w*(\.[nw])? \w+!?, *\{\w+\}$",
                     ctx["text"]) is not None
 
@@ -1211,7 +1201,6 @@ KNOWN_SPLITS = [
     ("mc-takes-the-wrong-width", mc_takes_the_wrong_width, "gas"),
     ("mc-takes-a-shorthand-shift", mc_takes_a_shorthand_shift, "gas"),
     ("mc-relocates-every-branch", mc_relocates_every_branch, "gas"),
-    ("gas-rewrites-a-stack-transfer", gas_rewrites_a_stack_transfer, "mc"),
     ("gas-rewrites-a-single-register-transfer",
      gas_rewrites_a_single_register_transfer, "gas"),
     ("mc-narrows-a-complemented-move", mc_narrows_a_complemented_move, "gas"),
@@ -1253,49 +1242,76 @@ def rsasm_narrows_a_negated_immediate(g, m, r, ctx):
             and len(g[1][0]) == 4 and len(r[1][0]) == 2)
 
 
-def rsasm_subtracts_from_the_program_counter(g, m, r, ctx):
-    """`sub r12, pc, #-1`.
-
-    -1 is 0xffffffff, which `ThumbExpandImm`'s repeated-byte form holds, so
-    the subtraction can be encoded as written and rsasm writes it -- which
-    is also what GNU as writes for `sub r0, r1, #-1`, with any base but the
-    program counter. Against `pc` both references turn it into an address
-    calculation instead, and then disagree about which: GNU as writes `addw`
-    (T4) and llvm-mc `add.w` (T3). All three compute the same value.
+def thumb_encodings(text):
+    """Return legal little-endian encodings for selected Arm ARM cases.
+    An empty set requires a refusal. None leaves the case to the usual
+    comparison. Check these even if all three assemblers agree.
     """
-    return (ctx["thumb"]
-            and re.match(r"^(add|sub)s?(\.[nw])?\s+[^,]+,\s*(r15|pc)\s*,\s*#-",
-                         ctx["text"]) is not None
-            and g[0] == "ok" and m[0] == "ok" and r[0] == "ok")
+    text = text.strip().lower()
+    if not text.startswith(("add", "sub", "ldm", "stm")):
+        return None
+
+    def half(n):
+        return n.to_bytes(2, "little")
+
+    def register(name):
+        return int(name[1:]) if name.startswith("r") else {"lr": 14, "pc": 15}[name]
+
+    # ADD (register) T2, with both inputs equal to PC, is UNPREDICTABLE.
+    if re.fullmatch(r"add(?:\.n)?\s+(?:pc|r15),\s*(?:(?:pc|r15),\s*)?(?:pc|r15)", text):
+        return "thumb-add-pc-twice", set()
+
+    # ADD/SUB (immediate) T3 with Rn=15 is UNPREDICTABLE. ADR uses
+    # Align(PC,4) and either imm8:00 or the plain i:imm3:imm8 offset.
+    match = re.fullmatch(
+        r"(add|sub)(s?)(\.[nw])?\s+(r(?:[0-9]|1[0-2]|14)|lr),\s*(?:pc|r15),\s*#(-?(?:0x[0-9a-f]+|[0-9]+))",
+        text)
+    if match:
+        op, flags, width, dest, imm = match.groups()
+        d = register(dest)
+        offset = int(imm, 16 if "0x" in imm else 10) * (-1 if op == "sub" else 1)
+        magnitude = abs(offset)
+        allowed = set()
+        # SUB #0 retains its subtraction opcode (ADR T2 alias). T1
+        # encodes only addition, including an explicit ADD #0.
+        subtract = offset < 0 or (offset == 0 and op == "sub")
+        if not flags and not subtract and width != ".w" and d < 8 and offset <= 1020 and offset % 4 == 0:
+            allowed.add(half(0xa000 | (d << 8) | (offset >> 2)))
+        if not flags and width != ".n" and magnitude <= 4095:
+            low = half(((magnitude & 0x700) << 4) | (d << 8) | (magnitude & 255))
+            opcode = 0xf2af if subtract else 0xf20f
+            allowed.add(half(opcode | ((magnitude & 0x800) >> 1)) + low)
+        return "thumb-pc-immediate", allowed
+
+    # LDM/STM T1 have no SP base. T2 requires at least two registers.
+    # Use a scalar transfer, preserving its direction, register and width.
+    match = re.fullmatch(
+        r"(ldm(?:ia|fd)?|stm(?:ia|ea)?)(\.[nw])?\s+(?:sp|r13),\s*\{(r(?:[0-9]|1[0-5])|lr|pc)\}",
+        text)
+    if match:
+        op, width, reg = match.groups()
+        load = op.startswith("ld")
+        rt = register(reg)
+        allowed = set()
+        if width != ".w" and rt < 8:
+            allowed.add(half((0x9800 if load else 0x9000) | (rt << 8)))
+        if width != ".n" and rt != 13 and (load or rt != 15):
+            allowed.add(half(0xf8dd if load else 0xf8cd) + half(rt << 12))
+        return "thumb-single-sp-transfer", allowed
+    return None
 
 
-def thumb_high_register_narrow_sp_transfer(g, m, r, ctx):
-    """Arm ARM LDM/STM T1 require a low base and low register list.
-    A single SP-relative LDR/STR T2 also has only three Rt bits. GNU as
-    lets bit 3 spill into the opcode, while llvm-mc ignores .n entirely.
-    Recognize only these two encodings and a width diagnostic.
-    """
-    if not (ctx["thumb"] and g[0] == m[0] == "ok" and r[0] == "err"
-            and "cannot be encoded in Thumb as a 16-bit instruction" in r[1]):
-        return False
-    match = re.fullmatch(r"(ldm|stm)(?:ia)?\.n\s+(?:sp|r13),\s*\{r(8|9|1[0-2]|14)\}",
-                         ctx["text"], re.IGNORECASE)
-    if not match:
-        return False
-    load = match[1].lower() == "ldm"
-    rt = int(match[2])
-    narrow = (0x9800 if load else 0x9000) | (rt << 8)
-    wide = (0xe89d if load else 0xe88d).to_bytes(2, "little") + (1 << rt).to_bytes(2, "little")
-    return (g[1][0] == narrow.to_bytes(2, "little") and m[1][0] == wide
-            and not g[1][1] and not m[1][1])
+def meets_encoding_rule(result, allowed):
+    status, payload = result
+    if not allowed:
+        return status == "err" and not payload.startswith("PANIC")
+    return status == "ok" and not payload[1] and payload[0] in allowed
 
 
 DEVIATIONS = [
-    ("thumb-high-register-narrow-sp-transfer", thumb_high_register_narrow_sp_transfer),
-    ("subtracts-from-the-program-counter", rsasm_subtracts_from_the_program_counter),
     ("a-negated-thumb-immediate-narrowed", rsasm_narrows_a_negated_immediate),
     ("a-condition-on-vaddl-or-vsubl",
-     lambda g, m, r, ctx: gas_takes_a_condition_on_vaddl(g, m, ctx)),
+     lambda g, m, r, ctx: r[0] == "err" and gas_takes_a_condition_on_vaddl(g, m, ctx)),
     ("p9-is-a-plain-coprocessor-transfer",
      lambda g, m, r, ctx: gas_reads_p9_as_a_half_float(g, m, ctx)),
 ]
@@ -1305,6 +1321,13 @@ def classify(g, m, r, ctx):
     if r[0] == "err" and r[1].startswith("PANIC"):
         return "rsasm", "panic"
     kg, km, kr = key(g), key(m), key(r)
+    expected = thumb_encodings(ctx["text"]) if ctx["thumb"] else None
+    if expected is not None:
+        name, allowed = expected
+        if not meets_encoding_rule(r, allowed):
+            return "rsasm", name
+        if kr not in (kg, km):
+            return "deviation", name
     if kg == km and kr == kg:
         return "agree", None
     # A deviation is worth consulting whenever anyone assembled the line:
@@ -1457,15 +1480,23 @@ def main():
         with tempfile.TemporaryDirectory() as d:
             res = {t: assemble_batch(t, args.target, cases, d)
                    for t in ("gas", "mc", "rsasm")}
-        bad = 0
+        bad = checked = 0
         for i, text in enumerate(cases):
             g, m, r = (fmt(res[t][i], True) for t in ("gas", "mc", "rsasm"))
             same = key(res["rsasm"][i]) in (key(res["gas"][i]), key(res["mc"][i]))
-            bad += not same
-            if not same or args.all:
-                print(f"{'  ' if same else '!!'} {text}\n      gas:   {g}\n"
+            rule = thumb_encodings(text) if TARGETS[args.target][3] else None
+            if rule is not None:
+                good = meets_encoding_rule(res["rsasm"][i], rule[1])
+                checked += good
+            else:
+                good = same and not r.startswith("PANIC")
+            bad += not good
+            if not same or not good or args.all:
+                note = f" [{rule[0]}]" if rule is not None else ""
+                print(f"{'  ' if good else '!!'} {text}{note}\n      gas:   {g}\n"
                       f"      mc:    {m}\n      rsasm: {r}")
-        print(f"--- {len(cases) - bad} matched a reference, {bad} matched neither")
+        print(f"--- {checked} passed encoding rules, {len(cases) - bad - checked} "
+              f"matched a reference, {bad} unexplained")
         return 1 if bad else 0
     return fuzz(args)
 

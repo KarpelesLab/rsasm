@@ -1053,3 +1053,25 @@ fn it_blocks_resume_only_in_their_own_instruction_stream() {
         "08 bf 08 46"
     );
 }
+
+#[test]
+fn thumb_pc_loads_and_table_branches_end_it_blocks() {
+    for (ins, expected) in [
+        ("popeq {r1,pc}", "02 bd"),
+        ("ldmeq r0!, {r1,pc}", "b0 e8 02 80"),
+        ("tbbeq [r0,r1]", "d0 e8 01 f0"),
+        ("tbheq [r0,r1,lsl #1]", "d0 e8 11 f0"),
+    ] {
+        let e = errors_for("thumb", &format!("itt eq\n{ins}\nmoveq r0, r1"));
+        assert!(e.contains("last instruction"), "{ins}: {e}");
+        let (code, diags) =
+            implicit_it("thumb", ImplicitIt::Thumb, &format!("{ins}\nmoveq r0, r1"));
+        assert_eq!(
+            code,
+            format!("08 bf {expected} 08 bf 08 46"),
+            "{ins}: {diags}"
+        );
+    }
+    let (code, diags) = implicit_it("thumb", ImplicitIt::Thumb, "popeq {r1}\nmoveq r0, r1");
+    assert_eq!(code, "04 bf 02 bc 08 46", "{diags}");
+}
