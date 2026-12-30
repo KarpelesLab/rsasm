@@ -558,6 +558,19 @@ jobs:
             || { echo "::error::a fuzzer did not run"; exit 1; }
           exit $status
 
+  fullrust:
+    name: Static Linux CLI (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-unknown-linux-fullrust, aarch64-unknown-linux-fullrust]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/fullrust
+        with:
+          target: ${{ matrix.target }}
+
   cli_smoke:
     name: CLI end-to-end (assemble, link, run)
     runs-on: ubuntu-latest

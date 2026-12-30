@@ -65,6 +65,24 @@ For cross tools, see [the build script](../tools/oracles/build.sh).
 The CI workflow cancels superseded runs for the same branch or pull
 request. Scheduled fuzzing runs independently.
 
+## Static Linux releases
+
+CI and the release workflow use the [same fullrust build](../.github/actions/fullrust/action.yml)
+for x86-64 and AArch64. Keep the action revision and its toolchain image
+digest in sync when upgrading. Both builds include all default features.
+
+Before packaging, each CLI assembles and links [hello.s](../examples/hello.s)
+for x86-64. The AArch64 CLI runs under QEMU. The runner executes the resulting
+program directly to check its permissions and output. CI also checks the
+CLI's ELF machine type and rejects an interpreter, a dynamic segment or
+any shared library dependency.
+
+To inspect a downloaded Linux archive, extract it and run
+`readelf -Whld bin/rsasm`. Check the machine type, the absence of
+`INTERP` and `DYNAMIC` program headers and the absence of `NEEDED` entries.
+The static build applies to rsasm itself. Programs linked with `--link`
+can still use shared libraries.
+
 ## Differential suites
 
 The counts below describe reference runs of the corpora. The scripts

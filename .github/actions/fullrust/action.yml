@@ -1,0 +1,42 @@
+name: Build and verify a static Linux CLI
+description: Build rsasm with fullrust and exercise the built-in linker.
+inputs:
+  target:
+    description: Fullrust target triple
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Keep the action and its toolchain image on the same fullrust revision.
+    # Cargo runs the AArch64 CLI under the image's QEMU. Both CLIs produce
+    # an x86-64 executable for the GitHub runner to run directly.
+    - name: Build rsasm and link the example
+      uses: KarpelesLab/fullrust@54fc6f6b5fa663a8a299c94de117d971aa782689
+      with:
+        image: ghcr.io/karpeleslab/fullrust@sha256:fac044edb080d7ea05bf0205e844292babbf1f8679e3fa6dbfb7faa8790e84ec
+        target: ${{ inputs.target }}
+        command: run
+        args: --release --bin rsasm -- -a x86-64 --link -o target/hello examples/hello.s
+
+    - name: Check ELF architecture, static linkage and executable output
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        LC_ALL: C
+      run: |
+        set -euo pipefail
+        case "$TARGET" in
+          x86_64-unknown-linux-fullrust) machine='Advanced Micro Devices X86-64' ;;
+          aarch64-unknown-linux-fullrust) machine='AArch64' ;;
+          *) echo "::error::Unexpected target $TARGET"; exit 1 ;;
+        esac
+        binary="target/$TARGET/release/rsasm"
+        headers=$(readelf -Whld "$binary")
+        echo "$headers"
+        grep -Eq "Machine: +$machine$" <<< "$headers"
+        if grep -Eq '^[[:space:]]+(INTERP|DYNAMIC)[[:space:]]|\(NEEDED\)' <<< "$headers"; then
+          echo "::error::$binary contains a dynamic loader or dynamic linking metadata"
+          exit 1
+        fi
+        test "$(./target/hello)" = "Hello from rsasm!"

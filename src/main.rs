@@ -470,8 +470,8 @@ fn run(args: Args) -> Result<ExitCode, String> {
 
     std::fs::write(&args.output, &bytes)
         .map_err(|e| format!("cannot write `{}`: {e}", args.output.display()))?;
-    // A program nobody may execute is not much of a program.
-    #[cfg(all(unix, feature = "link"))]
+    // Fullrust exposes Unix file permissions without setting cfg(unix).
+    #[cfg(all(feature = "link", any(unix, target_os = "fullrust")))]
     if args.link.wanted {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&args.output, std::fs::Permissions::from_mode(0o755))

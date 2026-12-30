@@ -16,8 +16,9 @@ cargo install rsasm
 ```
 
 [Prebuilt binaries](https://github.com/KarpelesLab/rsasm/releases) are
-available for Linux, macOS and Windows. Building from source requires
-Rust 1.89 or newer.
+available for Linux, macOS and Windows. Linux releases after v0.1.3 use
+[fullrust](https://github.com/KarpelesLab/fullrust) for fully static
+x86-64 and AArch64 binaries. Building from source requires Rust 1.89 or newer.
 
 ## Quick start
 

@@ -15,6 +15,9 @@ categories = ["development-tools"]
 # CI docs job.
 all-features = true
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("fullrust"))'] }
+
 [dependencies]
 # The crate's only dependency, and an optional one: with
 # --no-default-features rsasm has none at all, which is a property worth

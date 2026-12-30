@@ -33,16 +33,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
+          - target: x86_64-unknown-linux-fullrust
             os: ubuntu-latest
             archive: tar.gz
             asset_suffix: linux-x86_64
-          - target: aarch64-unknown-linux-gnu
+          - target: aarch64-unknown-linux-fullrust
             os: ubuntu-latest
             archive: tar.gz
             asset_suffix: linux-aarch64
-            apt_packages: gcc-aarch64-linux-gnu
-            linker: aarch64-linux-gnu-gcc
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             archive: zip
@@ -54,29 +52,29 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag }}
 
-      - name: Install cross compiler (Linux aarch64)
-        if: matrix.apt_packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ${{ matrix.apt_packages }}
+      - name: Build and verify the static Linux CLI
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/fullrust
+        with:
+          target: ${{ matrix.target }}
 
       - name: Install Rust toolchain
+        if: runner.os == 'Windows'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
+        if: runner.os == 'Windows'
         with:
           key: ${{ matrix.target }}
 
-      - name: Build the CLI
+      - name: Build the Windows CLI
+        if: runner.os == 'Windows'
         shell: bash
-        env:
-          # Only set the linker env var when the matrix entry asks for one.
-          # GitHub Actions silently drops empty `env:` values, so this is
-          # a no-op for the native targets.
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: ${{ matrix.linker }}
         run: cargo build --release --bin rsasm --target ${{ matrix.target }}
 
       - name: Stage archive contents
@@ -118,6 +116,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
