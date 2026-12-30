@@ -37,11 +37,12 @@ pub(super) fn encode(cx: &mut AsmCtx<'_>, i: &InsnRequest<'_>, m: &str) -> Encod
     };
     let code = (1..16).find(|&n| REGISTER[n] == m && matches!(n, 4..=9 | 12) == indirect);
     let number = match reg {
-        [t] if let crate::lexer::TokKind::Int(n) = t.kind
-            && (0..16).contains(&n) =>
-        {
-            Some(n as u8)
-        }
+        [
+            Token {
+                kind: crate::lexer::TokKind::Int(n @ 0..=15),
+                ..
+            },
+        ] => Some(*n as u8),
         _ => sole_ident(cx, reg).and_then(|s| reg_num(&s, 15)),
     };
     let (Some(code), Some(r)) = (code, number) else {
