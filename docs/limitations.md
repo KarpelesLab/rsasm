@@ -42,8 +42,9 @@ and the relevant format guide before using compiler-generated input.
   no diagnostic. Use `.i16` or `.i32` on `vshrnb` and `vshrnt`. On unsigned
   suffixes rsasm and LLVM encode a plain narrowing shift, while GNU as
   2.47 can emit a rounding shift.
-- [AArch64 SME](aarch64-sme.md) lacks ZA arithmetic, transfers and memory
-  operands, lookup table operations beyond `zero {zt0}`, and multi-vector
+- [AArch64 SME](aarch64-sme.md) lacks multi-vector ZA arithmetic,
+  grouped tile transfers, lookup table operations beyond loads, stores
+  and `zero {zt0}`, and multi-vector
   and strided register lists including SVE `aesemc` and `aesdimc`.
   `movprfx` is assembled but its sequence is not checked, where llvm-mc
   refuses an instruction that does not use the prefixed register and GNU as

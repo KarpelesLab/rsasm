@@ -2459,20 +2459,69 @@ fn matrix_tile_masks_and_lookup_table_zeroing() {
     check(&[
         ("zero {}", "00 00 08 c0"),
         ("zero {za0.b}", "ff 00 08 c0"),
+        ("zero {za0.h,za7.d}", "d5 00 08 c0"),
         ("zero {za1.h}", "aa 00 08 c0"),
         ("zero {za0.s,za3.s}", "99 00 08 c0"),
         ("zero {za1.d,za3.d,za5.d}", "2a 00 08 c0"),
         ("zero {zt0}", "01 00 48 c0"),
     ]);
-    for src in [
-        "zero {za1.b}",
-        "zero {za4.s}",
-        "zero {za1.h,za3.d}",
-        "zero {za0.q}",
-        "zero {zt1}",
-    ] {
+    for src in ["zero {za1.b}", "zero {za4.s}", "zero {za0.q}", "zero {zt1}"] {
         rejects(src, &["invalid"]);
     }
     rejects(".arch armv9-a\nzero {za}", &["+sme"]);
     rejects(".arch armv9-a+sme\nzero {zt0}", &["+sme2"]);
+}
+
+#[test]
+fn matrix_outer_products_and_slice_transfers() {
+    check(&[
+        ("addha za3.s, p0/m, p7/m, z31.s", "e3 e3 90 c0"),
+        ("addva za7.d, p7/m, p0/m, z0.d", "07 1c d1 c0"),
+        ("smopa za0.s, p1/m, p2/m, z3.b, z4.b", "60 44 84 a0"),
+        ("sumops za7.d, p7/m, p6/m, z31.h, z18.h", "f7 df f2 a0"),
+        ("usmopa za3.s, p0/m, p7/m, z0.b, z31.b", "03 e0 9f a1"),
+        ("umopa za2.s, p2/m, p3/m, z4.h, z5.h", "8a 68 85 a1"),
+        ("fmopa za1.h, p7/m, p6/m, z5.b, z4.b", "a9 dc a4 80"),
+        ("bfmops za3.s, p1/m, p2/m, z3.h, z4.h", "73 44 84 81"),
+        ("fmops za6.d, p3/m, p4/m, z5.d, z6.d", "b6 8c c6 80"),
+        ("mova z31.q, p7/m, za15v.q[w15, 0]", "ff fd c3 c0"),
+        ("mov za1h.h[w12, 7], p3/m, z5.h", "af 0c 40 c0"),
+        (
+            "ld1w {za3v.s[w15, 3]}, p7/z, [sp, x5, lsl #2]",
+            "ef ff 85 e0",
+        ),
+        ("st1q {za15h.q[w14, 0]}, p6, [sp]", "ef 5b ff e1"),
+        ("ldr za[w15, 15], [x5, #15, mul vl]", "af 60 00 e1"),
+        ("str za[w12, 0], [sp]", "e0 03 20 e1"),
+        ("ldr zt0, [x2]", "40 80 1f e1"),
+        ("str zt0, [sp]", "e0 83 3f e1"),
+    ]);
+    for src in [
+        "addha za1.h,p0/m,p1/m,z1.h",
+        "addva za3.s,p8/m,p0/m,z1.s",
+        "smopa za2.s,p0/z,p7/m,z0.b,z1.b",
+        "smopa za2.s,p0/m,p7/m,z0.b,z1.h",
+        "fmops za0.s,p0/m,p1/m,z2.b,z3.b",
+        "mova z0.s,p0/m,za0.s[w13,1]",
+        "mov za1h.h[w12,8],p3/m,z5.h",
+        "mova z1.q,p1/m,za15v.q[w15,1]",
+        "ld1w {za3v.s[w15,3]},p0/m,[sp]",
+        "st1q {za15h.q[w14,0]},p0,[sp,x2,lsl #3]",
+        "ld1d {za0h.s[w12,0]},p0/z,[sp]",
+        "ldr za[w11,0],[sp]",
+        "str za[w15,1],[sp]",
+        "ldr za[w12,0],[sp,#1,mul vl]",
+        "ldr za[w12,16],[sp,#16,mul vl]",
+        "ldr zt0,[xzr]",
+    ] {
+        rejects(src, &["invalid"]);
+    }
+    for (src, need) in [
+        ("umopa za2.s,p2/m,p3/m,z4.h,z5.h", "sme2"),
+        ("fmopa za1.h,p7/m,p6/m,z5.b,z4.b", "sme-f8f16"),
+        ("fmops za6.d,p3/m,p4/m,z5.d,z6.d", "sme-f64f64"),
+        ("addva za7.d,p7/m,p0/m,z0.d", "sme-i16i64"),
+    ] {
+        rejects(&format!(".arch armv9-a+sme\n{src}"), &[need]);
+    }
 }

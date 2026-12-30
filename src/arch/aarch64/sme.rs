@@ -2,6 +2,7 @@
 //! and matrix operands. Arm DDI 0602 defines the per-form feature gates.
 
 mod operand;
+mod tile;
 
 use super::{cpu, cpu_data, encode};
 use crate::arch::{AsmCtx, InsnRequest};
@@ -10,11 +11,27 @@ use crate::lexer::{Punct, Token};
 use crate::section::Variant;
 use operand::{Bank::*, Op, Reg, Size};
 
-/// Only intercept the overloaded mnemonics when an operand selects a
-/// counter or a pair. Ordinary SVE and integer forms keep their own parser.
+fn is_matrix(cx: &AsmCtx<'_>, tok: &Token) -> bool {
+    tok.ident().is_some_and(|n| {
+        matches!(
+            cx.name(n).as_bytes(),
+            [b'z' | b'Z', b'a' | b'A' | b't' | b'T', ..]
+        )
+    })
+}
+
+/// Only intercept overloaded mnemonics when the operands select a matrix,
+/// a counter or a pair. Other SVE and integer forms keep their own parser.
 pub(super) fn owns(cx: &AsmCtx<'_>, name: &str, toks: &[Token]) -> bool {
     let token = match name {
-        "zero" | "psel" | "pext" => return true,
+        "zero" | "psel" | "pext" | "mova" | "addha" | "addva" | "smopa" | "smops" | "sumopa"
+        | "sumops" | "umopa" | "umops" | "usmopa" | "usmops" | "bmopa" | "bmops" | "bfmopa"
+        | "bfmops" | "fmopa" | "fmops" => return true,
+        "ld1b" | "ld1h" | "ld1w" | "ld1d" | "ld1q" | "st1b" | "st1h" | "st1w" | "st1d" | "st1q" => {
+            return toks.iter().take(2).any(|t| is_matrix(cx, t));
+        }
+        "mov" if toks.iter().any(|t| is_matrix(cx, t)) => return true,
+        "ldr" | "str" if toks.first().is_some_and(|t| is_matrix(cx, t)) => return true,
         "whilege" | "whilegt" | "whilehi" | "whilehs" | "whilele" | "whilelo" | "whilels"
         | "whilelt" => {
             if toks.first().is_some_and(|t| t.is_punct(Punct::LBrace)) {
@@ -50,8 +67,29 @@ pub(super) fn assemble(
     let result = if name == "zero" {
         zero(cx, req.operands)
     } else {
-        let mut ops = Vec::with_capacity(4);
-        for part in req.cursor().comma_slices() {
+        let mut ops = Vec::with_capacity(5);
+        for mut part in req.cursor().comma_slices() {
+            if ops.is_empty()
+                && matches!(
+                    name,
+                    "ld1b"
+                        | "ld1h"
+                        | "ld1w"
+                        | "ld1d"
+                        | "ld1q"
+                        | "st1b"
+                        | "st1h"
+                        | "st1w"
+                        | "st1d"
+                        | "st1q"
+                )
+                && let [open, inner @ .., close] = part
+                && open.is_punct(Punct::LBrace)
+                && close.is_punct(Punct::RBrace)
+                && inner.first().is_some_and(|t| is_matrix(cx, t))
+            {
+                part = inner;
+            }
             let Some(op) = operand::parse(cx, part) else {
                 cx.error(
                     part.first().map_or(req.span, |t| t.span),
@@ -61,7 +99,7 @@ pub(super) fn assemble(
             };
             ops.push(op);
         }
-        predicate(name, &ops)
+        predicate(name, &ops).or_else(|| tile::encode(name, &ops))
     };
     let Some((word, need, feature)) = result else {
         cx.error(
@@ -96,15 +134,11 @@ fn zero(cx: &AsmCtx<'_>, tokens: &[Token]) -> Option<Encoding> {
         Some(Reg(Zt, _, Size::Bare)) => return Some((0xc048_0001, extension("sme2"), "+sme2")),
         _ => {
             let mut mask = 0;
-            let mut size = None;
             for part in Cursor::new(body).comma_slices() {
                 let Reg(Tile, n, e) = operand::register(cx, part)? else {
                     return None;
                 };
                 let bits = e.predicate()?;
-                if size.replace(e).is_some_and(|prev| prev != e) {
-                    return None;
-                }
                 mask |= [0xff, 0x55, 0x11, 1][bits as usize] << n;
             }
             mask

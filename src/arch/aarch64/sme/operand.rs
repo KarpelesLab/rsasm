@@ -13,6 +13,9 @@ pub(super) enum Bank {
     X,
     W,
     Sp,
+    Z,
+    Horizontal,
+    Vertical,
     Za,
     Tile,
     Zt,
@@ -44,6 +47,8 @@ pub(super) struct Reg(pub Bank, pub u32, pub Size);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Op {
     Reg(Reg),
+    Pred(Reg, bool), // true for zeroing, false for merging
+    Indexed { base: u32, index: u32, shift: u32 },
     List { first: Reg, len: u32, stride: u32 },
     Lane(Reg, u32),
     Slice { reg: Reg, w: u32, offset: u32 },
@@ -91,9 +96,18 @@ pub(super) fn named(text: &str) -> Option<Reg> {
         (Za, 0)
     } else if let Some(num) = name.strip_prefix("za") {
         let size = size.code()?;
-        (Tile, number(num, 1 << size)?)
+        let (bank, num) = if let Some(n) = num.strip_suffix('h') {
+            (Horizontal, n)
+        } else if let Some(n) = num.strip_suffix('v') {
+            (Vertical, n)
+        } else {
+            (Tile, num)
+        };
+        (bank, number(num, 1 << size)?)
     } else if name == "zt0" && size == Bare {
         (Zt, 0)
+    } else if let Some(num) = name.strip_prefix('z') {
+        (Z, number(num, 32)?)
     } else {
         let r = reg::lookup(name)?;
         if size != Bare || !r.is_gpr() {
@@ -139,6 +153,7 @@ fn list(cx: &AsmCtx<'_>, t: &[Token]) -> Option<Op> {
     let Reg(bank, n, elem) = first;
     let modulus = match bank {
         Bank::P => 16,
+        Bank::Z => 32,
         _ => return None,
     };
     let distance = |tok: &Token| {
@@ -176,6 +191,16 @@ fn address(cx: &mut AsmCtx<'_>, t: &[Token]) -> Option<Op> {
     if bank == Bank::X && base == 31 {
         return None;
     }
+    if let [_, index, more @ ..] = parts.as_slice()
+        && let Some(Reg(Bank::X, index, _)) = register(cx, index)
+    {
+        let shift = match more {
+            [] => 0,
+            [[lsl, imm @ ..]] if word(cx, lsl)?.eq_ignore_ascii_case("lsl") => offset(cx, imm)?,
+            _ => return None,
+        };
+        return Some(Op::Indexed { base, index, shift });
+    }
     let offset = match parts.as_slice() {
         [_] => 0,
         [_, off, [mul, vl]]
@@ -208,6 +233,18 @@ pub(super) fn parse(cx: &mut AsmCtx<'_>, t: &[Token]) -> Option<Op> {
         };
     }
     let reg = named(&s)?;
+    if let [_, slash, mode] = t
+        && slash.is_punct(Punct::Slash)
+    {
+        let mode = word(cx, mode)?;
+        return if mode.eq_ignore_ascii_case("z") {
+            Some(Op::Pred(reg, true))
+        } else if mode.eq_ignore_ascii_case("m") {
+            Some(Op::Pred(reg, false))
+        } else {
+            None
+        };
+    }
     let body = bracketed(&t[1..])?;
     let parts = Cursor::new(body).split_commas();
     match parts.as_slice() {

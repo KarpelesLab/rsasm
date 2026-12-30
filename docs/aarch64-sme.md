@@ -31,11 +31,43 @@ smstop
 
 ## Clearing state
 
-`zero {za}` clears the entire array. For a subset, list tiles of a single
-element width, for example `zero {za0.s, za3.s}`. Each bit in the encoding
+`zero {za}` clears the entire array. For a subset, list tiles, for example `zero {za0.s, za3.s}`. Each bit in the encoding
 selects one doubleword tile. The interleaved halfword tile `za1.h` selects
-tiles 1, 3, 5 and 7, giving mask `0xaa`. An empty list selects no tiles.
+tiles 1, 3, 5 and 7, giving mask `0xaa`. A list can mix widths.
+For example, `zero {za0.h, za7.d}` combines `0x55` and `0x80`. An empty
+list selects no tiles.
 `zero {zt0}` clears the separate SME2 lookup table.
+
+## Tile arithmetic and transfers
+
+```asm
+.arch armv9-a+sme
+smstart
+ptrue p0.s
+zero {za0.s}
+fmopa za0.s, p0/m, p0/m, z0.s, z1.s
+mov z2.s, p0/m, za0h.s[w12, 3]
+st1w {za0v.s[w12, 0]}, p0, [x0, x1, lsl #2]
+smstop
+```
+
+`addha`, `addva` and the outer products take two merging predicates
+in `p0` through `p7`. Operand widths select the instruction and its
+extension. For example, `smopa` with two byte vectors accumulates into a
+word tile under SME. Two halfword vectors require `+sme2` for a word tile
+or `+sme-i16i64` for a doubleword tile.
+
+Use `h` or `v` after the tile number for horizontal or vertical slices.
+`mova` (also spelled `mov`) transfers one slice to or from a vector.
+The offset in brackets counts elements within 128 bits. For `.s` the
+tile number and offset each range from 0 through 3. For `.q` the tile
+number can reach 15 and the offset must be zero. The index register
+is `w12` through `w15`.
+
+`ld1b` through `ld1q` and `st1b` through `st1q` scale the address index
+by element width. Array-vector `ldr` and `str` share a single four-bit
+offset between both operands, as in `ldr za[w13, 9], [x1, #9, mul vl]`.
+The SME2 table uses `ldr zt0, [x1]` or `str zt0, [x1]`.
 
 See Arm's [A64 instruction set architecture, DDI 0602](https://developer.arm.com/documentation/ddi0602/latest/)
 for the encodings and feature requirements.
