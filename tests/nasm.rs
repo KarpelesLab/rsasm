@@ -1,10 +1,6 @@
-//! The NASM dialect.
-//!
-//! Every expected value below was produced by `tools/nasm-diff/run.sh`, which
-//! assembles the same source with NASM 2.16.03 and compares the bytes; a
-//! hermetic test that only checked rsasm against rsasm could never catch a
-//! wrong encoding. The differential corpus is the authority, and these are a
-//! fast in-tree guard that the wiring stays put.
+//! NASM dialect regression tests. Check encodings against the architecture
+//! manuals and exact label offsets. `tools/nasm-diff/run.sh` independently
+//! checks compatibility with NASM.
 
 mod common;
 
@@ -125,6 +121,40 @@ mod nasm {
             ),
             "01 02 03 04"
         );
+    }
+
+    #[test]
+    fn earlier_branch_growth_can_be_absorbed_by_padding() {
+        // Intel SDM, Jcc rel8: signed byte measured from the end of Jcc.
+        // The first Jcc grows by four bytes. The target remains at 272.
+        for pad in ["align 16", "alignb 16", "times 272-($-$$) db 0"] {
+            for (prefix, distance) in [(11, 126), (10, 127), (9, 128)] {
+                let src = format!(
+                    "bits 64\ntimes {prefix} db 0x90\njno dest\ntimes 127 db 0x90\n\
+                     jne dest\ntimes 121 db 0x90\n{pad}\ndest: ret"
+                );
+                let raw = text_dialect("x86-64", Nasm, &src);
+                assert_eq!(sect("x86-64", &src, ".text"), hex(&raw));
+                assert_eq!(raw.len(), 273, "{src}");
+                assert_eq!(&raw[prefix..prefix + 2], &[0x0f, 0x81]);
+                let j = prefix + 6 + 127;
+                if distance < 128 {
+                    assert_eq!(&raw[j..j + 2], &[0x75, distance], "{src}");
+                } else {
+                    assert_eq!(&raw[j..j + 6], &[0x0f, 0x85, 124, 0, 0, 0], "{src}");
+                }
+                assert_eq!(raw[272], 0xc3);
+            }
+        }
+        // With fixed padding growth moves the target too. A backward
+        // branch past that target still has the full -128 reach.
+        let raw = text_dialect(
+            "x86-64",
+            Nasm,
+            "bits 64\njno dest\njne dest\ntimes 128 db 0\ndest: times 126 db 0\njne dest\nalign 16",
+        );
+        assert_eq!(&raw[6..12], &[0x0f, 0x85, 128, 0, 0, 0]);
+        assert_eq!(&raw[266..268], &[0x75, 0x80]);
     }
 
     #[test]

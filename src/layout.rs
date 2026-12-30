@@ -604,22 +604,7 @@ impl Assembler {
             for fi in 0..self.sections[si].frags.len() {
                 self.sections[si].frags[fi].offset = off;
                 let prev = self.sections[si].frags[fi].size();
-                let task = self.task_for(si, fi);
-                let (size, encoded) = self.compute_size(si, off, task);
-                // Cache the result on the fragment so `Fragment::size` stays
-                // cheap and consistent between passes.
-                match &mut self.sections[si].frags[fi].kind {
-                    FragKind::Align { pad, .. } => *pad = size,
-                    FragKind::Repeat { resolved, .. } => *resolved = size,
-                    FragKind::Org { size: slot, .. } => *slot = size,
-                    FragKind::Space { resolved, .. } => *resolved = size,
-                    FragKind::Leb128 { encoded: slot, .. } => {
-                        if let Some(e) = encoded {
-                            *slot = e;
-                        }
-                    }
-                    FragKind::Bytes { .. } => {}
-                }
+                let size = self.assign_size(si, fi, off);
                 if prev != size {
                     changed = true;
                 }
@@ -631,6 +616,26 @@ impl Assembler {
             }
         }
         changed
+    }
+
+    fn assign_size(&mut self, si: usize, fi: usize, off: u64) -> u64 {
+        let task = self.task_for(si, fi);
+        let (size, encoded) = self.compute_size(si, off, task);
+        // Cache the result on the fragment so `Fragment::size` stays
+        // cheap and consistent between passes.
+        match &mut self.sections[si].frags[fi].kind {
+            FragKind::Align { pad, .. } => *pad = size,
+            FragKind::Repeat { resolved, .. } => *resolved = size,
+            FragKind::Org { size: slot, .. } => *slot = size,
+            FragKind::Space { resolved, .. } => *resolved = size,
+            FragKind::Leb128 { encoded: slot, .. } => {
+                if let Some(e) = encoded {
+                    *slot = e;
+                }
+            }
+            FragKind::Bytes { .. } => {}
+        }
+        size
     }
 
     fn task_for(&self, si: usize, fi: usize) -> Task {
@@ -747,14 +752,29 @@ impl Assembler {
     /// sizes may also shrink, and by [`Self::repick_each_pass`], where it
     /// holds the fragments whose size is settled.
     fn relax(&mut self, history: &mut HashMap<(usize, usize), (u32, u32)>) -> bool {
-        match self.relaxation() {
+        let relaxation = self.relaxation();
+        match relaxation {
             Relaxation::Shrinking => return self.repick(history),
             Relaxation::EachPass => return self.repick_each_pass(history),
-            Relaxation::InOrder => return self.grow_in_order(),
-            Relaxation::FromLastPass => {}
+            Relaxation::InOrder | Relaxation::FromLastPass => {}
         }
+        let in_order = relaxation == Relaxation::InOrder;
+        let nasm = self.options.dialect == crate::lexer::Dialect::Nasm;
         let mut changed = false;
         for si in 0..self.sections.len() {
+            // NASM ALIGN and ALIGNB expand to TIMES or RESB using $-$$.
+            // Process branches in source order so growing one doesn't
+            // unnecessarily widen another just before the same padding.
+            if in_order
+                || nasm
+                    && self.sections[si]
+                        .frags
+                        .iter()
+                        .any(|f| matches!(f.kind, FragKind::Repeat { .. } | FragKind::Space { .. }))
+            {
+                changed |= self.grow_in_order(si, nasm);
+                continue;
+            }
             for fi in 0..self.sections[si].frags.len() {
                 let FragKind::Bytes { variants, chosen } = &self.sections[si].frags[fi].kind else {
                     continue;
@@ -983,63 +1003,56 @@ impl Assembler {
     /// as reads its relaxation table: the table's reach already allows for
     /// the longer form's extra instructions.
     ///
-    /// Alignment padding is recomputed on the way; `.org`, `.space` and
-    /// LEB128 sizes wait for the next full pass.
-    fn grow_in_order(&mut self) -> bool {
+    /// Alignment padding is recomputed on the way, including NASM's
+    /// position-dependent TIMES and RESB. Other sizes wait for the next pass.
+    fn grow_in_order(&mut self, si: usize, nasm: bool) -> bool {
         let mut changed = false;
-        for si in 0..self.sections.len() {
-            // GNU's regions: each alignment and `.org` ends one.
-            let mut regions = Vec::with_capacity(self.sections[si].frags.len() + 1);
-            let mut region = 0u32;
-            for f in &self.sections[si].frags {
-                regions.push(region);
-                if matches!(f.kind, FragKind::Align { .. } | FragKind::Org { .. }) {
-                    region += 1;
-                }
-            }
+        let padding = |kind: &FragKind| {
+            matches!(kind, FragKind::Align { .. })
+                || nasm && matches!(kind, FragKind::Repeat { .. } | FragKind::Space { .. })
+        };
+        // Any fragment that could absorb preceding growth ends a region.
+        let mut regions = Vec::with_capacity(self.sections[si].frags.len() + 1);
+        let mut region = 0u32;
+        for f in &self.sections[si].frags {
             regions.push(region);
+            if padding(&f.kind) || matches!(f.kind, FragKind::Org { .. }) {
+                region += 1;
+            }
+        }
+        regions.push(region);
 
-            let mut off: u64 = 0;
-            for fi in 0..self.sections[si].frags.len() {
-                let old_off = self.sections[si].frags[fi].offset;
-                self.sections[si].frags[fi].offset = off;
-                let stretch = off as i64 - old_off as i64;
-                let size = match &self.sections[si].frags[fi].kind {
-                    FragKind::Bytes { variants, chosen } if variants.len() > 1 => {
-                        let (n, mut pick) = (variants.len(), *chosen);
-                        if pick + 1 < n && !self.fits_in_order(si, fi, pick, stretch, &regions) {
-                            pick = (pick + 1..n)
-                                .find(|&k| self.fits_in_order(si, fi, k, stretch, &regions))
-                                .unwrap_or(n - 1);
-                            changed = true;
-                        }
-                        if let FragKind::Bytes { variants, chosen } =
-                            &mut self.sections[si].frags[fi].kind
-                        {
-                            *chosen = pick;
-                            variants[pick].bytes.len() as u64
-                        } else {
-                            unreachable!()
-                        }
+        let mut off: u64 = 0;
+        for fi in 0..self.sections[si].frags.len() {
+            let old_off = self.sections[si].frags[fi].offset;
+            self.sections[si].frags[fi].offset = off;
+            let stretch = off as i64 - old_off as i64;
+            let size = match &self.sections[si].frags[fi].kind {
+                FragKind::Bytes { variants, chosen } if variants.len() > 1 => {
+                    let (n, mut pick) = (variants.len(), *chosen);
+                    if pick + 1 < n && !self.fits_in_order(si, fi, pick, stretch, &regions) {
+                        pick = (pick + 1..n)
+                            .find(|&k| self.fits_in_order(si, fi, k, stretch, &regions))
+                            .unwrap_or(n - 1);
+                        changed = true;
                     }
-                    FragKind::Align { .. } => {
-                        let task = self.task_for(si, fi);
-                        let (pad, _) = self.compute_size(si, off, task);
-                        if let FragKind::Align { pad: slot, .. } =
-                            &mut self.sections[si].frags[fi].kind
-                        {
-                            *slot = pad;
-                        }
-                        pad
+                    if let FragKind::Bytes { variants, chosen } =
+                        &mut self.sections[si].frags[fi].kind
+                    {
+                        *chosen = pick;
+                        variants[pick].bytes.len() as u64
+                    } else {
+                        unreachable!()
                     }
-                    _ => self.sections[si].frags[fi].size(),
-                };
-                off = off.saturating_add(size);
-            }
-            if self.sections[si].size != off {
-                self.sections[si].size = off;
-                changed = true;
-            }
+                }
+                kind if padding(kind) && stretch != 0 => self.assign_size(si, fi, off),
+                _ => self.sections[si].frags[fi].size(),
+            };
+            off = off.saturating_add(size);
+        }
+        if self.sections[si].size != off {
+            self.sections[si].size = off;
+            changed = true;
         }
         changed
     }
