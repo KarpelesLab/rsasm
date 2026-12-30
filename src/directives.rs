@@ -172,8 +172,7 @@ impl Assembler {
             ".asciz" | ".string" | ".asciiz" => self.dir_ascii(&mut cur, true, span),
             ".sleb128" => self.dir_leb(&mut cur, true, span),
             ".uleb128" => self.dir_leb(&mut cur, false, span),
-            ".zero" => self.dir_space(&mut cur, span, true),
-            ".space" | ".skip" => self.dir_space(&mut cur, span, false),
+            ".zero" | ".space" | ".skip" => self.dir_space(&mut cur, span),
             ".fill" => self.dir_fill(&mut cur, span),
             ".incbin" => self.dir_incbin(&mut cur, span),
 
@@ -806,6 +805,7 @@ impl Assembler {
             let Some(e) = self.parse_expr(cur) else {
                 return true;
             };
+            self.bind_here_to_item(e);
             // llvm-mc writes a constant as bytes, which consume a `.loc`.
             if self.dwarf.line.pending && self.eval_ref(e).is_ok_and(|v| v.is_absolute()) {
                 self.dwarf_data();
@@ -827,13 +827,11 @@ impl Assembler {
         true
     }
 
-    fn dir_space(&mut self, cur: &mut Cursor<'_>, span: Span, zero_only: bool) -> bool {
+    fn dir_space(&mut self, cur: &mut Cursor<'_>, span: Span) -> bool {
         let Some(size) = self.parse_expr(cur) else {
             return true;
         };
-        let fill = if zero_only {
-            self.exprs.int(0, span)
-        } else if cur.eat_punct(Punct::Comma).is_some() {
+        let fill = if cur.eat_punct(Punct::Comma).is_some() {
             match self.parse_expr(cur) {
                 Some(e) => e,
                 None => return true,
@@ -908,12 +906,16 @@ impl Assembler {
         if self.dwarf.line.pending {
             self.dwarf_data();
         }
-        let unit = self.arch.endian().bytes(value as u64, size as usize);
-        let mut bytes = Vec::with_capacity(total as usize);
-        for _ in 0..count {
-            bytes.extend_from_slice(&unit);
-        }
-        self.emit_bytes(&bytes, span);
+        // GNU as puts at most four bytes of the value first (in target
+        // byte order), followed by zero bytes even on big-endian targets.
+        let width = if self.options.dialect == Dialect::Gas {
+            size.min(4)
+        } else {
+            size
+        };
+        let mut unit = self.arch.endian().bytes(value as u64, width as usize);
+        unit.resize(size as usize, 0);
+        self.emit_bytes(&unit.repeat(count as usize), span);
         true
     }
 

@@ -22,6 +22,16 @@ fn data_directives_respect_width_and_endianness() {
 }
 
 #[test]
+fn gas_operator_precedence() {
+    assert_eq!(text(".long 1<<4-1"), [15, 0, 0, 0]);
+    assert_eq!(
+        text(".byte 1+2<<3,1<<2+1,1+2&2,1|2&2,1||1&&0,1<<3*2"),
+        [17, 5, 3, 2, 1, 16]
+    );
+    assert_eq!(text(".if 1<<2+1 == 5\n.byte 42\n.endif"), [42]);
+}
+
+#[test]
 fn string_directives() {
     assert_eq!(text(r#".ascii "hi""#), b"hi".to_vec());
     assert_eq!(text(r#".asciz "hi""#), b"hi\0".to_vec());
@@ -35,6 +45,14 @@ fn leb128_encoding() {
     assert_eq!(text(".uleb128 624485"), vec![0xe5, 0x8e, 0x26]);
     assert_eq!(text(".sleb128 -2"), vec![0x7e]);
     assert_eq!(text(".sleb128 -127"), vec![0x81, 0x7f]);
+    assert_eq!(
+        text("start: .byte 0\n.uleb128 .-start, .-start, .-start"),
+        [0, 1, 2, 3]
+    );
+    assert_eq!(
+        text("start: .sleb128 64, .-start, .-start"),
+        [0xc0, 0, 2, 3]
+    );
 }
 
 #[test]
@@ -42,12 +60,23 @@ fn space_fill_and_zero() {
     assert_eq!(text(".space 4"), vec![0; 4]);
     assert_eq!(text(".space 3, 0xaa"), vec![0xaa; 3]);
     assert_eq!(text(".zero 2"), vec![0, 0]);
+    assert_eq!(text(".zero 3,2"), [2, 2, 2]);
     // `.fill count, size, value` writes `count` items of `size` bytes.
     assert_eq!(
         text(".fill 3, 2, 0x4142"),
         vec![0x42, 0x41, 0x42, 0x41, 0x42, 0x41]
     );
     assert_eq!(text(".fill 4"), vec![0; 4]);
+    assert_eq!(text(".fill 1,8,-1"), [255, 255, 255, 255, 0, 0, 0, 0]);
+    assert_eq!(
+        text(".fill 2,5,0x123456789"),
+        [0x89, 0x67, 0x45, 0x23, 0].repeat(2)
+    );
+    #[cfg(feature = "sparc")]
+    assert_eq!(
+        text_for("sparc", ".fill 1,6,0x123456789"),
+        [0x23, 0x45, 0x67, 0x89, 0, 0]
+    );
 }
 
 #[test]

@@ -103,6 +103,17 @@ impl BinOp {
     fn precedence(self, dialect: Dialect) -> u8 {
         use BinOp::*;
         match dialect {
+            // GNU as, "Infix Operators". Shifts share the multiplicative
+            // tier, and all three bitwise operators bind above addition.
+            Dialect::Gas => match self {
+                LogicalOr => 1,
+                LogicalAnd | LogicalXor => 2,
+                Eq | Ne | Lt | Gt | Le | Ge | Compare => 3,
+                Add | Sub => 4,
+                And | Or | Xor => 5,
+                Mul | Div | Rem | DivU | RemU | Shl | Shr | Shr32 | Sar32 | Sar => 6,
+                BitAddr => 7,
+            },
             // CC-RL Table 5.5 (page 430) and CC-RH Table 5.4 (page 384). The
             // two agree except on whether `+` binds tighter than `&`.
             Dialect::CcRl | Dialect::CcRh => {
