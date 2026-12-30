@@ -752,7 +752,7 @@ impl Assembler {
         if fields != 0 {
             for i in 1..n {
                 for idx in first..first + fields {
-                    let mut fixup = run.fixups[idx].clone();
+                    let mut fixup = run.fixups[idx];
                     fixup.offset += (i * stride) as u32;
                     run.fixups.push(fixup);
                 }

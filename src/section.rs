@@ -618,7 +618,7 @@ impl FixupKind {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
 pub struct Fixup {
     /// Byte offset within the fragment's bytes.
@@ -715,6 +715,15 @@ impl Fragment {
             span,
             offset: 0,
             relaxable: false,
+        }
+    }
+
+    /// Read a single candidate's fields without borrowing the whole
+    /// fragment for the duration of expression evaluation.
+    pub(crate) fn fixups(&self, variant: usize) -> &[Fixup] {
+        match &self.kind {
+            FragKind::Bytes { variants, .. } => &variants[variant].fixups,
+            _ => &[],
         }
     }
 

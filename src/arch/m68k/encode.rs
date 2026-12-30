@@ -184,7 +184,7 @@ pub fn build(opcode: u16, parts: Vec<Part>) -> Vec<Variant> {
             let base = bytes.len() as u32;
             fixups.extend(alt.fixups.iter().map(|f| Fixup {
                 offset: f.offset + base,
-                ..f.clone()
+                ..*f
             }));
             bytes.extend_from_slice(&alt.bytes);
         }

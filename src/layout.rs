@@ -19,7 +19,8 @@ use crate::intern::Name;
 use crate::lexer::LocalDir;
 use crate::reloc::RelocDesc;
 use crate::section::{
-    FixupKind, FragKind, Fragment, LinkValue, RelocSymbol, SectionFlags, SectionId, SectionKind,
+    Fixup, FixupKind, FragKind, Fragment, LinkValue, RelocSymbol, SectionFlags, SectionId,
+    SectionKind,
 };
 use crate::source::Span;
 use crate::symbol::{Binding, SymbolId, SymbolValue, Visibility};
@@ -924,15 +925,14 @@ impl Assembler {
     fn fits_stretched(&mut self, si: usize, fi: usize, k: usize, stretch: i64) -> bool {
         let id = SectionId(si as u32);
         let frag_off = self.sections[si].frags[fi].offset;
-        let fixups: Vec<(u32, ExprRef, FixupKind)> = match &self.sections[si].frags[fi].kind {
-            FragKind::Bytes { variants, .. } => variants[k]
-                .fixups
-                .iter()
-                .map(|f| (f.offset, f.expr, f.kind))
-                .collect(),
-            _ => return true,
-        };
-        for (off, e, kind) in fixups {
+        let count = self.sections[si].frags[fi].fixups(k).len();
+        for i in 0..count {
+            let Fixup {
+                offset: off,
+                expr: e,
+                kind,
+                ..
+            } = self.sections[si].frags[fi].fixups(k)[i];
             let Some(mut value) = self.fixup_value(e, &kind, id, fi, frag_off + off as u64) else {
                 return false;
             };
@@ -1057,16 +1057,15 @@ impl Assembler {
     ) -> bool {
         let id = SectionId(si as u32);
         let frag_off = self.sections[si].frags[fi].offset;
-        let fixups: Vec<(u32, ExprRef, FixupKind)> = match &self.sections[si].frags[fi].kind {
-            FragKind::Bytes { variants, .. } => variants[k]
-                .fixups
-                .iter()
-                .map(|f| (f.offset, f.expr, f.kind))
-                .collect(),
-            _ => return true,
-        };
+        let count = self.sections[si].frags[fi].fixups(k).len();
         let here = self.section(id).addr as i64 + frag_off as i64;
-        for (off, e, kind) in fixups {
+        for i in 0..count {
+            let Fixup {
+                offset: off,
+                expr: e,
+                kind,
+                ..
+            } = self.sections[si].frags[fi].fixups(k)[i];
             let Some(mut value) = self.fixup_value(e, &kind, id, fi, frag_off + off as u64) else {
                 return false;
             };
@@ -1104,36 +1103,37 @@ impl Assembler {
     /// moved by a further `stretch` bytes.
     fn variant_fits(&mut self, si: usize, fi: usize, k: usize, stretch: i64) -> bool {
         let frag_off = self.sections[si].frags[fi].offset;
-        let (fixups, delta): (Vec<(u32, ExprRef, FixupKind)>, i64) =
-            match &self.sections[si].frags[fi].kind {
-                FragKind::Bytes { variants, chosen } => (
-                    variants[k]
-                        .fixups
-                        .iter()
-                        .map(|f| (f.offset, f.expr, f.kind))
-                        .collect(),
-                    variants[k].bytes.len() as i64 - variants[*chosen].bytes.len() as i64,
-                ),
-                _ => return true,
-            };
+        let (count, delta) = match &self.sections[si].frags[fi].kind {
+            FragKind::Bytes { variants, chosen } => (
+                variants[k].fixups.len(),
+                variants[k].bytes.len() as i64 - variants[*chosen].bytes.len() as i64,
+            ),
+            _ => return true,
+        };
         let id = SectionId(si as u32);
         if delta + stretch != 0 {
             self.relax_shift = Some((id, fi as u32, frag_off, delta + stretch));
         }
-        let fits = fixups.iter().all(|(off, e, kind)| {
+        let fits = (0..count).all(|i| {
+            let Fixup {
+                offset: off,
+                expr: e,
+                kind,
+                ..
+            } = self.sections[si].frags[fi].fixups(k)[i];
             if kind.relax_difference {
                 // The smallest field whose signed range holds the value,
                 // with no limit on the four-byte one.
                 let half = 1i64 << (kind.size.min(4) as u32 * 8 - 1);
-                return match self.relaxed_difference(*e, id, frag_off, stretch) {
+                return match self.relaxed_difference(e, id, frag_off, stretch) {
                     Some(v) => {
                         (kind.size >= 4 || (-half..half).contains(&v)) && kind.fits(v as i128)
                     }
                     None => false,
                 };
             }
-            let at = frag_off + *off as u64;
-            match self.fixup_value(*e, kind, id, fi, at) {
+            let at = frag_off + off as u64;
+            match self.fixup_value(e, &kind, id, fi, at) {
                 Some(v) => kind.fits(v as i128),
                 // An unresolved reference takes the widest form on offer.
                 // Nothing is known about how far away its target will be, so
@@ -2064,68 +2064,80 @@ impl Assembler {
                 }
                 let mut repeat = 1;
                 let mut stride = 1;
-                let list: Vec<(u32, ExprRef, FixupKind, Span)> =
-                    match &self.sections[si].frags[fi].kind {
-                        FragKind::Bytes { variants, chosen } => variants[*chosen]
-                            .fixups
-                            .iter()
-                            .map(|f| (f.offset, f.expr, f.kind, f.span))
-                            .collect(),
-                        FragKind::Repeat {
-                            pattern, resolved, ..
-                        } => {
-                            // Each copy gets its own relocation site. The
-                            // expressions still refer to the start of TIMES.
-                            stride = pattern.bytes.len() as u32;
-                            repeat = *resolved as u32 / stride;
-                            let fields: Vec<_> = pattern
-                                .fixups
-                                .iter()
-                                .map(|f| (f.offset, f.expr, f.kind, f.span))
-                                .collect();
-                            let bytes = pattern.bytes.repeat(repeat as usize);
-                            self.sections[si].frags[fi].kind = FragKind::Bytes {
-                                variants: vec![crate::section::Variant::new(bytes)],
-                                chosen: 0,
-                            };
-                            if fields.is_empty() {
-                                continue;
-                            }
-                            fields
-                        }
-                        FragKind::Space { fill, resolved, .. } => {
-                            let fill = *fill;
-                            let Some((n, kind)) = self.space_fixup(si, fi, fill, *resolved) else {
-                                continue;
-                            };
-                            repeat = n;
-                            vec![(0, fill, kind, self.exprs.span(fill))]
-                        }
-                        FragKind::Leb128 {
-                            value,
-                            signed: false,
-                            ..
-                        } if self.options.relocatable => {
-                            let value = *value;
-                            relocs.extend(self.uleb128_relocations(value, id, fi, frag_off));
+                // Keep normal fixups in place. Some paired relocations
+                // look up the original fields of an earlier instruction.
+                // TIMES and .space replace the fragment with its expanded
+                // bytes and carry a separate pattern of fields to repeat.
+                let mut pattern_fields = Vec::new();
+                let (variant, count) = match &self.sections[si].frags[fi].kind {
+                    FragKind::Bytes { variants, chosen } => {
+                        (*chosen, variants[*chosen].fixups.len())
+                    }
+                    FragKind::Repeat {
+                        pattern, resolved, ..
+                    } => {
+                        // Each copy gets its own relocation site. The
+                        // expressions still refer to the start of TIMES.
+                        stride = pattern.bytes.len() as u32;
+                        repeat = *resolved as u32 / stride;
+                        pattern_fields.extend_from_slice(&pattern.fixups);
+                        let bytes = pattern.bytes.repeat(repeat as usize);
+                        self.sections[si].frags[fi].kind = FragKind::Bytes {
+                            variants: vec![crate::section::Variant::new(bytes)],
+                            chosen: 0,
+                        };
+                        (0, pattern_fields.len())
+                    }
+                    FragKind::Space { fill, resolved, .. } => {
+                        let fill = *fill;
+                        let Some((n, kind)) = self.space_fixup(si, fi, fill, *resolved) else {
                             continue;
-                        }
-                        FragKind::Leb128 {
-                            value,
-                            signed: true,
-                            ..
-                        } if self.options.relocatable => {
-                            let (value, span) = (*value, self.sections[si].frags[fi].span);
-                            self.refuse_signed_leb128_difference(value, id, fi, span);
-                            continue;
-                        }
-                        _ => continue,
+                        };
+                        repeat = n;
+                        pattern_fields.push(Fixup {
+                            offset: 0,
+                            expr: fill,
+                            kind,
+                            span: self.exprs.span(fill),
+                        });
+                        (0, 1)
+                    }
+                    FragKind::Leb128 {
+                        value,
+                        signed: false,
+                        ..
+                    } if self.options.relocatable => {
+                        let value = *value;
+                        relocs.extend(self.uleb128_relocations(value, id, fi, frag_off));
+                        continue;
+                    }
+                    FragKind::Leb128 {
+                        value,
+                        signed: true,
+                        ..
+                    } if self.options.relocatable => {
+                        let (value, span) = (*value, self.sections[si].frags[fi].span);
+                        self.refuse_signed_leb128_difference(value, id, fi, span);
+                        continue;
+                    }
+                    _ => continue,
+                };
+                if count == 0 {
+                    continue;
+                }
+                for (base, i) in (0..repeat).flat_map(|n| (0..count).map(move |i| (n * stride, i)))
+                {
+                    let Fixup {
+                        offset,
+                        expr: e,
+                        mut kind,
+                        span,
+                    } = if pattern_fields.is_empty() {
+                        self.sections[si].frags[fi].fixups(variant)[i]
+                    } else {
+                        pattern_fields[i]
                     };
-                let fields = (0..repeat).flat_map(|i| {
-                    list.iter()
-                        .map(move |&(off, e, kind, span)| (off + i * stride, e, kind, span))
-                });
-                for (off, e, mut kind, span) in fields {
+                    let off = offset + base;
                     let at = frag_off + off as u64;
                     // A branch that becomes another instruction is rewritten
                     // before its field is filled in, and filled in as the new

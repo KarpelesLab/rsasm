@@ -1453,7 +1453,7 @@ impl Expander<'_, '_> {
                 return None;
             };
             for f in &v.fixups {
-                let mut f = f.clone();
+                let mut f = *f;
                 f.offset += bytes.len() as u32;
                 fixups.push(f);
             }
