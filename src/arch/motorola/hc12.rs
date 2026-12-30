@@ -252,7 +252,7 @@ fn loop_branch(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, code: u8) -> Option<
     }
     let mut v = opcode(4);
     // Bit 8 of the signed relative offset occupies bit 4 of the postbyte.
-    let k = FixupKind::pcrel(2, 2)
+    let k = pc_field(2, 2)
         .with_field(9, 1)
         .scatter(|word, n| word | (n as u64 & 0xff) | ((n as u64 & 0x100) << 4));
     field(&mut v, expr_of(cx, target, insn.span)?, k, insn.span);

@@ -50,7 +50,10 @@ at address `$8000`. The final word contains `80 00`.
 - Direct addressing is selected for addresses in the direct page if
   the instruction supports it. `<` forces direct and `>` forces extended.
   Forward references participate in layout. Branch operands are targets,
-  and out-of-range displacements are errors.
+  and out-of-range displacements are errors. For local targets the PC
+  wraps at 64 KiB. For example, `BRA $0001` placed at `$FFFC` encodes
+  an offset of +3. PC-relative indexed addressing uses the same rule.
+  For relocations to external targets the linker checks the distance.
 - With `-d gas`, use dotted GAS directives. With `-d mot`, indent instructions
   and directives so they are not read as labels.
 

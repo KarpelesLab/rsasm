@@ -3,7 +3,7 @@ use super::*;
 pub(super) use crate::arch::retro::common::{expr_of, operands, sole_ident, span_of};
 use crate::expr::{BinOp, ExprKind, ExprRef, SymbolEnv, UnOp};
 use crate::lexer::{Punct, Token};
-use crate::section::{Fixup, FixupKind};
+use crate::section::{Fixup, FixupKind, LinkValue};
 use crate::source::Span;
 
 pub(super) fn opcode(code: u16) -> Variant {
@@ -51,12 +51,18 @@ pub(super) fn data(v: &mut Variant, e: ExprRef, width: u8, span: Span) {
     field(v, e, FixupKind::data(width), span);
 }
 
-/// A word displacement reaches the full 16-bit address space. The
-/// difference of two addresses may take 17 signed bits before the CPU's
-/// modulo-65536 addition. Only the low word goes into the instruction.
+/// The PC wraps at 64 KiB. Compute a signed 16-bit displacement before
+/// checking the range of the chosen instruction field. A difference
+/// outside the range of two 16-bit addresses remains an error. Unresolved
+/// targets retain the ordinary VOBJ or ELF PC-relative relocation.
 pub(super) fn pc_field(width: u8, adjust: i8) -> FixupKind {
-    let k = FixupKind::pcrel(width, adjust);
-    if width == 2 { k.with_field(17, 1) } else { k }
+    FixupKind::pcrel(width, adjust).link(LinkValue::Split(|delta| {
+        if (-65536..=65535).contains(&delta) {
+            i64::from(delta as i16)
+        } else {
+            delta
+        }
+    }))
 }
 
 pub(super) fn relative(v: &mut Variant, e: ExprRef, width: u8, span: Span) {

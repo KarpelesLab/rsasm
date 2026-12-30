@@ -499,3 +499,42 @@ fn direct_declarations_preserve_flat_layout_and_explicit_modes() {
         reject("6809", s);
     }
 }
+
+#[test]
+fn short_branches_wrap_the_16_bit_program_counter() {
+    for cpu in [
+        "6800", "6801", "6803", "6809", "6309", "turbo9", "68hc11", "68hc12",
+    ] {
+        check(cpu, "org $fffc\nbra $1", &[0x20, 3]);
+        check(cpu, "org $fffe\nbra $7f", &[0x20, 127]);
+        check(cpu, "bra $ff82", &[0x20, 128]);
+        reject(cpu, "org $fffe\nbra $80");
+        reject(cpu, "bra $ff81");
+        reject(cpu, "bra *+65538");
+    }
+    check(
+        "68hc11",
+        "org $fffc\nbrclr $12,#1,$10",
+        &[0x13, 0x12, 1, 0x10],
+    );
+    check(
+        "68hc12",
+        "org $fffc\nbrclr $12,#1,$10",
+        &[0x4f, 0x12, 1, 0x10],
+    );
+    check("68hc12", "org $fffd\ndbne d,$10", &[4, 0x24, 0x10]);
+    check("68hc12", "dbne d,$ffff", &[4, 0x34, 0xfc]);
+    reject("68hc12", "dbne d,$ff02");
+}
+
+#[test]
+fn wrapped_pc_index_relaxes_to_the_smallest_displacement() {
+    check("6809", "org $fffd\nleax $3,pcr", &[0x30, 0x8c, 3]);
+    check("6309", "lda $fffe,pcr", &[0xa6, 0x8c, 0xfb]);
+    // Konami samples PC before reading the displacement.
+    check("konami2", "org $fffc\nlda $1,pc", &[0x12, 0x74, 3]);
+    // The HC12 selects a five-bit field, then a nine-bit field.
+    check("68hc12", "ldaa $fffe,pc", &[0xa6, 0xdc]);
+    check("68hc12", "org $fffc\nldaa $0010,pc", &[0xa6, 0xf8, 0x11]);
+    reject("68hc12", "ldaa <$ff02,pc");
+}
