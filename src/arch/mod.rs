@@ -36,6 +36,8 @@ mod classic;
 pub(crate) mod m68k;
 #[cfg(feature = "mips")]
 pub(crate) mod mips;
+#[cfg(feature = "retro")]
+pub(crate) mod motorola;
 #[cfg(feature = "msp430")]
 pub(crate) mod msp430;
 #[cfg(feature = "powerpc")]
@@ -1973,7 +1975,7 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
         return Some(a);
     }
     #[cfg(feature = "retro")]
-    if let Some(a) = retro::lookup(&lower) {
+    if let Some(a) = motorola::lookup(&lower).or_else(|| retro::lookup(&lower)) {
         return Some(a);
     }
     #[cfg(feature = "m68k")]
@@ -2038,6 +2040,8 @@ pub fn available() -> Vec<&'static str> {
     v.extend_from_slice(sparc::NAMES);
     #[cfg(feature = "retro")]
     v.extend_from_slice(retro::NAMES);
+    #[cfg(feature = "retro")]
+    v.extend(motorola::names());
     #[cfg(feature = "m68k")]
     v.extend_from_slice(m68k::NAMES);
     #[cfg(feature = "v850")]
