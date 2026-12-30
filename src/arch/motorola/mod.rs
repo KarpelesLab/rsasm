@@ -2,6 +2,8 @@
 //! variable-length addressing modes are ordinary layout variants. This lets
 //! forward labels, even those following an ORG, select the smaller form.
 mod early;
+mod index;
+mod nine;
 mod operand;
 
 use super::retro::common::{bad_operands, unknown};
@@ -18,6 +20,9 @@ enum Cpu {
     M6801,
     M6803,
     Hc11,
+    M6809,
+    Hd6309,
+    Turbo9,
 }
 
 use Cpu::*;
@@ -27,6 +32,9 @@ const TARGETS: &[(Cpu, &str, &[&str])] = &[
     (M6801, "6801", &["m6801", "mc6801"]),
     (M6803, "6803", &["m6803", "mc6803"]),
     (Hc11, "68hc11", &["hc11", "m68hc11", "mc68hc11"]),
+    (M6809, "6809", &["m6809", "mc6809", "6809e"]),
+    (Hd6309, "6309", &["hd6309", "h6309", "6309e"]),
+    (Turbo9, "turbo9", &["turbo-9"]),
 ];
 
 pub(super) fn names() -> impl Iterator<Item = &'static str> {
@@ -47,6 +55,7 @@ fn is_mnemonic(name: &str) -> bool {
         name,
         "fcb" | "fcc" | "fdb" | "rmb" | "dc.b" | "dc.w" | "dc.l" | "ds.b"
     ) || early::is_mnemonic(name)
+        || nine::is_mnemonic(name)
 }
 
 impl Architecture for Cpu {
@@ -91,7 +100,11 @@ impl Architecture for Cpu {
         true
     }
     fn nop_fill(&self, _: &ArchState, len: u64) -> Vec<u8> {
-        vec![0x01; len as usize]
+        let nop = match self {
+            M6809 | Hd6309 | Turbo9 => 0x12,
+            _ => 0x01,
+        };
+        vec![nop; len as usize]
     }
     fn comments(&self) -> CommentSyntax {
         CommentSyntax {
@@ -114,12 +127,39 @@ impl Architecture for Cpu {
             "fdb" | "dc.w" => BareWord::Data(2),
             "dc.l" => BareWord::Data(4),
             "rmb" | "ds.b" => BareWord::Directive(".space"),
+            "addr" => BareWord::Instruction,
+            "setdp" => BareWord::Directive(".setdp"),
             _ => return None,
         })
     }
+    fn directive(
+        &self,
+        cx: &mut AsmCtx<'_>,
+        name: &str,
+        cur: &mut crate::cursor::Cursor<'_>,
+    ) -> bool {
+        if name != ".setdp" || !matches!(self, M6809 | Hd6309 | Turbo9) {
+            return false;
+        }
+        let Some(e) = cx.expr_parser().parse(cur) else {
+            return true;
+        };
+        match cx.constant(e) {
+            Some(n @ 0..=255) => cx.state.private = (n as u64) << 8,
+            Some(n @ 0..=65535) if n & 255 == 0 => cx.state.private = n as u64,
+            _ => cx.error(
+                cx.exprs.span(e),
+                "expected a direct page number or a page-aligned 16-bit address",
+            ),
+        }
+        true
+    }
     fn assemble(&self, cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>) -> Option<Vec<Variant>> {
         let name = cx.name(insn.mnemonic).to_ascii_lowercase();
-        early::assemble(*self, cx, insn, &name)
+        match self {
+            M6809 | Hd6309 | Turbo9 => nine::assemble(*self, cx, insn, &name),
+            _ => early::assemble(*self, cx, insn, &name),
+        }
     }
 }
 

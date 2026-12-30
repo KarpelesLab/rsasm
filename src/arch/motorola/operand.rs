@@ -145,7 +145,12 @@ pub(super) fn memory(
         && let Some(code) = modes.direct
     {
         let mut v = opcode(code);
-        field(&mut v, e, page(cx.state.private as i64), span);
+        let base = if want == Size::Short && matches!(cx.constant(e), Some(0..=255)) {
+            0
+        } else {
+            cx.state.private as i64
+        };
+        field(&mut v, e, page(base), span);
         variants.push(v);
     }
     if want != Size::Short

@@ -10,6 +10,9 @@ and select the processor with `-a`.
 | `6801` | `m6801`, `mc6801` | Adds D arithmetic, multiply, X stack operations and direct JSR |
 | `6803` | `m6803`, `mc6803` | Same instructions as the 6801 |
 | `68hc11` | `hc11`, `m68hc11`, `mc68hc11` | Adds Y, divide, bit masks and bit branches |
+| `6809` | `m6809`, `mc6809`, `6809e` | MC6809 direct page, indexed modes and S/U stacks |
+| `6309` | `hd6309`, `h6309`, `6309e` | Hitachi HD6309 extensions |
+| `turbo9` | `turbo-9` | MC6809 instructions and Turbo9 multiply/divide extensions |
 
 ## Source conventions
 
@@ -60,3 +63,42 @@ require a 6801 or later core.
 
 References include Motorola's *M6800 Programming Reference Manual*,
 *M6801 Reference Manual* and the [M68HC11 reference manual](https://www.nxp.com/docs/en/reference-manual/M68HC11RM.pdf).
+
+## 6809, HD6309 and Turbo9
+
+`SETDP $12` and `SETDP $1200` tell the assembler that addresses from
+`$1200` through `$12FF` are direct. This directive emits no code. Your
+program must also load DP. Use `<label` to require a direct reference and
+`>label` for extended mode. A one-byte literal with `<` can specify the
+offset within the page. There is no separate `DIRECT symbol` declaration.
+
+```asm
+        lda  #$12
+        tfr  a,dp
+        setdp $12
+        ldb  $1234
+        pshs d,x,y
+        leax table,pcr
+        lda  [b,x]
+        puls d,x,y,pc
+table:  fdb  $2000,$2100
+```
+
+- Indexed operands use X, Y, U or S. `,X` encodes the no-offset mode.
+  `0,X` uses a five-bit displacement. Larger offsets expand to one or two
+  extra bytes. Use `<1,X` or `>1,X` to force the extra byte or word.
+- `A,X`, `B,Y` and `D,S` use accumulator offsets. `,X+`, `,Y++`, `,-U`
+  and `,--S` update the index. Brackets select indirection, including
+  `[$1234]` and `[,X++]`. Indirect updates must step by two.
+- `label,PCR` and `label,PC` take the target address and compute a signed
+  displacement from the instruction end. Use long branches such as
+  `LBNE` when an 8-bit relative displacement would overflow.
+- On the HD6309, use E, F or W as offsets. W as a base accepts `,W`,
+  `offset,W` (16-bit), `,W++` and `,--W`, including their indirect modes.
+  Examples of other extensions are `LDQ #$12345678`, `ADDR X,D`,
+  `TFM X+,Y+`, `AIM #$FE,1,X` and `BAND A,1,2,$12`.
+- Turbo9 adds EMUL, EMULS, EDIV, EDIVS, IDIV, IDIVS and FDIV. FDIV
+  uses the page-two opcode `$1019` from the Turbo9 RTL.
+
+References include the [6809 and 6309 Programmer's Reference](https://www.manualslib.com/manual/4689651/Motorola-6809.html)
+and [Turbo9 microcode](https://github.com/turbo9team/turbo9/blob/main/rtl/urtl/turbo9_urtl.asm).
