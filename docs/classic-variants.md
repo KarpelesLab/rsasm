@@ -1,0 +1,219 @@
+# Classic processor variants
+
+[Documentation](README.md) · [Architecture overview](architectures.md)
+
+Pick a target with `-a`. A model name also selects the initial instruction set.
+Use `--list-arch` for the names built into your copy of rsasm. The examples
+below use the [source files shared with vasm](../tools/vasm-check/cases).
+
+```sh
+rsasm -a 8086 -f bin -o real.bin tools/vasm-check/cases/8086.s
+rsasm -a thumbv4t -o thumb.o tools/vasm-check/cases/thumbv4t.rsasm.s
+rsasm -a m68k --mcpu=68020,68882,68851 -o math.o tools/vasm-check/cases/68020.s
+rsasm -a cfv4e -f bin -o mac.bin tools/vasm-check/cases/cfv4e.s
+rsasm -a 68080 -f bin -o apollo.bin tools/vasm-check/cases/68080.s
+rsasm -a powerpc --mcpu=e500 -o spe.o tools/vasm-check/cases/e500.s
+```
+
+## 80x86 and IA-32
+
+The default syntax is AT&T. Write source before destination, `%` before
+registers and `$` before immediates. The suffixes `b`, `w` and `l` request
+8-, 16- and 32-bit operands. An 8-bit operand works in either code mode.
+
+```asm
+.code32
+movb %al,%bh
+movw %bx,%ax
+movl 8(%ebx,%ecx,4),%eax
+```
+
+| Target | Initial mode | Processor checks |
+|---|---|---|
+| `i8086` | 16-bit | Generic x86, permits later instructions in 16-bit code |
+| `i386`, `ia32` | 32-bit | Generic x86 |
+| `8086`, `8088` | 16-bit | No immediate shifts except by one, no 32-bit size prefixes |
+| `80186`, `80188`, `i186` | 16-bit | Adds immediate shifts, `enter`, `leave`, immediate `push` |
+| `80286`, `i286` | 16-bit | Adds protected-mode operations such as `clts` and `arpl` |
+| `80386` | 32-bit | Adds 32-bit operands and addresses, FS and GS, near conditional branches |
+| `80486`, `i486` | 32-bit | Adds `bswap`, `invlpg` and other 486 instructions |
+| `i586`, `pentium` | 32-bit | Adds `rdtsc` and `cmpxchg8b` |
+| `i686`, `pentiumpro` | 32-bit | Includes conditional moves and P6 floating-point comparisons |
+
+Use `--mcpu=i386`, `--march=i386` or `.cpu i386` to impose the 386 checks on
+an existing x86 target. These selectors keep the output architecture. For
+16-bit code on a 386, use `-a 80386` with `.code16`. Changing the code mode
+leaves the CPU checks in place. For a 32-bit ELF object use a 16- or 32-bit
+target, including when assembling on a 64-bit host.
+
+On the pre-386 processors a conditional branch beyond short range becomes
+an inverted short branch over a near jump. An external destination gets a
+16-bit PC-relative relocation on the jump. The 386 and 486 profiles accept
+`movl %tr6,%eax` and `movl %ebx,%tr7`. The profiles check instruction
+families. They do not track individual chip steppings, optional external
+math coprocessors or reserved test-register numbers. Use the generic modes
+for MMX and later vector extensions.
+
+## ARMv1 through ARMv4T
+
+| Target | Instruction set |
+|---|---|
+| `armv1` | Original ARM instructions, including 26-bit status writes such as `teqp r0,r1` |
+| `armv2` | Multiply and multiply-accumulate |
+| `armv2a`, `armv2s` | Includes `swp` |
+| `armv3` | Status register access with `mrs` and `msr` |
+| `armv3m` | Long multiplies |
+| `armv4`, `armv4xm` | Halfword and signed loads. The XM variant excludes long multiplies |
+| `armv4t`, `armv4txm` | Starts in ARM state and allows `.thumb` and `bx` |
+| `thumbv4t`, `thumbv4txm` | Starts in Thumb state and allows `.arm` |
+
+These targets start with `softvfp`. The generic `arm` and `thumb` targets
+default to ARMv7VE with NEON and VFPv4. An in-source `.arch` changes the
+core independently of `.fpu`.
+
+Use unified Thumb syntax for flag-setting operations, for example
+`movs r0,#7` and `adds r0,r0,#1`. A low-register `mov` that preserves
+the flags needs ARMv6. On ARMv4T, `b` and conditional branches stay narrow.
+The displacement ranges are −2048 to 2046 bytes for `b` and −256 to 254
+bytes for a conditional branch. `bl` has a signed 23-bit byte displacement.
+Place a literal pool with `.ltorg` within reach of `ldr r0,=value`.
+
+Mark Thumb functions with `.thumb_func` and ARM functions with
+`.type name,%function`. Calls that require an interworking veneer on
+ARMv4T must go through a linker. Flat output cannot supply the veneer.
+
+## Motorola 680x0 and CPU32
+
+The targets `68000`, `68010`, `68020`, `68030`, `68040`, `68060`,
+`cpu32` and their part numbers use Motorola syntax by default. Indent
+instructions to distinguish them from labels. Use `-d gas` for GNU
+registers such as `%d0`. See [the dialects guide](dialects.md).
+
+`m68k` selects the 68020. The 68020 and 68030 enable the 68881/68882 FPU
+and 68851 instruction set by default. Select extensions as a comma-separated
+list with `-a`, `--mcpu`, `--march`, `.cpu` or `.arch`. A `no-` prefix
+disables an extension, for example `--mcpu=68020,no-68851`.
+
+```asm
+        .arch 68020,68882,68851
+        fadd.x fp0,fp1
+        pflusha
+        .arch cpu32
+        tblu.w d0:d1,d2
+        tblsn.l 4(a0),d4
+```
+
+The CPU32 lookup instructions `tblu`, `tblun`, `tbls` and `tblsn` accept
+byte, word and long sizes with a register pair or a memory operand.
+
+### ColdFire
+
+| Target | Baseline | Optional units selected |
+|---|---|---|
+| `cfv2` | MCF5206 | Base ISA A |
+| `cfv3` | MCF5329 | EMAC and hardware divide |
+| `cfv4` | GNU V4 | MAC and hardware divide |
+| `cfv4e` | GNU V4e | EMAC, FPU and hardware divide |
+
+Select a part such as `mcf5206e`, `mcf5307` or `mcf5475` to match its
+control registers and optional units. The [CPU table](../src/arch/m68k/table.rs)
+lists part numbers and the architecture names `isaa`, `isaaplus`, `isab`
+and `isac`. Options include `mac`, `emac`, `div`, `usp` and `float`.
+`no-mac` disables both MAC and EMAC.
+
+```asm
+        mac.w d1.u,d2.l,acc3
+        msac.l d1,a2,-(a4),d5,acc0
+        move.l accext01,d2
+        movclr.l acc2,d2
+```
+
+Use an EMAC part for the four accumulators and their extension registers.
+For GNU syntax the half-register suffix attaches directly to its name,
+for example `macw %d1u,%a2l,(%a4),%d5,%acc3`. Some parallel load encodings
+and the V4e divide option differ between reference assemblers. rsasm uses
+the GNU encodings and processor flags.
+
+### Apollo AC68080
+
+`68080`, `ac68080` and `apollo68080` select the common 68040, 68060 and
+6888x operations, the 68060 `movec` register set and the following additions.
+
+* Scalar operations include `movex`, `abs`, `min`, `max`, `perm`, `mov3q`,
+  `moviw`, `addiw`, `cmpiw`, `extub` and `extuw`.
+* AMMX uses `d0`–`d7` and `e0`–`e23`. It includes loads, stores, masked
+  stores, packing, packed byte and word arithmetic, unsigned saturation,
+  comparisons, minimum and maximum, logical operations, shifts and `vperm`.
+  The [encoder](../src/arch/m68k/apollo.rs) lists the exact mnemonics.
+* Direct E registers work on selected scalar moves, arithmetic, logic,
+  shifts and rotates. Direct B registers work with `move.l`, `lea` and
+  selected arithmetic and logic forms.
+* Floating-point instructions accept E registers on selected unary and
+  binary operations. `fmove.d` also accepts data-register destinations.
+  A separate result register is available for `fadd`, `fsub`, `fmul` and
+  `fdiv`, their `fs` and `fd` variants, `fsglmul` and `fsgldiv`.
+
+```asm
+        move.l d1,e3
+        lea 4(a0),b2
+        fadd.x e0,e7,e8
+        fmove.d e9,d3
+        load.q (a0)+,e0
+        paddw e0,e1,e2
+        store.q e2,(a1)+
+        vperm #$12345678,e8,e9,e10
+```
+
+Coverage is partial. Generalized register banking, B registers as memory
+bases, arbitrary three-operand integer instructions, Apollo-specific `movec`
+controls and later AMMX operations such as `bfly`, `tex` and `trans` remain
+outside this set. See the [Apollo Core reference](https://wiki.apollo-computer.com/doku.php?id=apollo_core:start)
+and the [encoding tests](../tests/classic_apollo.rs).
+
+## POWER and PowerPC
+
+Use `-a` to select a processor directly. Within PowerPC, `--mcpu`,
+`--march`, `.machine`, `.arch` and `.cpu` select a processor dialect.
+For example, `-a ppc405` and `-a powerpc --mcpu=405` select the same
+instruction set. These profiles follow the GNU assembler's CPU groups.
+The generic `powerpc` and `powerpc64` targets retain their broader tables.
+
+| Target | Dialect or representative operation |
+|---|---|
+| `power`, `power2` | Original POWER mnemonics such as `a`, `doz` and `cal` |
+| `ppc403`, `ppc405` | 40x control registers and 405 multiply operations |
+| `ppc440`, `ppc460` | Shared 440 Book E dialect |
+| `ppc601` | 601 with POWER compatibility operations |
+| `ppc603`, `ppc604` | Shared classic 32-bit PowerPC instruction set |
+| `ppc620` | 64-bit target including `ld` and `std` |
+| `ppc750`, `ppc750cl` | 7xx, with paired singles on 750CL |
+| `ppc7400`, `ppc7450` | 7xxx with AltiVec |
+| `ppc860` | 8xx with model-specific special registers |
+| `booke`, `e300` | Book E and e300 dialects |
+| `e500`, `e500mc` | e500 with SPE and embedded floating point, e500mc without SPE |
+
+Family names `ppc40x`, `ppc6xx`, `ppc7xx` and `ppc7xxx` select the 403,
+603, 750 and 7400 respectively. Choose `-a ppc620` for a 64-bit 620
+object. CPU options alone keep the existing object format and width.
+
+For SPE memory instructions the displacement is in bytes. A doubleword
+load such as `evldd 6,24(7)` uses a five-bit scaled field and accepts
+multiples of eight from 0 through 248. VLE, `.machine push` and
+`.machine pop` are outside these profiles.
+
+## Verification
+
+The integration tests include known encodings, CPU rejection cases and
+relocation checks. The references are GNU binutils 2.47 and vasm 2.0f.
+vasm's ARMv2 selector checks the compatible ARMv1 example. Its Thumb
+syntax omits the flag-setting suffix, so the Thumb example has separate
+spellings. For Motorola syntax the comparison disables instruction
+substitutions with `-no-opt`.
+
+```sh
+cargo test --test classic_x86 --test classic_arm --test classic_powerpc \
+  --test classic_coldfire --test classic_apollo
+vasmm68k_mot -quiet -Fbin -m68080 -no-opt -o reference.bin tools/vasm-check/cases/68080.s
+rsasm -a 68080 -f bin -o actual.bin tools/vasm-check/cases/68080.s
+cmp reference.bin actual.bin
+```
