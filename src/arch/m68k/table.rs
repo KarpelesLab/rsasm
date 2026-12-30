@@ -6,8 +6,8 @@
 //! `tc-m68k.c`'s own reading of the `args` strings that
 //! `include/opcode/m68k.h` documents.
 //!
-//! The ColdFire MAC and EMAC forms are left out; rsasm does not
-//! implement them.
+//! The ColdFire MAC and EMAC forms are encoded separately by
+//! [`super::mac`].
 
 /// A CPU feature, as `include/opcode/m68k.h` numbers them.
 pub mod feature {
@@ -1265,6 +1265,30 @@ pub const FORMS: &[Form] = &[
     f("strldsr", 0x40e746fc, 2, "#w", 0x8000),
     f("swbeg", 0x4afc0000, 1, "#w", 0x433f),
     f("swbegl", 0x4afd0000, 1, "#l", 0x433f),
+    f("tblsb", 0xf8000900, 2, "!sD1", 0x100),
+    f("tblsb", 0xf8000800, 2, "DsD3D1", 0x100),
+    f("tblsl", 0xf8000980, 2, "!sD1", 0x100),
+    f("tblsl", 0xf8000880, 2, "DsD3D1", 0x100),
+    f("tblsnb", 0xf8000d00, 2, "!sD1", 0x100),
+    f("tblsnb", 0xf8000c00, 2, "DsD3D1", 0x100),
+    f("tblsnl", 0xf8000d80, 2, "!sD1", 0x100),
+    f("tblsnl", 0xf8000c80, 2, "DsD3D1", 0x100),
+    f("tblsnw", 0xf8000d40, 2, "!sD1", 0x100),
+    f("tblsnw", 0xf8000c40, 2, "DsD3D1", 0x100),
+    f("tblsw", 0xf8000940, 2, "!sD1", 0x100),
+    f("tblsw", 0xf8000840, 2, "DsD3D1", 0x100),
+    f("tblub", 0xf8000100, 2, "!sD1", 0x100),
+    f("tblub", 0xf8000000, 2, "DsD3D1", 0x100),
+    f("tblul", 0xf8000180, 2, "!sD1", 0x100),
+    f("tblul", 0xf8000080, 2, "DsD3D1", 0x100),
+    f("tblunb", 0xf8000500, 2, "!sD1", 0x100),
+    f("tblunb", 0xf8000400, 2, "DsD3D1", 0x100),
+    f("tblunl", 0xf8000580, 2, "!sD1", 0x100),
+    f("tblunl", 0xf8000480, 2, "DsD3D1", 0x100),
+    f("tblunw", 0xf8000540, 2, "!sD1", 0x100),
+    f("tblunw", 0xf8000440, 2, "DsD3D1", 0x100),
+    f("tbluw", 0xf8000140, 2, "!sD1", 0x100),
+    f("tbluw", 0xf8000040, 2, "DsD3D1", 0x100),
     f("tpf", 0x51fc0000, 1, "", 0x4000),
     f("tpfl", 0x51fb0000, 1, "#l", 0x4000),
     f("tpfw", 0x51fa0000, 1, "#w", 0x4000),

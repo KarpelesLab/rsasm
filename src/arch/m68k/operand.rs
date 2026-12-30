@@ -160,6 +160,28 @@ impl Operand {
     }
 }
 
+/// Text of a single register token, with the syntax's register prefix removed.
+/// Unit-specific names (ACC, E0, etc.) stay ordinary symbols outside the unit.
+pub(super) fn register_text(cx: &AsmCtx<'_>, piece: &[Token]) -> Option<String> {
+    let t = match piece {
+        [sigil, t] if sigil.is_punct(Punct::Percent) && !t.preceded_by_space => t,
+        [t] if cx.dialect != crate::lexer::Dialect::Gas => t,
+        _ => return None,
+    };
+    let TokKind::Ident(name) = t.kind else {
+        return None;
+    };
+    Some(cx.name(name).to_ascii_lowercase())
+}
+
+pub(super) fn single(cx: &mut AsmCtx<'_>, piece: &[Token]) -> Option<Operand> {
+    if piece.is_empty() {
+        return None;
+    }
+    let gnu = cx.dialect == crate::lexer::Dialect::Gas;
+    Parser { cx, gnu }.operand(piece)
+}
+
 /// Parses the comma-separated operands of one instruction.
 pub(crate) fn parse_list(cx: &mut AsmCtx<'_>, cur: &Cursor<'_>) -> Option<Vec<Operand>> {
     if cur.at_end() {
@@ -171,12 +193,7 @@ pub(crate) fn parse_list(cx: &mut AsmCtx<'_>, cur: &Cursor<'_>) -> Option<Vec<Op
             cx.error(cur.remaining_span(), "empty operand");
             return None;
         }
-        let mut p = Parser {
-            cx: &mut *cx,
-            gnu: false,
-        };
-        p.gnu = p.cx.dialect == crate::lexer::Dialect::Gas;
-        out.push(p.operand(piece)?);
+        out.push(single(cx, piece)?);
     }
     Some(out)
 }

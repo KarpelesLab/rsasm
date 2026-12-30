@@ -43,7 +43,7 @@ impl Reg {
 
 /// Registers named in `tc-m68k.c`'s `init_table` outside its block of `movec`
 /// control registers, which [`MOVEC_REGS`] holds. Only those some instruction
-/// here takes are listed: the ColdFire MAC's accumulators, the suppressed
+/// here takes are listed: the suppressed
 /// `zd0`/`za0`/`zpc` and the coprocessor numbers `cop0`-`cop7` are left out,
 /// and stay ordinary symbols.
 const NAMED: &[(&str, u16)] = &[

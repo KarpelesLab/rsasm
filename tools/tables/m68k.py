@@ -19,7 +19,7 @@ reads it (src/arch/m68k/generic.rs) follows tc-m68k.c's own reading of the
 
 The tree is the one tools/oracles/build.sh unpacks (RSASM_ORACLES, default
 target/oracles).  Forms for the ColdFire MAC and EMAC units are left out;
-rsasm does not implement them.
+src/arch/m68k/mac.rs encodes them separately.
 """
 
 import os
@@ -142,8 +142,24 @@ def opcodes(src, with_match=False):
     opcode if `with_match`."""
     text = read(os.path.join(src, "opcodes/m68k-opc.c"))
     split = text.index("m68k_opcode_alias m68k_opcode_aliases")
+    # CPU32's table lookups use TBL macros rather than literal rows.
+    # The memory form sets bit 8. Register interpolation instead stores
+    # the high and low source registers in the two words.
+    def expand_tbl(m):
+        *names, signed, rounded = m.groups()
+        rows = []
+        for size, name in enumerate(names):
+            flags = (int(signed) << 11) | ((1 - int(rounded)) << 10) | (size << 6)
+            for bits, mask, args in [(0x100, "0177700,0107777", "!sD1"),
+                                     (0, "0177770,0107770", "DsD3D1")]:
+                rows.append(f'{{"{name}", 4, two(0174000,{flags | bits}), '
+                            f'two({mask}), "{args}", cpu32}}')
+        return ",\n".join(rows)
+
+    rows = re.sub(r'TBL\("([a-z]+)", "([a-z]+)", "([a-z]+)", ([01]), ([01])\)',
+                  expand_tbl, text[:split])
     forms = []
-    for m in ENTRY_RE.finditer(text[:split]):
+    for m in ENTRY_RE.finditer(rows):
         name, _size, k1, a1, k2, a2, args, arch = m.groups()
 
         def pair(kind, text):
@@ -319,8 +335,8 @@ def render(src):
     out("//! `tc-m68k.c`'s own reading of the `args` strings that\n")
     out("//! `include/opcode/m68k.h` documents.\n")
     out("//!\n")
-    out("//! The ColdFire MAC and EMAC forms are left out; rsasm does not\n")
-    out("//! implement them.\n")
+    out("//! The ColdFire MAC and EMAC forms are encoded separately by\n")
+    out("//! [`super::mac`].\n")
     out("\n")
     out("/// A CPU feature, as `include/opcode/m68k.h` numbers them.\n")
     out("pub mod feature {\n")

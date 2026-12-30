@@ -29,13 +29,16 @@ pub mod encode;
 pub(crate) mod float;
 pub(crate) mod generic;
 pub mod insn;
+mod mac;
 pub mod operand;
 pub mod ops;
 pub mod reg;
 pub mod reloc;
 pub(crate) mod table;
 
-use crate::arch::{ArchState, Architecture, AsmCtx, CommentSyntax, Endian, InsnRequest, Syntax};
+use crate::arch::{
+    ArchState, Architecture, AsmCtx, CommentSyntax, CpuOption, Endian, InsnRequest, Syntax,
+};
 use crate::dwarf::{CfiTarget, DwarfTarget, Flavor, cfi, numbered_register};
 use crate::section::Variant;
 use table::feature as f;
@@ -179,21 +182,38 @@ pub(crate) fn describe_arch(arch: u32) -> String {
 /// A CPU or architecture name, with GNU as's optional `m` or `mc` in front
 /// of a 68k one (`m68030`, `mc68030`), then any extensions after commas.
 pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
+    Some(Box::new(M68k {
+        cpu: resolve_cpu(name)?,
+    }))
+}
+
+fn definitions() -> impl Iterator<Item = &'static table::CpuDef> {
+    table::M68K_ARCHS.iter().chain(table::M68K_CPUS)
+}
+
+fn resolve_cpu(name: &str) -> Option<Cpu> {
     let mut parts = name.split(',');
     let base = parts.next()?;
     let (def_name, mut arch, ctrl) = if base == "m68k" {
         let d = table::M68K_ARCHS.iter().find(|c| c.name == "68020")?;
         ("m68k", d.arch, d.ctrl)
     } else {
+        // V2 and V3 have multiple parts with different optional units.
+        // Use the 5206 and 5329 as the family defaults.
+        let base = match base {
+            "cfv2" => "5206",
+            "cfv3" => "5329",
+            _ => base
+                .strip_prefix("mcf")
+                .filter(|b| b.starts_with('5'))
+                .unwrap_or(base),
+        };
         let bare = base
             .strip_prefix("mc")
             .or_else(|| base.strip_prefix('m'))
             .filter(|b| b.starts_with('6'))
             .unwrap_or(base);
-        let d = table::M68K_ARCHS
-            .iter()
-            .chain(table::M68K_CPUS)
-            .find(|c| c.name == bare)?;
+        let d = definitions().find(|c| c.name == bare)?;
         (d.name, d.arch, d.ctrl)
     };
     let mut off = 0;
@@ -235,17 +255,34 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
             f::M68881
         };
     }
-    Some(Box::new(M68k {
-        cpu: Cpu {
-            arch,
-            ctrl,
-            name: def_name,
-        },
-    }))
+    Some(Cpu {
+        arch,
+        ctrl,
+        name: def_name,
+    })
 }
 
 pub struct M68k {
     cpu: Cpu,
+}
+
+impl M68k {
+    fn selected(&self, state: &ArchState) -> Cpu {
+        // An option needs both the part's control registers and the
+        // extension-adjusted ISA bits. A direct -a selection has both already.
+        let [index, arch, _] = state.cpu_features;
+        let Some(def) = index
+            .checked_sub(1)
+            .and_then(|i| definitions().nth(i as usize))
+        else {
+            return self.cpu;
+        };
+        Cpu {
+            name: def.name,
+            ctrl: def.ctrl,
+            arch: arch as u32,
+        }
+    }
 }
 
 impl Architecture for M68k {
@@ -256,7 +293,7 @@ impl Architecture for M68k {
     fn aliases(&self) -> &'static [&'static str] {
         &[
             "68000", "68010", "68020", "68030", "68040", "68060", "cpu32", "fidoa", "isaa",
-            "isaaplus", "isab", "isac", "cfv4", "cfv4e",
+            "isaaplus", "isab", "isac", "cfv2", "cfv3", "cfv4", "cfv4e",
         ]
     }
 
@@ -280,6 +317,29 @@ impl Architecture for M68k {
         }
     }
 
+    fn select_option(
+        &self,
+        state: &mut ArchState,
+        opt: CpuOption,
+        name: &str,
+    ) -> Result<(), String> {
+        if opt == CpuOption::Fpu {
+            return Err("specify the FPU after the processor, e.g. --mcpu=68020,68882".into());
+        }
+        let cpu = resolve_cpu(&name.to_ascii_lowercase())
+            .ok_or_else(|| format!("unknown 68k processor `{name}`"))?;
+        let key = if cpu.name == "m68k" {
+            "68020"
+        } else {
+            cpu.name
+        };
+        let i = definitions()
+            .position(|d| d.name == key)
+            .expect("resolved 68k processor");
+        state.cpu_features = [i as u64 + 1, u64::from(cpu.arch), 0];
+        Ok(())
+    }
+
     fn supports_syntax(&self, syntax: Syntax) -> bool {
         syntax == Syntax::Att
     }
@@ -291,13 +351,13 @@ impl Architecture for M68k {
     /// What GNU as's `m68k_elf_final_processing` records: a 68000 or 68010,
     /// CPU32, Fido, or which ColdFire ISA, divide, USP, FPU and MAC the code
     /// was assembled for. A linker refuses to mix some of them.
-    fn elf_flags(&self, _state: &ArchState) -> u32 {
+    fn elf_flags(&self, state: &ArchState) -> u32 {
         const CPU32: u32 = 0x0081_0000;
         const M68000: u32 = 0x0100_0000;
         const CFV4E: u32 = 0x0000_8000;
         const FIDO: u32 = 0x0200_0000;
         const CF_FLOAT: u32 = 0x40;
-        let a = self.cpu.arch;
+        let a = self.selected(state).arch;
         let mut flags = 0;
         if a & f::CFLOAT != 0 {
             flags |= CFV4E;
@@ -507,6 +567,10 @@ impl Architecture for M68k {
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
         let name = cx.name(req.mnemonic).to_ascii_lowercase();
+        let cpu = self.selected(cx.state);
+        if mac::handles(cx, cpu, &name, req) {
+            return mac::assemble(cx, cpu, &name, req);
+        }
         let before = cx.diags.error_count();
         let out = match insn::resolve(&name) {
             Ok((def, size, stem)) => {
@@ -514,14 +578,14 @@ impl Architecture for M68k {
                 let stem = stem.to_string();
                 let mut asm = ops::Asm {
                     cx,
-                    cpu: self.cpu,
+                    cpu,
                     name: name.clone(),
                     span: req.span,
                 };
                 let out = asm.assemble(def, size, &stem, req);
                 match out {
-                    Some(v) if self.cpu.coldfire() => {
-                        generic::coldfire_check(cx, self.cpu, &gnu, &name, &v[0], req).map(|()| v)
+                    Some(v) if cpu.coldfire() => {
+                        generic::coldfire_check(cx, cpu, &gnu, &name, &v[0], req).map(|()| v)
                     }
                     out => out,
                 }
@@ -529,7 +593,7 @@ impl Architecture for M68k {
             // GNU as looks a mnemonic up with its dot removed, so `fadd.x` is
             // the table's `faddx`.
             Err(msg) => match generic::forms(&name.replacen('.', "", 1)) {
-                Some(forms) => generic::assemble(cx, self.cpu, &name, forms, req),
+                Some(forms) => generic::assemble(cx, cpu, &name, forms, req),
                 None => {
                     cx.error(req.mnemonic_span, msg);
                     return None;
