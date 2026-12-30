@@ -486,3 +486,24 @@ On S registers, `vldr.16` and `vstr.16` take even offsets from −510 to
 510 bytes. A D register retains its ordinary doubleword transfer. Literal
 loads such as `vldr.16 s0, =0x3c00` use four-byte pool entries and load the
 halfword at the entry's address.
+
+## Thumb M-profile registers
+
+M-profile targets such as `-a thumb -mcpu=cortex-m4` use `mrs` and `msr`
+with M-profile register names. The selection also applies after a
+`.cpu` or `.arch` directive in Thumb code.
+
+```asm
+.arch armv7e-m
+mrs r0, ipsr
+msr primask, r1
+msr apsr_nzcvqg, r2
+```
+
+The application status register accepts a flag mask on writes. A mask
+containing `g` needs the DSP extension. ARMv7-M and later Mainline cores
+support `basepri`, `basepri_max` and `faultmask`. ARMv8-M adds stack
+limits and nonsecure register banks such as `msp_ns`. The nonsecure
+limit and priority registers require Mainline. Selecting the
+`pacbti` extension on ARMv8.1-M Mainline enables the `pac_key_p_*`
+and `pac_key_u_*` register names.

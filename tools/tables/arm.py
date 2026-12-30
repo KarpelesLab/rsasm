@@ -1962,6 +1962,17 @@ def render_cpu(forms):
         out.append('    ("%s", %d, %d),\n' % (name, arm, thumb))
     out.append("];\n\n")
 
+    # Keep the assembler's system register names and SYSm values together.
+    # GNU as also lists upper-case variants. The parser folds case.
+    system = text.split("static const struct asm_psr v7m_psrs[] =", 1)[1].split("\n};", 1)[0]
+    m_regs = {name.lower(): int(value, 0) for name, value in
+              re.findall(r'\{\s*"([\w]+)",\s*(0x[0-9a-f]+|[0-9]+)', system)}
+    out.append("/// M-profile special register names and SYSm fields.\n")
+    out.append("pub static M_REGISTERS: &[(&str, u8)] = &[\n")
+    for name, value in sorted(m_regs.items()):
+        out.append('    ("%s", %#x),\n' % (name, value))
+    out.append("];\n\n")
+
     arch_names = [n for n, _, _, _, _ in archs]
     fpu_names = [n for n, _ in fpus]
     out.append("/// `armv7ve`: the architecture rsasm's ARM backend is, and\n"
@@ -1983,6 +1994,11 @@ def render_cpu(forms):
     for name in ("V1", "V4T", "V5", "V6", "V6K", "V6T2", "V6_DSP", "V8", "VIRT"):
         out.append("pub const %s: Set = %s;\n"
                    % (name, rust_set(feats.of_names(["ARM_EXT_" + name]))))
+    out.append("\n// M-profile special registers and their architecture levels.\n")
+    for name, bit in (("V6M", "ARM_EXT_V6M"), ("V7M", "ARM_EXT_V7M"),
+                      ("V8M", "ARM_EXT2_V8M"), ("V8M_MAIN", "ARM_EXT2_V8M_MAIN"),
+                      ("PACBTI", "ARM_EXT3_PACBTI")):
+        out.append("pub const %s: Set = %s;\n" % (name, rust_set(feats.of_names([bit]))))
     out.append("\n// Register file size and the constant moves available to VLDR.\n")
     for name, bit in (("D32", "FPU_VFP_EXT_D32"), ("NEON", "FPU_NEON_EXT_V1"),
                       ("VFP3_SINGLE", "FPU_VFP_EXT_V3xD"), ("VFP3_DOUBLE", "FPU_VFP_EXT_V3")):

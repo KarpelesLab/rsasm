@@ -3720,6 +3720,52 @@ pub static MNEMONICS: &[(&str, u16, u16)] = &[
     ("yield", 7, 7),
 ];
 
+/// M-profile special register names and SYSm fields.
+pub static M_REGISTERS: &[(&str, u8)] = &[
+    ("apsr", 0x0),
+    ("basepri", 0x11),
+    ("basepri_max", 0x12),
+    ("basepri_ns", 0x91),
+    ("control", 0x14),
+    ("control_ns", 0x94),
+    ("eapsr", 0x2),
+    ("epsr", 0x6),
+    ("faultmask", 0x13),
+    ("faultmask_ns", 0x93),
+    ("iapsr", 0x1),
+    ("iepsr", 0x7),
+    ("ipsr", 0x5),
+    ("msp", 0x8),
+    ("msp_ns", 0x88),
+    ("msplim", 0xa),
+    ("msplim_ns", 0x8a),
+    ("pac_key_p_0", 0x20),
+    ("pac_key_p_0_ns", 0xa0),
+    ("pac_key_p_1", 0x21),
+    ("pac_key_p_1_ns", 0xa1),
+    ("pac_key_p_2", 0x22),
+    ("pac_key_p_2_ns", 0xa2),
+    ("pac_key_p_3", 0x23),
+    ("pac_key_p_3_ns", 0xa3),
+    ("pac_key_u_0", 0x24),
+    ("pac_key_u_0_ns", 0xa4),
+    ("pac_key_u_1", 0x25),
+    ("pac_key_u_1_ns", 0xa5),
+    ("pac_key_u_2", 0x26),
+    ("pac_key_u_2_ns", 0xa6),
+    ("pac_key_u_3", 0x27),
+    ("pac_key_u_3_ns", 0xa7),
+    ("primask", 0x10),
+    ("primask_ns", 0x90),
+    ("psp", 0x9),
+    ("psp_ns", 0x89),
+    ("psplim", 0xb),
+    ("psplim_ns", 0x8b),
+    ("psr", 0x3),
+    ("sp_ns", 0x98),
+    ("xpsr", 0x3),
+];
+
 /// `armv7ve`: the architecture rsasm's ARM backend is, and
 /// what `tools/xas-diff` and `tools/mc-diff` assemble the
 /// reference as.
@@ -3746,6 +3792,13 @@ pub const V6T2: Set = [0x8000, 0x0];
 pub const V6_DSP: Set = [0x4000000, 0x0];
 pub const V8: Set = [0x4000, 0x0];
 pub const VIRT: Set = [0x80000000, 0x0];
+
+// M-profile special registers and their architecture levels.
+pub const V6M: Set = [0x800000, 0x0];
+pub const V7M: Set = [0x400000, 0x0];
+pub const V8M: Set = [0x400000000, 0x0];
+pub const V8M_MAIN: Set = [0x4000000000, 0x0];
+pub const PACBTI: Set = [0x0, 0x1];
 
 // Register file size and the constant moves available to VLDR.
 pub const D32: Set = [0x0, 0x20000000000000];

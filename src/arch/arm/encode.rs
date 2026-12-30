@@ -1594,6 +1594,50 @@ pub fn banked(name: &str) -> Option<(u32, u32, u32)> {
     })
 }
 
+/// The APSR write mask is shared by A32, Thumb and the M-profile
+/// combinations of APSR with the execution and exception status bits.
+pub(super) fn apsr_mask(cx: &mut AsmCtx<'_>, op: &Operand, suffix: &str) -> Option<u32> {
+    let mut bits = 0u8;
+    for c in suffix.chars() {
+        let bit = match c {
+            'n' => 1,
+            'z' => 2,
+            'c' => 4,
+            'v' => 8,
+            'q' => 16,
+            'g' => 32,
+            _ => {
+                cx.error(op.span, format!("unexpected bit `{c}` after `apsr`"));
+                return None;
+            }
+        };
+        if bits & bit != 0 {
+            cx.error(
+                op.span,
+                format!("duplicate bit `{c}` in status register mask"),
+            );
+            return None;
+        }
+        bits |= bit;
+    }
+    if bits == 0 || !matches!(bits & 31, 0 | 31) {
+        cx.error(
+            op.span,
+            "`apsr` takes all of `nzcvq` together, with or without `g`",
+        );
+        return None;
+    }
+    if bits & 32 != 0 && !super::cpu::has(cx.state, super::cpu_data::V6_DSP) {
+        let what = super::cpu::selected_name(cx.state);
+        cx.error(
+            op.span,
+            format!("the `g` bitmask needs the ARMv6 DSP instructions, which {what} has not"),
+        );
+        return None;
+    }
+    Some((u32::from(bits & 31 != 0) * 8) | (u32::from(bits & 32 != 0) * 4))
+}
+
 /// The `R` bit and field mask of a status register written as `cpsr_fsxc`,
 /// `spsr_c` or `apsr_nzcvq`.
 ///
@@ -1621,46 +1665,7 @@ pub fn psr_fields(cx: &mut AsmCtx<'_>, op: &Operand, spec: &str) -> Option<(u32,
         return Some((r, if apsr { 8 } else { 9 }));
     };
     if apsr {
-        let mut flags = 0u32;
-        let mut ge = 0u32;
-        for c in suffix.chars() {
-            match c {
-                'n' => flags |= 1,
-                'z' => flags |= 2,
-                'c' => flags |= 4,
-                'v' => flags |= 8,
-                'q' => flags |= 16,
-                'g' => {
-                    // The `g` bitmask reaches the GE bits, which only a core
-                    // with the ARMv6 DSP instructions has; GNU as's
-                    // `parse_psr` refuses it on any other.
-                    if !super::cpu::has(cx.state, super::cpu_data::V6_DSP) {
-                        let what = super::cpu::selected_name(cx.state);
-                        cx.error(
-                            op.span,
-                            format!(
-                                "the `g` bitmask needs the ARMv6 DSP instructions, \
-                                     which {what} has not"
-                            ),
-                        );
-                        return None;
-                    }
-                    ge = 4;
-                }
-                _ => {
-                    cx.error(op.span, format!("unexpected bit `{c}` after `apsr`"));
-                    return None;
-                }
-            }
-        }
-        if flags != 0 && flags != 0x1f {
-            cx.error(
-                op.span,
-                "`apsr` takes all of `nzcvq` together, with or without `g`",
-            );
-            return None;
-        }
-        return Some((r, if flags == 0 { 0 } else { 8 } | ge));
+        return Some((r, apsr_mask(cx, op, suffix)?));
     }
     // The names an assembler before UAL used for whole fields.
     let mask = match suffix {

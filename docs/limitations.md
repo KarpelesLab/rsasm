@@ -153,14 +153,10 @@ and the relevant format guide before using compiler-generated input.
   rejects `pc` in CRC32 instructions where GNU as issues a warning.
   The fractional width of a half-precision vector conversion is limited
   to 16 bits. GNU as 2.47 can accept larger widths and emit invalid words.
-- ARM's M profile: `.arch armv7-m`, `armv6-m` and the ARMv8-M names select
-  the feature set GNU as gives them, and a core with no ARM state starts in
-  Thumb as GNU as's `-mcpu` does, but the instructions this backend has are
-  an A-profile core's. What it accepts under an M-profile name is therefore
-  wider than GNU as: the M-profile system registers (`ipsr`, `msp`), the
-  narrower immediates and the width rules of the M-profile encodings are not
-  modelled. `tools/tables/arm.py` says which architectures the instruction
-  table claims
+- [M-profile system registers](architectures.md#thumb-m-profile-registers)
+  are checked against their architecture level. GNU as 2.47 accepts
+  some later register selectors even on ARMv6-M. Some M-profile
+  instructions still share the A-profile immediate and width rules.
 - ARM before Thumb-2: a 32-bit Thumb encoding is refused with the
   architecture that would take it named, where GNU as instead asks its
   encoder for a 16-bit one and refuses only what comes back wide anyway

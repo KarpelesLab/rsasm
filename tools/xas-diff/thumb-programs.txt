@@ -53,3 +53,23 @@ vstr.16 s31,[r0,#510]
 vldr.16 s0,=0x3c00
 vldr.f16 s1,=0x3f800000
 .ltorg
+=== Thumb special register banks across M-profile generations
+.arch armv6-m
+mrs r0,ipsr
+msr control,r2
+.arch armv7-m
+mrs r8,basepri
+msr basepri_max,r11
+.arch armv7e-m
+msr iapsr_nzcvqg,r4
+msr xpsr_g,r2
+.arch armv8-m.base
+mrs r0,msplim
+msr msp_ns,r1
+.arch armv8-m.main
+mrs r1,basepri_ns
+msr msplim_ns,r1
+.arch armv8.1-m.main
+.arch_extension pacbti
+mrs r1,pac_key_p_0
+msr pac_key_p_3_ns,r2

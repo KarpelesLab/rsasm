@@ -16,7 +16,7 @@ use super::imm;
 use super::insn::{AL, Mnem, Transfer, Width};
 use super::operand::{Index, Mem, MemOffset, Operand, OperandKind, Shift, ShiftAmt};
 use super::reg::{self, Reg};
-use super::{Insn, encode, reloc};
+use super::{Insn, cpu, cpu_data, encode, reloc};
 use crate::arch::{ArchState, AsmCtx, Request};
 use crate::expr::ExprRef;
 use crate::section::{Fixup, FixupKind, LinkValue, Variant};
@@ -2662,6 +2662,59 @@ fn multiply(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
 
 // ---- status registers and the compare-and-branch ---------------------------
 
+/// Every M-profile core includes ARMv6-M. The "all" selection also
+/// includes that bit and uses the A-profile banked register grammar.
+fn m_profile(state: &ArchState) -> bool {
+    cpu::has(state, cpu_data::V6M) && !cpu::is_any(state)
+}
+
+/// The low byte of an M-profile MRS or MSR is the SYSm selector.
+/// Writes have mask 10 by default. A combination containing APSR may
+/// explicitly select the flags, GE bits, or both.
+fn m_special_register(cx: &mut AsmCtx<'_>, op: &Operand, write: bool) -> Option<u16> {
+    let spec = op.word.as_deref().unwrap_or_default();
+    let (name, suffix) = match spec.split_once('_') {
+        Some((name @ ("apsr" | "iapsr" | "eapsr" | "psr" | "xpsr"), suffix)) => {
+            (name, Some(suffix))
+        }
+        _ => (spec, None),
+    };
+    let registers = cpu_data::M_REGISTERS;
+    let Ok(index) = registers.binary_search_by_key(&name, |(key, _)| *key) else {
+        cx.error(
+            op.span,
+            format!("expected an M-profile special register, found `{spec}`"),
+        );
+        return None;
+    };
+    let selector = registers[index].1;
+    let required = match selector {
+        0x11..=0x13 => Some(cpu_data::V7M),
+        0x20..=0x27 | 0xa0..=0xa7 => Some(cpu_data::PACBTI),
+        0x8a | 0x8b | 0x91 | 0x93 => Some(cpu_data::V8M_MAIN),
+        0x0a | 0x0b | 0x80.. => Some(cpu_data::V8M),
+        _ => None,
+    };
+    if required.is_some_and(|bits| !cpu::has(cx.state, bits)) {
+        let what = cpu::selected_name(cx.state);
+        cx.error(op.span, format!("`{name}` is unavailable on {what}"));
+        return None;
+    }
+    let mask = match (write, suffix) {
+        (true, Some(suffix)) => encode::apsr_mask(cx, op, suffix)? as u16,
+        (true, None) => 8,
+        (false, None) => 0,
+        (false, Some(_)) => {
+            cx.error(
+                op.span,
+                "a status register mask is only valid on an MSR write",
+            );
+            return None;
+        }
+    };
+    Some((mask << 8) | u16::from(selector))
+}
+
 fn status_read(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
     unconditional(cx, ins)?;
     wide_only(cx, ins)?;
@@ -2670,6 +2723,10 @@ fn status_read(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
     let rd = encode::reg_of(cx, &ins.ops[0])?;
     bad_reg(cx, ins.ops[0].span, rd)?;
     let rd = rd as u16;
+    if m_profile(cx.state) {
+        let sysm = m_special_register(cx, &ins.ops[1], false)?;
+        return Some(wide(0xf3ef, 0x8000 | (rd << 8) | sysm));
+    }
     let name = ins.ops[1].word.clone().unwrap_or_default();
     if let Some((r, m1, m)) = encode::banked(&name) {
         if !encode::banked_available(cx, ins.ops[1].span) {
@@ -2699,6 +2756,12 @@ fn status_write(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
     wide_only(cx, ins)?;
     encode::no_flags(cx, ins)?;
     encode::arity(cx, ins, &[2])?;
+    if m_profile(cx.state) {
+        let sysm = m_special_register(cx, &ins.ops[0], true)?;
+        let rn = encode::reg_of(cx, &ins.ops[1])?;
+        bad_reg(cx, ins.ops[1].span, rn)?;
+        return Some(wide(0xf380 | rn as u16, 0x8000 | sysm));
+    }
     let spec = ins.ops[0].word.clone().unwrap_or_default();
     if let Some((r, m1, m)) = encode::banked(&spec) {
         if !encode::banked_available(cx, ins.ops[0].span) {
