@@ -254,6 +254,8 @@ const LABEL_THUMB_FUNC: u8 = 2;
 
 /// `ArchState::private` bit: a `.thumb_func` is waiting for its label.
 const PENDING_THUMB_FUNC: u64 = 1;
+/// Thumb-1 syntax implied the S suffix for low-register arithmetic.
+const DIVIDED: u64 = 2;
 
 /// Whether a label is a Thumb function, the way GNU as's `THUMB_IS_FUNC`
 /// decides it for EABI objects: named by `.thumb_func`, or a function by
@@ -920,7 +922,13 @@ impl Architecture for Arm {
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
         let text = cx.name(req.mnemonic).to_ascii_lowercase();
-        let Some(r) = insn::resolve(&text) else {
+        let divided = cx.state.bits == THUMB_BITS && cx.state.private & DIVIDED != 0;
+        let mnemonic = match (divided, text.as_str()) {
+            (true, "ldsb") => "ldrsb",
+            (true, "ldsh") => "ldrsh",
+            _ => &text,
+        };
+        let Some(r) = insn::resolve(mnemonic) else {
             cx.error(req.mnemonic_span, format!("unknown instruction `{text}`"));
             return None;
         };
@@ -968,7 +976,7 @@ impl Architecture for Arm {
             mnem: r.mnem,
             cond: r.cond,
             cond_written: r.cond_written,
-            set_flags: r.set_flags,
+            set_flags: r.set_flags || divided && thumb::implicit_flags(r.mnem, &ops),
             compare_psr: r.mnem.is_compare() && r.stem.len() == 4,
             width: r.width,
             text: &text,
@@ -1040,9 +1048,13 @@ impl Architecture for Arm {
                 cx.state.private |= PENDING_THUMB_FUNC;
                 true
             }
-            // Unified syntax is the only syntax this backend implements.
             ".syntax" => {
-                cur.set_pos(cur.all().len());
+                let span = cur.peek().span;
+                match word(cx, cur).as_deref() {
+                    Some("unified") => cx.state.private &= !DIVIDED,
+                    Some("divided") => cx.state.private |= DIVIDED,
+                    _ => cx.error(span, "`.syntax` expects `unified` or `divided`"),
+                }
                 true
             }
             ".fpu" | ".arch_extension" | ".object_arch" => {

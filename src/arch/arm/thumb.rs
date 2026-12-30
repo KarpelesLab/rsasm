@@ -32,6 +32,19 @@ fn low(r: Reg) -> bool {
     r < 8
 }
 
+/// In the original Thumb grammar an arithmetic mnemonic names its
+/// flag-setting form. High-register MOV/ADD and SP/PC-relative operations
+/// use separate encodings without an implicit write to the flags.
+pub(super) fn implicit_flags(mnem: Mnem, ops: &[Operand]) -> bool {
+    use Mnem::*;
+    match mnem {
+        Mov => ops.get(1).is_some_and(|o| o.reg().is_none()),
+        Add | Sub => ops.iter().filter_map(Operand::reg).all(low),
+        And | Eor | Adc | Sbc | Orr | Bic | Mvn | Neg | Lsl | Lsr | Asr | Ror | Mul => true,
+        _ => false,
+    }
+}
+
 /// GNU as's `reject_bad_reg`: an ordinary register operand of a 32-bit Thumb
 /// instruction is neither the stack pointer nor the PC. The exceptions --
 /// `add` and `sub` with the stack pointer, `mov`, `cmp`, and the word-sized
@@ -946,6 +959,10 @@ fn mov(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
                 }
             } else {
                 if low(rd) && low(rm) && !super::cpu::has(cx.state, super::cpu_data::V6) {
+                    // Low-register MOV in divided syntax is ADD Rd, Rm, #0.
+                    if cx.state.private & super::DIVIDED != 0 {
+                        return Some(narrow(0x1c00 | ((rm as u16) << 3) | rd as u16));
+                    }
                     cx.error(ins.span, "Thumb MOV between low registers needs ARMv6 or later; use MOVS to set flags");
                     return None;
                 }

@@ -74,7 +74,10 @@ default to ARMv7VE with NEON and VFPv4. An in-source `.arch` changes the
 core independently of `.fpu`.
 
 Use unified Thumb syntax for flag-setting operations, for example
-`movs r0,#7` and `adds r0,r0,#1`. A low-register `mov` that preserves
+`movs r0,#7` and `adds r0,r0,#1`. For old Thumb-1 sources, `.syntax divided`
+enables implicit flag updates on low-register arithmetic, the `ldsb` and
+`ldsh` aliases, and `mov r0,r1` as an add-by-zero on ARMv4T. Switch back
+with `.syntax unified`. A low-register `mov` that preserves
 the flags needs ARMv6. On ARMv4T, `b` and conditional branches stay narrow.
 The displacement ranges are −2048 to 2046 bytes for `b` and −256 to 254
 bytes for a conditional branch. `bl` has a signed 23-bit byte displacement.

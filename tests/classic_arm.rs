@@ -98,3 +98,31 @@ fn early_thumb_branches_and_interworking_relocations() {
         "fe ff ff eb 70 47 c0 46"
     );
 }
+
+#[test]
+fn thumb1_divided_spelling_and_unified_switch() {
+    let src = ".syntax divided
+        mov r0,r1
+        mov r8,r1
+        mov r1,#42
+        add r0,r1
+        add r0,r1,r2
+        add r1,sp,#4
+        sub sp,#4
+        sub r0,#4
+        lsl r0,r1,#3
+        and r3,r2
+        neg r0,r1
+        mul r0,r1
+        mvn r0,r1
+        ldsb r0,[r1,r2]
+        ldsh r0,[r1,r2]
+        .syntax unified
+        movs r0,r1";
+    assert_eq!(
+        hex(&text_for("thumbv4t", src)),
+        "08 1c 88 46 2a 21 40 18 88 18 01 a9 81 b0 04 38 c8 00 13 40 48 42 48 43 c8 43 88 56 88 5e 08 00"
+    );
+    errors_for("thumbv4t", ".syntax divided\n.syntax unified\nmov r0,#7");
+    errors_for("thumbv4t", ".syntax bogus\nmovs r0,#7");
+}
