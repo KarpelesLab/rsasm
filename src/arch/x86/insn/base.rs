@@ -317,8 +317,8 @@ fn install_moves(t: &mut Tbl) {
                     let load = if w == 1 { 0xa0 } else { 0xa1 };
                     let bits = opsize_bits(w);
                     [
-                        d(vec![acc, mem], &[load], ModRm::None, bits).flags(flags | NO_REX2),
-                        d(vec![mem, acc], &[load + 2], ModRm::None, bits).flags(flags | NO_REX2),
+                        d(vec![acc, mem], &[load], ModRm::None, bits).flags(flags),
+                        d(vec![mem, acc], &[load + 2], ModRm::None, bits).flags(flags),
                     ]
                 })
         };

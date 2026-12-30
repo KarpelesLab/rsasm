@@ -109,7 +109,8 @@ fn absolute_addresses_use_the_whole_accumulator_address_when_needed() {
         ".intel_syntax noprefix\nmov rax, [0x100000000]",
         "48 a1 00 00 00 00 01 00 00 00",
     );
-    assert!(errors("{rex2} movq 0x100000000, %rax").contains("no REX2 encoding"));
+    assert!(errors("{rex2} movabsq 0x100000000, %rax").contains("no REX2 encoding"));
+    assert!(errors("{rex2} movq 0x100000000, %rax").contains("displacement"));
 
     // Decode both sides of the signed disp32 boundary as effective addresses.
     for addr in [

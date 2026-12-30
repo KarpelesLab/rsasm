@@ -153,6 +153,11 @@ fn the_pseudo_prefixes_pick_an_encoding() {
     enc("{evex} imulq $3, %rax, %rbx", "62 f4 fc 08 6b d8 03");
     enc("{evex} shldq %cl, %rax, %rbx", "62 f4 fc 08 a5 c3");
     enc("{rex2} movq %rax, %rbx", "d5 08 89 c3");
+    // Intel APX §3.1.2.1 reserves map 0 A8 and A9 with REX2.
+    enc("{rex2} testb $1, %al", "d5 00 f6 c0 01");
+    enc("{rex2} testq $1, %rax", "d5 08 f7 c0 01 00 00 00");
+    // Map 1 still allows the A row.
+    enc("{rex2} cpuid", "d5 80 a2");
     enc("{rex2} nop", "d5 00 90");
     enc("{rex2} lock addq %rax, (%rbx)", "f0 d5 08 01 03");
     enc("{rex} movl %eax, %ebx", "40 89 c3");
@@ -292,6 +297,16 @@ fn what_the_references_refuse() {
     );
     rejects("{rex2} addq %rax, %rbx, %rcx", "has no legacy encoding");
     rejects("{rex2} movbeq (%rax), %rbx", "no REX2 encoding");
+    for src in [
+        "{rex2} movsb",
+        "{rex2} inb $2, %al",
+        "{rex2} rdtsc",
+        "{rex2} wrmsr",
+        "{rex2} je here\nhere:",
+        "{rex2} jmp here\nhere:",
+    ] {
+        rejects(src, "no REX2 encoding");
+    }
     // Not everything was promoted: `mov`, `push` and the two-operand `cmov`
     // have no map-4 opcode.
     rejects("{evex} movq %rax, %rbx", "has no EVEX encoding");

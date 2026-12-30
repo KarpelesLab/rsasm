@@ -508,16 +508,19 @@ impl Def {
 
     /// True if the row has a REX2 encoding, which is what lets an `r16`-`r31`
     /// operand ride on a legacy prefix rather than on the extended EVEX one.
-    /// REX2 reaches the one-byte and `0F` opcode maps and no further, and two
-    /// families are excluded even there; see [`NO_REX2`].
+    /// Intel APX §3.1.2.1 reserves entire opcode rows in each map. The
+    /// A1 exception is JMPABS, which requires REX2 and shares its opcode
+    /// with an absolute accumulator load.
     pub(crate) fn rex2_ok(&self) -> bool {
-        self.enc == Enc::Legacy
-            && self.flags & NO_REX2 == 0
-            && matches!(self.opcode.as_slice(), [_] | [0x0f, _])
-            // A relative branch has no register field for the extra bits to
-            // fill, and GNU as refuses `{rex2}` on one rather than write a
-            // prefix that says nothing.
-            && !self.ops.iter().any(|o| matches!(o, Op::Rel(_)))
+        if self.enc != Enc::Legacy || self.flags & NO_REX2 != 0 {
+            return false;
+        }
+        match self.opcode.as_slice() {
+            [0xa1] if self.flags & APX_REX2 != 0 => true,
+            [op] => !matches!(op >> 4, 0x4 | 0x7 | 0xa | 0xe),
+            [0x0f, op] => !matches!(op >> 4, 0x3 | 0x8),
+            _ => false,
+        }
     }
 
     /// An APX row: the extended EVEX prefix, in `map`.

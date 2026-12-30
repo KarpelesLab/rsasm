@@ -1003,6 +1003,11 @@ fn assemble_inner(
             _ => ("VEX", |d| d.enc == Enc::Vex),
         };
         matches.retain(|d| keep(d));
+        // REX2 can rule out the shortest form while leaving a longer
+        // equivalent. For example TEST can use F6/F7 instead of A8/A9.
+        if want == E::Rex2 && matches.iter().any(|d| d.rex2_ok()) {
+            matches.retain(|d| d.rex2_ok());
+        }
         if matches.is_empty() {
             cx.error(
                 req.span,
