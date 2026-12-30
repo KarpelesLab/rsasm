@@ -51,10 +51,11 @@
 //!   bne label      relative
 //! ```
 
+use super::Retro::{self, *};
 use super::common::{self, Enc};
 use crate::arch::{AsmCtx, InsnRequest};
 use crate::cursor::Cursor;
-use crate::expr::{ExprKind, ExprRef, UnOp};
+use crate::expr::{BinOp, ExprKind, ExprRef, UnOp};
 use crate::lexer::{Dialect, Punct};
 use crate::section::Variant;
 use crate::source::Span;
@@ -71,6 +72,8 @@ pub enum Mode {
     AbsX,
     AbsY,
     Ind,
+    ZpInd,
+    AbsIndX,
     IndX,
     IndY,
     Rel,
@@ -83,8 +86,8 @@ impl Mode {
     pub fn operand_len(self) -> usize {
         match self {
             Imp | Acc => 0,
-            Imm | Zp | ZpX | ZpY | IndX | IndY | Rel => 1,
-            Abs | AbsX | AbsY | Ind => 2,
+            Imm | Zp | ZpX | ZpY | ZpInd | IndX | IndY | Rel => 1,
+            Abs | AbsX | AbsY | Ind | AbsIndX => 2,
         }
     }
 
@@ -101,6 +104,8 @@ impl Mode {
             AbsX => "absolute,X",
             AbsY => "absolute,Y",
             Ind => "indirect",
+            ZpInd => "(zero page)",
+            AbsIndX => "(absolute,X)",
             IndX => "(indirect,X)",
             IndY => "(indirect),Y",
             Rel => "relative",
@@ -277,18 +282,84 @@ pub fn for_each_opcode(mut f: impl FnMut(&'static str, Mode, u8)) {
 
 /// Whether `name`, lowercased, is a 6502 mnemonic.
 pub fn is_mnemonic(name: &str) -> bool {
-    !forms(name).is_empty()
+    has_mnemonic(Mos6502, name)
+}
+
+pub(super) fn has_mnemonic(cpu: Retro, name: &str) -> bool {
+    !forms(cpu, name).is_empty()
+        || bit_operation(cpu, name).is_some()
+        || (cpu == HuC6280 && (name == "tst" || transfer(name).is_some()))
 }
 
 /// Every (mode, opcode) pair `mnemonic` has. Empty when the mnemonic is not a
 /// 6502 instruction at all.
-fn forms(mnemonic: &str) -> Vec<(Mode, u8)> {
+fn forms(cpu: Retro, mnemonic: &str) -> Vec<(Mode, u8)> {
     let mut out = Vec::new();
     for_each_opcode(|name, mode, opcode| {
         if name == mnemonic {
             out.push((mode, opcode));
         }
     });
+    let mut add = |table: &[(&str, Mode, u8)]| {
+        for &(name, mode, op) in table {
+            if name == mnemonic {
+                out.push((mode, op));
+            }
+        }
+    };
+    match cpu {
+        Mos6502 => return out,
+        Dtv => {
+            add(&[("bra", Rel, 0x12), ("sac", Imm, 0x32), ("sir", Imm, 0x42)]);
+            return out;
+        }
+        C02 => add(&[("wai", Imp, 0xcb), ("stp", Imp, 0xdb)]),
+        HuC6280 => add(&[
+            ("sxy", Imp, 0x02),
+            ("st0", Imm, 0x03),
+            ("sax", Imp, 0x22),
+            ("st1", Imm, 0x13),
+            ("st2", Imm, 0x23),
+            ("say", Imp, 0x42),
+            ("tma", Imm, 0x43),
+            ("bsr", Rel, 0x44),
+            ("tam", Imm, 0x53),
+            ("csl", Imp, 0x54),
+            ("cla", Imp, 0x62),
+            ("clx", Imp, 0x82),
+            ("cly", Imp, 0xc2),
+            ("csh", Imp, 0xd4),
+            ("set", Imp, 0xf4),
+        ]),
+        _ => unreachable!(),
+    }
+    // The CMOS additions shared by the Rockwell, WDC and Hudson parts.
+    add(&[
+        ("tsb", Zp, 0x04),
+        ("tsb", Abs, 0x0c),
+        ("trb", Zp, 0x14),
+        ("trb", Abs, 0x1c),
+        ("inc", Acc, 0x1a),
+        ("ina", Imp, 0x1a),
+        ("dec", Acc, 0x3a),
+        ("dea", Imp, 0x3a),
+        ("bit", ZpX, 0x34),
+        ("bit", AbsX, 0x3c),
+        ("bit", Imm, 0x89),
+        ("phy", Imp, 0x5a),
+        ("stz", Zp, 0x64),
+        ("stz", ZpX, 0x74),
+        ("stz", Abs, 0x9c),
+        ("stz", AbsX, 0x9e),
+        ("ply", Imp, 0x7a),
+        ("jmp", AbsIndX, 0x7c),
+        ("bra", Rel, 0x80),
+        ("phx", Imp, 0xda),
+        ("plx", Imp, 0xfa),
+    ]);
+    if let Some(row) = G1_OPS.iter().position(|n| *n == mnemonic) {
+        out.push((ZpInd, 0x12 | (row as u8) << 5));
+    }
     out
 }
 
@@ -391,7 +462,12 @@ fn parse_operand(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, forms: &[(Mode, u8
                             return None;
                         }
                         let e = common::expr_of(cx, base, span)?;
-                        return Some(Arg::Indirect(e, IndX, span));
+                        let mode = if opcode_for(forms, AbsIndX).is_some() {
+                            AbsIndX
+                        } else {
+                            IndX
+                        };
+                        return Some(Arg::Indirect(e, mode, span));
                     }
                     _ => {
                         cx.error(span, "too many operands inside `( )`");
@@ -401,9 +477,12 @@ fn parse_operand(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, forms: &[(Mode, u8
                 // `(expr)` is an indirect operand only where the instruction
                 // has one; for everything else the parentheses are just
                 // grouping, as in `lda (base+2)`.
-                if opcode_for(forms, Ind).is_some() {
+                if let Some(mode) = [Ind, ZpInd]
+                    .into_iter()
+                    .find(|&m| opcode_for(forms, m).is_some())
+                {
                     let e = common::expr_of(cx, inner, span)?;
-                    return Some(Arg::Indirect(e, Ind, span));
+                    return Some(Arg::Indirect(e, mode, span));
                 }
             }
             if let Some(reg @ ("a" | "x" | "y")) = common::sole_ident(cx, part).as_deref() {
@@ -456,9 +535,38 @@ pub fn assemble(
     insn: &InsnRequest<'_>,
     mnemonic: &str,
 ) -> Option<Vec<Variant>> {
-    let forms = forms(mnemonic);
+    assemble_for(Mos6502, cx, insn, mnemonic)
+}
+
+pub(super) fn assemble_for(
+    cpu: Retro,
+    cx: &mut AsmCtx<'_>,
+    insn: &InsnRequest<'_>,
+    mnemonic: &str,
+) -> Option<Vec<Variant>> {
+    if let Some((op, bit)) = bit_operation(cpu, mnemonic) {
+        return encode_bit(cx, insn, mnemonic, op, bit);
+    }
+    if cpu == HuC6280 {
+        if let Some(op) = transfer(mnemonic) {
+            let parts = common::operands(insn.operands);
+            if parts.len() != 3 {
+                return common::bad_operands(cx, insn.span, mnemonic);
+            }
+            let mut enc = Enc::op(&[op]);
+            for p in parts {
+                let span = common::span_of(p, insn.span);
+                enc.imm16(common::expr_of(cx, p, span)?, span);
+            }
+            return enc.done();
+        }
+        if mnemonic == "tst" {
+            return test_memory(cx, insn);
+        }
+    }
+    let forms = forms(cpu, mnemonic);
     if forms.is_empty() {
-        return common::unknown(cx, insn.mnemonic_span, "6502", mnemonic);
+        return common::unknown(cx, insn.mnemonic_span, cpu.identity().0, mnemonic);
     }
     if forms.iter().all(|(m, _)| *m == Imp) && !insn.operands.is_empty() {
         cx.error(insn.span, format!("`{mnemonic}` takes no operand"));
@@ -497,10 +605,10 @@ pub fn assemble(
         Arg::Indirect(e, mode, span) => match opcode_for(&forms, mode) {
             Some(op) => {
                 let mut enc = Enc::op(&[op]);
-                if mode == Ind {
+                if mode.operand_len() == 2 {
                     enc.imm16(e, span);
                 } else {
-                    enc.imm8(e, span);
+                    enc.addr8(page_offset(cx, e, span), span);
                 }
                 enc.done()
             }
@@ -512,7 +620,9 @@ pub fn assemble(
                 None
             }
         },
-        Arg::Direct(e, index, size, span) => direct(cx, mnemonic, &forms, e, index, size, span),
+        Arg::Direct(e, index, size, span) => {
+            direct(cx, mnemonic, &forms, e, index, size, span)?.done()
+        }
     }
 }
 
@@ -526,14 +636,14 @@ fn direct(
     index: Option<Index>,
     size: Option<Size>,
     span: Span,
-) -> Option<Vec<Variant>> {
+) -> Option<Enc> {
     // A branch has no other form to compete with.
     if index.is_none()
         && let Some(op) = opcode_for(forms, Rel)
     {
         let mut enc = Enc::op(&[op]);
         enc.rel8(e, span);
-        return enc.done();
+        return Some(enc);
     }
 
     let (zp_mode, abs_mode) = match index {
@@ -544,21 +654,22 @@ fn direct(
     let zp = opcode_for(forms, zp_mode);
     let abs = opcode_for(forms, abs_mode);
 
+    let offset = page_offset(cx, e, span);
     let zero_page = |op: u8| {
         let mut enc = Enc::op(&[op]);
-        enc.imm8(e, span);
-        enc.into_variant()
+        enc.addr8(offset, span);
+        enc
     };
     let absolute = |op: u8| {
         let mut enc = Enc::op(&[op]);
         enc.imm16(e, span);
-        enc.into_variant()
+        enc
     };
 
     // The size the source asked for, where there is a form of that size.
     match (size, zp, abs) {
-        (Some(Size::ZeroPage), Some(op), _) => return Some(vec![zero_page(op)]),
-        (Some(Size::Absolute), _, Some(op)) => return Some(vec![absolute(op)]),
+        (Some(Size::ZeroPage), Some(op), _) => return Some(zero_page(op)),
+        (Some(Size::Absolute), _, Some(op)) => return Some(absolute(op)),
         (Some(Size::ZeroPage), None, _) => {
             cx.error(
                 span,
@@ -584,10 +695,10 @@ fn direct(
             ExprKind::Unary(UnOp::Low | UnOp::High | UnOp::Bank, _)
         )
     {
-        return Some(vec![zero_page(op)]);
+        return Some(zero_page(op));
     }
 
-    match (cx.address_now(e), zp, abs) {
+    match (cx.address_now(offset), zp, abs) {
         (_, None, None) => {
             cx.error(
                 span,
@@ -598,8 +709,8 @@ fn direct(
         // Known now: pick the short form when it exists and the value is in
         // the zero page, and diagnose an address that cannot be reached at
         // all (`stx 0x1234,y` has no absolute form).
-        (Some(v), Some(op), _) if (0..=0xff).contains(&v) => Some(vec![zero_page(op)]),
-        (Some(_), _, Some(op)) => Some(vec![absolute(op)]),
+        (Some(v), Some(op), _) if (0..=0xff).contains(&v) => Some(zero_page(op)),
+        (Some(_), _, Some(op)) => Some(absolute(op)),
         (Some(v), Some(_), None) => {
             cx.error(
                 span,
@@ -621,10 +732,129 @@ fn direct(
         // above, as do labels at an address `ORG` fixed. This is also ca65's
         // rule: it assembles in one pass, and a forward reference is
         // absolute there too.
-        (None, _, Some(a)) => Some(vec![absolute(a)]),
+        (None, _, Some(a)) => Some(absolute(a)),
         // No absolute form to fall back on (`stx sym,y`, `lda (sym),y`): the
         // final fixup check, which does see real addresses, will diagnose a
         // symbol that is not in the zero page.
-        (None, Some(z), None) => Some(vec![zero_page(z)]),
+        (None, Some(z), None) => Some(zero_page(z)),
     }
+}
+
+// The direct page starts at $2000 on the HuC6280. Permit both the offset
+// and the complete address. Keep the subtraction in the fixup for labels.
+fn page_offset(cx: &mut AsmCtx<'_>, e: ExprRef, span: Span) -> ExprRef {
+    let base = cx.state.private;
+    if base == 0
+        || cx.address_now(e).is_some_and(|v| (0..=255).contains(&v))
+        || matches!(
+            cx.exprs.get(e).kind,
+            ExprKind::Unary(UnOp::Low | UnOp::High | UnOp::Bank, _)
+        )
+    {
+        return e;
+    }
+    let base = cx.exprs.alloc(ExprKind::Int(base), span);
+    cx.exprs.alloc(ExprKind::Binary(BinOp::Sub, e, base), span)
+}
+
+// Rockwell bit numbers occupy opcode bits 4..6. Accept both "bbr3 zp,to"
+// and "bbr 3,zp,to", but never assign these slots to a W65C816.
+fn bit_operation(cpu: Retro, name: &str) -> Option<(u8, Option<u8>)> {
+    if !matches!(cpu, C02 | HuC6280) {
+        return None;
+    }
+    let (name, bit) = name.split_at_checked(3)?;
+    let op = match name {
+        "rmb" => 0x07,
+        "smb" => 0x87,
+        "bbr" => 0x0f,
+        "bbs" => 0x8f,
+        _ => return None,
+    };
+    match bit.as_bytes() {
+        [] => Some((op, None)),
+        [b @ b'0'..=b'7'] => Some((op, Some(b - b'0'))),
+        _ => None,
+    }
+}
+
+fn encode_bit(
+    cx: &mut AsmCtx<'_>,
+    insn: &InsnRequest<'_>,
+    name: &str,
+    op: u8,
+    bit: Option<u8>,
+) -> Option<Vec<Variant>> {
+    let parts = common::operands(insn.operands);
+    let mut parts = parts.as_slice();
+    let branch = op & 8 != 0;
+    if parts.len() != 1 + usize::from(branch) + usize::from(bit.is_none()) {
+        return common::bad_operands(cx, insn.span, name);
+    }
+    let bit = if let Some(b) = bit {
+        b
+    } else {
+        let arg = parts[0];
+        parts = &parts[1..];
+        let span = common::span_of(arg, insn.span);
+        let e = common::expr_of(cx, arg, span)?;
+        let Some(b @ 0..=7) = cx.constant(e) else {
+            cx.error(span, "expected a constant bit number from 0 to 7");
+            return None;
+        };
+        b as u8
+    };
+    let mut enc = Enc::op(&[op | bit << 4]);
+    let span = common::span_of(parts[0], insn.span);
+    let e = common::expr_of(cx, parts[0], span)?;
+    enc.addr8(page_offset(cx, e, span), span);
+    if branch {
+        let span = common::span_of(parts[1], insn.span);
+        enc.rel8(common::expr_of(cx, parts[1], span)?, span);
+    }
+    enc.done()
+}
+
+fn transfer(name: &str) -> Option<u8> {
+    Some(match name {
+        "tii" => 0x73,
+        "tdd" => 0xc3,
+        "tin" => 0xd3,
+        "tia" => 0xe3,
+        "tai" => 0xf3,
+        _ => return None,
+    })
+}
+
+// HuC6280 TST is a direct memory operand preceded by an immediate mask.
+fn test_memory(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>) -> Option<Vec<Variant>> {
+    let parts = common::operands(insn.operands);
+    let [mask, _, ..] = parts.as_slice() else {
+        return common::bad_operands(cx, insn.span, "tst");
+    };
+    let [hash, value @ ..] = *mask else {
+        return common::bad_operands(cx, insn.span, "tst");
+    };
+    if !hash.is_punct(Punct::Hash) {
+        return common::bad_operands(cx, insn.span, "tst");
+    }
+    let mask_span = common::span_of(mask, insn.span);
+    let mask_value = common::expr_of(cx, value, mask_span)?;
+    let memory = InsnRequest {
+        operands: &insn.operands[mask.len() + 1..],
+        ..*insn
+    };
+    let forms = [(Zp, 0x83), (ZpX, 0xa3), (Abs, 0x93), (AbsX, 0xb3)];
+    let Arg::Direct(e, index, size, span) = parse_operand(cx, &memory, &forms)? else {
+        return common::bad_operands(cx, insn.span, "tst");
+    };
+    let mut memory = direct(cx, "tst", &forms, e, index, size, span)?;
+    let mut enc = Enc::op(&[memory.bytes.remove(0)]);
+    enc.imm8(mask_value, mask_span);
+    enc.bytes.extend(memory.bytes);
+    for f in &mut memory.fixups {
+        f.offset += 1;
+    }
+    enc.fixups.extend(memory.fixups);
+    enc.done()
 }

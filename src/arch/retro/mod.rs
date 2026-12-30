@@ -1,8 +1,8 @@
 //! The 8-bit families: Zilog Z80, MOS 6502, Intel 8080 and Intel 8051.
 //!
-//! Four backends share this module because they share a problem shape: byte
+//! These backends share a problem shape: byte
 //! streams with 8-bit opcodes and little-endian 16-bit operands, no fixed
-//! instruction width, and a 64 KiB address space. The Z80 and the 8080 also
+//! instruction width, and typically a 64 KiB address space. The Z80 and the 8080 also
 //! share their *opcode* values — the 8080 set is the Z80 main page minus the
 //! `EX AF,AF'`/`DJNZ`/`JR` corners — so [`i8080`] builds Intel mnemonics on top
 //! of the tables in [`z80`] rather than repeating the bytes.
@@ -38,45 +38,50 @@ pub mod z80;
 use crate::arch::{ArchState, Architecture, AsmCtx, CommentSyntax, Endian, InsnRequest, Syntax};
 use crate::section::Variant;
 
-pub const NAMES: &[&str] = &["z80", "6502", "i8080", "8051"];
+use Retro::*;
 
-pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
-    Some(match name {
-        "z80" | "zilog-z80" => Box::new(Retro::Z80) as Box<dyn Architecture>,
-        "6502" | "mos6502" | "m6502" => Box::new(Retro::Mos6502),
-        "i8080" | "8080" | "intel-8080" => Box::new(Retro::I8080),
-        "8051" | "i8051" | "mcs51" | "mcs-51" => Box::new(Retro::Mcs51),
-        _ => return None,
-    })
+// Keep the command-line names, lookup aliases and reported identities together.
+macro_rules! targets {
+    ($($cpu:ident => $name:literal $(| $alias:literal)*,)+) => {
+        pub const NAMES: &[&str] = &[$($name,)+];
+
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        pub enum Retro { $($cpu,)+ }
+
+        pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
+            Some(Box::new(match name {
+                $($name $(| $alias)* => $cpu,)+
+                _ => return None,
+            }))
+        }
+
+        impl Retro {
+            fn identity(self) -> (&'static str, &'static [&'static str]) {
+                match self {
+                    $($cpu => ($name, &[$($alias,)*]),)+
+                }
+            }
+        }
+    }
 }
 
-/// The four backends, distinguished only by which instruction table they
-/// consult: everything else about them (byte order, pointer width, output
-/// format) is identical.
-pub enum Retro {
-    Z80,
-    Mos6502,
-    I8080,
-    Mcs51,
+targets! {
+    Z80 => "z80" | "zilog-z80",
+    Mos6502 => "6502" | "mos6502" | "m6502",
+    C02 => "65c02" | "wdc02" | "w65c02" | "r65c02",
+    Dtv => "6502dtv" | "dtv" | "dtv02" | "65dtv02",
+    HuC6280 => "huc6280" | "hu6280" | "6280",
+    I8080 => "i8080" | "8080" | "intel-8080",
+    Mcs51 => "8051" | "i8051" | "mcs51" | "mcs-51",
 }
 
 impl Architecture for Retro {
     fn name(&self) -> &'static str {
-        match self {
-            Retro::Z80 => "z80",
-            Retro::Mos6502 => "6502",
-            Retro::I8080 => "i8080",
-            Retro::Mcs51 => "8051",
-        }
+        self.identity().0
     }
 
     fn aliases(&self) -> &'static [&'static str] {
-        match self {
-            Retro::Z80 => &["zilog-z80"],
-            Retro::Mos6502 => &["mos6502", "m6502"],
-            Retro::I8080 => &["8080", "intel-8080"],
-            Retro::Mcs51 => &["i8051", "mcs51", "mcs-51"],
-        }
+        self.identity().1
     }
 
     fn endian(&self) -> Endian {
@@ -97,7 +102,7 @@ impl Architecture for Retro {
             cpu_features: [0; 3],
             intel_register_prefix: false,
             used: 0,
-            private: 0,
+            private: if *self == HuC6280 { 0x2000 } else { 0 },
         }
     }
 
@@ -132,7 +137,7 @@ impl Architecture for Retro {
         // machine's real no-op rather than zero. On the 6502 zero is `BRK`.
         let nop = match self {
             Retro::Z80 | Retro::I8080 | Retro::Mcs51 => 0x00,
-            Retro::Mos6502 => 0xea,
+            Mos6502 | C02 | Dtv | HuC6280 => 0xea,
         };
         vec![nop; len as usize]
     }
@@ -147,7 +152,7 @@ impl Architecture for Retro {
                 anywhere: &[";"],
                 line_start: &["#"],
             },
-            Retro::Mos6502 | Retro::I8080 => CommentSyntax::HASH,
+            _ => CommentSyntax::HASH,
         }
     }
 
@@ -171,7 +176,10 @@ impl Architecture for Retro {
     fn mnemonics(&self) -> Option<fn(&str) -> bool> {
         Some(match self {
             Retro::Z80 => z80::is_mnemonic,
-            Retro::Mos6502 => mos6502::is_mnemonic,
+            Mos6502 => mos6502::is_mnemonic,
+            C02 => |n| mos6502::has_mnemonic(C02, n),
+            Dtv => |n| mos6502::has_mnemonic(Dtv, n),
+            HuC6280 => |n| mos6502::has_mnemonic(HuC6280, n),
             Retro::I8080 => i8080::is_mnemonic,
             Retro::Mcs51 => mcs51::is_mnemonic,
         })
@@ -210,7 +218,7 @@ impl Architecture for Retro {
         let mnemonic = cx.name(insn.mnemonic).to_ascii_lowercase();
         match self {
             Retro::Z80 => z80::assemble(cx, insn, &mnemonic),
-            Retro::Mos6502 => mos6502::assemble(cx, insn, &mnemonic),
+            Mos6502 | C02 | Dtv | HuC6280 => mos6502::assemble_for(*self, cx, insn, &mnemonic),
             Retro::I8080 => i8080::assemble(cx, insn, &mnemonic),
             Retro::Mcs51 => mcs51::assemble(cx, insn, &mnemonic),
         }
