@@ -2112,6 +2112,96 @@ stq 2, 8(4)
 stq 30, -8(0)
 stqcx. 2, 4, 5
 stqcx. 30, 0, 31
+
+# ---- Branch to target address register
+bctar 4, 5, 3
+bctar 12, 31
+bctarl 4, 5, 3
+bctarl 12, 31
+bdnzftar 5, 3
+bdnzftar 31
+bdnzftarl 5, 3
+bdnzftarl 31
+bdnztar 3
+bdnztar
+bdnztarl 3
+bdnztarl
+bdnzttar 5, 3
+bdnzttar 31
+bdnzttarl 5, 3
+bdnzttarl 31
+bdzftar 5, 3
+bdzftar 31
+bdzftarl 5, 3
+bdzftarl 31
+bdztar 3
+bdztar
+bdztarl 3
+bdztarl
+bdzttar 5, 3
+bdzttar 31
+bdzttarl 5, 3
+bdzttarl 31
+beqtar 2, 3
+beqtar 7
+beqtarl 2, 3
+beqtarl 7
+bftar 5, 3
+bftar 31
+bftarl 5, 3
+bftarl 31
+bgetar 2, 3
+bgetar 7
+bgetarl 2, 3
+bgetarl 7
+bgttar 2, 3
+bgttar 7
+bgttarl 2, 3
+bgttarl 7
+bletar 2, 3
+bletar 7
+bletarl 2, 3
+bletarl 7
+blttar 2, 3
+blttar 7
+blttarl 2, 3
+blttarl 7
+bnetar 2, 3
+bnetar 7
+bnetarl 2, 3
+bnetarl 7
+bngtar 2, 3
+bngtar 7
+bngtarl 2, 3
+bngtarl 7
+bnltar 2, 3
+bnltar 7
+bnltarl 2, 3
+bnltarl 7
+bnstar 2, 3
+bnstar 7
+bnstarl 2, 3
+bnstarl 7
+bnutar 2, 3
+bnutar 7
+bnutarl 2, 3
+bnutarl 7
+bsotar 2, 3
+bsotar 7
+bsotarl 2, 3
+bsotarl 7
+btar 3
+btar
+btarl 3
+btarl
+bttar 5, 3
+bttar 31
+bttarl 5, 3
+bttarl 31
+buntar 2, 3
+buntar 7
+buntarl 2, 3
+buntarl 7
 # ---- end: generated
 
 # ---- vector register spellings

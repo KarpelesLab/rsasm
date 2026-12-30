@@ -244,6 +244,9 @@ checks AltiVec, VSX and POWER8–10 instructions. The
 [Power ISA 3.1C and the approved OpenPOWER RFCs](https://openpower.foundation/specifications/isa/)
 to check operand restrictions and the ordering of fields.
 
+* Power ISA 3.1C Book I, Figure 2.7 defines the BH target hint.
+  `bctar` and `bcctr` take 0 or 3. Only `bclr` accepts 1. The direction
+  suffix (`+` or `-`) sets BO independently of the target hint.
 * For quadword loads, the even target register must differ from the
   base and index, including the case of register zero. Book I §3.3 and
   Book II §4.6 specify this restriction. GNU as checks it and LLVM 22

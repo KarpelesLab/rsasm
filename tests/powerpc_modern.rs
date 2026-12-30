@@ -168,3 +168,33 @@ fn prefixed_and_halfword_quadword_relocations() {
         );
     }
 }
+
+#[test]
+fn branch_to_tar_and_hints() {
+    // Power ISA 3.1C Book I, Figures 2.5–2.7. The direction suffix changes
+    // the BO field while the explicit target hint selects BH independently.
+    words(&[
+        ("bctar 12,2", "4d820460"),
+        ("bctarl 16,0,3", "4e001c61"),
+        ("btar", "4e800460"),
+        ("btarl 3", "4e801c61"),
+        ("beqtar cr5", "4d960460"),
+        ("beqtar 5,3", "4d961c60"),
+        ("bnetarl- cr7,3", "4cde1c61"),
+        ("bdnztar+", "4f200460"),
+        ("bdnzttarl 11,3", "4d0b1c61"),
+        ("bctar+ 4,2,3", "4ce21c60"),
+        ("blr 1", "4e800820"),
+    ]);
+    reject(&[
+        ("bctar 5,0", "reserved conditional branch"),
+        ("bctar 12,32", "0 to 31"),
+        ("bctar 12,0,1", "reserved branch hint"),
+        ("btar 2", "reserved branch hint"),
+        ("bcctr 12,0,1", "reserved branch hint"),
+        ("bclr 12,0,2", "reserved branch hint"),
+        ("btar+", "unconditional branch"),
+        ("bctar+ 14,2", "conflicts"),
+    ]);
+    assert!(errors_for("ppc603", "btar\n").contains("not available"));
+}

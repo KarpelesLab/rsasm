@@ -199,7 +199,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
         } else if ops.len() == 4 && def.name == "rlwinm" {
             &[F::Ra, F::Rt, F::Sh5, F::Mask32]
         } else if def.flags & (OPT1 | OPTL) == OPT1 | OPTL && ops.len() < full {
-            // Conditional LR/CTR aliases take either zero operands,
+            // Conditional LR/CTR/TAR aliases take either zero operands,
             // a condition field, or a field followed by BH.
             &def.ops[..ops.len()]
         } else if ops.len() == short && def.flags & OPT1 != 0 {
@@ -440,6 +440,14 @@ impl<'c, 'a> Encoder<'c, 'a> {
             }
             F::Bh => {
                 let v = self.small(op, 3, "branch hint");
+                // Book I Figure 2.7 reserves BH=2 and defines BH=1
+                // only for returns through LR. Keep older CPU dialects.
+                let xo = (self.word >> 1) & 1023;
+                if !super::classic::legacy_prediction(self.cx.state)
+                    && (v == Some(2) || v == Some(1) && xo != 16)
+                {
+                    self.reject(op, "reserved branch hint for this target register");
+                }
                 self.put(BH, v);
             }
             F::To => {
@@ -1314,7 +1322,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
     fn branch_options(&mut self, span: Span) -> Option<()> {
         let xl = self.word >> 26 == 19;
         let xo = (self.word >> 1) & 1023;
-        if !(self.word >> 26 == 16 || xl && matches!(xo, 16 | 528)) {
+        if !(self.word >> 26 == 16 || xl && matches!(xo, 16 | 528 | 560)) {
             self.cx
                 .error(span, "prediction suffix requires a conditional branch");
             return None;
@@ -1324,7 +1332,7 @@ impl<'c, 'a> Encoder<'c, 'a> {
         let legacy_bo = matches!(bo, 0..=5 | 8..=13 | 16..=20);
         let modern_bo = matches!(bo, 0 | 2 | 4 | 6..=8 | 10 | 12 | 14..=16 | 18 | 20 | 24..=27);
         let cpu = super::classic::selected(self.cx.state);
-        if !(legacy_bo && cpu != Some("e500mc") || modern_bo && !classic) {
+        if !(legacy_bo && cpu != Some("e500mc") && !(xl && xo == 560) || modern_bo && !classic) {
             self.cx.error(span, "reserved conditional branch BO value");
             return None;
         }

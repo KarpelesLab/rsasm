@@ -187,6 +187,7 @@ UNSUPPORTED = {"DMR", "DMRAB", "DMRATp", "RAS", "DW", "XTOP2", "SVP64"}
 # operand table: a plain immediate becomes Uim or Sim with the table's width
 # and shift.
 FIELD = {
+    "CR": "CrfBi",
     "RTQ": "Rtp", "RSQ": "Rtp", "RAX": "Ra", "RBX": "Rb",
     "FRTp": "Ftp", "FRAp": "Fap", "FRBp": "Fbp",
     "ACC": "Acc", "XA6a": "Xa", "XB6a": "Xb", "XA6ap": "Xap", "AESM": "AesM",
@@ -239,6 +240,8 @@ def choose(operands, opcodes):
                 return None
             out.append(f)
             i += 1
+        if ops == ["CR", "BH"]:
+            return out, ["OPT1", "OPTL"]
         flags = ["OPTL"] if ops and optional(ops[-1]) else \
             ["OPT1"] if ops and optional(ops[0]) else []
         return out, flags
@@ -254,7 +257,7 @@ def choose(operands, opcodes):
         prefixed = e["word"] >> 32 != 0
         vector = any(o in FIELD and FIELD[o][0] in "VX" for o in ops)
         if not (vector or "ACC" in ops or name in SCALAR or name in VECTOR_OTHER
-                or decimal(e) or name in QUAD
+                or decimal(e) or name in QUAD or "BH" in ops
                 or (prefixed and name not in PREFIXED_SKIP)):
             continue
         p = pattern(ops)
@@ -320,11 +323,15 @@ SECTIONS = [
      "Decimal floating point"),
     ("""    // ---- Quadword GPR loads and stores -------------------------------------""",
      "Quadword GPR loads and stores"),
+    ("""    // ---- Branch to target address register --------------------------------""",
+     "Branch to target address register"),
 ]
 
 
 def section(e):
     name, primary = e["name"], e["word"] >> 26
+    if "BH" in e["ops"]:
+        return 10
     if decimal(e):
         return 8
     if name in QUAD:
@@ -434,7 +441,7 @@ HEAD = '''//! The AltiVec, VSX and POWER10 instruction table.
 //! entries. Every form in it is in the `tools/mc-diff` and `tools/xas-diff`
 //! corpora, where llvm-mc and GNU as check the bytes.
 
-use super::insn::{Def, F::*, OPTL, P64, RC, VRC, d, op, x};
+use super::insn::{Def, F::*, OPT1, OPTL, P64, RC, VRC, d, op, x};
 
 /// VX form: opcode 4 with an eleven-bit extended opcode in bits 21:31.
 const fn vx(primary: u32, ext: u32) -> u64 {
@@ -505,6 +512,7 @@ def render_table(entries):
 # displacement. The R operand stays 0, since it can only be 1 with no base
 # register; the hand-written cases after the generated block cover that.
 SAMPLE = {
+    "Bo": ("4", "12"), "CrfBi": ("2", "7"),
     "Rtp": ("2", "30"), "Ftp": ("2", "30"), "Fap": ("4", "0"), "Fbp": ("6", "28"),
     "Acc": ("3", "7"), "AesM": ("0", "2"),
     "Vt": ("2", "30"), "Va": ("3", "1"), "Vb": ("4", "31"), "Vc": ("5", "0"),
@@ -516,7 +524,7 @@ SAMPLE = {
     "L1": ("0", "1"),
     "Ft": ("1", "31"), "Fa": ("2", "0"), "Fb": ("3", "31"), "Fc": ("4", "0"),
     "CrfD": ("0", "5"), "CrfS": ("1", "7"), "Bi": ("5", "31"), "L": ("0", "1"),
-    "Sh6": ("5", "63"), "Bh": ("0", "3"), "Lev": ("1", "0"),
+    "Sh6": ("5", "63"), "Bh": ("3", "0"), "Lev": ("1", "0"),
     "Dx": ("100", "-32768"), "NegDx": ("100", "32767"), "Dcmxs": ("3", "127"),
     "DmEx": ("0", "1"),
     "MemD": ("8(4)", "-4(0)"), "MemDS": ("8(4)", "-8(0)"),
@@ -596,6 +604,9 @@ def corpora(entries):
         # checks all AES forms, including both of the affected key sizes.
         mc = [line for i, line in enumerate(lines) if i not in refused
               and not re.match(r"xxaes(192|256|[a-z]+ .*?, [12]$)", line)]
+        # Omit the heading when LLVM lacks a whole group such as TAR.
+        mc = [line for i, line in enumerate(mc) if not line.startswith("#")
+              or (i + 1 < len(mc) and mc[i + 1])]
         for name in names:
             path = os.path.join(ROOT, "tools", "mc-diff", f"{name}.txt")
             out[path] = splice(path, mc)

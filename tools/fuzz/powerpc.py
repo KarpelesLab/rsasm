@@ -90,7 +90,7 @@ CPUS = {"PPCVEC", "PPCVEC2", "PPCVEC3", "PPCVSX", "PPCVSX2", "PPCVSX3", "PPCVSXF
 
 # Other POWER8–10 instruction groups not yet exercised here.
 NOT_IMPLEMENTED = re.compile(r"""^(
-    b.*tar.* | mf.* | mt.* | wait.* | pause_short
+    mf.* | mt.* | wait.* | pause_short
   | .*sync | stop | urfid | rfscv | rfebb | exser | slb.* | msg.* | tlbie.*
   | hash.* | clrbhrb | cpabort | pbt\. | rmieg | dcb.* | lwat | ldat | stwat | stdat
 )$""", re.X)
@@ -160,6 +160,10 @@ def operand_kind(name, spec):
     if flags & FLAG["PPC_OPERAND_ACC"]:
         # Only the bare number is common to both assemblers.
         return k("imm", 0, 7)
+    if name == "BO":
+        return k("bo")
+    if name == "BH":
+        return k("bh")
     if name == "AESM":
         return k("imm", 0, 2)
     if flags & FLAG["PPC_OPERAND_DMR"]:
@@ -295,6 +299,11 @@ def generate(rng, form, mutate):
                 ops.append(f"%{prefix}{min(v, 31)}")
             else:
                 ops.append(spell(rng, v, prefix))
+        elif k.what == "bo":
+            value = rng.choice((0, 2, 4, 6, 7, 8, 10, 12, 14, 15, 16, 18, 20, 24, 25, 26, 27))
+            ops.append(str(32 if hit and mutation == "range" else value))
+        elif k.what == "bh":
+            ops.append(str(4 if hit and mutation == "range" else rng.choice((0, 3))))
         elif k.what == "imm":
             v = number(rng, k.lo, k.hi)
             if hit and mutation == "range":
@@ -562,8 +571,12 @@ KNOWN_SPLITS = [
     ("gas-only-spelling", gas_only_spelling, "gas"),
 ]
 
-# Where both references agree and rsasm deliberately does not.
+# Documented departures from the reference tools.
 DEVIATIONS = [
+    # GNU as accepts every two-bit BH, including the encodings
+    # reserved by Book I, Figure 2.7.
+    ("tar-reserved-hint", lambda g, m, r, ctx: r[0] == "err" and "reserved branch hint" in r[1]
+     and "tar" in ctx["text"].split()[0]),
     # Both references allow overlap under -mfuture. The traditional
     # POWER10 spellings retain the 3.1C accumulator restrictions.
     ("mma-overlap", lambda g, m, r, ctx: r[0] == "err" and "overlaps accumulator" in r[1]

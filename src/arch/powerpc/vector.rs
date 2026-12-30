@@ -26,7 +26,7 @@
 //! entries. Every form in it is in the `tools/mc-diff` and `tools/xas-diff`
 //! corpora, where llvm-mc and GNU as check the bytes.
 
-use super::insn::{Def, F::*, OPTL, P64, RC, VRC, d, op, x};
+use super::insn::{Def, F::*, OPT1, OPTL, P64, RC, VRC, d, op, x};
 
 /// VX form: opcode 4 with an eleven-bit extended opcode in bits 21:31.
 const fn vx(primary: u32, ext: u32) -> u64 {
@@ -1098,4 +1098,49 @@ pub static DEFS: &[Def] = &[
     d("pstq", pfx(P8LS, op(60)), &[Rtp, MemD34, Pcrel], OPTL | P64),
     d("stq", op(62) | (1 << 1), &[Rtp, MemDS], P64),
     d("stqcx.", x(31, 182) | 1, &[Rtp, Ra, Rb], P64),
+    // ---- Branch to target address register --------------------------------
+    d("bctar", x(19, 560), &[Bo, Bi, Bh], OPTL),
+    d("bctarl", x(19, 560) | 1, &[Bo, Bi, Bh], OPTL),
+    d("bdnzftar", x(19, 560), &[Bi, Bh], OPTL),
+    d("bdnzftarl", x(19, 560) | 1, &[Bi, Bh], OPTL),
+    d("bdnztar", x(19, 560) | (16 << 21), &[Bh], OPTL),
+    d("bdnztarl", x(19, 560) | 1 | (16 << 21), &[Bh], OPTL),
+    d("bdnzttar", x(19, 560) | (8 << 21), &[Bi, Bh], OPTL),
+    d("bdnzttarl", x(19, 560) | 1 | (8 << 21), &[Bi, Bh], OPTL),
+    d("bdzftar", x(19, 560) | (2 << 21), &[Bi, Bh], OPTL),
+    d("bdzftarl", x(19, 560) | 1 | (2 << 21), &[Bi, Bh], OPTL),
+    d("bdztar", x(19, 560) | (18 << 21), &[Bh], OPTL),
+    d("bdztarl", x(19, 560) | 1 | (18 << 21), &[Bh], OPTL),
+    d("bdzttar", x(19, 560) | (10 << 21), &[Bi, Bh], OPTL),
+    d("bdzttarl", x(19, 560) | 1 | (10 << 21), &[Bi, Bh], OPTL),
+    d("beqtar", x(19, 560) | (2 << 16) | (12 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("beqtarl", x(19, 560) | 1 | (2 << 16) | (12 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bftar", x(19, 560) | (4 << 21), &[Bi, Bh], OPTL),
+    d("bftarl", x(19, 560) | 1 | (4 << 21), &[Bi, Bh], OPTL),
+    d("bgetar", x(19, 560) | (4 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bgetarl", x(19, 560) | 1 | (4 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bgttar", x(19, 560) | (1 << 16) | (12 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bgttarl", x(19, 560) | 1 | (1 << 16) | (12 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bletar", x(19, 560) | (1 << 16) | (4 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bletarl", x(19, 560) | 1 | (1 << 16) | (4 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("blttar", x(19, 560) | (12 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("blttarl", x(19, 560) | 1 | (12 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bnetar", x(19, 560) | (2 << 16) | (4 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bnetarl", x(19, 560) | 1 | (2 << 16) | (4 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bngtar", x(19, 560) | (1 << 16) | (4 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bngtarl", x(19, 560) | 1 | (1 << 16) | (4 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bnltar", x(19, 560) | (4 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bnltarl", x(19, 560) | 1 | (4 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bnstar", x(19, 560) | (3 << 16) | (4 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bnstarl", x(19, 560) | 1 | (3 << 16) | (4 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bnutar", x(19, 560) | (3 << 16) | (4 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bnutarl", x(19, 560) | 1 | (3 << 16) | (4 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bsotar", x(19, 560) | (3 << 16) | (12 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("bsotarl", x(19, 560) | 1 | (3 << 16) | (12 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("btar", x(19, 560) | (20 << 21), &[Bh], OPTL),
+    d("btarl", x(19, 560) | 1 | (20 << 21), &[Bh], OPTL),
+    d("bttar", x(19, 560) | (12 << 21), &[Bi, Bh], OPTL),
+    d("bttarl", x(19, 560) | 1 | (12 << 21), &[Bi, Bh], OPTL),
+    d("buntar", x(19, 560) | (3 << 16) | (12 << 21), &[CrfBi, Bh], OPT1 | OPTL),
+    d("buntarl", x(19, 560) | 1 | (3 << 16) | (12 << 21), &[CrfBi, Bh], OPT1 | OPTL),
 ];
