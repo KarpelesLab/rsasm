@@ -113,3 +113,13 @@ fn code16_uses_elf32_i386_relocations() {
     assert_eq!(fields(&asm), [(1, 21, -2), (4, 20, 0)]);
     assert_eq!(section(&asm, ".text"), [0xe8, 0xfe, 0xff, 0xb8, 0, 0]);
 }
+
+#[test]
+fn hc_direct_imports_use_byte_relocations() {
+    for cpu in ["68hc11", "68hc12"] {
+        let asm = assemble(cpu, " DIRECT ext\n ldaa ext+2\n ldaa >ext\n ldaa other\n");
+        object(&asm);
+        assert_eq!(fields(&asm), [(1, 1, 2), (3, 5, 0), (6, 5, 0)]);
+        assert_eq!(hex(&section(&asm, ".text")), "96 02 b6 00 00 b6 00 00");
+    }
+}

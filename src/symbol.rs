@@ -88,7 +88,8 @@ pub struct Symbol {
     /// Named by `.local` before anything defined it, which makes a later
     /// `.comm` reserve the block in `.bss` rather than leave it common.
     pub(crate) declared_local: bool,
-    /// ca65 .importzp, .exportzp or .globalzp promised a zero-page address.
+    /// ca65 .importzp, .exportzp or .globalzp, or Motorola DIRECT, promised
+    /// an address on the target's direct page.
     pub(crate) zero_page: bool,
 }
 

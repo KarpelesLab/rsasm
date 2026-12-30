@@ -1,7 +1,7 @@
 //! Common operand fields and instruction assembly.
 use super::*;
 pub(super) use crate::arch::retro::common::{expr_of, operands, sole_ident, span_of};
-use crate::expr::{ExprKind, ExprRef, UnOp};
+use crate::expr::{BinOp, ExprKind, ExprRef, SymbolEnv, UnOp};
 use crate::lexer::{Punct, Token};
 use crate::section::{Fixup, FixupKind};
 use crate::source::Span;
@@ -131,12 +131,40 @@ pub(super) fn page(base: i64) -> FixupKind {
         .with_limits(base, base + 255)
 }
 
-/// Explicit one-byte offsets can also be used with a nonzero DP.
-pub(super) fn direct_field(cx: &AsmCtx<'_>, e: ExprRef, allow_offset: bool) -> FixupKind {
-    if allow_offset && matches!(cx.constant(e), Some(0..=255)) {
-        page(0)
+/// A DIRECT declaration determines the width of a relocatable address.
+/// Local addresses in a flat image are checked against the actual page
+/// during relaxation. A difference of two symbols carries no such promise.
+fn declared_direct(cx: &AsmCtx<'_>, e: ExprRef) -> bool {
+    if cx.format.is_flat() {
+        return false;
+    }
+    let Some(value) = SymbolEnv::new(cx.exprs, cx.symbols).value(e) else {
+        return false;
+    };
+    value.minus.is_none() && value.plus.is_some_and(|id| cx.symbols.get(id).zero_page)
+}
+
+/// A full address on a nonzero page must become an offset at link time.
+/// Put the page subtraction into the VOBJ addend and retain the byte
+/// range check. An explicitly short one-byte literal is already an offset.
+pub(super) fn direct(
+    cx: &mut AsmCtx<'_>,
+    v: &mut Variant,
+    e: ExprRef,
+    allow_offset: bool,
+    span: Span,
+) {
+    let base = cx.state.private;
+    if base == 0 || (allow_offset && matches!(cx.constant(e), Some(0..=255))) {
+        field(v, e, page(0), span);
+    } else if cx.format == crate::output::Format::Vobj {
+        let page_base = cx.exprs.int(base, span);
+        let offset = cx
+            .exprs
+            .alloc(ExprKind::Binary(BinOp::Sub, e, page_base), span);
+        field(v, offset, page(0), span);
     } else {
-        page(cx.state.private as i64)
+        field(v, e, page(base as i64), span);
     }
 }
 
@@ -157,12 +185,17 @@ pub(super) fn memory(
     }
     let (want, rest) = size(t);
     let e = expr_of(cx, rest, span)?;
+    let want = if want == Size::Auto && modes.direct.is_some() && declared_direct(cx, e) {
+        Size::Short
+    } else {
+        want
+    };
     let mut variants = Vec::new();
     if want != Size::Long
         && let Some(code) = modes.direct
     {
         let mut v = opcode(code);
-        field(&mut v, e, direct_field(cx, e, want == Size::Short), span);
+        direct(cx, &mut v, e, want == Size::Short, span);
         variants.push(v);
     }
     if want != Size::Short

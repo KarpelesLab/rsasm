@@ -74,7 +74,25 @@ References include Motorola's *M6800 Programming Reference Manual*,
 `$1200` through `$12FF` are direct. This directive emits no code. Your
 program must also load DP. Use `<label` to require a direct reference and
 `>label` for extended mode. A one-byte literal with `<` can specify the
-offset within the page. There is no separate `DIRECT symbol` declaration.
+offset within the page.
+
+Use `DIRECT symbol` before referencing an imported symbol to request
+a direct byte relocation in [VOBJ](vobj.md). For example, if `buffer`
+links at `$1234`, this load reads from `$1235` through the offset `$35`.
+
+```asm
+        setdp  $12
+        direct buffer
+        lda    buffer+1
+        ldx    >buffer
+```
+
+The byte relocation subtracts the page base from the symbol address.
+`>buffer` still requests extended mode. For flat images rsasm already
+chooses direct mode for all reachable addresses, including forward
+references. A known off-page address uses extended mode unless explicitly
+forced short. The fixed-page processors also accept `DIRECT` for imports
+in page zero, including HC11 and HC12 ELF output.
 
 ```asm
         lda  #$12

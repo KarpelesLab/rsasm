@@ -364,7 +364,7 @@ fn bit(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, code: u16) -> Option<Vec<Var
     let e = expr_of(cx, t, insn.span)?;
     // Bit transfers are direct-only. A byte literal already denotes the
     // offset, while full addresses must be on the selected direct page.
-    field(&mut v, e, direct_field(cx, e, true), insn.span);
+    direct(cx, &mut v, e, true, insn.span);
     Some(vec![v])
 }
 

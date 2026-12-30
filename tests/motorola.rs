@@ -480,3 +480,22 @@ fn word_displacements_reach_the_entire_16_bit_address_space() {
     reject("6809", "lbra *+65539");
     reject("68hc12", "ldaa <*+259,pc");
 }
+
+#[test]
+fn direct_declarations_preserve_flat_layout_and_explicit_modes() {
+    check(
+        "6809",
+        "org $1200\nsetdp $12\nDIRECT data\nlda data+1\nsta data\nldx >data\ndata fcb 20,40",
+        &[0x96, 8, 0x97, 7, 0xbe, 0x12, 7, 20, 40],
+    );
+    // The actual address is available in a flat image, as in vasm.
+    check(
+        "6809",
+        "org $1200\ndirect data\nlda data\ndata nop",
+        &[0xb6, 0x12, 3, 0x12],
+    );
+    check("6800", "direct data\nldaa data\ndata nop", &[0x96, 2, 1]);
+    for s in ["direct", "direct $1234", "direct foo+2", "direct foo,"] {
+        reject("6809", s);
+    }
+}

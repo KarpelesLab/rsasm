@@ -134,3 +134,30 @@ fn cmos_and_commodore_variants_use_the_6502_family_header() {
         assert!(object(cpu, " jsr ext\n").starts_with(b"VOBJ\x02\x08\x026502\0"));
     }
 }
+
+#[test]
+fn motorola_direct_keeps_the_page_offset_in_the_byte_addend() {
+    let asm = assemble(
+        "6809",
+        " setdp $12\n DIRECT ext\n lda ext+1\n sta ext\n ldx >ext\n lda other",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let obj = vobj::build(&asm).unwrap();
+    assert!(
+        obj.windows(10)
+            .any(|w| w == [0x96, 0, 0x97, 0, 0xbe, 0, 0, 0xb6, 0, 0])
+    );
+    let relocs: Vec<_> = asm
+        .relocs
+        .iter()
+        .map(|r| (r.offset, r.desc.size, r.addend))
+        .collect();
+    assert_eq!(
+        relocs,
+        [(1, 1, -0x11ff), (3, 1, -0x1200), (5, 2, 0), (8, 2, 0)]
+    );
+}

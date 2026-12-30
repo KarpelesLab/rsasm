@@ -1916,6 +1916,7 @@ impl Assembler {
                     Some(BareWord::Instruction) => None,
                     Some(BareWord::Directive(name)) => Some(dialect::Alias::Gas(name)),
                     Some(BareWord::Data(width)) => Some(dialect::Alias::Data(width)),
+                    Some(BareWord::Direct) => Some(dialect::Alias::ZeroPage { global: false }),
                     None if dialect.renesas_cc() => None,
                     None => dialect::lookup(dialect, word),
                 };

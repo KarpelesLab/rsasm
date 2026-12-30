@@ -66,7 +66,7 @@ fn is_mnemonic(name: &str) -> bool {
     // mnemonic in the first column must not silently become a label.
     matches!(
         name,
-        "fcb" | "fcc" | "fdb" | "rmb" | "dc.b" | "dc.w" | "dc.l" | "ds.b"
+        "fcb" | "fcc" | "fdb" | "rmb" | "dc.b" | "dc.w" | "dc.l" | "ds.b" | "direct"
     ) || early::is_mnemonic(name)
         || hc12::is_mnemonic(name)
         || nine::is_mnemonic(name)
@@ -173,6 +173,7 @@ impl Architecture for Cpu {
             "dc.l" => BareWord::Data(4),
             "rmb" | "ds.b" => BareWord::Directive(".space"),
             "addr" => BareWord::Instruction,
+            "direct" => BareWord::Direct,
             "setdp" => BareWord::Directive(".setdp"),
             _ => return None,
         })

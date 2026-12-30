@@ -567,6 +567,8 @@ pub enum BareWord {
     Directive(&'static str),
     /// A data directive accepting strings and expressions of a given width.
     Data(u8),
+    /// A symbol declaration promising an address on the direct page.
+    Direct,
 }
 
 /// Mutable, architecture-specific assembler state.

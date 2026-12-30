@@ -36,6 +36,7 @@ printf '\xa9\x00\xa2\x11\x20\x04\x11\x4c\xfd\x10\xd0\x00\x60' > "$tmp/expected"
 cmp "$tmp/expected" "$tmp/mixed"
 check 65816 0x123400 $' lda #^ext\n jsl ext\n mvn ext,ext' $' .export ext\next: rtl'
 check z80 0x8000 $' call ext\n jp ext+1\n jr ext' $' .globl ext\next: ret'
+check 6809 0x1200 $' setdp $12\n direct ext\n lda ext+1\n sta ext\n ldx >ext' $' .global ext\next: fcb 20,40'
 check 6809 0x8000 $' jsr ext\n ldx #ext\n bra ext' $' .globl ext\next: rts'
 check jaguar-gpu 0x123400 $' movei #ext,r1\n nop' $' .globl ext\next: nop'
 check 8051 0x8000 $' lcall ext\n mov dptr,#ext' $' .globl ext\next: ret'
