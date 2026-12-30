@@ -137,6 +137,45 @@ mod nasm {
     }
 
     #[test]
+    fn times_repeats_whole_patterns_after_layout() {
+        assert_eq!(
+            flat("times 8-($-$$) db 1,2"),
+            "01 02 01 02 01 02 01 02 01 02 01 02 01 02 01 02"
+        );
+        assert_eq!(
+            flat("jmp done\ntimes 8-($-$$) db 1,2\ndone: ret"),
+            "eb 0c 01 02 01 02 01 02 01 02 01 02 01 02 c3"
+        );
+        assert_eq!(
+            flat("jmp done\ntimes 4-($-$$) mov eax, 5\ndone: ret"),
+            "eb 0a b8 05 00 00 00 b8 05 00 00 00 c3"
+        );
+        assert_eq!(
+            flat("jmp done\ntimes 2-($-$$) dw 0x1234\ndone: ret"),
+            "eb 00 c3"
+        );
+        let error = errors_dialect("x86-64", Nasm, "jmp done\ntimes 1-($-$$) db 1,2\ndone: ret");
+        assert!(error.contains("negative"), "{error}");
+
+        let asm = assemble_dialect(
+            "x86-64",
+            Nasm,
+            "extern target\njmp done\ntimes 4-($-$$) dd target+1, target-2\ndone: ret",
+        );
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let fields: Vec<_> = asm
+            .relocs
+            .iter()
+            .map(|r| (r.offset, r.kind, r.addend))
+            .collect();
+        assert_eq!(fields, [(2, 10, 1), (6, 10, -2), (10, 10, 1), (14, 10, -2)]);
+    }
+
+    #[test]
     fn struc_lays_out_offsets() {
         // `struc`/`endstruc` define field offsets; `istruc`/`at` fill them.
         assert_eq!(

@@ -36,6 +36,20 @@ const PSEUDO: &[&str] = &[
     "resy", "resz", "incbin", "equ", "times",
 ];
 
+fn data_width(name: &str) -> Option<u8> {
+    Some(match name {
+        "db" => 1,
+        "dw" => 2,
+        "dd" => 4,
+        "dq" => 8,
+        "dt" => 10,
+        "do" => 16,
+        "dy" => 32,
+        "dz" => 64,
+        _ => return None,
+    })
+}
+
 /// The instruction prefixes NASM knows, which are never labels either.
 const PREFIXES: &[&str] = &[
     "lock", "rep", "repe", "repz", "repne", "repnz", "a16", "a32", "a64", "o16", "o32", "o64",
@@ -293,16 +307,12 @@ impl Assembler {
             return;
         };
         let word = self.interner.get(n).to_ascii_lowercase();
+        if let Some(width) = data_width(&word) {
+            self.nasm_data(width, &toks[1..], span, None);
+            return;
+        }
         match word.as_str() {
             "times" => self.nasm_times(&toks[1..], span),
-            "db" => self.nasm_data(1, &toks[1..], span, None),
-            "dw" => self.nasm_data(2, &toks[1..], span, None),
-            "dd" => self.nasm_data(4, &toks[1..], span, None),
-            "dq" => self.nasm_data(8, &toks[1..], span, None),
-            "dt" => self.nasm_data(10, &toks[1..], span, None),
-            "do" => self.nasm_data(16, &toks[1..], span, None),
-            "dy" => self.nasm_data(32, &toks[1..], span, None),
-            "dz" => self.nasm_data(64, &toks[1..], span, None),
             "resb" => self.nasm_reserve(1, &toks[1..], span),
             "resw" => self.nasm_reserve(2, &toks[1..], span),
             "resd" => self.nasm_reserve(4, &toks[1..], span),
@@ -347,6 +357,25 @@ impl Assembler {
         self.nasm_bind_positional(mark, here);
     }
 
+    /// Use the same bounds on an immediate and a deferred TIMES count.
+    /// A fragment's fixup offsets must also fit in 32 bits.
+    pub(crate) fn nasm_repeat_size(&mut self, n: i64, stride: usize, span: Span) -> Option<usize> {
+        if n < 0 {
+            self.diags
+                .error(span, format!("`times` count {n} is negative"));
+            return None;
+        }
+        if n <= 1 << 28
+            && let Some(size) = stride.checked_mul(n as usize)
+            && u32::try_from(size).is_ok()
+        {
+            return Some(size);
+        }
+        self.diags
+            .error(span, format!("`times` count {n} is too large"));
+        None
+    }
+
     fn nasm_times(&mut self, toks: &[Token], span: Span) {
         let toks = self.nasm_rewrite_locals(toks);
         let here = self.nasm_here_for(&toks, span);
@@ -365,180 +394,98 @@ impl Assembler {
             .eval(count)
             .ok()
             .and_then(|v| v.as_abs().or_else(|| self.nasm_fixed_value(v)));
-        if let Some(n) = known {
-            if n < 0 {
+        if let Some(n) = known
+            && (self.nasm_repeat_size(n, 1, span).is_none() || n == 0)
+        {
+            return;
+        }
+        let Some(mnemonic) = rest[0].ident() else {
+            self.diags.error(rest[0].span, "expected an instruction");
+            return;
+        };
+        let word = self.interner.get(mnemonic).to_ascii_lowercase();
+        let pattern = if let Some(width) = data_width(&word) {
+            // The data declaration appends its bytes and symbolic fields to
+            // one fragment. Isolate it from any preceding data.
+            self.cur_section().seal();
+            let index = self.cur_section().frags.len();
+            self.nasm_data(width, &rest[1..], span, here);
+            let section = self.cur_section();
+            section.seal();
+            if section.frags.len() == index {
+                return;
+            }
+            let frag = section.frags.pop().unwrap();
+            let FragKind::Bytes { mut variants, .. } = frag.kind else {
                 self.diags
-                    .error(span, format!("`times` count {n} is negative"));
+                    .error(span, "`times` requires a fixed-size data list");
                 return;
-            }
-            if n > 1 << 28 {
-                self.diags
-                    .error(span, format!("`times` count {n} is too large"));
+            };
+            variants.pop().unwrap()
+        } else if PSEUDO.contains(&word.as_str()) {
+            let Some(n) = known else {
+                self.diags.error(
+                    span,
+                    "`times` with a deferred count needs data or a fixed-size instruction",
+                );
                 return;
-            }
-            if let Some(bytes) = self.nasm_constant_bytes(rest, span) {
-                if !self.nasm_no_code_in_absolute(span) {
-                    let all = bytes.repeat(n as usize);
-                    self.emit_bytes(&all, span);
-                }
-                return;
-            }
+            };
             for _ in 0..n {
-                self.nasm_repeat_body(rest, span, here);
+                self.nasm_body(rest, span);
                 if self.diags.saturated() || self.nasm.unwind == Some(Unwind::Macro) {
                     break;
                 }
             }
             return;
-        }
-        // A count only layout can know, such as `510-($-$$)` after a jump:
-        // a run of one byte value becomes space filled with it.
-        let Some(bytes) = self.nasm_constant_bytes(rest, span) else {
-            self.diags.error(
-                span,
-                "`times` count is not a constant here, and what it repeats is not a run of \
-                 one byte value",
-            );
-            return;
-        };
-        if self.nasm_no_code_in_absolute(span) {
-            return;
-        }
-        let Some(&fill_byte) = bytes.first() else {
-            return;
-        };
-        if bytes.iter().any(|&b| b != fill_byte) {
-            self.diags.error(
-                span,
-                "`times` count is not a constant here, and what it repeats is not a run of \
-                 one byte value",
-            );
-            return;
-        }
-        let size = if bytes.len() == 1 {
-            count
         } else {
-            let w = self.exprs.int(bytes.len() as u64, span);
-            self.exprs
-                .alloc(ExprKind::Binary(BinOp::Mul, count, w), span)
+            if self.nasm_no_code_in_absolute(span) {
+                return;
+            }
+            let mark = self.exprs.len();
+            let Some(mut variants) = self.nasm_try_instruction(rest, span) else {
+                return;
+            };
+            self.nasm_bind_positional(mark, here);
+            if variants.len() != 1 || known.is_some() && !variants[0].fixups.is_empty() {
+                // Each instance of a branch may relax to a different size.
+                let Some(n) = known else {
+                    self.diags.error(
+                        span,
+                        "`times` with a deferred count needs a fixed-size instruction",
+                    );
+                    return;
+                };
+                for _ in 0..n {
+                    self.nasm_instruction(rest, span, here);
+                    if self.diags.saturated() {
+                        break;
+                    }
+                }
+                return;
+            }
+            variants.pop().unwrap()
         };
-        let fill = self.exprs.int(fill_byte as u64, span);
-        if self.section(self.cur).kind == SectionKind::Nobits && fill_byte != 0 {
-            self.check_nobits(span);
+        if let Some(n) = known
+            && pattern.fixups.is_empty()
+        {
+            if self
+                .nasm_repeat_size(n, pattern.bytes.len(), span)
+                .is_some()
+            {
+                self.emit_bytes(&pattern.bytes.repeat(n as usize), span);
+            }
             return;
         }
+        // A preceding branch or alignment can change $-$$. Keep the entire
+        // pattern, including any fixups, until the count settles.
         self.cur_section().push(Fragment::new(
-            FragKind::Space {
-                size,
-                fill,
+            FragKind::Repeat {
+                count,
+                pattern,
                 resolved: 0,
             },
             span,
         ));
-    }
-
-    /// One repetition of what `times` repeats, where `$` is where `times`
-    /// began.
-    fn nasm_repeat_body(&mut self, toks: &[Token], span: Span, here: Option<Here>) {
-        let Some(n) = toks[0].ident() else {
-            self.diags.error(toks[0].span, "expected an instruction");
-            return;
-        };
-        let word = self.interner.get(n).to_ascii_lowercase();
-        let width = match word.as_str() {
-            "db" => 1,
-            "dw" => 2,
-            "dd" => 4,
-            "dq" => 8,
-            "dt" => 10,
-            "do" => 16,
-            "dy" => 32,
-            "dz" => 64,
-            "times" => {
-                self.nasm_times(&toks[1..], span);
-                return;
-            }
-            "resb" | "resw" | "resd" | "resq" | "rest" | "reso" | "resy" | "resz" | "incbin" => {
-                self.nasm_body(toks, span);
-                return;
-            }
-            _ => {
-                self.nasm_instruction(toks, span, here);
-                return;
-            }
-        };
-        self.nasm_data(width, &toks[1..], span, here);
-    }
-
-    /// The bytes a statement assembles to, if it is data or an instruction
-    /// with no symbol in it and no choice of size.
-    fn nasm_constant_bytes(&mut self, toks: &[Token], span: Span) -> Option<Vec<u8>> {
-        if toks.iter().any(|t| t.is_punct(Punct::Dollar)) {
-            return None;
-        }
-        let n = toks[0].ident()?;
-        let word = self.interner.get(n).to_ascii_lowercase();
-        let width = match word.as_str() {
-            "db" => 1,
-            "dw" => 2,
-            "dd" => 4,
-            "dq" => 8,
-            _ => {
-                // An instruction: only if it is one fixed sequence of bytes.
-                if PSEUDO.contains(&word.as_str()) {
-                    return None;
-                }
-                let diags = self.diags.len();
-                let variants = self.nasm_try_instruction(toks, span)?;
-                if self.diags.len() != diags {
-                    return None;
-                }
-                return match variants.as_slice() {
-                    [v] if v.fixups.is_empty() => Some(v.bytes.clone()),
-                    _ => None,
-                };
-            }
-        };
-        let mut out = Vec::new();
-        let cur = Cursor::new(&toks[1..]);
-        for item in cur.split_commas() {
-            match item {
-                [t] if matches!(t.kind, TokKind::Str(_)) => {
-                    let TokKind::Str(i) = t.kind else {
-                        unreachable!()
-                    };
-                    let mut bytes = self.pool.get(i).to_vec();
-                    pad_to(&mut bytes, width);
-                    out.extend(bytes);
-                }
-                _ => {
-                    let mut c = Cursor::new(item);
-                    let mark = self.exprs.len();
-                    let diags = self.diags.len();
-                    let e = self.parse_expr(&mut c);
-                    let v = e
-                        .and_then(|e| self.eval_ref(e).ok())
-                        .and_then(|v| v.as_abs());
-                    self.exprs.nodes.truncate(mark);
-                    if self.diags.len() != diags || !c.at_end() {
-                        self.truncate_diags(diags);
-                        return None;
-                    }
-                    out.extend_from_slice(&(v? as u64).to_le_bytes()[..width]);
-                }
-            }
-        }
-        Some(out)
-    }
-
-    fn truncate_diags(&mut self, len: usize) {
-        if self.diags.len() <= len {
-            return;
-        }
-        let kept: Vec<_> = self.diags.take().into_iter().take(len).collect();
-        for d in kept {
-            self.diags.emit(d);
-        }
     }
 
     /// The candidate encodings of an instruction, without emitting it.

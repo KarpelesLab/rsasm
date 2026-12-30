@@ -257,3 +257,13 @@ jz near fwd
 call near fwd
 fwd:
 ret
+=== times repeats a data list after a branch
+bits 64
+jmp done
+times 8-($-$$) db 1,2
+done: ret
+=== times repeats a multi-byte instruction after a branch
+bits 64
+jmp done
+times 4-($-$$) mov eax, 5
+done: ret

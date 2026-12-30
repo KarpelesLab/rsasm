@@ -141,3 +141,8 @@ loop_head:
         section .rodata
         section .data
         db      1
+=== deferred times duplicates every relocation
+extern target
+jmp done
+times 4-($-$$) dd target+1, target-2
+done: ret

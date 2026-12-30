@@ -43,6 +43,11 @@ enum Task {
         align: u64,
         max_skip: Option<u64>,
     },
+    Repeat {
+        count: ExprRef,
+        stride: usize,
+        span: Span,
+    },
     Org {
         target: ExprRef,
         span: Span,
@@ -605,6 +610,7 @@ impl Assembler {
                 // cheap and consistent between passes.
                 match &mut self.sections[si].frags[fi].kind {
                     FragKind::Align { pad, .. } => *pad = size,
+                    FragKind::Repeat { resolved, .. } => *resolved = size,
                     FragKind::Org { size: slot, .. } => *slot = size,
                     FragKind::Space { resolved, .. } => *resolved = size,
                     FragKind::Leb128 { encoded: slot, .. } => {
@@ -639,6 +645,11 @@ impl Assembler {
                 align: *align,
                 max_skip: *max_skip,
             },
+            FragKind::Repeat { count, pattern, .. } => Task::Repeat {
+                count: *count,
+                stride: pattern.bytes.len(),
+                span: f.span,
+            },
             FragKind::Org { target, .. } => Task::Org {
                 target: *target,
                 span: f.span,
@@ -671,6 +682,19 @@ impl Assembler {
                     Some(m) if pad > m => (0, None),
                     _ => (pad, None),
                 }
+            }
+            Task::Repeat {
+                count,
+                stride,
+                span,
+            } => {
+                let Some(n) = self.eval_absolute_quiet(count) else {
+                    self.diags
+                        .error(span, "`times` count must be an absolute value");
+                    return (0, None);
+                };
+                let size = self.nasm_repeat_size(n, stride, span).unwrap_or(0);
+                (size as u64, None)
             }
             Task::Org { target, span } => {
                 let id = SectionId(si as u32);
@@ -2026,6 +2050,7 @@ impl Assembler {
             for fi in 0..self.sections[si].frags.len() {
                 let frag_off = self.sections[si].frags[fi].offset;
                 let mut repeat = 1;
+                let mut stride = 1;
                 let list: Vec<(u32, ExprRef, FixupKind, Span)> =
                     match &self.sections[si].frags[fi].kind {
                         FragKind::Bytes { variants, chosen } => variants[*chosen]
@@ -2033,6 +2058,28 @@ impl Assembler {
                             .iter()
                             .map(|f| (f.offset, f.expr, f.kind, f.span))
                             .collect(),
+                        FragKind::Repeat {
+                            pattern, resolved, ..
+                        } => {
+                            // Each copy gets its own relocation site. The
+                            // expressions still refer to the start of TIMES.
+                            stride = pattern.bytes.len() as u32;
+                            repeat = (*resolved as u32).checked_div(stride).unwrap_or(0);
+                            let fields: Vec<_> = pattern
+                                .fixups
+                                .iter()
+                                .map(|f| (f.offset, f.expr, f.kind, f.span))
+                                .collect();
+                            let bytes = pattern.bytes.repeat(repeat as usize);
+                            self.sections[si].frags[fi].kind = FragKind::Bytes {
+                                variants: vec![crate::section::Variant::new(bytes)],
+                                chosen: 0,
+                            };
+                            if fields.is_empty() {
+                                continue;
+                            }
+                            fields
+                        }
                         FragKind::Space { fill, resolved, .. } => {
                             let fill = *fill;
                             let Some((n, kind)) = self.space_fixup(si, fi, fill, *resolved) else {
@@ -2061,8 +2108,9 @@ impl Assembler {
                         }
                         _ => continue,
                     };
-                let fields = list.into_iter().flat_map(|(off, e, kind, span)| {
-                    (0..repeat).map(move |i| (off + i, e, kind, span))
+                let fields = (0..repeat).flat_map(|i| {
+                    list.iter()
+                        .map(move |&(off, e, kind, span)| (off + i * stride, e, kind, span))
                 });
                 for (off, e, mut kind, span) in fields {
                     let at = frag_off + off as u64;
@@ -3184,6 +3232,7 @@ impl Assembler {
                             pattern.iter().copied().cycle().take(size).collect()
                         }
                     }
+                    FragKind::Repeat { .. } => continue, // expanded with fixups
                     FragKind::Org { fill, .. } => vec![*fill; size],
                     // Space fills were handled alongside byte fixups above.
                     FragKind::Space { .. } => continue,
