@@ -8,7 +8,7 @@
 //! suffixed spelling is a table entry of its own rather than something the
 //! generic suffix rule could work out.
 
-use super::{ATT_ONLY, Def, INTEL_ONLY, ModRm, NO66, Op, PLUSREG, Tbl, WAIT, add, d};
+use super::{ATT_ONLY, Def, INTEL_ONLY, ModRm, NASM_ONLY, NO66, Op, PLUSREG, Tbl, WAIT, add, d};
 
 /// A memory form: the operand width, then the opcode and `/digit`.
 type MemForm = (u8, u8, u8);
@@ -87,6 +87,14 @@ pub fn install(t: &mut Tbl) {
         ("finit", [0xdb, 0xe3]),
         ("fsetpm", [0xdb, 0xe4]),
     ] {
+        // The 80287 FSETPM opcode DB E4 does not include FWAIT in NASM.
+        if mnem == "fsetpm" {
+            add(
+                t,
+                mnem,
+                vec![d(vec![], &bytes, ModRm::None, 0).flags(NASM_ONLY)],
+            );
+        }
         add(t, mnem, vec![d(vec![], &bytes, ModRm::None, 0).flags(WAIT)]);
     }
 
@@ -155,6 +163,15 @@ pub fn install(t: &mut Tbl) {
         // divisions. AT&T syntax uses the `D8` pairing for both.
         let swapped = if digit >= 4 { reg ^ 0x08 } else { reg };
         let mut extra = vec![
+            // Both D8 and DC can designate ST0,ST0. NASM uses the DC
+            // spelling when both operands were written explicitly.
+            d(
+                vec![Op::Fixed("st"), Op::Fixed("st")],
+                &[0xdc, swapped],
+                ModRm::None,
+                0,
+            )
+            .flags(NASM_ONLY),
             st([0xd8, reg]),
             d(vec![Op::Fixed("st"), Op::St], &[0xd8, reg], ModRm::None, 0).flags(PLUSREG),
             d(
@@ -167,7 +184,9 @@ pub fn install(t: &mut Tbl) {
             d(vec![Op::St, Op::Fixed("st")], &[0xdc, reg], ModRm::None, 0)
                 .flags(PLUSREG | ATT_ONLY),
         ];
-        // With no operands AT&T means `st(1) op= st(0)`, popping.
+        // With no operands these pop. FSUB and FDIV still name opposite
+        // directions in the two syntaxes.
+        extra.push(d(vec![], &[0xde, swapped + 1], ModRm::None, 0).flags(NASM_ONLY));
         extra.push(d(vec![], &[0xde, reg + 1], ModRm::None, 0).flags(ATT_ONLY));
         family(t, name, &[(4, 0xd8, digit), (8, 0xdc, digit)], FLOAT, extra);
 
@@ -196,6 +215,10 @@ pub fn install(t: &mut Tbl) {
         family(t, iname, &[(2, 0xde, digit), (4, 0xda, digit)], INT, vec![]);
     }
 
+    // NASM also accepts an explicit top of stack in comparisons and FXCH.
+    let explicit_top = |base: [u8; 2]| {
+        d(vec![Op::Fixed("st"), Op::St], &base, ModRm::None, 0).flags(PLUSREG | NASM_ONLY)
+    };
     // Comparisons. With no operand they compare against `st(1)`.
     for (mnem, digit) in [("com", 2u8), ("comp", 3)] {
         let name: &'static str = Box::leak(format!("f{mnem}").into_boxed_str());
@@ -205,7 +228,11 @@ pub fn install(t: &mut Tbl) {
             name,
             &[(4, 0xd8, digit), (8, 0xdc, digit)],
             FLOAT,
-            vec![st([0xd8, reg]), d(vec![], &[0xd8, reg + 1], ModRm::None, 0)],
+            vec![
+                explicit_top([0xd8, reg]),
+                st([0xd8, reg]),
+                d(vec![], &[0xd8, reg + 1], ModRm::None, 0),
+            ],
         );
         let iname: &'static str = Box::leak(format!("fi{mnem}").into_boxed_str());
         family(t, iname, &[(2, 0xde, digit), (4, 0xda, digit)], INT, vec![]);
@@ -214,7 +241,11 @@ pub fn install(t: &mut Tbl) {
         add(
             t,
             mnem,
-            vec![st(base), d(vec![], &[base[0], base[1] + 1], ModRm::None, 0)],
+            vec![
+                explicit_top(base),
+                st(base),
+                d(vec![], &[base[0], base[1] + 1], ModRm::None, 0),
+            ],
         );
     }
     for (mnem, base) in [
@@ -232,8 +263,10 @@ pub fn install(t: &mut Tbl) {
         ("fcmovnu", [0xdb, 0xd8]),
     ] {
         let mut defs = vec![d(vec![Op::Fixed("st"), Op::St], &base, ModRm::None, 0).flags(PLUSREG)];
-        // The conditional moves always name both registers.
-        if !mnem.starts_with("fcmov") {
+        // NASM allows the implicit ST0 destination on conditional moves.
+        if mnem.starts_with("fcmov") {
+            defs.push(st(base).flags(NASM_ONLY));
+        } else {
             defs.push(st(base));
             defs.push(d(vec![], &[base[0], base[1] + 1], ModRm::None, 0));
         }
@@ -242,7 +275,13 @@ pub fn install(t: &mut Tbl) {
     add(
         t,
         "fxch",
-        vec![st([0xd9, 0xc8]), d(vec![], &[0xd9, 0xc9], ModRm::None, 0)],
+        vec![
+            explicit_top([0xd9, 0xc8]),
+            d(vec![Op::St, Op::Fixed("st")], &[0xd9, 0xc8], ModRm::None, 0)
+                .flags(PLUSREG | NASM_ONLY),
+            st([0xd9, 0xc8]),
+            d(vec![], &[0xd9, 0xc9], ModRm::None, 0),
+        ],
     );
     add(t, "ffree", vec![st([0xdd, 0xc0])]);
     add(t, "ffreep", vec![st([0xdf, 0xc0])]);

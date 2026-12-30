@@ -124,6 +124,57 @@ mod nasm {
     }
 
     #[test]
+    fn x87_stack_operands_and_popping_shorthands() {
+        // Intel SDM Vol. 2, FSUB/FSUBR and FDIV/FDIVR. D8 writes ST0
+        // and DC writes ST(i). The two encodings reverse /4 and /5
+        // (likewise /6 and /7). DE pops after writing ST(i).
+        for bits in [16, 32, 64] {
+            for i in 0..8 {
+                let bytes = text_dialect(
+                    "x86-64",
+                    Nasm,
+                    &format!(
+                        "bits {bits}\nfld ST{i}\nfsub st{i}\nfsub st{i},st0\nfsubr st{i},st0\n\
+                     fdiv st{i},st0\nfdivr st{i},st0\nfdivp st{i},st0\nfstp st{i}"
+                    ),
+                );
+                assert_eq!(
+                    bytes,
+                    [
+                        0xd9,
+                        0xc0 + i,
+                        0xd8,
+                        0xe0 + i,
+                        0xdc,
+                        0xe8 + i,
+                        0xdc,
+                        0xe0 + i,
+                        0xdc,
+                        0xf8 + i,
+                        0xdc,
+                        0xf0 + i,
+                        0xde,
+                        0xf8 + i,
+                        0xdd,
+                        0xd8 + i,
+                    ]
+                );
+            }
+        }
+        assert_eq!(
+            flat("fadd\nfsub\nfsubr\nfdiv\nfdivr\nfmul"),
+            "de c1 de e9 de e1 de f9 de f1 de c9"
+        );
+        assert_eq!(
+            flat("fxch st0,st3\nfxch st4,st0\nfcom st0,st5\nfucomp st0,st6\nfcmovne st7\nfsetpm"),
+            "d9 cb d9 cc d8 d5 dd ee db cf db e4"
+        );
+        for bad in ["fld st8", "fxch st1,st2", "fsubp st0,st1", "fcom st1,st0"] {
+            assert!(!errors_dialect("x86-64", Nasm, bad).is_empty(), "{bad}");
+        }
+    }
+
+    #[test]
     fn earlier_branch_growth_can_be_absorbed_by_padding() {
         // Intel SDM, Jcc rel8: signed byte measured from the end of Jcc.
         // The first Jcc grows by four bytes. The target remains at 272.

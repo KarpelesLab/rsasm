@@ -108,3 +108,29 @@ xchg rax, rax
 mov eax, [ds:rbx]
 mov eax, [ss:rbp]
 mov eax, [gs:rax+8]
+; Intel x87 operand order and NASM's implicit stack operands
+fld st7
+fstp st2
+fsub st0, st3
+fsub st3, st0
+fsubr st2, st0
+fsub
+fsubr
+fdiv st0, st0
+fdivr st4, st0
+fdivrp st5
+faddp st2, st0
+fmul st4
+fxch st0, st1
+fxch st2, st0
+fcom st0, st7
+fucomp st0, st6
+fcomip st0, st1
+fcmovbe st0, st4
+fcmovne st3
+fsetpm
+fld tword [rbx]
+fstp qword [rax]
+fisttp qword [rcx]
+fstsw ax
+enter 0x20, 3

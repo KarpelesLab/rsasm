@@ -1585,7 +1585,9 @@ fn available(cx: &AsmCtx<'_>, bits: u8, def: &Def) -> bool {
         Syntax::Att => def.flags & INTEL_ONLY == 0,
         Syntax::Intel => def.flags & ATT_ONLY == 0,
     };
-    mode_ok && syntax_ok
+    mode_ok
+        && syntax_ok
+        && (def.flags & insn::NASM_ONLY == 0 || cx.dialect == crate::lexer::Dialect::Nasm)
 }
 
 /// Every definition that accepts `ops`, in table (preference) order.

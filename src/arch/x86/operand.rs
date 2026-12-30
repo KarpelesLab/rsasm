@@ -712,6 +712,19 @@ impl OperandParser<'_, '_> {
         // A bare register.
         if let TokKind::Ident(n) = cur.peek().kind {
             let text = self.cx.interner.get(n).to_ascii_lowercase();
+            // NASM spells x87 stack registers ST0 through ST7. Keep those
+            // names available as symbols in the GNU syntaxes.
+            if self.cx.dialect == crate::lexer::Dialect::Nasm
+                && let [b's', b't', n @ b'0'..=b'7'] = text.as_bytes()
+            {
+                cur.advance();
+                return Some(Operand {
+                    kind: OperandKind::Reg(reg::st(n - b'0').unwrap()),
+                    size_hint: size_hint.or(Some(10)),
+                    decor: self.decorators(cur)?,
+                    span: start,
+                });
+            }
             if let Some(r) = reg::lookup_in_mode(&text, self.cx.state.bits) {
                 cur.advance();
                 let r = if r.class == RegClass::St {

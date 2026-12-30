@@ -257,6 +257,10 @@ x86 hand-written code targets. It supports these features.
   `write`, `align=`), `bits 16/32/64`, `org`, `global`/`extern`/`common`/
   `static` with `:function`/`:data` and sizes, `default rel`/`abs`, `$`/`$$`
   and `.local`/`..@` labels
+- x87 register names `st0` through `st7`, implicit `st0` for comparisons and
+  conditional moves, and the popping arithmetic shorthands. For example,
+  `fsub` with no operands means `fsubp st1, st0`, while `fsub st1`
+  subtracts from `st0` without popping.
 - NASM's operand syntax: the `byte`/`word`/`dword`/`qword` size keywords with
   no `ptr`, `short` and `near` on a branch, `[rel x]` and `[abs x]`, segment
   overrides `[es:di]`, the moffs accumulator forms, and 8086 16-bit

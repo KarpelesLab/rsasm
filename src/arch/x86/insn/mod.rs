@@ -241,6 +241,8 @@ pub const ADDR32: u32 = 1 << 14;
 /// as the manual does.
 pub const ATT_ONLY: u32 = 1 << 15;
 pub const INTEL_ONLY: u32 = 1 << 16;
+/// An operand spelling or encoding preference specific to NASM.
+pub const NASM_ONLY: u32 = 1 << 31;
 /// A general register operand goes in ModRM.rm even beside a vector
 /// register in ModRM.reg, as in `movd %xmm0, %rax`, whose r/m operand is
 /// register-only in that form.
