@@ -195,3 +195,67 @@ fn machine_push_pop_saves_the_selected_processor() {
     assert!(errors_for("powerpc", &format!("{limit}.machine push")).contains("overflow"));
     errors_for("powerpc", ".machine push extra");
 }
+
+#[test]
+fn static_branch_prediction_follows_processor_and_direction() {
+    let src = "top: nop\nbeq+ fwd\nbeq- top\nfwd: blr\nbne+ top\nbne- fwd";
+    for target in ["ppc603", "ppc750", "ppc440", "e500", "booke"] {
+        assert_eq!(
+            hex(&text_for(target, src)),
+            "60 00 00 00 41 a2 00 08 41 a2 ff f8 4e 80 00 20 40 82 ff f0 40 a2 ff f8"
+        );
+    }
+    // llvm-mc and GNU as -mpower10 use the AT field on recent processors.
+    assert_eq!(
+        hex(&text_for("powerpc64", src)),
+        "60 00 00 00 41 e2 00 08 41 c2 ff f8 4e 80 00 20 40 e2 ff f0 40 c2 ff f8"
+    );
+    for (arch, insn, bytes) in [
+        ("ppc603", "bdnz+ -4", "42 00 ff fc"),
+        ("ppc603", "bdnzt+ 2,8", "41 22 00 08"),
+        ("ppc603", "beqa+ -4", "41 82 ff fe"),
+        ("ppc603", "beq +4", "41 82 00 04"),
+        ("ppc603", "beqlr+ 1,1", "4d a6 08 20"),
+        ("ppc603", "beqctr+ cr2,1", "4d aa 0c 20"),
+        ("ppc603", "bdnzlr- 1", "4e 00 08 20"),
+        ("ppc603", "blr 1", "4e 80 08 20"),
+        ("e500mc", "beq+ .-8", "41 e2 ff f8"),
+        ("powerpc", "bc+ 12,2,8", "41 e2 00 08"),
+        ("powerpc", "bc- 4,2,-8", "40 c2 ff f8"),
+        ("powerpc64le", "bdnz+ -8", "f8 ff 20 43"),
+        ("powerpc64", "beqlr-", "4d c2 00 20"),
+    ] {
+        assert_eq!(hex(&text_for(arch, insn)), bytes, "{arch} {insn}");
+    }
+    for (arch, insn) in [
+        ("power", "beq+ ."),
+        ("e500mc", "bc 13,1,8"),
+        ("ppc603", "b+ 0"),
+        ("ppc603", "blr-"),
+        ("ppc603", "bc+ 20,2,8"),
+        ("ppc603", "bcctr 0,1"),
+        ("ppc603", "bc 7,1,0"),
+        ("powerpc64", "bc- 15,2,8"),
+        ("powerpc64", "bdnzt+ 2,8"),
+        ("powerpc64", "beqctr+ cr2,4"),
+    ] {
+        errors_for(arch, insn);
+    }
+}
+
+#[test]
+fn prediction_relocations_keep_the_instruction_bits() {
+    let src = "beq+ ext\nbne- ext\nbeqa+ ext";
+    let asm = assemble_for("ppc603", src);
+    assert_eq!(
+        hex(&text_for("ppc603", src)),
+        "41 a2 00 00 40 82 00 00 41 a2 00 02"
+    );
+    assert_eq!(
+        asm.relocs
+            .iter()
+            .map(|r| (r.offset, r.kind))
+            .collect::<Vec<_>>(),
+        [(0, 11), (4, 11), (8, 7)]
+    );
+}

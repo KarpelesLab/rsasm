@@ -36,6 +36,11 @@ pub(super) fn selected(state: &ArchState) -> Option<&'static str> {
         .copied()
 }
 
+/// e500mc and the generic modern targets use the two-bit AT field.
+pub(super) fn legacy_prediction(state: &ArchState) -> bool {
+    !matches!(selected(state), None | Some("e500mc"))
+}
+
 pub(super) fn supports_extra_sprg(state: &ArchState) -> bool {
     matches!(
         selected(state),

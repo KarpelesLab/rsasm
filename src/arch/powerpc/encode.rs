@@ -74,6 +74,8 @@ pub struct Encoder<'c, 'a> {
     /// knows how to rewrite, which it recognises by their exact encoding.
     mnemonic: &'static str,
     suffixed: bool,
+    /// A trailing plus requests taken, a minus requests not taken.
+    prediction: Option<bool>,
 }
 
 impl<'c, 'a> Encoder<'c, 'a> {
@@ -86,7 +88,13 @@ impl<'c, 'a> Encoder<'c, 'a> {
             failed: false,
             mnemonic: "",
             suffixed: false,
+            prediction: None,
         }
+    }
+
+    pub(super) fn prediction(mut self, prediction: Option<bool>) -> Self {
+        self.prediction = prediction;
+        self
     }
 
     /// Encodes one instruction, or reports why it cannot be encoded.
@@ -108,6 +116,9 @@ impl<'c, 'a> Encoder<'c, 'a> {
         let groups = self.split_operands(r.def, ops, span)?;
         for (f, group) in groups {
             self.field(f, group);
+        }
+        if !self.failed && (self.prediction.is_some() || r.def.ops.first() == Some(&F::Bo)) {
+            self.branch_options(span)?;
         }
         if !self.failed && matches!(self.mnemonic, "lswi" | "lswx") {
             let rt = (self.word >> RT) & 31;
@@ -159,12 +170,18 @@ impl<'c, 'a> Encoder<'c, 'a> {
         let short = full.saturating_sub(1);
         let pat = if ops.len() == full {
             def.ops
+        } else if def.flags & (OPT1 | OPTL) == OPT1 | OPTL && ops.len() < full {
+            // Conditional LR/CTR aliases take either zero operands,
+            // a condition field, or a field followed by BH.
+            &def.ops[..ops.len()]
         } else if ops.len() == short && def.flags & OPT1 != 0 {
             def.ops.split_first().map_or(&[][..], |(_, rest)| rest)
         } else if ops.len() == short && def.flags & OPTL != 0 {
             def.ops.split_last().map_or(&[][..], |(_, rest)| rest)
         } else {
-            let want = if def.flags & (OPT1 | OPTL) != 0 {
+            let want = if def.flags & (OPT1 | OPTL) == OPT1 | OPTL {
+                format!("0 to {full}")
+            } else if def.flags & (OPT1 | OPTL) != 0 {
                 format!("{short} or {full}")
             } else {
                 full.to_string()
@@ -1165,6 +1182,74 @@ impl<'c, 'a> Encoder<'c, 'a> {
         });
     }
 
+    /// Validate BO and apply a static prediction after BO/BI/BH are in
+    /// place. Classic PowerPC uses the low bit of BO to invert the default
+    /// prediction. POWER4 and later use two bits to specify it directly.
+    fn branch_options(&mut self, span: Span) -> Option<()> {
+        let xl = self.word >> 26 == 19;
+        let xo = (self.word >> 1) & 1023;
+        if !(self.word >> 26 == 16 || xl && matches!(xo, 16 | 528)) {
+            self.cx
+                .error(span, "prediction suffix requires a conditional branch");
+            return None;
+        }
+        let bo = (self.word >> RT) & 31;
+        let classic = super::classic::legacy_prediction(self.cx.state);
+        let legacy_bo = matches!(bo, 0..=5 | 8..=13 | 16..=20);
+        let modern_bo = matches!(bo, 0 | 2 | 4 | 6..=8 | 10 | 12 | 14..=16 | 18 | 20 | 24..=27);
+        let cpu = super::classic::selected(self.cx.state);
+        if !(legacy_bo && cpu != Some("e500mc") || modern_bo && !classic) {
+            self.cx.error(span, "reserved conditional branch BO value");
+            return None;
+        }
+        if xl && xo == 528 && bo & 4 == 0 {
+            self.cx
+                .error(span, "a branch to CTR cannot also decrement CTR");
+            return None;
+        }
+        let Some(taken) = self.prediction else {
+            return Some(());
+        };
+        if matches!(cpu, Some("pwr" | "pwr2")) {
+            self.cx.error(span, "POWER has no static prediction suffix");
+            return None;
+        }
+        if bo == 20 {
+            self.cx.error(
+                span,
+                "an unconditional branch cannot take a prediction suffix",
+            );
+            return None;
+        }
+        let bits = if classic {
+            // For a numeric BO the low bit can already be set. Override
+            // it so an explicit minus always requests fall-through.
+            self.word &= !(1 << RT);
+            u64::from(taken)
+        } else {
+            let a = match bo {
+                4 | 6 | 7 | 12 | 14 | 15 => 2,
+                16 | 18 | 24..=27 => 8,
+                _ => {
+                    self.cx.error(
+                        span,
+                        "this BO has no static prediction field on POWER4 and later",
+                    );
+                    return None;
+                }
+            };
+            let requested = a | u64::from(taken);
+            if bo & (a | 1) != 0 && bo & (a | 1) != requested {
+                self.cx
+                    .error(span, "branch prediction suffix conflicts with BO");
+                return None;
+            }
+            requested
+        };
+        self.word |= bits << RT;
+        Some(())
+    }
+
     /// A branch target. The fixup covers the whole instruction word, since the
     /// AA and LK bits share the displacement field's bytes.
     ///
@@ -1194,6 +1279,8 @@ impl<'c, 'a> Encoder<'c, 'a> {
         };
         let (scatter, rel, abs): (fn(u64, i64) -> u64, u32, u32) = if bits == 26 {
             (i_form, reloc::REL24, reloc::ADDR24)
+        } else if self.prediction.is_some() && super::classic::legacy_prediction(self.cx.state) {
+            (predicted_b_form, reloc::REL14, reloc::ADDR14)
         } else {
             (b_form, reloc::REL14, reloc::ADDR14)
         };
@@ -1589,6 +1676,14 @@ fn i_form(word: u64, v: i64) -> u64 {
 /// fields above it survive as well.
 fn b_form(word: u64, v: i64) -> u64 {
     (word & 0xffff_0003) | (((v >> 2) as u64 & 0x3fff) << 2)
+}
+
+/// Book E static prediction is the sign of BD XOR the Y bit. Keep the
+/// forward prediction in the instruction until layout determines the sign.
+/// An unresolved symbol retains the forward encoding and ordinary REL14 or
+/// ADDR14 relocation, matching GNU as.
+fn predicted_b_form(word: u64, v: i64) -> u64 {
+    b_form(word ^ (u64::from(v < 0) << RT), v)
 }
 
 /// What a relocation modifier does to a 16-bit field.

@@ -342,12 +342,25 @@ impl Architecture for PowerPc {
     }
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
-        let mnemonic = cx.name(req.mnemonic).to_ascii_lowercase();
-        let Some(resolved) =
-            classic::lookup(cx.state, &mnemonic, req.cursor().split_commas().len())
-        else {
+        // A sign touching a branch mnemonic is a prediction suffix.
+        // Whitespace leaves it on the operand as an ordinary unary sign.
+        let mut cur = req.cursor();
+        let head = cur.peek();
+        let prediction = if !head.preceded_by_space
+            && (head.is_punct(Punct::Plus) || head.is_punct(Punct::Minus))
+            && cx.name(req.mnemonic).starts_with('b')
+        {
+            cur.advance();
+            Some(head.is_punct(Punct::Plus))
+        } else {
+            None
+        };
+
+        let ops = operand::parse_list(cx, &cur)?;
+        let mnemonic = cx.name(req.mnemonic);
+        let Some(resolved) = classic::lookup(cx.state, mnemonic, ops.len()) else {
             let message = if let Some(model) = classic::selected(cx.state)
-                && classic::known(&mnemonic)
+                && classic::known(mnemonic)
             {
                 format!("`{mnemonic}` is not available on {model}")
             } else {
@@ -357,22 +370,6 @@ impl Architecture for PowerPc {
             return None;
         };
 
-        // `beq+`/`bne-` are static branch hints. The lexer splits the sign off
-        // the mnemonic, where it would otherwise be read as a unary plus on
-        // the first operand and silently ignored.
-        let cur = req.cursor();
-        let head = cur.peek();
-        if !head.preceded_by_space
-            && (head.is_punct(Punct::Plus) || head.is_punct(Punct::Minus))
-            && mnemonic.starts_with('b')
-        {
-            cx.error(
-                req.mnemonic_span.to(head.span),
-                "static branch prediction hints (`+`/`-`) are not supported",
-            );
-            return None;
-        }
-
         if resolved.def.flags & insn::P64 != 0 && cx.state.bits < 64 {
             cx.error(
                 req.mnemonic_span,
@@ -381,8 +378,9 @@ impl Architecture for PowerPc {
             return None;
         }
 
-        let ops = operand::parse_list(cx, &cur)?;
-        let variant = encode::Encoder::new(cx, self.endian()).encode(&resolved, &ops, req.span)?;
+        let variant = encode::Encoder::new(cx, self.endian())
+            .prediction(prediction)
+            .encode(&resolved, &ops, req.span)?;
         // A prefixed instruction may not straddle a 64-byte boundary, where
         // the two words could land on different pages. Both references pad
         // one that would with a no-op in front, and give the section the

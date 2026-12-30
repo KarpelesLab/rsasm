@@ -235,8 +235,17 @@ to another architecture clears the stack.
 
 For SPE memory instructions the displacement is in bytes. A doubleword
 load such as `evldd 6,24(7)` uses a five-bit scaled field and accepts
-multiples of eight from 0 through 248. VLE and static branch prediction
-suffixes (`beq+`, `bne-`) are outside these profiles.
+multiples of eight from 0 through 248.
+
+On conditional branches, append `+` for likely taken or `-` for likely
+fall-through. Leave a space before a signed displacement, as in
+`beq+ -8`. For the [classic PowerPC prediction bit](https://www.nxp.com/docs/en/user-guide/BOOK_EUM.pdf#page=65)
+rsasm uses the sign of the final displacement. Unresolved targets get
+the forward prediction and the ordinary `REL14` or `ADDR14` relocation,
+as in GNU as. The generic PowerPC targets and `e500mc` use the newer
+two-bit prediction, independent of the branch direction. The original
+`power` and `power2` targets reject prediction suffixes. Branches to LR
+or CTR accept the optional BH field, as in `beqctr+ cr2,1`.
 
 ## Verification
 

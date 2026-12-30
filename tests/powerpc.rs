@@ -648,7 +648,7 @@ fn out_of_range_and_misaligned_values_are_diagnosed() {
         ("cmplwi 3, -1\n", "must be 0 to 65535"),
         ("mfspr 3, 2000\n", "must be 0 to 1023"),
         ("mtcrf 256, 3\n", "must be 0 to 255"),
-        ("beq+ 0\n", "hints"),
+        ("b+ 0\n", "conditional branch"),
     ];
     for (src, needle) in cases {
         let msg = errors_for("powerpc64", src);
