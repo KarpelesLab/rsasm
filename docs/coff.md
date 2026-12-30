@@ -39,6 +39,9 @@ What the source can say:
   addresses, `.secrel32` and `@SECREL32`, and `.secidx`
 - [i386 SafeSEH](#i386-safeseh) registrations with `.safeseh` and
   four-byte COFF symbol indices with `.symidx` on all three machines
+- Extended relocation counts on sections with 65,535 or more relocations.
+  The first relocation stores the count including itself, and the section
+  carries `IMAGE_SCN_LNK_NRELOC_OVFL`.
 - x86-64 unwind data: `.seh_proc`, `.seh_pushreg`, `.seh_stackalloc`,
   `.seh_setframe`, `.seh_savereg`, `.seh_savexmm`, `.seh_pushframe`,
   `.seh_handler`, `.seh_handlerdata`, `.seh_endprologue` and `.seh_endproc`

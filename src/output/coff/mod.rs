@@ -41,6 +41,7 @@ pub(crate) const SCN_LNK_INFO: u32 = 0x0000_0200;
 pub(crate) const SCN_LNK_REMOVE: u32 = 0x0000_0800;
 pub(crate) const SCN_LNK_COMDAT: u32 = 0x0000_1000;
 pub(crate) const SCN_ALIGN_MASK: u32 = 0x00f0_0000;
+const SCN_LNK_NRELOC_OVFL: u32 = 0x0100_0000;
 pub(crate) const SCN_MEM_DISCARDABLE: u32 = 0x0200_0000;
 pub(crate) const SCN_MEM_SHARED: u32 = 0x1000_0000;
 pub(crate) const SCN_MEM_EXECUTE: u32 = 0x2000_0000;
@@ -600,6 +601,15 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             0
         } else {
             let at = buf.len() as u32;
+            // PE/COFF 4.1. LLVM uses the extended form at 0xffff
+            // itself. The count includes this extra relocation.
+            if s.relocs.len() >= u16::MAX as usize {
+                let count = u32::try_from(s.relocs.len() + 1).map_err(|_| {
+                    OutputError::Unsupported(format!("too many relocations in `{}`", s.name))
+                })?;
+                buf.u32(count);
+                buf.zeros(6);
+            }
             for r in &s.relocs {
                 buf.u32(r.offset as u32);
                 buf.u32(
@@ -659,16 +669,13 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         hdr.u32(*data_at);
         hdr.u32(*reloc_at);
         hdr.u32(0); // PointerToLineNumbers
-        if s.relocs.len() > u16::MAX as usize {
-            return Err(OutputError::Unsupported(format!(
-                "section `{}` has {} relocations, more than a COFF section header can count",
-                s.name,
-                s.relocs.len()
-            )));
-        }
-        hdr.u16(s.relocs.len() as u16);
+        hdr.u16(s.relocs.len().min(u16::MAX as usize) as u16);
         hdr.u16(0); // NumberOfLinenumbers
-        hdr.u32(s.characteristics);
+        hdr.u32(if s.relocs.len() >= u16::MAX as usize {
+            s.characteristics | SCN_LNK_NRELOC_OVFL
+        } else {
+            s.characteristics
+        });
     }
     buf.out[..hdr.out.len()].copy_from_slice(&hdr.out);
     Ok(buf.out)

@@ -202,6 +202,36 @@ fn coff_symbol_indices_follow_relaxation_and_retain_private_labels() {
 }
 
 #[test]
+fn coff_relocation_overflow_counts_the_leading_record() {
+    // Check the cutover in a single assembly. Each relocation is 10 bytes.
+    let mut src = ".long ext\n".repeat(65_534);
+    src.push_str(".data\n");
+    src.push_str(&".long ext\n".repeat(65_535));
+    src.push_str(".section .rdata,\"dr\"\n");
+    src.push_str(&".long ext\n".repeat(65_536));
+    let b = coff("i386", &src);
+    for (section, count) in [(0, 65_534), (1, 65_535), (3, 65_536)] {
+        let h = 20 + section * 40;
+        let mut at = u32at(&b, h + 24) as usize;
+        let overflow = count >= 65_535;
+        assert_eq!(u32at(&b, h + 36) & 0x0100_0000 != 0, overflow);
+        assert_eq!(u16at(&b, h + 32) as usize, count.min(65_535));
+        let aux = u32at(&b, 8) as usize + 18 * (section * 2 + 1);
+        assert_eq!(u16at(&b, aux + 4) as usize, count.min(65_535));
+        if overflow {
+            assert_eq!(u32at(&b, at) as usize, count + 1);
+            assert_eq!(&b[at + 4..at + 10], &[0; 6]);
+            at += 10;
+        }
+        for i in [0, count - 1] {
+            assert_eq!(u32at(&b, at + i * 10) as usize, i * 4);
+            assert_eq!(u32at(&b, at + i * 10 + 4), 8);
+            assert_eq!(u16at(&b, at + i * 10 + 8), 6);
+        }
+    }
+}
+
+#[test]
 fn a_hello_world_for_x86_64_matches_llvm_mc() {
     // llvm-mc -triple=x86_64-windows-msvc -filetype=obj
     let src = r#"        .text
