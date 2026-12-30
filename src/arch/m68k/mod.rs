@@ -56,6 +56,11 @@ pub(crate) const M68020UP: u32 = f::M68020 | f::M68030 | f::M68040 | f::M68060;
 /// The CPUs with a 32-bit `BRA`.
 pub(crate) const LONG_BRANCH: u32 = M68020UP | f::CPU32 | f::FIDO_A | f::MCFISA_B;
 
+// The binutils table has one EMAC bit for both revisions. The ColdFire
+// PRM, rev. 3, identifies ISA_C with EMAC_B as the first implementation
+// of the dual-accumulator instructions. Preserve the ordinary EMAC ELF flag.
+const EMAC_B: u32 = 1 << 31;
+
 /// The CPUs with a 32-bit branch on condition `cond`, 0 being `bra`.
 pub(crate) fn long_branches(cond: u8) -> u32 {
     if cond == 0 {
@@ -232,6 +237,9 @@ fn resolve_cpu(name: &str) -> Option<Cpu> {
         let d = definitions().find(|c| c.name == bare)?;
         (d.name, d.arch, d.ctrl)
     };
+    if arch & f::MCFISA_C != 0 && arch & f::MCFEMAC != 0 {
+        arch |= EMAC_B;
+    }
     let mut off = 0;
     for ext in parts {
         let (neg, ext) = match ext.strip_prefix("no-") {
@@ -254,6 +262,13 @@ fn resolve_cpu(name: &str) -> Option<Cpu> {
             "mac" if neg => f::MCFMAC | f::MCFEMAC,
             "mac" => f::MCFMAC,
             "emac" => f::MCFEMAC,
+            "emac-b" | "emacb" if arch & f::MCFISA_A != 0 => {
+                if neg {
+                    EMAC_B
+                } else {
+                    EMAC_B | f::MCFEMAC
+                }
+            }
             _ => return None,
         };
         if neg {
@@ -263,6 +278,12 @@ fn resolve_cpu(name: &str) -> Option<Cpu> {
         }
     }
     arch &= !off;
+    if arch & f::MCFEMAC == 0 {
+        arch &= !EMAC_B;
+    } else {
+        // EMAC supersedes the original MAC, including in the ELF flags.
+        arch &= !f::MCFMAC;
+    }
     // `float` is whichever of the two FPUs the CPU can have.
     if arch & (f::CFLOAT | f::M68881) == f::CFLOAT | f::M68881 {
         arch ^= if arch & (f::M68K_MASK & !f::M68881) != 0 {

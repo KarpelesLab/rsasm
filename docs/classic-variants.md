@@ -146,6 +146,24 @@ low accumulator-select bit in the opcode. Bits 7 and 6 in the extension
 word select register halves for word operands. rsasm clears both for
 long operands. For V4e, select `no-div` to disable hardware divide.
 
+The four dual-accumulator operations require EMAC revision B. Chapter 6
+of the manual defines them separately from the original EMAC. The two
+destinations can independently add or subtract the scaled product.
+
+```asm
+        maaac.l d1,d2,acc1,acc3
+        masac.w a0.u,d3.l,<<,acc2,acc0
+        msaac.w d5.l,a4.u,>>,acc3,acc1
+        mssac.l a6,a7,acc0,acc2
+```
+
+Following the manual's instruction summary, rsasm assumes revision B on
+ISA C parts with EMAC, such as `mcf54451`. Check the unit revision for your
+hardware. Use `,emac-b` to enable it explicitly or `,no-emac-b` to disable
+dual accumulation while keeping the other EMAC operations. For example,
+`-a mcf54451,no-emac-b` accepts `mac.l d1,d2,acc3` and rejects `maaac.l`.
+vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
+
 ### Apollo AC68080
 
 `68080`, `ac68080` and `apollo68080` select the common 68040, 68060 and

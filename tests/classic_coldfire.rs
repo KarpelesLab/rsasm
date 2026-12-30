@@ -1,4 +1,5 @@
-//! ColdFire MAC and EMAC encodings from m68k-elf-as 2.47.
+//! ColdFire MAC and EMAC encodings from the ColdFire Family Programmer's
+//! Reference Manual, rev. 3, and m68k-elf-as 2.47.
 #![cfg(feature = "m68k")]
 
 mod common;
@@ -17,6 +18,8 @@ fn coldfire_parts_and_option_flags() {
         ("cfv4e", 0x8065),
         ("mcf5208", 0x23),
         ("mcf5475", 0x8065),
+        ("cfv4,emac-b", 0x25),
+        ("mcf54451,no-emac-b", 0x26),
     ] {
         let a = arch::lookup(name).unwrap();
         assert_eq!(a.elf_flags(&a.initial_state()), flags, "{name}");
@@ -24,6 +27,52 @@ fn coldfire_parts_and_option_flags() {
         let mut state = m.initial_state();
         m.select_option(&mut state, CpuOption::Cpu, name).unwrap();
         assert_eq!(m.elf_flags(&state), flags, "{name}");
+    }
+}
+
+#[test]
+fn dual_accumulators_select_both_signs_and_both_destinations() {
+    // CFPRM ch. 6. The first accumulator straddles the two words. The
+    // primary and secondary signs are bits 8 and 1 of the extension.
+    let src = " maaac.l d1,d2,acc1,acc3\n masac.w a0.u,d3.l,<<,acc2,acc0\n \
+               msaac.w d5.l,a4.u,>>,acc3,acc1\n mssac.l a6,a7,acc0,acc2";
+    for cpu in ["mcf54451", "cfv3,emac-b", "isac,emacb"] {
+        assert_eq!(
+            hex(&text_dialect(cpu, Dialect::Motorola, src)),
+            "a4 81 08 0d a6 08 02 53 a8 c5 07 95 ae 4e 09 0b"
+        );
+    }
+    assert_eq!(
+        hex(&text_dialect(
+            "mcf54455",
+            Dialect::Gas,
+            "masacw %a0u,%d3l,#1,%acc2,%acc0\nmssacl %a6,%a7,%acc0,%acc2"
+        )),
+        "a6 08 02 53 ae 4e 09 0b"
+    );
+    for cpu in [
+        "68040",
+        "cfv2",
+        "cfv4",
+        "cfv3",
+        "54455,no-emac-b",
+        "54455,no-mac",
+    ] {
+        errors_dialect(cpu, Dialect::Motorola, " maaac.l d1,d2,acc1,acc3");
+    }
+    for tail in [
+        "acc1",
+        "#1,acc2",
+        "acc1,mask",
+        "macsr,acc1",
+        "acc0,acc4",
+        "(a4),d2,acc0,acc3",
+    ] {
+        errors_dialect(
+            "54455",
+            Dialect::Motorola,
+            &format!(" msaac.l d0,d1,{tail}"),
+        );
     }
 }
 

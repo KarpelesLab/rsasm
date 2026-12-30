@@ -6,7 +6,7 @@
 
 use super::encode::{self, EaCtx, Part, Sz};
 use super::operand::{self, Base, Mode, register_text};
-use super::{Cpu, f, reg};
+use super::{Cpu, EMAC_B, f, reg};
 use crate::arch::{AsmCtx, InsnRequest};
 use crate::lexer::{Punct, Token};
 use crate::section::Variant;
@@ -25,16 +25,41 @@ fn special(cx: &AsmCtx<'_>, piece: &[Token]) -> Option<u16> {
     })
 }
 
+struct Multiply {
+    long: bool,
+    subtract: bool,
+    second_subtract: Option<bool>,
+}
+
+fn operation(name: &str) -> Option<Multiply> {
+    let stem = name
+        .strip_suffix(['w', 'l'])
+        .map_or(name, |s| s.strip_suffix('.').unwrap_or(s));
+    let (subtract, second_subtract) = match stem {
+        "mac" => (false, None),
+        "msac" => (true, None),
+        "maaac" => (false, Some(false)),
+        "masac" => (false, Some(true)),
+        "msaac" => (true, Some(false)),
+        "mssac" => (true, Some(true)),
+        _ => return None,
+    };
+    Some(Multiply {
+        long: name.ends_with('l'),
+        subtract,
+        second_subtract,
+    })
+}
+
 pub(super) fn handles(cx: &AsmCtx<'_>, cpu: Cpu, name: &str, req: &InsnRequest<'_>) -> bool {
     match name {
-        "mac" | "macl" | "macw" | "mac.l" | "mac.w" | "msac" | "msac.l" | "msac.w" | "msacl"
-        | "msacw" | "movclr" | "movclr.l" | "movclrl" => true,
+        "movclr" | "movclr.l" | "movclrl" => true,
         "move" | "move.l" | "movel" if cpu.coldfire() => req
             .cursor()
             .split_commas()
             .iter()
             .any(|p| special(cx, p).is_some()),
-        _ => false,
+        _ => operation(name).is_some(),
     }
 }
 
@@ -53,16 +78,17 @@ pub(super) fn assemble(
     }
     let parts = req.cursor().split_commas();
     let before = cx.diags.error_count();
-    let out = if name.starts_with("mov") {
-        transfer(cx, cpu, &parts, name.starts_with("movclr"))
+    let out = if let Some(op) = operation(name) {
+        if op.second_subtract.is_some() && !cpu.has(EMAC_B) {
+            cx.error(
+                req.mnemonic_span,
+                format!("`{name}` needs ColdFire EMAC revision B"),
+            );
+            return None;
+        }
+        multiply(cx, cpu, &parts, op)
     } else {
-        multiply(
-            cx,
-            cpu,
-            &parts,
-            name.ends_with('l'),
-            name.starts_with("msac"),
-        )
+        transfer(cx, cpu, &parts, name.starts_with("movclr"))
     };
     if out.is_none() && cx.diags.error_count() == before {
         cx.error(
@@ -129,17 +155,36 @@ fn multiply(
     cx: &mut AsmCtx<'_>,
     cpu: Cpu,
     parts: &[&[Token]],
-    long: bool,
-    subtract: bool,
+    op: Multiply,
 ) -> Option<Vec<Variant>> {
     let [left, right, tail @ ..] = parts else {
         return None;
     };
+    let Multiply {
+        long,
+        subtract,
+        second_subtract,
+    } = op;
     let mut tail = tail;
     let (ry, uy) = gpr(cx, left, !long)?;
     let (rx, ux) = gpr(cx, right, !long)?;
     let mut ext = (u16::from(long) << 11) | (u16::from(subtract) << 8) | (ux << 7) | (uy << 6);
-    let acc = if let Some((last, rest)) = tail.split_last()
+    let acc = if let Some(sub) = second_subtract {
+        // CFPRM ch. 6. The secondary accumulator and its sign occupy
+        // extension bits 3..1. Bit 0 selects dual accumulation. Only
+        // the optional scale may precede the accumulator pair.
+        let [scale @ .., primary, secondary] = tail else {
+            return None;
+        };
+        let x = special(cx, primary)?;
+        let w = special(cx, secondary)?;
+        if scale.len() > 1 || x > 3 || w > 3 {
+            return None;
+        }
+        tail = scale;
+        ext |= (w << 2) | (u16::from(sub) << 1) | 1;
+        x
+    } else if let Some((last, rest)) = tail.split_last()
         && let Some(n) = special(cx, last)
     {
         if !cpu.has(f::MCFEMAC) || n > 3 {
