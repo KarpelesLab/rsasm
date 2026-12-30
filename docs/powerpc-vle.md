@@ -111,6 +111,6 @@ for these loads and stores as well.
 ## Verification
 
 Run `cargo test --test powerpc_vle` for the encoding and object tests.
-With the [cross assemblers](../tools/oracles) installed, run
+With the [cross assemblers](../tools/oracles/build.sh) installed, run
 `tools/xas-diff/run.sh ppcvle` to compare the 250 generated VLE
 forms, example programs and relocation cases against GNU as.
