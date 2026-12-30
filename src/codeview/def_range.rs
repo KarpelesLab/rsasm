@@ -4,17 +4,15 @@
 //! the time spent elsewhere. These are symbol records in a stream whose
 //! S_LOCAL, subsection header and lengths are supplied by the compiler.
 
-use super::{Assembler, Blob, Cursor, Pos, Punct, Span, SymbolId};
+use super::{Assembler, Blob, Cursor, MAX_RECORD, Pos, Punct, Span, SymbolId};
 
 const S_DEFRANGE_REGISTER: u64 = 0x1141;
 const S_DEFRANGE_FRAMEPOINTER_REL: u64 = 0x1142;
 const S_DEFRANGE_SUBFIELD_REGISTER: u64 = 0x1143;
 const S_DEFRANGE_REGISTER_REL: u64 = 0x1145;
 
-/// CodeView's MaxDefRange and MaxRecordLength. The latter also limits
-/// the gap count even if all the ranges together span very little code.
+/// CodeView's MaxDefRange, the most code one record can cover.
 const MAX_RANGE: u64 = 0xf000;
-const MAX_RECORD: usize = 0xff00;
 
 pub(super) struct DefRange {
     at: Pos,

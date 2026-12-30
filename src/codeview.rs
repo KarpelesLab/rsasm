@@ -28,12 +28,12 @@
 //!   table, so a file that is not in it has no offset to give and the
 //!   directive that wanted one is an error.
 //!
-//! Not written yet: the inline-site machinery (`.cv_inline_site_id`,
-//! `.cv_inline_linetable`), which re-attributes an inlinee's rows to the
-//! call site and encodes them as binary annotations, and the `.cv_fpo_*`
-//! frame data in `DEBUG_S_FRAMEDATA`.
+//! Inline locations reach the caller's table at the source position of
+//! the call. Their own mappings are compressed into binary annotations
+//! once layout has assigned instruction addresses.
 
 mod def_range;
+mod inline;
 
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
@@ -46,6 +46,9 @@ use crate::section::{Fixup, FixupKind, FragKind, SectionId};
 use crate::source::Span;
 use crate::symbol::SymbolId;
 use std::collections::BTreeMap;
+
+/// The maximum length of one CodeView symbol record, including its prefix.
+const MAX_RECORD: usize = 0xff00;
 
 /// `DEBUG_S_STRINGTABLE`.
 const SUB_STRINGTABLE: u64 = 0xf3;
@@ -112,13 +115,15 @@ struct Block {
     rows: Vec<Loc>,
 }
 
-/// A function id introduced by `.cv_func_id`.
+/// A function id introduced by `.cv_func_id` or `.cv_inline_site_id`.
 #[derive(Default)]
 struct Func {
     /// The section the first `.cv_loc` of this function was in; every later
     /// one has to be in the same.
     section: Option<SectionId>,
-    locs: Vec<Loc>,
+    /// Source-order extent of this function and all of its inlinees.
+    extent: std::ops::Range<usize>,
+    site: Option<inline::Site>,
 }
 
 /// What the `.cv_*` directives have recorded so far.
@@ -132,6 +137,10 @@ pub(crate) struct State {
     /// Where each string already in the table starts.
     offsets: std::collections::HashMap<Vec<u8>, u32>,
     funcs: BTreeMap<u32, Func>,
+    /// One stream shared by all functions. Only storing each row once
+    /// keeps deep inline chains from multiplying the number of rows.
+    locs: Vec<(u32, Loc)>,
+    inline_tables: Vec<inline::Table>,
     ranges: Vec<def_range::DefRange>,
     /// The fragment `.cv_stringtable` reserved for the table itself.
     strings_at: Option<Pos>,
@@ -151,6 +160,8 @@ impl Default for State {
             strings: vec![0],
             offsets: std::collections::HashMap::new(),
             funcs: BTreeMap::new(),
+            locs: Vec::new(),
+            inline_tables: Vec::new(),
             ranges: Vec::new(),
             strings_at: None,
             checksums: None,
@@ -212,14 +223,12 @@ impl Assembler {
             ".cv_def_range" => {
                 self.cv_def_range(cur, span);
             }
-            ".cv_inline_site_id" | ".cv_inline_linetable" => self.diags.error(
-                span,
-                format!(
-                    "`{name}` describes an inlined call site, which rsasm does not write yet: \
-                     its rows belong to the caller's line table under the call site's own \
-                     position, encoded as binary annotations"
-                ),
-            ),
+            ".cv_inline_site_id" => {
+                self.cv_inline_site_id(cur, span);
+            }
+            ".cv_inline_linetable" => {
+                self.cv_inline_linetable(cur, span);
+            }
             _ if name.starts_with(".cv_fpo_") => self.diags.error(
                 span,
                 format!(
@@ -356,11 +365,14 @@ impl Assembler {
             );
             return;
         }
-        // The first `.cv_loc` of a function pins the section its rows are
-        // measured in, since the subsection has one start to relocate.
-        let section = self.cur;
-        if let Some(f) = self.coff.cv.funcs.get(&func)
-            && f.section.is_some_and(|pinned| pinned != section)
+        // The outermost function pins the section for the entire chain.
+        let mut root = func;
+        while let Some(site) = self.coff.cv.funcs[&root].site {
+            root = site.parent;
+        }
+        if self.coff.cv.funcs[&root]
+            .section
+            .is_some_and(|sec| sec != self.cur)
         {
             self.diags.error(
                 span,
@@ -368,16 +380,27 @@ impl Assembler {
             );
             return;
         }
-        let pos = self.dwarf_pos();
-        if let Some(f) = self.coff.cv.funcs.get_mut(&func) {
-            f.section = Some(section);
-            f.locs.push(Loc {
-                pos,
-                file: file as u32,
-                line,
-                column: column as u16,
-                is_stmt,
-            });
+        let loc = Loc {
+            pos: self.dwarf_pos(),
+            file: file as u32,
+            line,
+            column: column as u16,
+            is_stmt,
+        };
+        let cv = &mut self.coff.cv;
+        let i = cv.locs.len();
+        cv.locs.push((func, loc));
+        let mut id = func;
+        while let Some(f) = cv.funcs.get_mut(&id) {
+            f.section = Some(self.cur);
+            if f.extent.is_empty() {
+                f.extent.start = i;
+            }
+            f.extent.end = i + 1;
+            let Some(site) = f.site else {
+                break;
+            };
+            id = site.parent;
         }
     }
 
@@ -398,13 +421,7 @@ impl Assembler {
         let Some(end) = self.cv_comma_symbol(cur) else {
             return;
         };
-        let rows: Vec<Loc> = self
-            .coff
-            .cv
-            .funcs
-            .get(&func)
-            .map(|f| f.locs.clone())
-            .unwrap_or_default();
+        let rows = self.coff.cv.line_rows(func);
         let have_columns = rows.iter().any(|l| l.column != 0);
         // Each run of rows that share a file is one block, so a file that
         // comes back gets a block of its own.
@@ -640,7 +657,11 @@ impl Assembler {
     /// the instructions they describe have reached their final sizes.
     pub(crate) fn emit_codeview_records(&mut self) -> bool {
         let ranges = std::mem::take(&mut self.coff.cv.ranges);
-        let changed = !ranges.is_empty();
+        let tables = std::mem::take(&mut self.coff.cv.inline_tables);
+        let changed = !ranges.is_empty() || !tables.is_empty();
+        for table in tables {
+            self.emit_cv_inline_table(table);
+        }
         for range in ranges {
             self.emit_cv_def_range(range);
         }
@@ -809,7 +830,7 @@ impl Assembler {
     /// parent as the id plus one, so the largest id has no room for a child.
     fn cv_func_number(&mut self, cur: &mut Cursor<'_>, span: Span) -> Option<u32> {
         let id = self.cv_int(cur, "function id")?;
-        if id >= u32::MAX as i64 {
+        if !(0..i64::from(u32::MAX)).contains(&id) {
             self.diags
                 .error(span, "expected function id within range [0, UINT_MAX)");
             return None;

@@ -649,20 +649,10 @@ fn codeview_refusals_follow_llvm_mc() {
     }
 }
 
-/// The two families of `.cv_*` directive rsasm does not write yet say so
-/// rather than assembling into a stream that is missing what they described.
 #[test]
-fn codeview_families_rsasm_does_not_write_are_refused() {
-    for (src, want) in [
-        (
-            ".cv_file 1 \"a.c\"\n.cv_func_id 0\n.cv_inline_site_id 1 within 0 inlined_at 1 7 3\n",
-            "inlined call site",
-        ),
-        (".cv_fpo_proc f 8\n", "i386 frame"),
-    ] {
-        let e = errors("x86-64", Format::Coff, src);
-        assert!(e.contains(want), "{src}\n{e}");
-    }
+fn codeview_fpo_is_specific_to_i386() {
+    let e = errors("x86-64", Format::Coff, ".cv_fpo_proc f 8\n");
+    assert!(e.contains("i386 frame"), "{e}");
 }
 
 #[test]
@@ -874,6 +864,124 @@ fn codeview_rejects_invalid_locations_and_ranges() {
     ] {
         let src = format!("a: nop\nb: ret\nc:\n.data\ndata:\n.cv_def_range {args}\n");
         let msg = errors("x86-64", Format::Coff, &src);
+        assert!(msg.contains(want), "{src}\n{msg}");
+    }
+}
+
+#[test]
+fn inline_sites_project_nested_calls_into_their_callers() {
+    let b = codeview_case("x86-64", "nested inline sites with file changes and gaps");
+    let (s, reloc) = codeview_stream(&b);
+    assert_eq!(u32at(s, 8), 64);
+    assert_eq!(u16at(s, 12), 30);
+    // In the first site, count the nested call once. Change files using
+    // checksum table offsets 32 and 24. Close and reopen across the gap.
+    assert_eq!(
+        &s[28..44],
+        &[
+            11, 1, 11, 0x21, 5, 32, 11, 0x45, 4, 2, 5, 24, 11, 0x31, 4, 2,
+        ]
+    );
+    assert_eq!(u16at(s, 44), 22);
+    // The nested site starts two bytes in and steps back one source line.
+    assert_eq!(&s[60..68], &[11, 2, 11, 0x32, 4, 3, 0, 0]);
+
+    let table = &s[76..];
+    assert_eq!(u32at(table, 0), 0xf2);
+    assert_eq!(u32at(table, 16), 13);
+    assert_eq!(u32at(table, 24), 5);
+    for (i, (addr, line, col)) in [
+        (0, 0x8000_0007, 1),
+        (1, 8, 3),
+        (9, 9, 0),
+        (10, 8, 3),
+        (12, 10, 0),
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(u32at(table, 32 + i * 8), *addr);
+        assert_eq!(u32at(table, 36 + i * 8), *line);
+        assert_eq!(u16at(table, 72 + i * 4), *col);
+    }
+    assert_eq!(reloc.len(), 2);
+    assert_eq!(u32at(&reloc[0], 0), 84);
+    assert_eq!(u32at(&reloc[1], 0), 88);
+}
+
+#[test]
+fn inline_annotations_compress_operands_after_layout() {
+    let b = codeview_case(
+        "x86-64",
+        "inline annotations with forward labels and no caller rows",
+    );
+    let (s, _) = codeview_stream(&b);
+    assert_eq!(&s[..9], &[6, 0x80, 0x80, 3, 20, 11, 0x51, 4, 1]);
+
+    let b = coff(
+        "x86-64",
+        concat!(
+            ".cv_file 1 \"a.c\"\n.cv_func_id 0\n.cv_inline_site_id 1 within 0 inlined_at 1 3\n",
+            "f: jmp end\n.space 128\n.cv_loc 1 1 8193 0\n.space 16384\nend:\n",
+            ".section .debug$S,\"dr\"\n.cv_inline_linetable 1 1 1 f end\n",
+        ),
+    );
+    let (s, _) = codeview_stream(&b);
+    // Line +8192, code +133 (the jump grew to five bytes), length 16384.
+    assert_eq!(
+        s,
+        &[6, 0xc0, 0, 0x40, 0, 3, 0x80, 0x85, 4, 0xc0, 0, 0x40, 0]
+    );
+}
+
+#[test]
+fn inline_records_check_parents_files_and_function_bounds() {
+    let prefix = ".cv_file 1 \"a\"\n.cv_file 2 \"b\"\n.cv_func_id 0\n";
+    let site = ".cv_inline_site_id 1 within 0 inlined_at 1 8 3\n";
+    for (src, want) in [
+        (
+            ".cv_inline_site_id 1 within 1 inlined_at 1 7",
+            "parent function id",
+        ),
+        (
+            ".cv_inline_site_id 0 within 0 inlined_at 1 7",
+            "already allocated",
+        ),
+        (
+            ".cv_inline_site_id 1 within 0 inlined_at 4 7",
+            "unassigned file",
+        ),
+        (".cv_inline_site_id 1 within 0 inlined_at 1", "line number"),
+        (".cv_inline_site_id 1 0 1 7", "within"),
+        (".cv_inline_site_id 1 within 0 at 1 7", "inlined_at"),
+    ] {
+        let msg = errors("x86-64", Format::Coff, &format!("{prefix}{src}\n"));
+        assert!(msg.contains(want), "{src}\n{msg}");
+    }
+    for (src, want) in [
+        (
+            "f: nop\ne:\n.cv_inline_linetable 1 4 7 f e",
+            "unassigned file",
+        ),
+        (
+            "f: nop\ne:\n.cv_inline_linetable 2 1 7 f e",
+            "not introduced",
+        ),
+        (
+            ".cv_loc 1 1 7\nnop\nf: ret\ne:\n.cv_inline_linetable 1 1 7 f e",
+            "outside",
+        ),
+        (
+            "f: .cv_loc 1 2 7\nret\ne:\n.cv_inline_linetable 1 1 7 f e",
+            "cv_filechecksums",
+        ),
+        (
+            "f: .cv_loc 1 1 400000000\nret\ne:\n.cv_inline_linetable 1 1 7 f e",
+            "29 bits",
+        ),
+        (".cv_loc 1 1 7\n.data\n.cv_loc 0 1 8", "same section"),
+    ] {
+        let msg = errors("x86-64", Format::Coff, &format!("{prefix}{site}{src}\n"));
         assert!(msg.contains(want), "{src}\n{msg}");
     }
 }

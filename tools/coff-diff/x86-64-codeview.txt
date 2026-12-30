@@ -318,3 +318,72 @@ fend:
 .Lend:
         .section .debug$S,"dr"
         .cv_def_range .Lstart .Lnext .Lnext .Lend, reg, 16+1
+=== nested inline sites with file changes and gaps
+        .cv_file 1 "main.c" "00112233445566778899aabbccddeeff" 1
+        .cv_file 2 "helper.h"
+        .cv_file 3 "detail.h"
+        .cv_func_id 0
+        .cv_inline_site_id 1 within 0 inlined_at 1 8 3
+        .cv_inline_site_id 2 within 1 inlined_at 2 11 7
+        .text
+f:
+        .cv_loc 0 1 7 1 is_stmt 1
+        nop
+        .cv_loc 1 2 10 1
+        nop
+        .cv_loc 2 3 20 1
+        .space 2
+        .cv_loc 2 3 19 1
+        .space 3
+        .cv_loc 1 3 13 1
+        .space 2
+        .cv_loc 0 1 9 0
+        nop
+        .cv_loc 1 2 12 0
+        .space 2
+        .cv_loc 0 1 10 0
+        ret
+.Lend:
+        .section .debug$S,"dr"
+        .long 4
+        .long 0xf1
+        .long .Lfinish-.Lbegin
+.Lbegin:
+        .short .Ldone1-.Lrec1
+.Lrec1:
+        .short 0x114d
+        .long 0, 0, 4098
+        .cv_inline_linetable 1 2 10 f .Lend
+        .p2align 2, 0
+.Ldone1:
+        .short .Ldone2-.Lrec2
+.Lrec2:
+        .short 0x114d
+        .long 0, 0, 4099
+        .cv_inline_linetable 2 3 20 f .Lend
+        .p2align 2, 0
+.Ldone2:
+        .short 2, 0x114e
+        .short 2, 0x114e
+.Lfinish:
+        .cv_linetable 0, f, .Lend
+        .cv_filechecksums
+        .cv_stringtable
+=== inline annotations with forward labels and no caller rows
+        .section .debug$S,"dr"
+        .cv_inline_linetable 1 1 3 f .Lend
+        .text
+        .cv_file 1 "one.c"
+        .cv_func_id 0
+        .cv_inline_site_id 1 within 0 inlined_at 1 7
+f:
+        .space 20
+        .cv_loc 1 1 67 0
+        nop
+        .cv_loc 1 1 65 0
+        ret
+.Lend:
+        .section .debug$S,"dr"
+        .cv_linetable 0, f, .Lend
+        .cv_filechecksums
+        .cv_stringtable

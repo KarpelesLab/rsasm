@@ -62,21 +62,8 @@ What the source can say:
   [Debug information](debug.md). A function can carry both
   descriptions at once, `.seh_*` for the Windows unwinder and `.cfi_*` for a
   DWARF one, as it can in the mingw assembler
-- CodeView line and file information, which is what an MSVC-targeted
-  toolchain reads rather than DWARF: `.cv_file`, `.cv_func_id`, `.cv_loc`,
-  `.cv_linetable`, `.cv_filechecksums`, `.cv_filechecksumoffset`,
-  `.cv_string` and `.cv_stringtable` write the `DEBUG_S_LINES`,
-  `DEBUG_S_FILECHKSMS` and `DEBUG_S_STRINGTABLE` subsections of a `.debug$S`
-  stream. Each goes where its directive stands, in whatever section is
-  current, since that is the only thing that puts the subsections of a stream
-  in order; a line subsection names the function it describes with an
-  `IMAGE_REL_*_SECREL` and an `IMAGE_REL_*_SECTION` against its start and
-  holds each row's offset as a number the layout works out. A `.cv_loc` makes
-  its row where it stands rather than at the next instruction, as `.loc`
-  does, so two in a row make two rows at one address. llvm-mc is the only
-  reference here that writes any of this, since GNU as for mingw has no
-  `.cv_*` directive at all; see `src/codeview.rs`
-- [CodeView variable locations](#codeview-variable-locations) with `.cv_def_range`
+- [CodeView](#codeview) source mappings, inline call sites and variable
+  locations for MSVC-compatible tools.
 
 Backends choose relocations as ELF numbers, the one numbering all of them
 share, and name in a `reloc::RelocClass` what a number cannot say;
@@ -220,7 +207,55 @@ It relies on the programmer to match each directive to the instruction.
 handler's data follows the record. See Microsoft's
 [ARM64 exception handling ABI](https://learn.microsoft.com/cpp/build/arm64-exception-handling).
 
-## CodeView variable locations
+## CodeView
+
+The `.cv_*` directives write records in the current section at the position of
+each directive. A compiler normally selects `.section .debug$S,"dr"` and
+supplies the stream signature `.long 4`, symbol headers and type records
+in `.debug$T`. The assembler measures instruction offsets after relaxation.
+Use `llvm-readobj --codeview file.obj` to inspect the result.
+
+### Source files and lines
+
+- `.cv_file` assigns a file number, with an optional checksum and kind.
+  `.cv_filechecksums` emits the checksum table. `.cv_filechecksumoffset`
+  writes one file's byte offset in that table.
+- `.cv_string` adds a string and writes its offset. `.cv_stringtable`
+  emits the shared string table, including file names.
+- `.cv_func_id` introduces a function. `.cv_loc` records a row where the
+  directive stands, so consecutive directives can share an address.
+  `.cv_linetable id, start, end` emits the rows recorded so far as a
+  `DEBUG_S_LINES` subsection. A `SECREL` and `SECTION` relocation pair
+  refers to the start label.
+
+### Inline call sites
+
+Declare a distinct function ID for each call site. The parent after
+`within` must already exist and may itself be an inline site. The file,
+line and optional column after `inlined_at` give the caller's position.
+
+```asm
+        .cv_file 1 "main.c"
+        .cv_file 2 "helper.h"
+        .cv_func_id 0
+        .cv_inline_site_id 1 within 0 inlined_at 1 8 3
+f:
+        .cv_loc 1 2 10 1
+        nop
+        .cv_loc 0 1 9 1
+        ret
+.Lend:
+```
+
+Here `.cv_linetable 0, f, .Lend` attributes the first instruction to
+`main.c` line 8, column 3. Inside an `S_INLINESITE` record, write
+`.cv_inline_linetable 1 2 10 f .Lend` for the corresponding instructions in
+`helper.h`. These operands are the site ID, file and line of the inlinee's
+definition, and start and end labels of the enclosing function. The
+directive emits compressed binary annotations, including changes of file
+and separate code ranges if execution returns to the inlinee.
+
+### Variable locations
 
 In a `.debug$S` symbols subsection, follow a local variable's `S_LOCAL`
 record with one `.cv_def_range` per location. Each takes one or more
@@ -245,5 +280,4 @@ ordered, non-overlapping ranges in one section per directive.
 | `reg_rel` | Base register number, flags, signed byte offset from the base |
 
 The numbers are absolute expressions. Register numbers and flags fit 16 bits,
-and offsets fit 32 bits. The compiler supplies subsection and symbol headers
-and type records in `.debug$T`.
+and offsets fit 32 bits.
