@@ -15,6 +15,16 @@ use crate::cursor::Cursor;
 use crate::expr::{ExprKind, ExprRef};
 use crate::lexer::{Punct, TokKind, Token};
 use crate::source::Span;
+use std::borrow::Cow;
+
+/// Register names and size qualifiers usually already have their lookup spelling.
+fn lowercase(text: &str) -> Cow<'_, str> {
+    if text.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(text.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(text)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Mem {
@@ -420,7 +430,7 @@ impl OperandParser<'_, '_> {
             return None;
         };
         cur.advance();
-        let text = self.cx.interner.get(n).to_ascii_lowercase();
+        let text = lowercase(self.cx.interner.get(n));
         if text == "z" && !masked {
             if decor.zeroing {
                 self.cx.error(tok.span, "duplicate `{z}` decorator");
@@ -535,7 +545,7 @@ impl OperandParser<'_, '_> {
             return None;
         };
         cur.advance();
-        let text = self.cx.interner.get(n).to_ascii_lowercase();
+        let text = lowercase(self.cx.interner.get(n));
         match reg::lookup(&text) {
             Some(r) if r.class == RegClass::St => self.st_index(cur, r),
             Some(r) if self.cx.state.bits != 64 && r.only_64() => {
@@ -671,7 +681,7 @@ impl OperandParser<'_, '_> {
 
         // `dword ptr [...]`, or just `dword [...]` as NASM allows.
         if let TokKind::Ident(n) = cur.peek().kind {
-            let text = self.cx.interner.get(n).to_ascii_lowercase();
+            let text = lowercase(self.cx.interner.get(n));
             if let Some(sz) = size_keyword(&text) {
                 // Only a size keyword if what follows can start an operand;
                 // `byte` might legitimately be a symbol name. NASM makes the
@@ -722,8 +732,8 @@ impl OperandParser<'_, '_> {
             && self.cx.dialect == crate::lexer::Dialect::Nasm
             && let TokKind::Ident(n) = cur.peek().kind
         {
-            let text = self.cx.interner.get(n).to_ascii_lowercase();
-            let width = match text.as_str() {
+            let text = lowercase(self.cx.interner.get(n));
+            let width = match text.as_ref() {
                 "short" => Some(1),
                 "near" => Some(if self.cx.state.bits == 16 { 2 } else { 4 }),
                 _ => None,
@@ -743,7 +753,7 @@ impl OperandParser<'_, '_> {
 
         // A bare register.
         if let TokKind::Ident(n) = cur.peek().kind {
-            let text = self.cx.interner.get(n).to_ascii_lowercase();
+            let text = lowercase(self.cx.interner.get(n));
             // NASM spells x87 stack registers ST0 through ST7. Keep those
             // names available as symbols in the GNU syntaxes.
             if self.cx.dialect == crate::lexer::Dialect::Nasm
@@ -889,8 +899,8 @@ impl OperandParser<'_, '_> {
         // e.g. `[rel fs:x]`, `[fs:rel x]` or `[qword abs fs:x]`.
         let mut force_abs = false;
         while let TokKind::Ident(n) = cur.peek().kind {
-            let text = self.cx.interner.get(n).to_ascii_lowercase();
-            match text.as_str() {
+            let text = lowercase(self.cx.interner.get(n));
+            match text.as_ref() {
                 "abs" | "rel" if !m.rip_relative && !force_abs => {
                     force_abs = text == "abs";
                     m.rip_relative = !force_abs;
@@ -1057,7 +1067,7 @@ impl OperandParser<'_, '_> {
     ) -> Option<Option<ExprRef>> {
         // `reg` or `reg*scale`
         if let TokKind::Ident(n) = cur.peek().kind {
-            let text = self.cx.interner.get(n).to_ascii_lowercase();
+            let text = lowercase(self.cx.interner.get(n));
             if let Some(r) = reg::lookup_in_mode(&text, self.cx.state.bits) {
                 let tok = cur.advance();
                 if negated {
@@ -1184,7 +1194,7 @@ impl OperandParser<'_, '_> {
             && cur.nth(1).is_punct(Punct::Star)
             && let TokKind::Ident(n) = cur.nth(2).kind
         {
-            let text = self.cx.interner.get(n).to_ascii_lowercase();
+            let text = lowercase(self.cx.interner.get(n));
             if let Some(r) = reg::lookup_in_mode(&text, self.cx.state.bits) {
                 let tok = cur.peek();
                 if !matches!(v, 1 | 2 | 4 | 8) {

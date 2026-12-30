@@ -941,13 +941,14 @@ fn assemble_inner(
             prefixes.dfv = Some(found?);
         }
     }
-    let pieces = cur.split_commas();
     let relative = resolved
         .defs
         .iter()
         .any(|d| d.ops.first().is_some_and(|o| matches!(o, Op::Rel(_))));
-    let mut ops: Vec<Operand> = Vec::with_capacity(pieces.len());
-    for piece in &pieces {
+    // Most instructions have two operands. Stream comma-delimited spans
+    // directly into the parser instead of collecting a second vector.
+    let mut ops = Vec::with_capacity(if cur.is_empty() { 0 } else { 2 });
+    for piece in cur.comma_slices() {
         if piece.is_empty() {
             cx.error(req.span, "empty operand");
             return None;
@@ -1269,7 +1270,7 @@ fn assemble_inner(
         return None;
     }
     let matches = prefer_evex_when_required(matches, &ops, rounding.is_some());
-    let matches = prefer_apx_when_required(matches, &ops);
+    let mut matches = prefer_apx_when_required(matches, &ops);
 
     if deferred_mov {
         // Start with a zero-extending register write. Layout promotes it
@@ -1339,15 +1340,10 @@ fn assemble_inner(
         .ops
         .first()
         .is_some_and(|o| matches!(o, Op::Rel(_)));
-    let chosen: Vec<&Def> = if is_rel {
-        let mut v: Vec<&Def> = matches
-            .iter()
-            .copied()
-            .filter(|d| {
-                d.opsize == matches[0].opsize
-                    && d.ops.first().is_some_and(|o| matches!(o, Op::Rel(_)))
-            })
-            .collect();
+    let chosen = if is_rel {
+        let width = matches[0].opsize;
+        let v = &mut matches;
+        v.retain(|d| d.opsize == width && matches!(d.ops.first(), Some(Op::Rel(_))));
         v.sort_by_key(|d| d.ops[0].width());
         v.dedup_by_key(|d| d.ops[0].width());
         // `short`, `near` and a size keyword pin the displacement instead,
@@ -1383,13 +1379,13 @@ fn assemble_inner(
             }
             v.retain(|d| written(d) == w);
         }
-        v
+        v.as_slice()
     } else {
-        vec![matches[0]]
+        &matches[..1]
     };
 
     let mut variants = Vec::with_capacity(chosen.len());
-    for def in &chosen {
+    for def in chosen {
         variants.push(encode::encode(
             cx,
             encode::Target { bits, abi },

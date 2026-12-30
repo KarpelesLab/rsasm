@@ -289,6 +289,12 @@ pub fn encode(
     let roles = assign_roles(def, ops);
     let mut bytes: Vec<u8> = Vec::with_capacity(8);
     let mut fixups: Vec<Fixup> = Vec::new();
+    // Most instructions have zero fixups or one. A Fixup is much larger
+    // than the machine instruction, so avoid a default allocation of four.
+    let mut emit_fixup = |fixup| {
+        fixups.reserve_exact(1);
+        fixups.push(fixup);
+    };
     // Relaxable GOT and TLS relocations identify the prefix to rewrite.
     let mut prefix_len = 0;
     // REX2 names the opcode map in a bit of its own, so the `0F` escape byte
@@ -948,7 +954,7 @@ pub fn encode(
                 }
                 None => {
                     bytes.extend(std::iter::repeat_n(0u8, width as usize));
-                    fixups.push(Fixup {
+                    emit_fixup(Fixup {
                         offset,
                         expr: e,
                         kind: FixupKind::data(width).with_reloc(abi.abs(width).unwrap_or(0)),
@@ -1008,7 +1014,7 @@ pub fn encode(
                 if abi == reloc::Abi::I386 && width == 4 && names_got(cx, e) {
                     kind = got_distance(offset);
                 }
-                fixups.push(Fixup {
+                emit_fixup(Fixup {
                     offset,
                     expr: e,
                     kind,
@@ -1083,7 +1089,7 @@ pub fn encode(
         } else {
             FixupKind::data(4).with_reloc(abi.abs(4).unwrap_or(0))
         };
-        fixups.push(Fixup {
+        emit_fixup(Fixup {
             offset: offset as u32,
             expr: e,
             kind,
@@ -1112,7 +1118,7 @@ pub fn encode(
             4 if bits == 64 && !nasm => abi.plt32(),
             _ => abi.pcrel(width).unwrap_or(0),
         };
-        fixups.push(Fixup {
+        emit_fixup(Fixup {
             offset,
             expr: e,
             // The displacement is measured from the end of the instruction,
@@ -1128,7 +1134,7 @@ pub fn encode(
     // relocation covers no bytes and sits at the first byte of the
     // instruction, prefixes included, which is where GNU as puts it.
     if let Some(e) = tlsdesc_call {
-        fixups.push(Fixup {
+        emit_fixup(Fixup {
             offset: 0,
             expr: e,
             kind: FixupKind::data(0)
