@@ -431,3 +431,53 @@ fn malformed_8bit_input_never_panics() {
         }
     }
 }
+
+#[test]
+fn ca65_segment_address_size_and_symbol_declarations() {
+    for segment in [
+        ".zeropage",
+        ".segment \"ZEROPAGE\"",
+        ".segment \"CUSTOM\": zeropage",
+        ".segment \"CUSTOM\": ZP",
+        ".segment \"CUSTOM\": Direct",
+    ] {
+        let src =
+            format!("{segment}\nptr: .res 2\n.code\nalias=ptr+1\nlda ptr\nsta alias,x\nlda a:ptr");
+        let asm = assemble("6502", &src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(
+            hex(&asm.section_bytes(SectionId(0))),
+            "a5 07 95 08 ad 07 00"
+        );
+    }
+    for declaration in [".importzp", ".globalzp", ".exportzp"] {
+        let src = format!(
+            "{declaration} ptr,other\nlda ptr\nsta other\n.zeropage\nptr: .res 1\nother: .res 1"
+        );
+        let asm = assemble("6502", &src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(hex(&asm.section_bytes(SectionId(0))), "a5 04 85 05");
+    }
+    for src in [
+        "lda ptr\n.zeropage\nptr: .res 1",
+        ".segment \"zeropage\"\nptr: .res 1\n.code\nlda ptr",
+    ] {
+        let asm = assemble("6502", src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(hex(&asm.section_bytes(SectionId(0))), "ad 03 00");
+    }
+    errors("6502", ".zeropage\nptr: .res 1\n.code\nlda ptr+256");
+    errors("6502", ".zeropage\nptr: .res 1\n.code\nlda ptr\n.res 256");
+}

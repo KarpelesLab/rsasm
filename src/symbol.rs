@@ -88,6 +88,8 @@ pub struct Symbol {
     /// Named by `.local` before anything defined it, which makes a later
     /// `.comm` reserve the block in `.bss` rather than leave it common.
     pub(crate) declared_local: bool,
+    /// ca65 .importzp, .exportzp or .globalzp promised a zero-page address.
+    pub(crate) zero_page: bool,
 }
 
 impl Symbol {
@@ -176,6 +178,7 @@ impl SymbolTable {
             target_flags: 0,
             declared: false,
             declared_local: false,
+            zero_page: false,
         });
         self.by_name.insert(name, id);
         id
@@ -215,6 +218,7 @@ impl SymbolTable {
             target_flags: 0,
             declared: false,
             declared_local: false,
+            zero_page: false,
         })
     }
 
@@ -292,6 +296,7 @@ impl SymbolTable {
             target_flags: 0,
             declared: false,
             declared_local: false,
+            zero_page: false,
         });
         let slots = self.locals.entry(n).or_default();
         debug_assert_eq!(

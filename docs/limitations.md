@@ -192,8 +192,7 @@ and the relevant format guide before using compiler-generated input.
   and optional optimizer switches. Short branches crossing the 64 KiB wrap
   can be diagnosed as out of range. HC12 uses the original CPU12 move rules.
 - [6502 variants](retro-variants.md) lack ca65's cheap local
-  (`@loop`) and unnamed (`:`, `:-`) labels, `.proc`/`.scope`, `.struct`, and
-  the `ZEROPAGE` segment's zero-page addressing for labels defined in it
+  (`@loop`) and unnamed (`:`, `:-`) labels, `.proc`/`.scope` and `.struct`.
 - 8080: Intel's word operators (`AND`, `SHR`, `HIGH`, `MOD`), which AS does
   not read either
 - 8051: the 8052's timer 2 names and the extended parts (80C320, 80C390,

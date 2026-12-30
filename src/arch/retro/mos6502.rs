@@ -24,9 +24,9 @@
 //!
 //! In the 8-bit dialect, the default, operands are written as ca65 writes
 //! them, and zero page is chosen as ca65 chooses it: for a constant that fits
-//! in a byte, a label `ORG` has put in the zero page before its use, or a
-//! `<`, `>` or `^` byte selector; a forward reference is absolute. ca65's
-//! `z:` and `a:` prefixes override the choice.
+//! in a byte, a label declared in the zero page or placed there by `ORG`,
+//! or a `<`, `>` or `^` byte selector. An undeclared forward reference is
+//! absolute. ca65's `z:` and `a:` prefixes override the choice.
 //!
 //! ```text
 //!   lda #$12       immediate           lda $12        zero page
@@ -981,6 +981,9 @@ fn direct(
             );
             None
         }
+        // A zero-page declaration gives the width even while the final
+        // address is unknown. The fixup will check the address at layout.
+        (None, Some(z), _) if zero_page_symbol(cx, e) => Some(zero_page(z)),
         // Not known yet — a label, or an equate defined further down. The
         // natural answer is to offer both forms and let relaxation pick, but
         // that is wrong under `--base`: the layout pass relaxes with every
@@ -998,6 +1001,26 @@ fn direct(
         // symbol that is not in the zero page.
         (None, Some(z), None) => Some(zero_page(z)),
     }
+}
+
+fn zero_page_symbol(cx: &AsmCtx<'_>, e: ExprRef) -> bool {
+    if cx.dialect != Dialect::EightBit {
+        return false;
+    }
+    // Follow equates and constant addends. A difference between labels
+    // carries no address-size promise from either of its terms.
+    let Some(crate::expr::Value {
+        plus: Some(id),
+        minus: None,
+        ..
+    }) = crate::expr::SymbolEnv::new(cx.exprs, cx.symbols).value(e)
+    else {
+        return false;
+    };
+    cx.symbols.get(id).zero_page
+        || cx
+            .label_position(id)
+            .is_some_and(|(section, _)| cx.sections[section.0 as usize].zero_page)
 }
 
 // The direct page starts at $2000 on the HuC6280. Permit both the offset

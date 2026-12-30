@@ -35,6 +35,23 @@ to absolute when the instruction has an absolute form. Force the width with
 address. The byte selectors `<`, `>` and `^` extract the low, high and bank
 bytes respectively. Prefixes follow the ca65 convention.
 
+Use `.zeropage`, `.segment "ZEROPAGE"` or `.segment "VARS": zeropage` to
+declare zero-page variables. The custom segment qualifier also accepts
+`zp` and `direct`. References to these labels use short addressing even
+when their final numeric addresses are unknown. Use `.globalzp`,
+`.importzp` or `.exportzp` before the first reference to promise that a
+forward symbol is in the zero page. These declarations control instruction
+selection. They do not place the segment at a particular address, and
+the assembler checks the final address when writing a flat image.
+
+```asm
+        .zeropage
+ptr:    .res 2
+        .code
+        lda ptr
+        sta ptr+1
+```
+
 The Rockwell bit number can be part of the mnemonic or a separate constant.
 
 ```asm

@@ -76,6 +76,9 @@ pub(crate) enum Alias {
     /// Names defined elsewhere: `xref`, `EXTRN`. Undefined symbols are already
     /// external, so this only records the names.
     Extern,
+    /// ca65's zero-page declarations also set the addressing constraint
+    /// before a symbol's definition is available.
+    ZeroPage { global: bool },
     /// Accepted and ignored: `NAME` (a module name).
     Ignore,
     /// A Motorola `section name[,type]`.
@@ -207,8 +210,10 @@ pub(crate) fn lookup_dotted(dialect: Dialect, word: &str) -> Option<Alias> {
         "lobytes" => ByteOf(0),
         "hibytes" => ByteOf(8),
         "bankbytes" => ByteOf(16),
-        "export" | "exportzp" | "globalzp" => Gas(".globl"),
-        "import" | "importzp" => Extern,
+        "export" => Gas(".globl"),
+        "import" => Extern,
+        "exportzp" | "globalzp" => ZeroPage { global: true },
+        "importzp" => ZeroPage { global: false },
         "setcpu" | "p02" | "psc02" | "pc02" | "p4510" | "p816" => SetCpu,
         _ => return lookup(dialect, word),
     })
@@ -302,6 +307,22 @@ impl Assembler {
                 self.end_of_source = true;
                 cur.set_pos(cur.all().len());
             }
+            Alias::ZeroPage { global } => {
+                self.run_alias(
+                    stmt,
+                    if global {
+                        Alias::Gas(".globl")
+                    } else {
+                        Alias::Extern
+                    },
+                );
+                for t in cur.rest() {
+                    if let Some(id) = t.ident().and_then(|n| self.symbols.lookup(n)) {
+                        self.symbols.get_mut(id).zero_page = true;
+                    }
+                }
+                return;
+            }
             Alias::Extern => loop {
                 let tok = cur.peek();
                 let Some(name) = tok.ident() else {
@@ -320,6 +341,9 @@ impl Assembler {
                 let name = self.interner.intern(section);
                 let id = self.get_or_create_section(name, kind, flags, 1);
                 self.set_section(id);
+                if section == "ZEROPAGE" {
+                    self.cur_section().zero_page = true;
+                }
                 // Relocation attributes (`CSEG AT 1000H`, `CSEG UNIT`) are not
                 // modelled; they place the segment, which is the linker's job.
                 cur.set_pos(cur.all().len());
@@ -408,9 +432,16 @@ impl Assembler {
         };
         cur.advance();
         let name = String::from_utf8_lossy(self.pool.get(i)).into_owned();
-        // An address size (`: zeropage`) may follow; placement is the
-        // linker's.
+        // A zero-page segment selects short addressing for its labels.
+        // Its final placement is still subject to the usual range checks.
+        let mut zero_page = name == "ZEROPAGE";
         if cur.eat_punct(Punct::Colon).is_some() {
+            if let Some(size) = cur.peek().ident() {
+                zero_page |= matches!(
+                    self.interner.get(size).to_ascii_lowercase().as_str(),
+                    "zeropage" | "zp" | "direct"
+                );
+            }
             cur.set_pos(cur.all().len());
         }
         let id = match name.as_str() {
@@ -424,6 +455,7 @@ impl Assembler {
             }
         };
         self.set_section(id);
+        self.cur_section().zero_page |= zero_page;
     }
 
     fn alias_byte_of(&mut self, cur: &mut Cursor<'_>, shift: u8, span: Span) {

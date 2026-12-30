@@ -749,6 +749,9 @@ pub struct Section {
     /// dialect's `ORG` before anything was emitted. Absolute output lays the
     /// section out there rather than after the one before it.
     pub origin: Option<u64>,
+    /// ca65 zero-page addressing was requested for labels in this segment.
+    /// This is an addressing constraint, independent of image placement.
+    pub(crate) zero_page: bool,
     /// The section symbol, created lazily when a relocation needs it.
     pub sym: Option<SymbolId>,
     /// Index of the trailing fragment that new data may be appended to, if
@@ -802,6 +805,7 @@ impl Section {
             size: 0,
             addr: 0,
             origin: None,
+            zero_page: false,
             sym: None,
             open_data: None,
             group: None,
