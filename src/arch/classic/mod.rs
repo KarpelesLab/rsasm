@@ -1,6 +1,7 @@
 //! Flat image backends. Operand expressions, including forward references,
 //! pass through the normal layout and fixup machinery.
 mod jaguar;
+mod pdp11;
 mod sweet16;
 mod tr3200;
 
@@ -26,6 +27,15 @@ pub(super) struct Target {
 }
 
 pub(super) const TARGETS: &[Target] = &[
+    Target {
+        name: "pdp11",
+        aliases: &["pdp-11", "dec-pdp11"],
+        endian: Endian::Little,
+        bytes: 2,
+        padding: &[0xa0, 0],
+        encode: pdp11::encode,
+        mnemonic: None,
+    },
     Target {
         name: "jaguar-gpu",
         aliases: &["jaguar", "jagrisc", "jaggpu", "jaguar_gpu", "tom"],
@@ -137,7 +147,16 @@ impl Architecture for Target {
     }
     fn assemble(&self, cx: &mut AsmCtx<'_>, i: &InsnRequest<'_>) -> Encoding {
         let m = cx.name(i.mnemonic).to_ascii_lowercase();
-        (self.encode)(cx, i, &m)
+        let variants = (self.encode)(cx, i, &m)?;
+        if self.mnemonic.is_none() {
+            let align = self.padding.len() as u64;
+            cx.requests.push(super::Request::AlignCode {
+                align,
+                max_skip: align - 1,
+            });
+            cx.requests.push(super::Request::RecordAlign(align));
+        }
+        Some(variants)
     }
 }
 

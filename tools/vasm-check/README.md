@@ -20,3 +20,11 @@ subtracts the address of the following instruction. rsasm computes the
 displacement from a destination label. The Jaguar manual specifies
 `MIRROR Rn` on the DSP (revision 8, page 104). The Rust suite checks
 that encoding separately because vasm 2.0f rejects this spelling.
+
+The PDP-11 comparison includes EIS `XOR` and `SOB` and all four FIS
+operations. The Rust tests check the other EIS operations directly.
+For `MUL R0,R1`, the [PDP-11/40 handbook](https://bitsavers.org/pdf/dec/pdp11/handbooks/PDP-11_40_Processor_Handbook_1972.pdf)
+puts the destination register in bits 8 through 6 and the source
+specifier in bits 5 through 0. This gives octal `070100`.
+vasm 2.0f emits `070001` and similarly exchanges fields on `DIV`,
+`ASH` and `ASHC`.

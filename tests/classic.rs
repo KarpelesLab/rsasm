@@ -135,3 +135,36 @@ fn jaguar_shared_layout_and_variant_opcodes() {
     reject("jaguar-dsp", &["pack r1", "storep r4,(r2)", "sat16 r2"]);
     reject("jaguar-gpu", &["mirror r1", "sat32s r3", "subqmod #1,r1"]);
 }
+
+#[test]
+fn pdp11_mode_fields_extensions_and_eis_fis() {
+    check(
+        "pdp11",
+        "mov #0x1234,r0\nmov @#0x1234,r0\nmov (r1)+,-(sp)\nmov @(r1)+,@-(sp)\nmov 4(r3),@6(r4)\n",
+        "c0 15 34 12 c0 17 34 12 66 14 6e 16 fc 1c 04 00 06 00",
+    );
+    check(
+        "pdp11",
+        "start: mov end,start\nbeq end\nsob r3,start\nend: rts pc\n",
+        "f7 1d 06 00 fa ff 01 03 c5 7e 87 00",
+    );
+    check(
+        "pdp11",
+        "mul r0,r1\ndiv r1,r2\nash #3,r1\nashc r0,r4\nxor r2,r3\nfadd r2\nfsub r2\nfmul r2\nfdiv r2\n",
+        "40 70 81 72 57 74 03 00 00 77 83 78 02 7a 0a 7a 12 7a 1a 7a",
+    );
+    reject(
+        "pdp11",
+        &[
+            "div r1,r3",
+            "ashc r1,r5",
+            "jmp r0",
+            "sob r2,4",
+            "br 258",
+            "beq 3",
+            "trap 256",
+            "fadd r8",
+            "jsr r1,r0",
+        ],
+    );
+}
