@@ -233,7 +233,7 @@ fn address(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, m: Modes) -> Option<Vec<
         candidate.bytes.push(flags | (3 + width));
         let kind = if rr == 0x70 {
             // PC is sampled after the postbyte, before fetching the offset.
-            FixupKind::pcrel(width, 0)
+            pc_field(width, 0)
         } else if width == 1 {
             FixupKind::data(1).signed()
         } else {

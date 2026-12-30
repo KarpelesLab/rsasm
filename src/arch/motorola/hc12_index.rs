@@ -113,7 +113,7 @@ impl<'a> Index<'a> {
         let e = expr_of(cx, t, span)?;
         let kind = |width: u8| {
             if rr == 3 {
-                FixupKind::pcrel(width, width as i8 + self.tail)
+                pc_field(width, width as i8 + self.tail)
             } else {
                 FixupKind::data(width)
             }

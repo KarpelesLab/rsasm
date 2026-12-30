@@ -441,3 +441,42 @@ fn hc12_move_order_and_queue_bias() {
         reject("68hc12", s);
     }
 }
+
+#[test]
+fn hd6309_direct_bit_offsets_with_nonzero_dp() {
+    check(
+        "6309",
+        "setdp $12\nband a,1,2,<$34\nband a,1,2,$34\nband a,1,2,$1234",
+        &[
+            0x11, 0x30, 0x4a, 0x34, 0x11, 0x30, 0x4a, 0x34, 0x11, 0x30, 0x4a, 0x34,
+        ],
+    );
+    reject("6309", "setdp $12\nband a,1,2,$1334");
+}
+
+#[test]
+fn word_displacements_reach_the_entire_16_bit_address_space() {
+    // The processor adds a full 16-bit displacement modulo 64 KiB.
+    check(
+        "6809",
+        "lbra $9003\nlda $9007,pcr",
+        &[0x16, 0x90, 0, 0xa6, 0x8d, 0x90, 0],
+    );
+    check(
+        "6309",
+        "org $9000\nlbeq $100\nleax $200,pcr",
+        &[0x10, 0x27, 0x70, 0xfc, 0x30, 0x8d, 0x71, 0xf8],
+    );
+    check(
+        "konami2",
+        "lbne $9003\nlda $9005,pc",
+        &[0x6b, 0x90, 0, 0x12, 0x75, 0x90, 0],
+    );
+    check(
+        "68hc12",
+        "lbra $9004\nldaa $9008,pc",
+        &[0x18, 0x20, 0x90, 0, 0xa6, 0xfa, 0x90, 0],
+    );
+    reject("6809", "lbra *+65539");
+    reject("68hc12", "ldaa <*+259,pc");
+}

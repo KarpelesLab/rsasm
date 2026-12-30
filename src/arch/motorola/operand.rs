@@ -51,8 +51,16 @@ pub(super) fn data(v: &mut Variant, e: ExprRef, width: u8, span: Span) {
     field(v, e, FixupKind::data(width), span);
 }
 
+/// A word displacement reaches the full 16-bit address space. The
+/// difference of two addresses may take 17 signed bits before the CPU's
+/// modulo-65536 addition. Only the low word goes into the instruction.
+pub(super) fn pc_field(width: u8, adjust: i8) -> FixupKind {
+    let k = FixupKind::pcrel(width, adjust);
+    if width == 2 { k.with_field(17, 1) } else { k }
+}
+
 pub(super) fn relative(v: &mut Variant, e: ExprRef, width: u8, span: Span) {
-    field(v, e, FixupKind::pcrel(width, width as i8), span);
+    field(v, e, pc_field(width, width as i8), span);
 }
 
 pub(super) fn implied(
@@ -123,6 +131,15 @@ pub(super) fn page(base: i64) -> FixupKind {
         .with_limits(base, base + 255)
 }
 
+/// Explicit one-byte offsets can also be used with a nonzero DP.
+pub(super) fn direct_field(cx: &AsmCtx<'_>, e: ExprRef, allow_offset: bool) -> FixupKind {
+    if allow_offset && matches!(cx.constant(e), Some(0..=255)) {
+        page(0)
+    } else {
+        page(cx.state.private as i64)
+    }
+}
+
 pub(super) fn memory(
     cx: &mut AsmCtx<'_>,
     t: &[Token],
@@ -145,12 +162,7 @@ pub(super) fn memory(
         && let Some(code) = modes.direct
     {
         let mut v = opcode(code);
-        let base = if want == Size::Short && matches!(cx.constant(e), Some(0..=255)) {
-            0
-        } else {
-            cx.state.private as i64
-        };
-        field(&mut v, e, page(base), span);
+        field(&mut v, e, direct_field(cx, e, want == Size::Short), span);
         variants.push(v);
     }
     if want != Size::Short

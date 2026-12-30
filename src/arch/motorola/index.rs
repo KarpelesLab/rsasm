@@ -191,7 +191,7 @@ fn displacement(
         let mut candidate = v.clone();
         candidate.bytes.push(post + width - 1);
         let kind = match (pc, width) {
-            (true, _) => FixupKind::pcrel(width, width as i8),
+            (true, _) => pc_field(width, width as i8),
             (false, 1) => FixupKind::data(1).signed(),
             _ => FixupKind::data(2),
         };

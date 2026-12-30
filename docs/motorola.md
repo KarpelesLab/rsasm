@@ -95,11 +95,14 @@ table:  fdb  $2000,$2100
   `[$1234]` and `[,X++]`. Indirect updates must step by two.
 - `label,PCR` and `label,PC` take the target address and compute a signed
   displacement from the instruction end. Use long branches such as
-  `LBNE` when an 8-bit relative displacement would overflow.
+  `LBNE` when an 8-bit relative displacement would overflow. Word
+  displacements reach any address within the 64 KiB address space.
 - On the HD6309, use E, F or W as offsets. W as a base accepts `,W`,
   `offset,W` (16-bit), `,W++` and `,--W`, including their indirect modes.
   Examples of other extensions are `LDQ #$12345678`, `ADDR X,D`,
-  `TFM X+,Y+`, `AIM #$FE,1,X` and `BAND A,1,2,$12`.
+  `TFM X+,Y+`, `AIM #$FE,1,X` and `BAND A,1,2,$12`. Bit transfers
+  accept either a byte offset within the direct page or a full address
+  on that page.
 - Turbo9 adds EMUL, EMULS, EDIV, EDIVS, IDIV, IDIVS and FDIV. FDIV
   uses the page-two opcode `$1019` from the Turbo9 RTL.
 

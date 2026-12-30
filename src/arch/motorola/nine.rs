@@ -361,12 +361,10 @@ fn bit(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, code: u16) -> Option<Vec<Var
         cx.error(insn.span, "bit transfer requires a direct address");
         return None;
     }
-    field(
-        &mut v,
-        expr_of(cx, t, insn.span)?,
-        page(cx.state.private as i64),
-        insn.span,
-    );
+    let e = expr_of(cx, t, insn.span)?;
+    // Bit transfers are direct-only. A byte literal already denotes the
+    // offset, while full addresses must be on the selected direct page.
+    field(&mut v, e, direct_field(cx, e, true), insn.span);
     Some(vec![v])
 }
 
