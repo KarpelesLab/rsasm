@@ -527,3 +527,86 @@ fn z80_indexed_cb_register_writeback() {
         reject("z80", line);
     }
 }
+
+#[test]
+fn page_and_bank_operands_check_forward_references_at_final_width() {
+    enc(
+        "gbz80",
+        "ldh (lo_addr),a\nldh a,[hi_addr]\nlo_addr = $12\nhi_addr = $ff44",
+        "e0 12 f0 44",
+    );
+    reject("gbz80", "ldh (bad),a\nbad = $feff");
+    reject("gbz80", "ldh a,($10000)");
+    enc(
+        "65816",
+        "mvn src,dst\nsrc = $123456\ndst = $abcdef",
+        "54 ab 12",
+    );
+    reject("65816", "mvn src,#1\nsrc = $1000000");
+    reject("65816", "mvp #0,-1");
+}
+
+#[test]
+fn all_sm83_opcodes() {
+    // Pan Docs primary opcode table. An empty entry is an unused opcode or
+    // the CB prefix, which gets its own complete walk below.
+    let first = [
+        "nop|ld bc,1|ld (bc),a|inc bc|inc b|dec b|ld b,1|rlca|ld (1),sp|add hl,bc|ld a,(bc)|dec bc|inc c|dec c|ld c,1|rrca",
+        "stop|ld de,1|ld (de),a|inc de|inc d|dec d|ld d,1|rla|jr 0|add hl,de|ld a,(de)|dec de|inc e|dec e|ld e,1|rra",
+        "jr nz,0|ld hl,1|ld (hl+),a|inc hl|inc h|dec h|ld h,1|daa|jr z,0|add hl,hl|ld a,(hl+)|dec hl|inc l|dec l|ld l,1|cpl",
+        "jr nc,0|ld sp,1|ld (hl-),a|inc sp|inc (hl)|dec (hl)|ld (hl),1|scf|jr c,0|add hl,sp|ld a,(hl-)|dec sp|inc a|dec a|ld a,1|ccf",
+    ];
+    let last = [
+        "ret nz|pop bc|jp nz,1|jp 1|call nz,1|push bc|add a,1|rst 0|ret z|ret|jp z,1||call z,1|call 1|adc a,1|rst 8",
+        "ret nc|pop de|jp nc,1||call nc,1|push de|sub 1|rst 16|ret c|reti|jp c,1||call c,1||sbc a,1|rst 24",
+        "ldh (1),a|pop hl|ld (c),a|||push hl|and 1|rst 32|add sp,1|jp hl|ld (1),a||||xor 1|rst 40",
+        "ldh a,(1)|pop af|ld a,(c)|di||push af|or 1|rst 48|ld hl,sp+1|ld sp,hl|ld a,(1)|ei|||cp 1|rst 56",
+    ];
+    let regs = ["b", "c", "d", "e", "h", "l", "(hl)", "a"];
+    let alu = [
+        "add a,", "adc a,", "sub ", "sbc a,", "and ", "xor ", "or ", "cp ",
+    ];
+    let check = |opcode: usize, src: &str| {
+        let bytes = text_dialect("gbz80", EightBit, src);
+        assert_eq!(bytes.first(), Some(&(opcode as u8)), "{src}");
+    };
+    let mut count = 0;
+    for (base, rows) in [(0, first), (0xc0, last)] {
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row.split('|').count(), 16);
+            for (j, src) in row.split('|').enumerate() {
+                if !src.is_empty() {
+                    check(base + i * 16 + j, src);
+                    count += 1;
+                }
+            }
+        }
+    }
+    for (i, d) in regs.iter().enumerate() {
+        for (j, s) in regs.iter().enumerate() {
+            let ld = if i == 6 && j == 6 {
+                "halt".to_string()
+            } else {
+                format!("ld {d},{s}")
+            };
+            check(0x40 + i * 8 + j, &ld);
+            check(0x80 + i * 8 + j, &format!("{}{s}", alu[i]));
+            count += 2;
+        }
+    }
+    assert_eq!(count, 244);
+    for op in 0..=255u8 {
+        let dest = regs[(op & 7) as usize];
+        let y = (op >> 3) & 7;
+        let src = match op >> 6 {
+            0 => format!(
+                "{} {dest}",
+                ["rlc", "rrc", "rl", "rr", "sla", "sra", "swap", "srl"][y as usize]
+            ),
+            1 => format!("bit {y},{dest}"),
+            2 => format!("res {y},{dest}"),
+            _ => format!("set {y},{dest}"),
+        };
+        assert_eq!(text_dialect("gbz80", EightBit, &src), [0xcb, op], "{src}");
+    }
+}

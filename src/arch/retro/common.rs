@@ -58,6 +58,27 @@ impl Enc {
         self.field(1, e, FixupKind::data(1).with_limits(0, 0xff), span);
     }
 
+    /// LDH stores the low byte of an offset or an address in the $ff00
+    /// page. Validate on resolution so a forward offset works like a literal.
+    pub fn high_page(&mut self, e: ExprRef, span: Span) {
+        let kind = FixupKind::data(1)
+            .with_field(16, 1)
+            .with_limits(0, 0xffff)
+            .accepting(|v| matches!(v, 0..=0xff | 0xff00..=0xffff))
+            .with_range_hint("expected a byte offset or an address in $ff00..$ffff");
+        self.field(1, e, kind, span);
+    }
+
+    /// A block move address contributes just its bank byte. Range-check the
+    /// complete address before extracting it, including for a forward label.
+    pub fn bank24(&mut self, e: ExprRef, span: Span) {
+        let kind = FixupKind::data(1)
+            .with_field(24, 1)
+            .with_limits(0, 0xffffff)
+            .scatter(|_, v| (v as u64) >> 16);
+        self.field(1, e, kind, span);
+    }
+
     /// A signed 8-bit displacement, as in `(IX+d)`.
     pub fn disp8(&mut self, e: ExprRef, span: Span) {
         self.field(1, e, FixupKind::data(1).signed(), span);

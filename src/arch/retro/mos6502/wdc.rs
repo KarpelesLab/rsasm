@@ -109,15 +109,13 @@ pub(super) fn block_move(
     // the bank. An ordinary expression names an address in that bank.
     for &arg in [dst, src] {
         let span = common::span_of(arg, insn.span);
-        let bank = if let [hash, value @ ..] = arg
+        if let [hash, value @ ..] = arg
             && hash.is_punct(Punct::Hash)
         {
-            common::expr_of(cx, value, span)?
+            enc.addr8(common::expr_of(cx, value, span)?, span);
         } else {
-            let e = common::expr_of(cx, arg, span)?;
-            cx.exprs.alloc(ExprKind::Unary(UnOp::Bank, e), span)
-        };
-        enc.addr8(bank, span);
+            enc.bank24(common::expr_of(cx, arg, span)?, span);
+        }
     }
     enc.done()
 }

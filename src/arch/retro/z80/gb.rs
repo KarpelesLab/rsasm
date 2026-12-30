@@ -2,7 +2,6 @@
 //! both the additions and the slots reassigned from Z80 meanings.
 
 use super::*;
-use crate::expr::{BinOp, ExprKind};
 use crate::lexer::TokKind;
 
 pub(crate) fn is_mnemonic(m: &str) -> bool {
@@ -168,14 +167,7 @@ pub(crate) fn assemble(
                     enc.imm16(*e, mem.span);
                 } else if reg.is("a") {
                     enc.byte(if load { 0xf0 } else { 0xe0 });
-                    let e = if cx.address_now(*e).is_some_and(|v| (0..=255).contains(&v)) {
-                        *e
-                    } else {
-                        let base = cx.exprs.alloc(ExprKind::Int(0xff00), mem.span);
-                        cx.exprs
-                            .alloc(ExprKind::Binary(BinOp::Sub, *e, base), mem.span)
-                    };
-                    enc.addr8(e, mem.span);
+                    enc.high_page(*e, mem.span);
                 } else {
                     return common::bad_operands(cx, span, m);
                 }
