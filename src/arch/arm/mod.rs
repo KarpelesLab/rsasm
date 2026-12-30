@@ -928,6 +928,7 @@ impl Architecture for Arm {
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
         let mut text = cx.name(req.mnemonic).to_ascii_lowercase();
+        let mut lane = false;
         if cx.state.bits == THUMB_BITS {
             let predicated = mve::consume_predicate(cx, req, &mut text)?;
             if text.starts_with('v')
@@ -935,13 +936,27 @@ impl Architecture for Arm {
                 && mve::is_vector(cx, req, &text)
                 && !text.starts_with("vcx")
             {
-                return mve::assemble(cx, req, &text, predicated);
+                // Lane transfers to or from a core register follow the
+                // scalar IT rules. Resolve the condition with ordinary VMOV.
+                lane = text.starts_with("vmov")
+                    && req.operands.iter().any(|t| t.is_punct(Punct::LBracket));
+                if !lane {
+                    return mve::assemble(cx, req, &text, predicated);
+                }
+                if predicated {
+                    cx.error(
+                        req.mnemonic_span,
+                        "VMOV lane transfers cannot be predicated with VPT",
+                    );
+                    return None;
+                }
             }
         }
         let divided = cx.state.bits == THUMB_BITS && cx.state.private & DIVIDED != 0;
         let mnemonic = match (divided, text.as_str()) {
             (true, "ldsb") => "ldrsb",
             (true, "ldsh") => "ldrsh",
+            _ if lane => text.split('.').next()?,
             _ => &text,
         };
         let Some(r) = insn::resolve(mnemonic) else {

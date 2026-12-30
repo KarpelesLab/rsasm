@@ -264,3 +264,97 @@ fn duplicate_strides_rotations_and_conversions() {
         rejects(FP, src);
     }
 }
+
+#[test]
+fn modified_immediates_use_shared_vector_encodings() {
+    for (src, expected) in [
+        ("vmov.i32 q7,#0x12ff", "81ef52ec"),
+        ("vmov.i64 q0,#0xff00ff0000ff00ff", "82ff750e"),
+        ("vmov.f32 q1,#-1.9375", "87ff5f2f"),
+        ("vmov.f32 q1,#-0.0", "80ff5026"),
+        ("vmvn.i16 q3,#0x1ff", "87ff5e6a"),
+        ("vorr.i32 q0,#0xff000000", "87ff5f07"),
+        ("vbic.i16 q4,#0x1200", "81ef728b"),
+        ("vand.i16 q7,#0xff", "87ff7feb"),
+        ("vorn.i32 q3,#0xffffff00", "87ff5f61"),
+        (
+            "vpste\nvmovt.i32 q7,#0x12ff\nvbice.i16 q4,#0x1200",
+            "71fe4d8f81ef52ec81ef728b",
+        ),
+    ] {
+        assert_eq!(bytes(MVE, src), expected, "{src}");
+    }
+    for src in [
+        "vmov.f16 q0,#1.0",
+        "vmov.f32 q0,#2",
+        "vmov.i8 q0,#256",
+        "vmov.i32 q0,#0x12345678",
+        "vmov q0,#0",
+        "vorr.i8 q0,#0",
+        "vbic.i32 q0,#0xabcd",
+        "vand.i32 q0,#0x12345678",
+        "vmvn.i16 q0,#symbol",
+    ] {
+        rejects(FP, src);
+    }
+}
+
+#[test]
+fn lane_transfers_use_it_conditions_and_distinct_index_fields() {
+    for (src, expected) in [
+        ("vmov.8 q7[15],lr", "6fee70eb"),
+        ("vmov.s16 r11,q7[7]", "3fee70bb"),
+        ("vmov.u8 lr,q7[15]", "ffee70eb"),
+        ("vmov r8,r3,q2[3],q2[1]", "03ec184f"),
+        ("vmov q7[2],q7[0],r3,r3", "13ec03ef"),
+        ("it eq\nvmoveq.u16 r0,q4[5]", "08bf99ee700b"),
+        ("it eq\nvmoveq r0,r1,q0[2],q0[0]", "08bf01ec000f"),
+    ] {
+        assert_eq!(bytes(MVE, src), expected, "{src}");
+    }
+    for src in [
+        "vmov.8 q0[16],r0",
+        "vmov.16 q0[8],r0",
+        "vmov.32 q0[4],r0",
+        "vmov.16 r0,q1[2]",
+        "vmov.s8 r0,q8[0]",
+        "vmov.u8 sp,q7[0]",
+        "vmov q0[1],q0[3],r0,r1",
+        "vmov q0[2],q1[0],r0,r1",
+        "vmov r0,r0,q0[2],q0[0]",
+        "vpst\nvmovt.8 q1[4],r2",
+        "it eq\nvmovne.32 r0,q0[1]",
+        "vmov.n q0[0],r0",
+    ] {
+        rejects(MVE, src);
+    }
+}
+
+#[test]
+fn integer_mve_has_scalar_transfers_without_floating_point_arithmetic() {
+    for (src, expected) in [
+        ("vldmia.32 r2!,{s16}", "b2ec018a"),
+        ("vldmia r2!,{d0-d7}", "b2ec100b"),
+        ("vpush {s0-s1}", "2ded020a"),
+        ("vldr s0,[r1]", "91ed000a"),
+        ("vstr d7,[sp]", "8ded007b"),
+        ("vmov r0,s4", "12ee100a"),
+        ("vmov r0,r1,d2", "51ec120b"),
+        ("vmov s0,s1,r2,r3", "43ec102a"),
+        ("vmov.f16 s0,r1", "00ee1019"),
+        ("vmov.f32 s2,s4", "b0ee421a"),
+        ("vmov d0,d2", "b0ee420b"),
+    ] {
+        assert_eq!(bytes(MVE, src), expected, "{src}");
+        rejects(".arch armv8.1-m.main", src);
+    }
+    for src in [
+        "vmov.f32 s0,#1.0",
+        "vadd.f32 s0,s1,s2",
+        "vadd.i8 d0,d1,d2",
+        "vmov d16,r0,r1",
+        "vpush {d15-d16}",
+    ] {
+        rejects(MVE, src);
+    }
+}

@@ -6,7 +6,10 @@
 //! Keeping the VPT state with the current section prevents instructions
 //! in another section from consuming a predicate.
 
+mod moves;
 mod table;
+
+pub(super) use moves::lane_transfer;
 
 use super::mprofile::{even, instruction, odd, register as core};
 use super::operand::{Operand, Parser, VecKind};
@@ -206,6 +209,11 @@ pub(super) fn assemble(
         compare(cx, span, ty, &ops)? | start_predicate(cx, span, letters)?
     } else if name == "vcmp" {
         compare(cx, span, ty, &ops)?
+    } else if let [dest, imm] = ops.as_slice()
+        && let Some(class) = moves::class(name)
+        && imm.vec().is_none()
+    {
+        moves::immediate(cx, class, ty, dest, imm)?
     } else {
         regular(cx, span, name, ty, text, &ops)?
     };

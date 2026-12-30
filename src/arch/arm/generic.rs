@@ -43,6 +43,21 @@ pub fn forms(name: &str) -> Option<&'static [Form]> {
     (lo < hi).then(|| &table::FORMS[lo..hi])
 }
 
+fn mve_transfer(form: &Form) -> bool {
+    match form.name {
+        "vldmia" | "vldmdb" | "vstmia" | "vstmdb" | "vpush" | "vpop" | "vldr" | "vstr"
+        | "vldr.16" | "vstr.16" => true,
+        "vmov" | "vmov.8" | "vmov.16" | "vmov.32" | "vmov.u8" | "vmov.u16" | "vmov.s8"
+        | "vmov.s16" | "vmov.f16" | "vmov.f32" | "vmov.f64" => form.ops.iter().all(|op| {
+            matches!(
+                op,
+                Op::Reg(..) | Op::Vfp(0 | 1, _) | Op::VfpNext | Op::VfpLane(..) | Op::Distinct
+            )
+        }),
+        _ => false,
+    }
+}
+
 /// Assembles `ins` from its table forms, or reports why none of them fit.
 pub fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<Vec<Variant>> {
     let name = table::FORMS[at as usize].name;
@@ -77,6 +92,42 @@ pub fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<Vec<Vari
     };
     let literal = matches!(name, "vldr" | "vldr.16") && super::vfp::is_literal_load(ins);
     let thumb = cx.state.bits == THUMB_BITS;
+    let mve = thumb && super::cpu::has(cx.state, super::cpu_data::MVE);
+    if mve
+        && name == "vmov"
+        && ins
+            .ops
+            .iter()
+            .any(|op| op.vec().is_some_and(|v| v.kind == VecKind::Q))
+    {
+        return super::mve::lane_transfer(cx, ins);
+    }
+    // GNU syntax also permits the type on core transfers and omits
+    // it for copies between D registers. Both use the same VMOV forms.
+    let name = if mve {
+        match (name, ins.ops) {
+            ("vmov", [a, b])
+                if [a, b].iter().all(|op| {
+                    op.vec()
+                        .is_some_and(|v| v.kind == VecKind::D && v.lane.is_none())
+                }) =>
+            {
+                "vmov.f64"
+            }
+            ("vmov.f64", [_, _, _]) => "vmov",
+            ("vmov.f32" | "vmov.32", [a, b])
+                if [a, b].iter().any(|op| op.reg().is_some())
+                    && [a, b]
+                        .iter()
+                        .any(|op| op.vec().is_some_and(|v| v.kind == VecKind::S)) =>
+            {
+                "vmov"
+            }
+            _ => name,
+        }
+    } else {
+        name
+    };
     // Two things GNU as's own encoders settle that no row of either table
     // says, and that a target older than this backend's own reaches.
     match name {
@@ -134,7 +185,11 @@ pub fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<Vec<Vari
         if !wanted(form.set, thumb, ins.width) {
             continue;
         }
-        if !super::cpu::supports_form(cx.state, form.feats, form.unit) {
+        // Integer MVE supplies the S and D register banks for moves
+        // and loads/stores, even when scalar arithmetic is unavailable.
+        if !(super::cpu::supports_form(cx.state, form.feats, form.unit)
+            || mve && mve_transfer(form))
+        {
             absent = absent.or(Some(if super::cpu::supports(cx.state, form.feats) {
                 form.unit
             } else {
@@ -815,19 +870,11 @@ fn step(w: &mut Walk<'_, '_, '_>, form: &Form, op: Op) -> Option<()> {
             let Some(OperandKind::Float(bits)) = w.op().map(|op| &op.kind) else {
                 return w.fail(|| "expected a floating-point literal".into());
             };
-            // Vector zero and negative zero use the integer encoding.
-            let (cmode, imm) = match *bits {
-                0 => (0, 0),
-                0x8000_0000 => (6, 0x80),
-                v => match super::vfp::float_immediate(v) {
-                    Some(bits) => (15, bits),
-                    None => {
-                        return w
-                            .fail(|| "no NEON floating-point immediate holds this value".into());
-                    }
-                },
+            let Some(encoded) = vector_float(*bits, form.set == Set::T32) else {
+                return w.fail(|| "no NEON floating-point immediate holds this value".into());
             };
-            neon_bits(w, cmode, imm, 0, form.set == Set::T32);
+            w.word |= encoded;
+            w.take();
         }
         Op::VfpFix(field) => vfp_fix(w, field)?,
         Op::PosImm(field) => {
@@ -1533,11 +1580,28 @@ fn cmode_for_logic(mut imm: u32, mut size: u32) -> Option<(u32, u32)> {
 /// two has the pattern.
 fn neon_immediate(w: &mut Walk<'_, '_, '_>, class: u8, size: u32, thumb: bool) -> Option<()> {
     let value = w.constant()? as u64;
+    match vector_immediate(value, class, size, thumb) {
+        Ok(encoded) => {
+            w.word |= encoded;
+            w.take();
+            Some(())
+        }
+        Err(message) => w.fail(|| message.into()),
+    }
+}
+
+/// NEON and MVE share the modified immediate fields and aliases.
+pub(super) fn vector_immediate(
+    value: u64,
+    class: u8,
+    size: u32,
+    thumb: bool,
+) -> Result<u32, &'static str> {
     let mut lo = value as u32;
     let mut hi = if size == 64 { (value >> 32) as u32 } else { 0 };
     let (cmode, immbits, op) = if class < 2 {
         if size < 32 && lo & !((1 << size) - 1) != 0 {
-            return w.fail(|| "immediate has bits set outside the element size".into());
+            return Err("immediate has bits set outside the element size");
         }
         let mut op = u32::from(class == 1);
         match cmode_for_move(lo, hi, &mut op, size) {
@@ -1550,14 +1614,14 @@ fn neon_immediate(w: &mut Walk<'_, '_, '_>, class: u8, size: u32, thumb: bool) -
                 match cmode_for_move(lo, hi, &mut op, size) {
                     Some((cmode, bits)) => (cmode, bits, op),
                     None => {
-                        return w.fail(|| "no vector immediate holds this value".into());
+                        return Err("no vector immediate holds this value");
                     }
                 }
             }
         }
     } else {
         if size == 64 && hi != lo {
-            return w.fail(|| "a 64-bit immediate here repeats its low word".into());
+            return Err("a 64-bit immediate here repeats its low word");
         }
         if class >= 4 {
             // `vand` is `vbic` of the complement, and `vorn` is `vorr` of
@@ -1568,22 +1632,29 @@ fn neon_immediate(w: &mut Walk<'_, '_, '_>, class: u8, size: u32, thumb: bool) -
         let op = u32::from(class == 3 || class == 4);
         match cmode_for_logic(lo, size) {
             Some((cmode, bits)) => (cmode, bits, op),
-            None => return w.fail(|| "no vector immediate holds this value".into()),
+            None => return Err("no vector immediate holds this value"),
         }
     };
-    neon_bits(w, cmode, immbits, op, thumb);
-    Some(())
+    Ok(vector_bits(cmode, immbits, op, thumb))
 }
 
-fn neon_bits(w: &mut Walk<'_, '_, '_>, cmode: u32, immbits: u32, op: u32, thumb: bool) {
-    w.word |= cmode << 8;
-    w.word |= op << 5;
-    w.word |= immbits & 0xF;
-    w.word |= ((immbits >> 4) & 7) << 16;
-    // The top bit of the immediate is bit 24 of an A32 word, and a T32 NEON
-    // instruction has a top byte of its own, where it is bit 28.
-    w.word |= ((immbits >> 7) & 1) << if thumb { 28 } else { 24 };
-    w.take();
+pub(super) fn vector_float(bits: u32, thumb: bool) -> Option<u32> {
+    // Vector zero and negative zero use the integer encoding.
+    let (cmode, imm) = match bits {
+        0 => (0, 0),
+        0x8000_0000 => (6, 0x80),
+        v => (15, super::vfp::float_immediate(v)?),
+    };
+    Some(vector_bits(cmode, imm, 0, thumb))
+}
+
+fn vector_bits(cmode: u32, immbits: u32, op: u32, thumb: bool) -> u32 {
+    // The top bit of the immediate is bit 24 in A32 and bit 28 in T32.
+    (cmode << 8)
+        | (op << 5)
+        | (immbits & 0xf)
+        | (((immbits >> 4) & 7) << 16)
+        | (((immbits >> 7) & 1) << if thumb { 28 } else { 24 })
 }
 
 /// A NEON scalar, `d0[1]`. The register and the lane share bits 0-3 and

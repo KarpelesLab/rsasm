@@ -38,8 +38,8 @@ and the relevant format guide before using compiler-generated input.
   instruction that GNU as accepts silently in divided source.
 - On ARMv8.1-M, [MVE arithmetic and predication](armv8-m.md#mve-vectors-and-predication)
   support register operands, shifts, conversions and complex arithmetic.
-  Modified immediates, lane transfers and vector memory operands remain
-  unsupported. A VPT block that runs past the end of its section receives
+  Vector memory operands remain unsupported. A VPT block that runs past
+  the end of its section receives
   no diagnostic. Use `.i16` or `.i32` on `vshrnb` and `vshrnt`. On unsigned
   suffixes rsasm and LLVM encode a plain narrowing shift, while GNU as
   2.47 can emit a rounding shift.

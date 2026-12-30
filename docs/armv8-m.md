@@ -153,3 +153,23 @@ suffix, as in `vcvttt.f16.f32`.
 Complex adds take a rotation of 90 or 270 degrees. Complex multiplies
 and multiply-accumulates also allow 0 or 180. The increment for `vidup`,
 `vddup`, `viwdup` and `vdwdup` is 1, 2, 4 or 8.
+
+### Moves and lane transfers
+
+Integer MVE also supplies transfers to and from the scalar register banks
+s0–s31 and d0–d15. A `vmov.f32` immediate into a Q register loads a bit
+pattern and needs only integer MVE. Floating-point arithmetic still
+requires `mve.fp`.
+
+```asm
+vmov.i64 q0, #0xff00ff0000ff00ff
+vmov.f32 q1, #-1.9375
+vmov.8 q7[15], lr
+vmov.s16 r11, q7[7]
+vmov r8, r3, q2[3], q2[1]
+```
+
+For byte and halfword extraction, use `.s8`, `.s16`, `.u8` or `.u16` to
+specify sign or zero extension. Two-lane transfers take 32-bit lanes
+from the same Q register in the order `[2], [0]` or `[3], [1]`. Use IT
+conditions on lane transfers and VPT conditions on whole-vector moves.
