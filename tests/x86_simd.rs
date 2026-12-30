@@ -118,7 +118,7 @@ fn movq_rex2_round_trips_source_and_destination() {
     }
     let bytes = text(&source);
     assert_eq!(bytes.len(), 16 * 16 * 2 * 5);
-    for (index, insn) in bytes.chunks_exact(5).enumerate() {
+    for (index, insn) in bytes.as_chunks::<5>().0.iter().enumerate() {
         let [0x66, 0xd5, rex2, opcode, modrm] = *insn else {
             panic!("unexpected MOVQ: {insn:x?}");
         };
