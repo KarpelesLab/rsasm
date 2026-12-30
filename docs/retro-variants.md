@@ -1,0 +1,178 @@
+# 6502 and Z80 family targets
+
+Build with the `retro` feature and choose the processor with `-a`. These
+targets default to the [8-bit dialect](dialects.md#the-8-bit-dialect).
+Use [flat images](usage.md#flat-images) and resolve every symbol locally.
+
+```sh
+rsasm -a 65c02 -f bin -o rom.bin program.s
+rsasm -a gbz80 -f bin --hex cartridge.s
+```
+
+The CPU choice affects both encoding and which source words are instruction
+names. Indent instructions and put a colon after each label. A bare word in
+the first column can define a label on one CPU and be an instruction on another.
+
+## 6502 family
+
+| Target | Other accepted names | Instruction set |
+|---|---|---|
+| `6502` | `mos6502`, `m6502` | The 151 documented NMOS opcodes |
+| `6502dtv` | `dtv`, `dtv02`, `65dtv02` | C64 DTV `BRA`, `SAC #n` and `SIR #n` in addition to the NMOS instructions |
+| `65c02` | `w65c02`, `wdc02`, `r65c02` | WDC CMOS set with Rockwell bit operations, `STP` and `WAI` |
+| `65ce02` | `csg65ce02` | Commodore Z register, stack-relative modes, word operations and long branches |
+| `45gs02` | `mega65` | MEGA65 `MAP`, `EOM`, Q operations and 32-bit indirect addressing |
+| `huc6280` | `hu6280`, `6280` | Hudson Soft memory mapping, block transfers, VDC stores and mask tests |
+| `65802`, `65816` | `65c802`, `65c816`, `w65c802`, `w65c816` | WDC register-width modes, banked addressing, stack-relative addressing and block moves |
+
+Use `#$12` for an immediate and `$12` for an address. A known address in the
+direct page gets the short encoding when one exists. Forward labels default
+to absolute when the instruction has an absolute form. Force the width with
+`z:` for a direct-page operand, `a:` for a 16-bit address and `f:` for a 24-bit
+address. The byte selectors `<`, `>` and `^` extract the low, high and bank
+bytes respectively. Prefixes follow the ca65 convention.
+
+The Rockwell bit number can be part of the mnemonic or a separate constant.
+
+```asm
+        smb3 $21
+again:  bbr 3,$21,again
+        rmb3 $21
+```
+
+The HuC6280 direct page is `$2000` through `$20ff`. For example, `lda $12`
+uses absolute addressing and `lda $2012` uses direct-page offset `$12`.
+`lda z:$12` requests that offset explicitly. Use `tst #mask,address,x`
+for a masked indexed test. The block transfers `TII`, `TDD`, `TIN`, `TIA` and
+`TAI` each take three 16-bit expressions in source, destination, length order.
+
+### Commodore and MEGA65
+
+On the 65CE02 and 45GS02, use `lda ($20),z` for Z-indexed indirection
+and `sta (4,sp),y` for a stack-relative store. A branch that exceeds the
+signed byte range grows to the native three-byte form. Use `lbne label`
+or `bne.w label` to force a wide branch. The processor measures both
+displacements from the opcode address plus two.
+
+On the 45GS02, `lda [$20],z` accesses a byte through a 32-bit pointer.
+Q combines A, X, Y and Z. The Q operations use the two-byte `$42 $42`
+prefix, followed by `$ea` when a 32-bit pointer is involved.
+
+```asm
+        ldq ($20)       ; Q through a 16-bit pointer
+        adcq $1234
+        aslq q
+        stq [$24]       ; Q through a 32-bit pointer
+```
+
+### WDC 65802 and 65816
+
+Both use the same instruction set. The 65802 has a narrower external
+address bus. Both start with eight-bit immediate widths in the assembler.
+Use `.a8` or `.a16` for accumulator operations and `.i8` or `.i16` for
+index operations. The latter also accept `.x8` and `.x16`. The declarations
+emit no code. The assembler does not track runtime changes to the status
+register, so keep them in sync with the actual processor mode.
+
+```asm
+        rep #$30
+        .a16
+        .i16
+        lda #$1234
+        ldx #$0042
+        sta $123456,x
+        lda [4],y
+        mvn #$01,#$02
+        sep #$20
+        .a8
+```
+
+`.setdp $8000` tells the assembler that direct-page register D holds `$8000`.
+The declaration does not initialize D. `MVN` and `MVP` accept
+`source,destination`. Use an immediate to name a bank or an address to
+extract its bank. In both cases the machine instruction stores the
+destination bank before the source bank.
+
+## Z80 family
+
+| Target | Other accepted names | Instruction set and syntax |
+|---|---|---|
+| `z80` | `zilog-z80` | Zilog syntax including indexed operands and index register halves |
+| `i8080` | `8080`, `intel-8080` | Intel syntax, including `MOV M,A`, `LXI H,nn` and `JNZ addr` |
+| `i8085` | `8085`, `intel-8085` | Intel syntax plus the documented `RIM` and `SIM` instructions |
+| `z180` | `64180`, `hd64180` | `MLT` or `MULT`, `IN0`, `OUT0`, `TST`, `TSTIO`, `SLP` and the `OTIM`/`OTDM` block output instructions |
+| `gbz80` | `sm83`, `lr35902`, `gb` | Game Boy SM83, with square brackets or parentheses for memory |
+| `rcm2k` | `rcm2`, `rcm2000`, `r2k` | Rabbit 2000 |
+| `rcm3k` | `rcm3`, `rcm3000`, `rcm3000a`, `r3k` | Rabbit 3000 including the 3000A extensions |
+| `rcm4k` | `rcm4`, `rcm4000`, `r4k` | Rabbit 4000 native mode |
+
+### Game Boy
+
+```asm
+        ld a,[hl+]      ; also ldi a,(hl)
+        swap a
+        ldh [$ff42],a   ; also ldh ($42),a
+        ld hl,sp-4
+        add sp,4
+        reti
+```
+
+`LDH` accepts a high-page address, an eight-bit offset or register C. Use
+`LD` for a full 16-bit address. The SP displacements are signed. Z80 index
+registers, ED instructions and tests for sign or parity are unavailable.
+
+### Rabbit
+
+Use `ALTD` or a prime on a destination register to address the alternate
+register set. `IOI` and `IOE` select internal and external I/O. The native
+`LD dd',BC` and `LD dd',DE` instructions use their own encodings.
+`LJP` and `LCALL` accept either `page,address` or a packed 24-bit address.
+
+```asm
+        ipset 2
+        altd ioi ld a,(hl)
+        ld de',bc
+        ld hl,(sp+3)
+        lcall $12,$3456
+        ipres
+```
+
+Rabbit 4000 mode moves many Z80 register operations to the `$7f` page.
+It adds the BCDE and JKHL groups, PW through PZ pointers, physical
+`LDF` loads and stores, `LDL`, extended conditions, `JRE`, `LLJP` and `LLCALL`.
+
+```asm
+        ld pw,$12345678
+        ld bcde,(pw+3)
+        ld jkhl,-1
+        xor jkhl,bcde
+        ld (sp+4),jkhl
+        llcall $1122,$3344
+```
+
+Use the 3000 target for legacy Rabbit encodings. The assembler does not
+infer the active mode from processor configuration writes. It does not
+synthesize calls to runtime helpers for missing Z80 operations.
+
+## Validation and differences between assemblers
+
+[Variant tests](../tests/retro_variants.rs) cover CPU selection, addressing
+and range checks, including an independent 256-opcode matrix for both
+WDC processors. The [vasm comparison cases](../tools/vasm-check/cases)
+exercise shared syntax for every target above. Some differences have
+separate regression tests.
+
+| Source | rsasm bytes | Reason |
+|---|---|---|
+| `65ce02` `here: bsr here` | `63 fe ff` | The wide displacement is relative to PC + 2. vasm 2.0f rejects this form. |
+| `gbz80` `stop` | `10 00` | SM83 STOP has a padding byte. vasm emits only the opcode. |
+| `gbz80` `ld hl,sp+5` | `f8 05` | This is an SP-relative load. The spelling `ldhl sp,5` also works with vasm. |
+| `rcm2k` `ipres` | `ed 5d` | Digi assigns `ed 54`, the vasm result, to `ex (sp),hl`. |
+| `rcm2k` `ld a,iir` | `ed 5f` | Digi assigns `ed 57` to `ld a,eir`. |
+| `rcm3k` `syscall` | `ed 75` | Digi assigns `ed 65` to the physical store `ldp (mn),hl`. |
+
+References include the [W65C816S data sheet](https://www.westerndesigncenter.com/wdc/documentation/w65c816s.pdf),
+the [MEGA65 Book, Appendix H](https://mega65.org/upload/mega65-book.pdf),
+[Pan Docs](https://gbdev.io/pandocs/CPU_Instruction_Set.html), the Zilog
+*Z180 MPU User Manual* and Digi’s
+[Rabbit Family Instruction Reference, revision L](https://ftp1.digi.com/support/documentation/0190098_l.pdf).
