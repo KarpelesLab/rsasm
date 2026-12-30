@@ -181,3 +181,6 @@ fn unsupported_register_offsets_cannot_fall_back_to_symbols() {
     }
     reject("rcm2k", "a: ld a,(ix+a)");
 }
+
+#[path = "rabbit/maps.rs"]
+mod maps;

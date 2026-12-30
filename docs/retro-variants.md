@@ -191,6 +191,13 @@ synthesize calls to runtime helpers for missing Z80 operations.
 and range checks. The tests walk all 212 documented W65C02 opcodes, 234
 HuC6280 opcodes, the complete 256-entry primary pages of the 65CE02,
 45GS02, 65802 and 65816, and all 500 SM83 operations across both pages.
+
+The [Rabbit opcode tests](../tests/rabbit/maps.rs) cover 252 primary-page
+entries each on the 2000 and 3000, plus 1,299 native 4000 encodings across
+the primary, ED, DD/FD, CB, indexed CB, 6D and 7F pages. Counts exclude
+page selectors and repeated encodings for the same operation. The tests
+check the entire instruction, including offsets and operand byte order.
+
 The [vasm comparison cases](../tools/vasm-check/cases)
 exercise shared syntax for every target above. Some differences have
 separate regression tests.
