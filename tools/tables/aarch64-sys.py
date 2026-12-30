@@ -5,8 +5,8 @@
 PSTATE fields, the `dc`/`ic`/`at`/`tlbi` operand names and the aliases of
 `hint` — is not written by hand. The names come from binutils' own tables
 (`opcodes/aarch64-sys-regs.def` and the `aarch64_sys_regs_*` arrays in
-`opcodes/aarch64-opc.c`), and every encoding comes from assembling that name
-with `aarch64-elf-as`: nothing here says what a word should be.
+`opcodes/aarch64-opc.c`). The generator probes the encodings with
+`aarch64-elf-as`. GICR uses the result bit specified by Arm DDI 0601.
 
 Those tables also say which extension a `dc`/`ic`/`at`/`tlbi` operand name
 needs -- GNU as refuses one the selected processor does not have -- and that
@@ -78,6 +78,7 @@ SYS = 0xD5080000
 F_READ = 1  # cannot be written to
 F_WRITE = 2  # cannot be read from
 F_DEPRECATED = 4
+F_PAIR = 8  # named by MRRS and MSRR
 
 
 # ===========================================================================
@@ -230,6 +231,9 @@ SYS_INS_TABLES = (
     ("plbi", "aarch64_sys_regs_plbi"), ("cfp", "aarch64_sys_regs_sr"),
     ("dvp", "aarch64_sys_regs_sr"), ("cpp", "aarch64_sys_regs_sr"),
     ("cosp", "aarch64_sys_regs_sr"),
+    ("tlbip", "aarch64_sys_regs_tlbi"),
+    ("gic", "aarch64_sys_ins_gic"), ("gicr", "aarch64_sys_ins_gicr"),
+    ("gsb", "aarch64_sys_ins_gsb"),
 )
 
 
@@ -241,6 +245,7 @@ def binutils_names():
     defs = open(os.path.join(BINUTILS, "opcodes", "aarch64-sys-regs.def")).read()
 
     regs = re.findall(r'SYSREG\s*\(\s*"([^"]+)"', defs)
+    pairs = set(re.findall(r'SYSREG\s*\(\s*"([^"]+)"[^\n]*F_REG_128', defs))
     pstate = re.findall(r'^\s*\{\s*"([a-z0-9_]+)",', _body(opc, "aarch64_pstatefields ["),
                         re.M)
 
@@ -260,6 +265,8 @@ def binutils_names():
                 names.append(m.group(1) + "nxs")
         ins[mnemonic] = names
 
+    ins["brb"] = re.findall(r'"([a-z]+)"', _body(opc, "aarch64_brbop_array[] ="))
+
     # The hint space: every mnemonic binutils gives a word of the `hint`
     # encoding, the barriers among them. `smstart`, `smstop` and the two that
     # take a register are encoded by hand instead.
@@ -278,7 +285,7 @@ def binutils_names():
     # `chkfeat` names a register rather than an option, but it names only the
     # one, so it is a name like the others here.
     options.append("x16")
-    return regs, pstate, ins, hints, options
+    return regs, pairs, pstate, ins, hints, options
 
 
 # ===========================================================================
@@ -286,7 +293,7 @@ def binutils_names():
 # ===========================================================================
 
 
-def measure_regs(names):
+def measure_regs(names, pairs):
     """(name, encoding bits, flags) for each register GNU as knows."""
     reads = gas([f"mrs x0, {n}" for n in names])
     writes = gas([f"msr {n}, x0" for n in names])
@@ -294,7 +301,7 @@ def measure_regs(names):
     for name, (rword, rwarn), (wword, wwarn) in zip(names, reads, writes):
         if rword is None and wword is None:
             continue
-        flags = 0
+        flags = F_PAIR if name in pairs else 0
         bits = None
         for word, warn, base, flag in ((rword, rwarn, MRS, F_WRITE),
                                        (wword, wwarn, MSR, F_READ)):
@@ -333,6 +340,15 @@ def measure_pstate(names):
     return out
 
 
+def sys_operand(mnemonic, name, reg):
+    if mnemonic == "gicr":
+        return f"gicr x{reg}, {name}"
+    if mnemonic == "tlbip":
+        second = "xzr" if reg == 30 else f"x{reg+1}"
+        return f"tlbip {name}, x{reg}, {second}"
+    return f"{mnemonic} {name}, x{reg}"
+
+
 def measure_ins(ins):
     """(mnemonic, name, the word with no register in it, how the register is
     taken) for each `dc`/`ic`/`at`/`tlbi` operand name."""
@@ -340,7 +356,7 @@ def measure_ins(ins):
     for mnemonic, names in ins.items():
         for name in names:
             keys.append((mnemonic, name))
-            lines.append(f"{mnemonic} {name}, x0")
+            lines.append(sys_operand(mnemonic, name, 0))
             lines.append(f"{mnemonic} {name}")
     words = gas(lines)
     out = []
@@ -353,6 +369,10 @@ def measure_ins(ins):
         word = (withr if withr is not None else without) & ~0x1F
         takes = (2 if withr is not None and without is not None
                  else 1 if withr is not None else 0)
+        # Arm DDI 0601 specifies GICR CDIA and CDNMIA as SYSL aliases.
+        # binutils 2.47 misses L=1 (bit 21), giving SYS without a result.
+        if mnemonic == "gicr":
+            word |= 1 << 21
         out.append((mnemonic, name, word, takes))
     return out
 
@@ -380,6 +400,10 @@ def measure_hints(names, options):
             keys.append((name, option))
             lines.append(name if option is None else f"{name} {option}")
     words = gas(lines)
+    # DFB is the R-profile-only alias of DSB #12. Check it under the
+    # correct architecture without changing the A-profile corpus.
+    keys.append(("dfb", None))
+    words += gas([".arch armv8-r; dfb"])
     return sorted((name, option or "", word)
                   for (name, option), (word, _) in zip(keys, words) if word is not None)
 
@@ -425,7 +449,7 @@ def rust(regs, pstate, ins, hints, sys_words):
         128-bit `sysp` spelling asks of it, and this is not that.
         """
         f = ins_feats.get((mnemonic, name), (0, 0, 0))
-        if xt == 1:
+        if xt == 1 and mnemonic != "tlbip":
             f = a64feat.without(f, a64feat.union(model.bit("D128_TLBID"),
                                                  model.bit("D128")))
         elif xt == 2 and not with_register:
@@ -447,7 +471,7 @@ def rust(regs, pstate, ins, hints, sys_words):
     return f'''//! The system-register and system-instruction names GNU as knows.
 //!
 //! Generated by `tools/tables/aarch64-sys.py`, which takes the names from
-//! binutils' own tables and every encoding from a run of `aarch64-elf-as`;
+//! binutils and checks encodings with `aarch64-elf-as` (GICR follows Arm DDI 0601);
 //! do not edit. The names are sorted, and looked up by binary search.
 //!
 //! A `dc`/`ic`/`at`/`tlbi` operand name also carries which instruction-set
@@ -465,6 +489,8 @@ pub(super) const READ_ONLY: u8 = {F_READ};
 pub(super) const WRITE_ONLY: u8 = {F_WRITE};
 /// The name is deprecated and may be removed from the architecture.
 pub(super) const DEPRECATED: u8 = {F_DEPRECATED};
+/// The name also denotes a 128-bit system register.
+pub(super) const PAIR: u8 = {F_PAIR};
 
 /// Every feature set a name here needs, all of whose bits the target must
 /// have; index 0 is the empty set, which every target has.
@@ -512,6 +538,8 @@ def corpus_lines(regs, pstate, ins, hints):
     """A line per name, in the spelling both assemblers read."""
     lines = []
     for name, _, flags in regs:
+        if flags & F_PAIR:
+            lines += [f"mrrs x30, xzr, {name}", f"msrr {name}, x6, x7"]
         if not flags & F_WRITE:
             lines.append(f"mrs x0, {name}")
         if not flags & F_READ:
@@ -522,14 +550,15 @@ def corpus_lines(regs, pstate, ins, hints):
         if takes != 1:
             lines.append(f"{mnemonic} {name}")
         if takes != 0:
-            lines += [f"{mnemonic} {name}, x0", f"{mnemonic} {name}, x30"]
+            lines += [sys_operand(mnemonic, name, r) for r in (0, 30)]
     for mnemonic, option, _ in hints:
         lines.append(mnemonic if not option else f"{mnemonic} {option}")
     # The raw `sys` and `sysl`, each field at both ends of its range.
     lines += ["sys #0, c0, c0, #0, x0", "sys #7, c15, c15, #7, x30",
               "sys #3, c7, c4, #1", "sys #0, c7, c8, #0, x5",
               "sysl x0, #0, c0, c0, #0", "sysl x30, #7, c15, c15, #7",
-              "sysl x7, #3, c7, c4, #1"]
+              "sysl x7, #3, c7, c4, #1", "sysp #0, c0, c0, #0",
+              "sysp #7, c15, c15, #7, x28, x29", "sysp #6, c9, c7, #5, x2"]
     return lines
 
 
@@ -538,7 +567,8 @@ def split_corpus(lines):
     theirs, ours = gas(lines), llvm(lines)
     shared, gas_only = [], []
     for line, (word, _), other in zip(lines, theirs, ours):
-        if word is None:
+        if word is None or line.startswith("gicr "):
+            # GICR is checked directly against DDI 0601 in tests/aarch64.rs.
             continue
         (shared if word == other else gas_only).append(line)
     return shared, gas_only
@@ -581,8 +611,8 @@ def main():
     args = ap.parse_args()
     check = args.what == "check"
 
-    names, pstate_names, ins_names, hint_names, options = binutils_names()
-    regs = measure_regs(sorted(set(names)))
+    names, pairs, pstate_names, ins_names, hint_names, options = binutils_names()
+    regs = measure_regs(sorted(set(names)), pairs)
     pstate = measure_pstate(pstate_names)
     ins = sorted(measure_ins(ins_names))
     hints = measure_hints(hint_names, options)

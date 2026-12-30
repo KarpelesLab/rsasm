@@ -52,13 +52,6 @@ and the relevant format guide before using compiler-generated input.
   backend, and the few SVE2.2 and SVE2.3 forms written with a piece of it wait
   on it: `pext`, which indexes a predicate-as-counter, and the multi-vector
   `aesemc` and `aesdimc`, which name two register lists in one instruction.
-  Beside it, three groups whose operand names belong in the generated system
-  tables rather than written out by hand: FEAT_D128's `mrrs`, `msrr`, `sysp`
-  and `tlbip`, which name a register pair and a 128-bit system register;
-  `brb`'s two operations (BRBE); and GICv5's `gic`, `gicr` and `gsb`, whose
-  operation names come from binutils' own tables as every other system
-  instruction's do. `dfb` is GNU as's too, but only under `-march=armv8-r`,
-  which nothing here targets.
   `movprfx` is assembled but its sequence is not checked, where llvm-mc
   refuses an instruction that does not use the prefixed register and GNU as
   warns

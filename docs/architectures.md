@@ -258,6 +258,11 @@ form by form and in random whole programs as well.
   `.ltorg`, `.pool`) with `$x`/`$d` mapping symbols, and the system
   instructions with every operand name GNU as knows — `dc`, `ic`, `at`,
   `tlbi`, `sys`/`sysl`, 1,619 `mrs`/`msr` registers and the PSTATE fields.
+  The 128-bit `mrrs` and `msrr` instructions take an even X register followed
+  by its neighbour, including `x30, xzr`. `sysp` and `tlbip` also accept
+  `xzr, xzr` and allow an implied second register. `sysp` can omit both.
+  Select `+d128` for the pair operations, `+brbe` for `brb iall` and `brb inj`,
+  `+gcie` for `gic`, `gicr` and `gsb`, or `.arch armv8-r` for `dfb`.
   Mapping symbols are an ELF convention, so a COFF or Mach-O object has none
   of them, and nothing raises a section's alignment for them there
 - what the target selected *has*, on both ARM and AArch64: every

@@ -2346,3 +2346,65 @@ fn exclusive_load_pair_destinations_must_differ_including_zr() {
         }
     }
 }
+
+/// Arm DDI 0602. MRRS/MSRR require an even Rt. SYSP can also encode
+/// Rt=31, which names XZR twice.
+#[test]
+fn paired_system_instructions() {
+    check(&[
+        ("mrrs x30, xzr, ttbr0_el1", "1e 20 78 d5"),
+        ("msrr ttbr0_el1, x30, xzr", "1e 20 58 d5"),
+        ("mrrs x0, x1, S3_1_C2_C3_4", "80 23 79 d5"),
+        ("msrr s2_0_c0_c0_0, x2, x3", "02 00 50 d5"),
+        ("sysp #0, c0, c0, #0", "1f 00 48 d5"),
+        ("sysp #0, c0, c0, #0, xzr, xzr", "1f 00 48 d5"),
+        ("sysp #7, c15, c15, #7, x30, xzr", "fe ff 4f d5"),
+        ("sysp #6, c9, c7, #5, x2", "a2 97 4e d5"),
+        ("tlbip vale3nxs, x2, x3", "a2 97 4e d5"),
+        ("tlbip vae1, xzr, xzr", "3f 87 48 d5"),
+        ("tlbip vae1, x30", "3e 87 48 d5"),
+    ]);
+    for bad in [
+        "mrrs x1, x2, ttbr0_el1",
+        "msrr ttbr1_el2, xzr, xzr",
+        "sysp #0,c1,c2,#3,x3",
+        "tlbip vae1, x15, x16",
+    ] {
+        rejects(bad, &["even"]);
+    }
+    rejects("mrrs x0,x1,nzcv", &["128-bit"]);
+    rejects("msrr par_el1,x0,x2", &["consecutive"]);
+    rejects("mrrs w0,x1,ttbr0_el1", &["64-bit"]);
+    rejects("sysp #0,c0,c0,#0,xzr,x0", &["consecutive"]);
+    rejects("tlbip vmalle1,x0,x1", &["not an operand"]);
+    rejects("tlbip vae1", &["operand"]);
+    rejects(".arch armv8-a\nmrrs x0,x1,par_el1", &["d128"]);
+    rejects(".arch armv8-a\nsysp #0,c0,c0,#0", &["d128"]);
+}
+
+/// Arm DDI 0601 defines GICR as a SYSL alias with L=1. GNU as 2.47
+/// incorrectly emits SYS here. Check the destination and L independently.
+#[test]
+fn gicv5_branch_record_and_r_profile_system_instructions() {
+    check(&[
+        ("gic cdaff, x0", "60 c1 08 d5"),
+        ("gicr x0, cdia", "00 c3 28 d5"),
+        ("gicr x29, cdnmia", "3d c3 28 d5"),
+        ("gsb sys", "1f c0 08 d5"),
+        ("gsb ack", "3f c0 08 d5"),
+        ("brb iall", "9f 72 09 d5"),
+        ("brb inj", "bf 72 09 d5"),
+        (".arch armv8-r\ndfb", "9f 3c 03 d5"),
+    ]);
+    assert_eq!(
+        text_for(ARCH, "gicr x29, cdnmia"),
+        text_for(ARCH, "sysl x29,#0,c12,c3,#1")
+    );
+    rejects("brb inj, x0", &["no register"]);
+    rejects("gicr w0,cdia", &["64-bit"]);
+    rejects("gicr x0,cdaff", &["not an operand"]);
+    rejects("gsb ack,x0", &["no register"]);
+    rejects(".arch armv8-a\ngic cdaff, x0", &["gcie"]);
+    rejects(".arch armv8-a\nbrb iall", &["brbe"]);
+    rejects(".arch armv8-a\ndfb", &["dfb"]);
+}

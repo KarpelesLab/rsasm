@@ -332,6 +332,8 @@ mrs x0, vmecid_p_el2
 msr vmecid_p_el2, x1
 mrs x0, vsctlr_el2
 msr vsctlr_el2, x1
+brb iall
+brb inj
 dc cgdvaoc, x0
 dc cgdvaoc, x30
 dc cigdpae, x0
@@ -356,6 +358,58 @@ dc gbva, x0
 dc gbva, x30
 dc zgbva, x0
 dc zgbva, x30
+gic cdaff, x0
+gic cdaff, x30
+gic cddi, x0
+gic cddi, x30
+gic cddis, x0
+gic cddis, x30
+gic cden, x0
+gic cden, x30
+gic cdeoi, x0
+gic cdeoi, x30
+gic cdhm, x0
+gic cdhm, x30
+gic cdpend, x0
+gic cdpend, x30
+gic cdpri, x0
+gic cdpri, x30
+gic cdrcfg, x0
+gic cdrcfg, x30
+gic ldaff, x0
+gic ldaff, x30
+gic lddi, x0
+gic lddi, x30
+gic lddis, x0
+gic lddis, x30
+gic lden, x0
+gic lden, x30
+gic ldhm, x0
+gic ldhm, x30
+gic ldpend, x0
+gic ldpend, x30
+gic ldpri, x0
+gic ldpri, x30
+gic ldrcfg, x0
+gic ldrcfg, x30
+gic vdaff, x0
+gic vdaff, x30
+gic vddi, x0
+gic vddi, x30
+gic vddis, x0
+gic vddis, x30
+gic vden, x0
+gic vden, x30
+gic vdhm, x0
+gic vdhm, x30
+gic vdpend, x0
+gic vdpend, x30
+gic vdpri, x0
+gic vdpri, x30
+gic vdrcfg, x0
+gic vdrcfg, x30
+gsb ack
+gsb sys
 plbi alle1
 plbi alle1is
 plbi alle1is, x0
@@ -524,3 +578,4 @@ stcph
 stshh keep
 stshh strm
 tcommit
+sysp #6, c9, c7, #5, x2

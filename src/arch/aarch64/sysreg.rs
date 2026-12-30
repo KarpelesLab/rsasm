@@ -57,7 +57,7 @@ fn generic(name: &str) -> Option<u32> {
 /// Reads a system-register operand, reporting a diagnostic if it is not one.
 #[allow(dead_code)]
 pub fn operand(cx: &mut AsmCtx<'_>, op: &Operand<'_>) -> Option<u32> {
-    register(cx, op, None)
+    register(cx, op, None, false)
 }
 
 /// Reads a system-register operand for `mrs` (`writing` false) or `msr`
@@ -68,6 +68,7 @@ pub(crate) fn register(
     cx: &mut AsmCtx<'_>,
     op: &Operand<'_>,
     writing: Option<bool>,
+    pair: bool,
 ) -> Option<u32> {
     let Some(n) = op.word() else {
         cx.error(op.span, "expected a system register name");
@@ -84,6 +85,13 @@ pub(crate) fn register(
         );
         return None;
     };
+    if pair && flags & data::PAIR == 0 && generic(&text).is_none() {
+        cx.error(
+            op.span,
+            format!("`{text}` does not name a 128-bit system register"),
+        );
+        return None;
+    }
     let complaint = match writing {
         Some(true) if flags & data::READ_ONLY != 0 => Some("cannot be written to"),
         Some(false) if flags & data::WRITE_ONLY != 0 => Some("cannot be read from"),
@@ -174,7 +182,9 @@ pub(crate) fn sys_ins(
 
 /// Whether this mnemonic takes one of those names at all.
 pub(crate) fn is_sys_ins(mnemonic: &str) -> bool {
-    data::SYS_INS.iter().any(|e| e.0 == mnemonic)
+    data::SYS_INS
+        .binary_search_by(|e| e.0.cmp(mnemonic))
+        .is_ok()
 }
 
 /// An alias of `hint` or of a barrier: a mnemonic on its own (`esb`, `sb`),
@@ -200,7 +210,7 @@ pub(crate) fn hint(cx: &mut AsmCtx<'_>, span: Span, mnemonic: &str, option: &str
 
 /// Whether this mnemonic is one of those aliases.
 pub(crate) fn is_hint(mnemonic: &str) -> bool {
-    data::HINTS.iter().any(|e| e.0 == mnemonic)
+    data::HINTS.binary_search_by(|e| e.0.cmp(mnemonic)).is_ok()
 }
 
 /// Whether the pair is in the table at all, whatever the target has.

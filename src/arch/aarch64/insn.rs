@@ -388,6 +388,9 @@ pub(crate) fn handwritten(mnemonic: &str) -> bool {
                 | "clrex"
                 | "sys"
                 | "sysl"
+                | "sysp"
+                | "mrrs"
+                | "msrr"
                 | "svc"
                 | "hvc"
                 | "smc"
@@ -583,7 +586,8 @@ pub fn assemble(
         "rmif" | "setf8" | "setf16" | "cfinv" | "axflag" | "xaflag" => flags(cx, &i),
         "mrs" => mrs(cx, &i),
         "msr" => msr(cx, &i),
-        "sys" | "sysl" => sys_raw(cx, &i),
+        "sys" | "sysl" | "sysp" => sys_raw(cx, &i),
+        "mrrs" | "msrr" => system_pair(cx, &i),
         "smstart" | "smstop" => sme_mode(cx, &i),
 
         "gcspushm" | "gcspopm" | "gcsss1" | "gcsss2" | "gcspushx" | "gcspopx" | "gcspopcx"
@@ -3091,8 +3095,17 @@ fn barrier(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
 /// `dc`, `ic`, `at`, `tlbi` and the rest: a name for a `sys` word, which
 /// decides whether an address register follows it.
 fn sys_alias(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
-    i.arity(cx, &[1, 2]).then_some(())?;
-    let op = i.op(0)?;
+    let reading = i.mnemonic == "gicr";
+    let pair = i.mnemonic == "tlbip";
+    let counts: &[usize] = if reading {
+        &[2]
+    } else if pair {
+        &[2, 3]
+    } else {
+        &[1, 2]
+    };
+    i.arity(cx, counts).then_some(())?;
+    let op = i.op(usize::from(reading))?;
     let Some(name) = op.word().map(|n| cx.name(n).to_ascii_lowercase()) else {
         cx.error(op.span, format!("expected a `{}` operand name", i.mnemonic));
         return None;
@@ -3105,7 +3118,11 @@ fn sys_alias(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
         );
         return None;
     };
-    let rt = match (i.op(1), xt) {
+    if pair {
+        return one(bits | x_pair(cx, i, 1, true)?);
+    }
+    let reg = usize::from(!reading);
+    let rt = match (i.op(reg), xt) {
         (Some(second), sysreg::Xt::None) => {
             cx.error(
                 second.span,
@@ -3123,17 +3140,7 @@ fn sys_alias(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
         // A name that takes no register, or may have none, has `xzr` in the
         // field, which is what GNU as writes there.
         (None, _) => 31,
-        (Some(_), _) => {
-            let r = i.gpr(cx, 1)?;
-            if r.class != RegClass::X {
-                cx.error(
-                    i.ops[1].span,
-                    "a system instruction takes a 64-bit register",
-                );
-                return None;
-            }
-            u32::from(r.num)
-        }
+        (Some(_), _) => i.xreg(cx, reg)?,
     };
     one(bits | field(rt, 0, 5))
 }
@@ -3163,25 +3170,30 @@ fn creg(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>, at: usize) -> Option<u32> {
 /// `tlbi` is an alias of.
 fn sys_raw(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
     let reading = i.mnemonic == "sysl";
-    i.arity(cx, if reading { &[5] } else { &[4, 5] })
-        .then_some(())?;
+    let pair = i.mnemonic == "sysp";
+    let counts: &[usize] = if reading {
+        &[5]
+    } else if pair {
+        &[4, 5, 6]
+    } else {
+        &[4, 5]
+    };
+    i.arity(cx, counts).then_some(())?;
     let at = usize::from(reading);
     let op1 = i.imm(cx, at, 0, 7, "`op1`")? as u32;
     let crn = creg(cx, i, at + 1)?;
     let crm = creg(cx, i, at + 2)?;
     let op2 = i.imm(cx, at + 3, 0, 7, "`op2`")? as u32;
-    let rt = match i.op(if reading { 0 } else { 4 }) {
-        None => 31,
-        Some(_) => {
-            let r = i.gpr(cx, if reading { 0 } else { 4 })?;
-            if r.class != RegClass::X {
-                cx.error(i.span, "a system instruction takes a 64-bit register");
-                return None;
-            }
-            u32::from(r.num)
-        }
+    let (base, rt) = if reading {
+        (sysreg::SYSL, i.xreg(cx, 0)?)
+    } else if pair {
+        (0xd548_0000, x_pair(cx, i, 4, true)?)
+    } else {
+        (
+            sysreg::SYS,
+            if i.ops.len() > 4 { i.xreg(cx, 4)? } else { 31 },
+        )
     };
-    let base = if reading { sysreg::SYSL } else { sysreg::SYS };
     one(base | field(op1, 16, 3) | field(crn, 12, 4) | field(crm, 8, 4) | field(op2, 5, 3) | rt)
 }
 
@@ -3284,6 +3296,37 @@ fn flags(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
     }
 }
 
+/// MRRS and MSRR encode an even Rt. SYSP and its aliases also encode
+/// 31, which means XZR twice. In either case X30 pairs with XZR.
+fn x_pair(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>, at: usize, optional: bool) -> Option<u32> {
+    if optional && i.op(at).is_none() {
+        return Some(31);
+    }
+    let rt = i.xreg(cx, at)?;
+    if rt & 1 != 0 && !(optional && rt == 31) {
+        cx.error(
+            i.ops[at].span,
+            "the first register of a system register pair must be even",
+        );
+        return None;
+    }
+    if i.op(at + 1).is_some() && i.xreg(cx, at + 1)? != (rt + 1).min(31) {
+        cx.error(i.ops[at + 1].span, "expected consecutive 64-bit registers");
+        return None;
+    }
+    Some(rt)
+}
+
+fn system_pair(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
+    i.arity(cx, &[3]).then_some(())?;
+    let writing = i.mnemonic == "msrr";
+    let rt = x_pair(cx, i, usize::from(writing), false)?;
+    let reg = i.op(if writing { 0 } else { 2 })?;
+    let enc = sysreg::register(cx, reg, Some(writing), true)?;
+    let base = if writing { 0xd550_0000 } else { 0xd570_0000 };
+    one(base | enc | rt)
+}
+
 fn mrs(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
     i.arity(cx, &[2]).then_some(())?;
     let rt = i.gpr(cx, 0)?;
@@ -3291,7 +3334,7 @@ fn mrs(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
         cx.error(i.ops[0].span, "`mrs` writes a 64-bit register");
         return None;
     }
-    let enc = sysreg::register(cx, i.op(1)?, Some(false))?;
+    let enc = sysreg::register(cx, i.op(1)?, Some(false), false)?;
     one(0xd530_0000 | enc | field(rt.num as u32, 0, 5))
 }
 
@@ -3360,7 +3403,7 @@ fn msr(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
             return one(word | imm << lsb);
         }
     }
-    let enc = sysreg::register(cx, dst, Some(true))?;
+    let enc = sysreg::register(cx, dst, Some(true), false)?;
     let rt = i.gpr(cx, 1)?;
     if rt.class != RegClass::X {
         cx.error(i.ops[1].span, "`msr` reads a 64-bit register");
