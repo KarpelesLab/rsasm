@@ -181,6 +181,16 @@ impl SymbolTable {
         id
     }
 
+    /// Preserve a superseded assignment for its existing references.
+    /// Only the current definition owns the public name and binding.
+    pub(crate) fn save_assignment(&mut self, id: SymbolId, interner: &mut Interner) -> SymbolId {
+        let mut old = self.get(id).clone();
+        old.name = interner.intern(&format!(".L\u{0}set.{}", self.len()));
+        old.binding = Binding::Local;
+        old.redefinable = false;
+        self.push(old)
+    }
+
     /// Creates the symbol that stands for a whole section.
     ///
     /// It is deliberately not registered by name: `.text` as a section symbol

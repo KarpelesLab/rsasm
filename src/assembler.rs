@@ -376,6 +376,9 @@ pub struct Assembler {
     #[doc(hidden)]
     pub diags: DiagBag,
     pub(crate) exprs: ExprArena,
+    /// Expression nodes before this index already refer to an earlier
+    /// definition of the named GAS assignment.
+    assignment_cursor: HashMap<SymbolId, usize>,
     /// Not API.
     #[doc(hidden)]
     pub symbols: SymbolTable,
@@ -547,6 +550,7 @@ impl Assembler {
             pool: LitPool::new(),
             diags: DiagBag::new(),
             exprs: ExprArena::new(),
+            assignment_cursor: HashMap::new(),
             symbols: SymbolTable::new(),
             sections: Vec::new(),
             relocs: Vec::new(),
@@ -2189,10 +2193,10 @@ impl Assembler {
         }
     }
 
-    /// Checks `=`, `.set` and related directives before they replace a
-    /// symbol. Only an earlier assignment may be replaced, and an
-    /// `.equiv` on either side always forbids a second definition.
-    pub(crate) fn can_assign(&mut self, id: SymbolId, span: Span, once_only: bool) -> bool {
+    /// Check a proposed assignment and preserve existing references to
+    /// the old value before replacing it. Only an earlier assignment may be
+    /// replaced, and an `.equiv` on either side forbids a second definition.
+    pub(crate) fn prepare_assignment(&mut self, id: SymbolId, span: Span, once_only: bool) -> bool {
         let sym = self.symbols.get(id);
         if sym.is_defined() && (once_only || !sym.redefinable) {
             let prev = sym.def_span;
@@ -2203,12 +2207,75 @@ impl Assembler {
             );
             return false;
         }
+        if self.options.dialect == Dialect::Gas
+            && let SymbolValue::Expr(e) = sym.value
+        {
+            self.save_assignment_uses(id, e);
+        }
         true
+    }
+
+    /// A reference to a label-based assignment must retain its section
+    /// and addend when the assignment changes. A forward reference to a
+    /// constant also needs binding here, since it had no value at its use.
+    /// Only scan the nodes added since the previous redefinition, so a
+    /// counter updated inside `.rept` costs linear time.
+    fn save_assignment_uses(&mut self, id: SymbolId, e: ExprRef) {
+        let name = self.symbols.get(id).name;
+        let start = self
+            .assignment_cursor
+            .insert(id, self.exprs.len())
+            .unwrap_or(0);
+        let refers = |kind: &ExprKind| *kind == ExprKind::Sym(name) || *kind == ExprKind::SymId(id);
+        let Some(first) = self.exprs.nodes[start..]
+            .iter()
+            .position(|node| refers(&node.kind))
+        else {
+            return;
+        };
+        // A forward name in a bare `=` may still need interning.
+        let value = self.eval_ref(e).or_else(|_| self.eval(e)).ok();
+        let saved = if let Some(n) = value.and_then(|v| v.as_abs()) {
+            ExprKind::Int(n as u64)
+        } else {
+            let previous = self.symbols.save_assignment(id, &mut self.interner);
+            // Collapse chains of `.set ptr,ptr+1` to a single reference
+            // and addend so they do not hit the circular-alias depth limit.
+            if let Some(Value {
+                plus: Some(base),
+                minus,
+                addend,
+            }) = value
+                && self.find_modifier(e).is_none()
+            {
+                let span = self.exprs.span(e);
+                let mut target = self.exprs.alloc(ExprKind::SymId(base), span);
+                if let Some(sub) = minus {
+                    let sub = self.exprs.alloc(ExprKind::SymId(sub), span);
+                    target = self
+                        .exprs
+                        .alloc(ExprKind::Binary(expr::BinOp::Sub, target, sub), span);
+                }
+                if addend != 0 {
+                    let offset = self.exprs.int(addend as u64, span);
+                    target = self
+                        .exprs
+                        .alloc(ExprKind::Binary(expr::BinOp::Add, target, offset), span);
+                }
+                self.symbols.get_mut(previous).value = SymbolValue::Expr(target);
+            }
+            ExprKind::SymId(previous)
+        };
+        for node in &mut self.exprs.nodes[start + first..] {
+            if refers(&node.kind) {
+                node.kind = saved.clone();
+            }
+        }
     }
 
     pub(crate) fn set_symbol(&mut self, name: Name, e: ExprRef, span: Span) {
         let id = self.symbols.intern(name, span);
-        if !self.can_assign(id, span, false) {
+        if !self.prepare_assignment(id, span, false) {
             return;
         }
         let sym = self.symbols.get_mut(id);

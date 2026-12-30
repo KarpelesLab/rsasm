@@ -1381,7 +1381,7 @@ impl Assembler {
             return true;
         };
         let id = self.symbols.intern(name, nspan);
-        if !self.can_assign(id, nspan, once_only) {
+        if !self.prepare_assignment(id, nspan, once_only) {
             return true;
         }
         if self.options.dialect == Dialect::Gas {
@@ -1585,7 +1585,7 @@ impl Assembler {
                 );
                 size = old;
             }
-        } else if !self.can_assign(id, nspan, false) {
+        } else if !self.prepare_assignment(id, nspan, false) {
             return true;
         }
         // A COFF common block records only its size, and `.comm`'s alignment

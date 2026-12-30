@@ -66,6 +66,23 @@ fn gas_space_relocates_each_symbolic_fill_byte() {
 fn gas_relocations_keep_the_addend_from_the_time_of_use() {
     let asm = assemble(".set n,1\n.long target+n\n.set n,3\ntarget: ret");
     assert_eq!(relocs(&asm), vec![reloc(0, 10, ".text", 5)]);
+    let asm = assemble(".set a,target\n.long a\n.set a,a+1\n.long a\ntarget: ret");
+    assert_eq!(
+        relocs(&asm),
+        vec![reloc(0, 10, ".text", 8), reloc(4, 10, ".text", 9)]
+    );
+    let asm = assemble("a=ext\n.long a\na=a+2\n.long a");
+    assert_eq!(
+        relocs(&asm),
+        vec![reloc(0, 10, "ext", 0), reloc(4, 10, "ext", 2)]
+    );
+    assert_eq!(text(".byte n\n.set n,1\n.set n,2\n.byte n"), [1, 2]);
+    for assignment in [".set a,", "a="] {
+        let asm = assemble(&format!(
+            "{assignment}target\n.rept 128\n{assignment}a+1\n.endr\n.long a\ntarget: ret"
+        ));
+        assert_eq!(relocs(&asm), vec![reloc(0, 10, ".text", 132)]);
+    }
 }
 
 #[cfg(feature = "x86")]
