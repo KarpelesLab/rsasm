@@ -25,12 +25,12 @@ impl Enc {
         Enc::default()
     }
 
-    /// An instruction that is nothing but opcode bytes.
+    /// Begin with the opcode. Leave room for the operand fields, so even
+    /// a long instruction can usually be built without reallocating.
     pub fn op(bytes: &[u8]) -> Enc {
-        Enc {
-            bytes: bytes.to_vec(),
-            fixups: Vec::new(),
-        }
+        let mut enc = Enc::new();
+        enc.bytes.extend_from_slice(bytes);
+        enc
     }
 
     pub fn byte(&mut self, b: u8) {
@@ -38,6 +38,11 @@ impl Enc {
     }
 
     fn field(&mut self, size: u8, e: ExprRef, kind: FixupKind, span: Span) {
+        // Nearly all instructions with operands have exactly one fixup.
+        // Vec's first push would reserve room for four of these large records.
+        if self.fixups.is_empty() {
+            self.fixups.reserve_exact(1);
+        }
         self.fixups.push(Fixup {
             offset: self.bytes.len() as u32,
             expr: e,
