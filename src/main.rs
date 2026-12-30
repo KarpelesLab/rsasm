@@ -21,7 +21,8 @@ options:
                      deployment target (`x86_64-apple-macos10.6`), which is
                      what asks for a compact unwind table on x86-64
   -f, --format <fmt> output format: elf (default), elf32, elf64, coff,
-                     win64, win32, macho, bin or ihex
+                     win64, win32, macho, bin or ihex. An explicit word size
+                     must agree with the selected architecture
   -s, --syntax <s>   initial operand syntax: att (default) or intel
   -d, --dialect <d>  source dialect: gas, nasm, motorola, renesas (CA78K0),
                      ccrl (Renesas CC-RL), ccrh (Renesas CC-RH),
@@ -93,7 +94,7 @@ struct Args {
     dialect_given: bool,
     /// The word size `-f elf32`, `-f elf64`, `-f win32` or `-f win64` named,
     /// which picks the architecture when `-a` does not.
-    elf_bits: Option<u8>,
+    format_bits: Option<u8>,
     /// Whether `-f` was given; otherwise a Darwin target triple picks Mach-O.
     format_given: bool,
 }
@@ -154,9 +155,10 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
         color: std::io::IsTerminal::is_terminal(&std::io::stderr()),
         link: Link::default(),
         dialect_given: false,
-        elf_bits: None,
+        format_bits: None,
         format_given: false,
     };
+    let mut base = None;
     let mut i = 0;
     // A value may be written `-o x`, `-ox` or `--out=x`.
     let next = |i: &mut usize, flag: &str| -> Result<String, String> {
@@ -191,9 +193,9 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                 let v = next(&mut i, arg)?;
                 a.format = Format::from_name(&v).ok_or_else(|| format!("unknown format `{v}`"))?;
                 a.format_given = true;
-                a.elf_bits = match v.as_str() {
+                a.format_bits = match v.as_str() {
                     "elf32" | "win32" => Some(32),
-                    "elf64" | "win64" => Some(64),
+                    "elf64" | "win64" | "macho64" => Some(64),
                     _ => None,
                 };
             }
@@ -231,9 +233,7 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                 let v = next(&mut i, "--base")?;
                 let n =
                     parse_int(&v).ok_or_else(|| format!("`--base` needs a number, got `{v}`"))?;
-                edit(&mut a.options, |o| {
-                    o.with_base_addr(n).with_relocatable(false)
-                });
+                base = Some(n);
             }
             "--hex" => a.hex = true,
             "-g" | "--gen-debug" => edit(&mut a.options, |o| o.with_debug_source(true)),
@@ -287,24 +287,26 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
     // with the rest of it: `arm64-apple-macos` is arm64 in a Mach-O object,
     // `x86_64-pc-windows-msvc` x86-64 in a COFF one.
     if let Some(name) = a.arch.clone()
-        && let Some((cpu, rest)) = name.split_once('-')
         && arch::lookup(&name).is_none()
+        // Architecture names themselves can contain hyphens (x86-64,
+        // armv7-a). Match the longest supported name first.
+        && let Some((split, _)) = name.rmatch_indices('-')
+            .find(|(i, _)| arch::lookup(&name[..*i]).is_some())
     {
         if !a.format_given {
-            a.format = Format::for_target(rest);
+            a.format = Format::for_target(&name[split + 1..]);
         }
-        a.arch = Some(cpu.to_string());
+        a.arch = Some(name[..split].to_string());
         // A Darwin triple says which macOS the object is for, which decides
         // its version load command and whether the linker is given a
         // compact unwind table; see `rsasm::output::macho`.
         edit(&mut a.options, |o| o.with_target_triple(name));
     }
-    if a.format == Format::MachO {
-        edit(&mut a.options, |o| o.with_format(Format::MachO));
-    }
-    // Flat output has no relocations to defer to a linker.
-    if a.format.is_flat() {
-        edit(&mut a.options, |o| o.with_relocatable(false));
+    if let Some(base) = base {
+        if !a.format.is_flat() || a.link.wanted {
+            return Err("`--base` requires `-f bin` or `-f ihex` without `--link`".into());
+        }
+        edit(&mut a.options, |o| o.with_base_addr(base));
     }
     #[cfg(not(feature = "link"))]
     if a.link.wanted {
@@ -351,7 +353,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
         })?,
         // NASM's defaults: a flat binary starts in 16-bit mode. And an ELF
         // class, however the source is written, names the x86 machine.
-        None => match (args.options.dialect(), args.format, args.elf_bits) {
+        None => match (args.options.dialect(), args.format, args.format_bits) {
             (Dialect::Nasm, Format::Binary | Format::IntelHex, _) => arch::lookup("i8086"),
             // `-f elf32`, `-f win32` and their 64-bit spellings name the x86
             // machine as well as the format, as they do in NASM.
@@ -362,6 +364,16 @@ fn run(args: Args) -> Result<ExitCode, String> {
         .or_else(arch::default_arch)
         .ok_or_else(|| "this build has no architecture backends enabled".to_string())?,
     };
+
+    if let Some(bits) = args.format_bits {
+        let width = arch.pointer_bytes(&arch.initial_state()) * 8;
+        if width != bits {
+            return Err(format!(
+                "{} is a {width}-bit target, incompatible with the requested {bits}-bit output",
+                arch.name()
+            ));
+        }
+    }
 
     // Refuse a link rsasm cannot hand to qld before assembling anything, so
     // that the answer does not arrive after the work.

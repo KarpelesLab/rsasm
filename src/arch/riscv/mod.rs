@@ -41,8 +41,8 @@ pub const NAMES: &[&str] = &["riscv32", "riscv64"];
 
 pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
     let xlen = match name {
-        "riscv32" | "rv32" | "rv32i" | "rv32g" | "rv32gc" => 32,
-        "riscv64" | "rv64" | "rv64i" | "rv64g" | "rv64gc" | "riscv" => 64,
+        "riscv32" | "rv32" | "rv32gc" => 32,
+        "riscv64" | "rv64" | "rv64gc" | "riscv" => 64,
         _ => return None,
     };
     Some(Box::new(Riscv { xlen }))

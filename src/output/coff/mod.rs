@@ -454,6 +454,11 @@ struct OutSec {
 }
 
 pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
+    if !asm.options.relocatable {
+        return Err(OutputError::Unsupported(
+            "COFF output requires relocatable layout".into(),
+        ));
+    }
     let target = asm.target();
     let machine = machine(target).ok_or_else(|| {
         OutputError::Unsupported(format!(

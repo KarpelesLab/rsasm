@@ -244,6 +244,11 @@ struct OutSym {
 }
 
 pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
+    if !asm.options.relocatable {
+        return Err(OutputError::Unsupported(
+            "ELF output requires relocatable layout".into(),
+        ));
+    }
     // The class belongs to the object, not to whatever mode the file ended
     // in: an x86-64 file whose last stretch is `.code32` is still an ELF64
     // object, and writing ELF32 with EM_X86_64 would instead claim the x32

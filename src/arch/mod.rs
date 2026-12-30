@@ -2031,9 +2031,13 @@ pub fn available() -> Vec<&'static str> {
 /// The backend used when nothing is specified: the host architecture if this
 /// build supports it, else the first available one.
 pub fn default_arch() -> Option<Box<dyn Architecture>> {
-    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
-    if let Some(a) = lookup("x86-64") {
-        return Some(a);
-    }
-    available().first().and_then(|n| lookup(n))
+    let host = match (std::env::consts::ARCH, cfg!(target_endian = "little")) {
+        ("powerpc64", true) => "powerpc64le",
+        ("mips" | "mips32r6", true) => "mipsel",
+        ("mips64" | "mips64r6", true) => "mips64el",
+        ("mips32r6", false) => "mips",
+        ("mips64r6", false) => "mips64",
+        (name, _) => name,
+    };
+    lookup(host).or_else(|| available().first().and_then(|n| lookup(n)))
 }

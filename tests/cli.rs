@@ -1,0 +1,60 @@
+//! Target and output selection, including the defaults used by the driver.
+#[cfg(feature = "x86")]
+fn run(args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_rsasm"))
+        .args(args)
+        .args(["--hex", "examples/hello.s"])
+        .output()
+        .unwrap()
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn triples_use_the_longest_matching_architecture() {
+    for name in ["x86-64-linux-gnu", "x86_64-linux-gnu"] {
+        let object = run(&["-a", name]);
+        assert!(object.status.success(), "{object:?}");
+        assert!(object.stdout.starts_with(b"7f 45 4c 46 02"));
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn explicit_word_size_must_agree_with_target() {
+    for (target, fmt) in [("x86-64", "elf32"), ("i386", "win64"), ("i386", "macho64")] {
+        let result = run(&["-a", target, "-f", fmt]);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("incompatible"));
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn explicit_base_is_only_for_flat_images() {
+    for flags in [
+        &["--base", "0"][..],
+        &["--base", "0x1000", "-f", "coff"],
+        &["-a", "x86-64-apple-macos", "--base", "0"],
+        &["--base", "1", "--link"],
+        &["-f", "bin", "--link", "--base", "0"],
+    ] {
+        let result = run(flags);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("--base"));
+    }
+    for fmt in ["bin", "ihex"] {
+        let result = run(&["-a", "x86-64", "--base", "0x1000", "-f", fmt]);
+        assert!(result.status.success(), "{result:?}");
+    }
+}
+
+#[cfg(feature = "riscv")]
+#[test]
+fn riscv_names_do_not_promise_unsupported_profiles() {
+    for width in [32, 64] {
+        for profile in ["i", "g"] {
+            assert!(rsasm::arch::lookup(&format!("rv{width}{profile}")).is_none());
+        }
+        assert!(rsasm::arch::lookup(&format!("rv{width}gc")).is_some());
+    }
+}

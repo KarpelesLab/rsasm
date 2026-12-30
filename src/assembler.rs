@@ -124,11 +124,9 @@ pub struct Options {
     pub(crate) debug_source: bool,
     /// The object format being written, which the source can see: Mach-O
     /// names its sections differently, counts `.align` in bits rather than
-    /// bytes, and decides what a linker is told by rules of its own; COFF
+    /// bytes, and decides what a linker is told by rules of its own. COFF
     /// has directives of its own, keeps relocation addends in the bytes they
-    /// relocate, and starts its sections with alignments of its own. Flat
-    /// output leaves this at its default, since `relocatable` already says
-    /// there is no object.
+    /// relocate, and starts its sections with alignments of its own.
     pub(crate) format: crate::output::Format,
     /// Whether a conditional Thumb instruction with no `it` block of its own
     /// gets one made up for it, which only the ARM backend reads.
@@ -171,7 +169,8 @@ impl Options {
     }
 
     /// Whether to emit relocations rather than resolve every reference to a
-    /// final address. Flat output (`bin`, `ihex`) needs `false`.
+    /// final address. This overrides the layout selected by [`Self::with_format`].
+    /// Flat writers require `false` and object writers require `true`.
     pub fn with_relocatable(mut self, yes: bool) -> Options {
         self.relocatable = yes;
         self
@@ -229,9 +228,12 @@ impl Options {
         self
     }
 
-    /// The object format being written, which some directives can see.
+    /// Sets the output format and its layout. Binary and Intel HEX output
+    /// use absolute addresses starting at [`Self::with_base_addr`]. ELF, COFF
+    /// and Mach-O use section-relative addresses and emit relocations.
     pub fn with_format(mut self, format: crate::output::Format) -> Options {
         self.format = format;
+        self.relocatable = !format.is_flat();
         self
     }
 
