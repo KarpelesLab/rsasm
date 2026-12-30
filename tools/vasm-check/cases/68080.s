@@ -41,3 +41,10 @@
  pmul88 d1,d2,d3
  tex.b a0,a1,a2,#0,d3
  tex.w a4,a5,a6,#0,d7
+ addi.l #1,e0
+ cmpi.w #0,e1
+ ori.w #3,e4
+ btst #2,e1
+ bset e1,e4
+ roxl.l #2,e0
+ perm #$123,e1,e10

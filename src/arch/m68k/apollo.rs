@@ -8,9 +8,9 @@ use super::encode::{self, EaCtx, Part, Place, Sz, build};
 mod ammx;
 mod texture;
 use super::operand::{self, Mode, Operand, register_text};
-use super::{Cpu, M68k, f, table};
+use super::{Cpu, M68k, f, insn, table};
 use crate::arch::{Architecture, AsmCtx, InsnRequest};
-use crate::lexer::{TokKind, Token};
+use crate::lexer::{Punct, TokKind, Token};
 use crate::section::Variant;
 
 // Both late 68k instruction sets and the 6888x math operations. Use the
@@ -216,7 +216,6 @@ fn scalar(
 // LEA (Bn),An is a dedicated transfer with mode 1, unlike the usual
 // address indirect mode 2. No displacement or index is allowed.
 fn b_indirect(cx: &AsmCtx<'_>, p: &[Token]) -> Option<u16> {
-    use crate::lexer::Punct;
     let reg = match p {
         [left, inside @ .., right]
             if left.is_punct(Punct::LParen) && right.is_punct(Punct::RParen) =>
@@ -443,6 +442,10 @@ fn floating(
             .position(|t| std::ptr::eq(t, original))?;
         tokens[pos].kind = TokKind::Ident(cx.interner.intern(&format!("{reg}{}", n & 7)));
     }
+    // Do not recurse if no E register or third operand was rewritten.
+    if parts.len() < 3 && prefix == 0x7100 {
+        return None;
+    }
     let mnemonic = if size.is_empty() {
         let ext = if fp_src.is_some() { "x" } else { "w" };
         cx.interner.intern(&format!("{op}.{ext}"))
@@ -470,6 +473,15 @@ fn add_prefix(v: &mut Variant, prefix: u16) {
     }
 }
 
+// A bit-field suffix is part of the same operand as the register it
+// applies to. Leave the offset and width register numbers unbanked.
+fn reg_part(p: &[Token]) -> &[Token] {
+    match p.iter().position(|t| t.is_punct(Punct::LBrace)) {
+        Some(end) => &p[..end],
+        None => p,
+    }
+}
+
 fn banked(
     arch: &M68k,
     cx: &mut AsmCtx<'_>,
@@ -479,6 +491,7 @@ fn banked(
     let mut tokens = req.operands.to_vec();
     let mut prefix = 0x7100u16;
     for (i, p) in parts.iter().enumerate() {
+        let p = reg_part(p);
         if let Some(name) = register_text(cx, p)
             && let Some(reg) = number(&name, 'e')
         {
@@ -486,7 +499,15 @@ fn banked(
                 return None;
             }
             let bank = 1 + (reg >> 3);
-            prefix |= bank << if i == 0 || i + 1 < parts.len() { 2 } else { 0 };
+            // PRM p. 14. Single-register instructions (including the
+            // DBcc counter) read BB, and must also set AA to that bank.
+            prefix |= if parts.len() == 1 {
+                bank << 2 | bank
+            } else if i + 1 == parts.len() {
+                bank
+            } else {
+                bank << 2
+            };
             let original = p.last()?;
             let i = req
                 .operands
@@ -579,10 +600,10 @@ pub(super) fn assemble(
     } else if let Some(form) = ammx::lookup(op) {
         ammx::assemble(cx, cpu, form, size, &parts)
     } else {
-        let has_reg = |prefix| {
-            parts
-                .iter()
-                .any(|p| register_text(cx, p).is_some_and(|s| number(&s, prefix).is_some()))
+        let has_reg = |pieces: &[&[Token]], prefix| {
+            pieces.iter().any(|p| {
+                register_text(cx, reg_part(p)).is_some_and(|s| number(&s, prefix).is_some())
+            })
         };
         let scalar_op = matches!(
             op,
@@ -597,31 +618,6 @@ pub(super) fn assemble(
                 | "min"
                 | "max"
                 | "movex"
-        );
-        let ordinary = matches!(
-            op,
-            "move"
-                | "movea"
-                | "moveq"
-                | "add"
-                | "sub"
-                | "cmp"
-                | "addq"
-                | "subq"
-                | "and"
-                | "eor"
-                | "or"
-                | "not"
-                | "neg"
-                | "clr"
-                | "tst"
-                | "asr"
-                | "asl"
-                | "lsl"
-                | "lsr"
-                | "ror"
-                | "rol"
-                | "lea"
         );
         let fp_op = three_operand(op)
             || matches!(
@@ -643,16 +639,50 @@ pub(super) fn assemble(
                     | "fcmp"
                     | "ftst"
             );
-        if fp_op && (parts.len() == 3 || has_reg('e')) {
+        if fp_op && (parts.len() == 3 || has_reg(&parts, 'e')) {
             floating(arch, cx, op, size, req, &parts)
-        } else if (scalar_op || ordinary) && has_reg('e') {
-            banked(arch, cx, req, &parts)
-        } else if (ordinary || scalar_op) && has_reg('b') {
-            breg(cx, cpu, op, size, &parts)
-        } else if scalar_op {
-            scalar(cx, cpu, op, size, req)
         } else {
-            return None;
+            use insn::Kind::*;
+            // Resolve GNU compact size spellings (e.g. addil) too.
+            let kind = insn::resolve(name).ok().map(|(d, _, _)| d.kind);
+            let operands = if matches!(kind, Some(DBcc(_))) {
+                &parts[..parts.len().min(1)]
+            } else {
+                &parts
+            };
+            let ordinary = matches!(
+                kind,
+                Some(
+                    Move | MoveA
+                        | MoveQ
+                        | Lea
+                        | Swap
+                        | Ext
+                        | ExtB
+                        | Unary(_)
+                        | Tst
+                        | AddSub(_)
+                        | Immed(_)
+                        | Quick(_)
+                        | Cmp
+                        | Logic(_)
+                        | Eor
+                        | Shift(..)
+                        | Bit(_)
+                        | Scc(_)
+                        | DBcc(_)
+                        | Bf(_, insn::BfShape::Ea)
+                )
+            );
+            if (scalar_op || ordinary) && has_reg(operands, 'e') {
+                banked(arch, cx, req, operands)
+            } else if (scalar_op || ordinary) && has_reg(operands, 'b') {
+                breg(cx, cpu, op, size, &parts)
+            } else if scalar_op {
+                scalar(cx, cpu, op, size, req)
+            } else {
+                return None;
+            }
         }
     };
     if result.is_none() && before == cx.diags.error_count() {

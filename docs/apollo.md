@@ -122,3 +122,29 @@ In the five-operand spelling, `TEX.W A0,A1,A2,#256,D3` selects a 256 by
 256 texture. Zero selects 64 by 64 for compatibility with vasm. vasm
 2.0f ignores the size operand, so rsasm uses the size bits from page 83.
 The manual notes that support for these older forms varies by core.
+
+## Scalar register banking
+
+Use E0–E23 directly on moves, immediate arithmetic and logic, tests, bit
+operations, shifts, rotates, extensions, `SWAP`, `Scc` and `DBcc`. The
+assembler generates the BANK prefix. Bit-field operations `BFSET`, `BFCLR`,
+`BFCHG` and `BFTST` can use an E register for the field. Their variable
+offset and width still use ordinary D registers.
+
+```asm
+        moveq #7,e8
+again:  bfset e17{d0:4}
+        roxl.l #4,e17
+        dbra e8,again
+```
+
+Page 14 specifies that single-register instructions and loop counters
+read the destination bank. rsasm sets both banks to the same value as
+directed. vasm 2.0f sets only the source bank on these forms.
+
+Check the FPGA revision when using E registers. Page 4 warns about
+banking on `MOVEX`, `ADD`, `SUB`, `CMP`, `AND` and `OR`. rsasm retains
+these encodings for compatibility. The manual also describes integer
+three-operand execution through instruction fusion. For example, write
+`MOVE.L #120,D2` followed by `ADD.L D1,D2` to compute 120 + D1 in D2.
+There is no supported integer BANK prefix for a separate result yet.

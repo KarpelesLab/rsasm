@@ -1,4 +1,4 @@
-//! AC68080 register banking and AMMX encodings, verified with vasm 2.0f.
+//! AC68080 encodings from the Apollo PRM and vasm 2.0f.
 #![cfg(feature = "m68k")]
 
 mod common;
@@ -316,4 +316,51 @@ fn apollo_linear_and_wrapped_textures() {
         errors_dialect("68080", Motorola, src);
     }
     errors_dialect("68060", Motorola, " tex (a0,a1,a2*d3),d4");
+}
+
+#[test]
+fn scalar_e_registers_use_the_destination_bank_for_unary_operations() {
+    // PRM p. 14 specifies AA=BB for single-register operations. vasm
+    // 2.0f only sets AA, which the manual says these instructions ignore.
+    for (src, expected) in [
+        (
+            " neg.l e0\n not.l e8\n tst.w e17\n negx.w e10",
+            "71 05 44 80 71 0a 46 80 71 0f 4a 41 71 0a 40 42",
+        ),
+        (
+            " st e0\n sne.b e2\n swap e22\n ext.l e5\n extb.l e5\n extuw e17",
+            "71 05 50 c0 71 05 56 c2 71 0f 48 46 71 05 48 c5 71 05 49 c5 71 0f 4d c1",
+        ),
+        (
+            " bfset e5{2:8}\n bfchg e17{d1:d4}\n bfclr e8{0:10}\n bftst e0{0:32}",
+            "71 05 ee c5 00 88 71 0f ea c1 08 64 71 0a ec c0 00 0a 71 05 e8 c0 00 00",
+        ),
+        (
+            "loop: dbra e0,loop\n dbne.w e17,loop",
+            "71 05 51 c8 ff fc 71 0f 56 c9 ff f6",
+        ),
+        (
+            " addi.l #1,e0\n cmpi.w #0,e1\n ori.w #3,e4\n btst #2,e1\n bset e1,e4\n roxl.l #2,e0",
+            "71 01 06 80 00 00 00 01 71 01 0c 41 00 00 71 01 00 44 00 03 71 01 08 01 00 02 71 05 03 c4 71 01 e5 90",
+        ),
+    ] {
+        assert_eq!(
+            hex(&text_dialect("68080", Motorola, src)),
+            expected,
+            "{src}"
+        );
+    }
+    assert_eq!(
+        hex(&text_dialect("68080", Gas, "addil #1,%E0\nbfset %e5{2:8}")),
+        "71 01 06 80 00 00 00 01 71 05 ee c5 00 88"
+    );
+    for src in [
+        " bfset e24{2:8}",
+        " dbra e24,loop",
+        " ext.l e24",
+        " fneg.x e0{0:8}",
+        " bset #256,e3",
+    ] {
+        errors_dialect("68080", Motorola, src);
+    }
 }

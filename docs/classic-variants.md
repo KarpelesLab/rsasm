@@ -178,8 +178,9 @@ vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
   comparisons, minimum and maximum, logical operations, shifts and `vperm`.
   The [AMMX guide](apollo.md#ammx-registers-and-groups) explains
   butterflies, transpose, register ranges and graphics operations.
-* Direct E registers work on selected scalar moves, arithmetic, logic,
-  shifts and rotates. B registers work as AMMX memory bases and with
+* [Direct E registers](apollo.md#scalar-register-banking) work on selected
+  scalar moves, arithmetic, logic, bit fields, loop counters, shifts and
+  rotates. B registers work as AMMX memory bases and with
   `movea.l`, `move.l`, `lea` and selected arithmetic and logic forms.
 * Floating-point instructions accept E registers on selected unary and
   binary operations. `fmove.d` also accepts data-register destinations.
