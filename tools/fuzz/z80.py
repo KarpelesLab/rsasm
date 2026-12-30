@@ -12,13 +12,10 @@ rsasm's.
     tools/fuzz/z80.py fuzz --only '^ld' --seed 7
     tools/fuzz/z80.py check lines.txt
 
-ELF has no class for a 16-bit target, so rsasm writes a flat image (`-f
-bin`) and the objects are compared as images: each case is given a
-sixteen-byte slot with `.org`, which is what takes the place of a section
-each, and the reference's object goes through `z80-elf-objcopy -O binary`.
-A Z80 instruction is at most four bytes, so a slot always holds one. That
-also means relocations are not compared here -- there are none in a flat
-image -- only bytes; `tools/xas-diff` covers the relocated forms.
+This checks complete flat images. Each instruction has its own sixteen-byte
+slot, with zero padding to the next one. For GNU as the section contents
+come from z80-elf-objcopy. For rsasm they come directly from -f bin.
+The Z80 ELF relocations have separate tests in tools/link-diff.
 
 A jump prints its target as an absolute address, so each case is assembled
 in the slot it was disassembled at and the address means the same thing.
@@ -59,14 +56,14 @@ def to_dot_relative(text, off):
 
 TARGETS = {
     "z80": Target("z80", "z80", gas="z80-elf-as", objdump="z80-elf-objdump",
+                  gas_flags=["-march=z80+full"],
                   objdump_flags=["-m", "z80"], objcopy="z80-elf-objcopy",
                   slot=16, section=False, addr_bits=16,
                   rewrite=to_dot_relative),
 }
 
-# Omit Z180, eZ80 and Z80N extensions (see docs/limitations.md).
-# `z80-elf-as` defaults to the plain Z80, so its disassembler is the
-# only place these can come from.
+# +full includes undocumented Z80 forms such as indexed CB register
+# writeback. Keep Z180, eZ80 and Z80N instructions out of this Z80 run.
 NOT_IMPLEMENTED = re.compile(r"""^(
     in0 | out0 | tst | tstio | mlt | otim | otdm | otimr | otdmr | slp
   | ld\.l | ld\.s | lea | pea | mul | swapnib | mirror | nextreg | pixeldn
@@ -80,23 +77,7 @@ def skip(case):
     return bool(NOT_IMPLEMENTED.match(case[0]))
 
 
-def undocumented_instruction(text, res, target):
-    """`out (c), 0` and `in f, (c)`.
-
-    Two slots the Z80 leaves undocumented but implements: `ED 71` writes
-    zero to the port in BC and `ED 70` sets the flags from it and keeps
-    nothing. src/arch/retro/z80.rs assembles both and says why; GNU as
-    refuses them.
-    """
-    g, r = res.get("gas"), res.get("rsasm")
-    if not g or g[0] != "err" or r[0] != "ok":
-        return False
-    return re.match(r"^(out \(c\), *0$|in (f, *)?\(c\)$)", text.strip()) is not None
-
-
-RULES = gasfuzz.Rules(deviations=[
-    ("undocumented-instruction", undocumented_instruction),
-])
+RULES = gasfuzz.Rules()
 
 
 if __name__ == "__main__":
