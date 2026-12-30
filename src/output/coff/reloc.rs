@@ -81,10 +81,10 @@ pub(crate) fn map(machine: u16, class: RelocClass, elf: u32) -> Option<u16> {
             // R_X86_64_32 and _32S; the linker writes the same 32 bits, and
             // COFF has no separate sign-extending form.
             (_, 10 | 11) => AMD64_ADDR32,
-            // R_X86_64_PC32, _PLT32, _GOTPCREL and the two relaxable
+            // R_X86_64_PC32, _PLT32, _GOTPCREL and the relaxable
             // `@GOTPCREL` forms: a call, a jump and a RIP-relative load are
             // all plain PC-relative references here.
-            (_, 2 | 4 | 9 | 41 | 42) => AMD64_REL32,
+            (_, 2 | 4 | 9 | 41..=43 | 49) => AMD64_REL32,
             _ => return None,
         }),
         MACHINE_I386 => Some(match (class, elf) {
@@ -178,7 +178,7 @@ mod tests {
     fn the_x86_pc_relative_forms_all_become_rel32() {
         // PC32, PLT32 and GOTPCREL: a Windows object has no PLT or GOT for
         // the assembler to name, so the three collapse into one.
-        for elf in [2, 4, 9] {
+        for elf in [2, 4, 9, 41, 42, 43, 49] {
             assert_eq!(
                 map(MACHINE_AMD64, RelocClass::Plain, elf),
                 Some(AMD64_REL32)

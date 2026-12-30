@@ -158,6 +158,8 @@ msg:    .asciz  "linked"
 _start:
         call    helper@PLT
         movq    shared@GOTPCREL(%rip), %rax
+        # After relaxation, the destination must still be r17.
+        movq    shared@GOTPCREL(%rip), %r17
         movl    shared@GOTPCREL(%rip), %ecx
         addq    shared@GOTPCREL(%rip), %rdx
         testq   %rax, shared@GOTPCREL(%rip)
@@ -231,6 +233,7 @@ _start:
         # Initial exec, then local exec.
         movq    %fs:0, %rax
         addq    tv2@GOTTPOFF(%rip), %rax
+        movq    tv2@GOTTPOFF(%rip), %r20
         movq    %fs:0, %rdx
         leaq    tv3@TPOFF(%rdx), %rcx
         leaq    tloc@TPOFF(%rdx), %rsi

@@ -40,6 +40,11 @@ mod x86_64 {
     pub const GOTPCREL64: u32 = 28;
     pub const GOTPCRELX: u32 = 41;
     pub const REX_GOTPCRELX: u32 = 42;
+    pub const CODE_4_GOTPCRELX: u32 = 43;
+    pub const CODE_4_GOTTPOFF: u32 = 44;
+    pub const CODE_4_GOTPC32_TLSDESC: u32 = 45;
+    pub const CODE_6_GOTPCRELX: u32 = 49;
+    pub const CODE_6_GOTTPOFF: u32 = 50;
     pub const DTPOFF64: u32 = 17;
     pub const TPOFF64: u32 = 18;
     pub const TLSGD: u32 = 19;
@@ -254,9 +259,42 @@ impl Abi {
     pub const X86_64_GOTPCRELX: u32 = x86_64::GOTPCRELX;
     pub const X86_64_REX_GOTPCRELX: u32 = x86_64::REX_GOTPCRELX;
 
-    /// True for the two relaxable `@GOTPCREL` numbers.
+    /// The linker uses the relocation to locate and rewrite the prefix,
+    /// opcode and ModRM before the displacement. REX2 takes two bytes and
+    /// APX extended EVEX four, giving CODE_4 and CODE_6 respectively.
+    pub(super) fn relaxable_x86_64(name: &str, prefix_len: u8) -> Option<u32> {
+        Some(match (name, prefix_len) {
+            ("gotpcrel", 0) => Self::X86_64_GOTPCRELX,
+            ("gotpcrel", 1) => Self::X86_64_REX_GOTPCRELX,
+            ("gotpcrel", 2) => x86_64::CODE_4_GOTPCRELX,
+            ("gotpcrel", 4) => x86_64::CODE_6_GOTPCRELX,
+            ("gottpoff", 2) => x86_64::CODE_4_GOTTPOFF,
+            ("gottpoff", 4) => x86_64::CODE_6_GOTTPOFF,
+            ("tlsdesc", 2) => x86_64::CODE_4_GOTPC32_TLSDESC,
+            _ => return None,
+        })
+    }
+
+    /// True for a relaxable `@GOTPCREL` relocation.
     pub fn is_gotpcrelx(reloc: u32) -> bool {
-        reloc == x86_64::GOTPCRELX || reloc == x86_64::REX_GOTPCRELX
+        matches!(
+            reloc,
+            x86_64::GOTPCRELX
+                | x86_64::REX_GOTPCRELX
+                | x86_64::CODE_4_GOTPCRELX
+                | x86_64::CODE_6_GOTPCRELX
+        )
+    }
+
+    /// These instruction-specific relocations override the generic number
+    /// the same modifier would select in a data directive.
+    pub(super) fn is_relaxable_x86_64(name: &str, reloc: u32) -> bool {
+        match name {
+            "gotpcrel" => Self::is_gotpcrelx(reloc),
+            "gottpoff" => matches!(reloc, x86_64::CODE_4_GOTTPOFF | x86_64::CODE_6_GOTTPOFF),
+            "tlsdesc" => reloc == x86_64::CODE_4_GOTPC32_TLSDESC,
+            _ => false,
+        }
     }
 
     /// The relocation NASM's `wrt ..got` selects: the address of the symbol's

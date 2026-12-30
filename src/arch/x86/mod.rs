@@ -214,13 +214,12 @@ impl Architecture for X86 {
     ) -> crate::arch::FixupModifier {
         use crate::arch::FixupModifier;
         let abi = reloc::Abi::for_object_bits(self.bits);
-        // The encoder marks the `@GOT` loads the linker may relax on i386,
-        // and the `@GOTPCREL` ones on x86-64, where the number also says
-        // whether the instruction carries a REX prefix.
+        // Retain the encoder's instruction-specific GOT and TLS relocations.
+        // On x86-64 the number also identifies the prefix to rewrite.
         if abi == reloc::Abi::I386 && name == "got" && kind.reloc == reloc::Abi::I386_GOT32X {
             return FixupModifier::Reloc(kind.reloc);
         }
-        if name == "gotpcrel" && reloc::Abi::is_gotpcrelx(kind.reloc) {
+        if abi == reloc::Abi::X86_64 && reloc::Abi::is_relaxable_x86_64(name, kind.reloc) {
             return FixupModifier::Reloc(kind.reloc);
         }
         // A size is unsigned, and no psABI has a sign-extending form of

@@ -341,3 +341,47 @@ fn none_of_it_exists_outside_long_mode() {
     rejects32("{rex2} movl %eax, %ebx", "requires 64-bit mode");
     rejects32("{nf} addl %eax, %ebx", "has no `{nf}` form");
 }
+
+#[test]
+fn apx_got_and_tls_relocations_describe_the_prefix() {
+    for (src, kind) in [
+        ("movq sym@GOTPCREL(%rip), %r17", 43),
+        ("movl sym@GOTPCREL(%rip), %r27d", 43),
+        ("{rex2} movq sym@GOTPCREL(%rip), %rax", 43),
+        ("imulq sym@GOTPCREL(%rip), %r24", 43),
+        ("movq sym@GOTTPOFF(%rip), %r20", 44),
+        ("addq sym@GOTTPOFF(%rip), %r20", 44),
+        ("leaq sym@TLSDESC(%rip), %r20", 45),
+        ("{rex2} leaq sym@TLSDESC(%rip), %rax", 45),
+        ("{nf} addq sym@GOTPCREL(%rip), %r24", 49),
+        ("addq %rax, sym@GOTPCREL(%rip), %r24", 49),
+        ("{nf} addq sym@GOTTPOFF(%rip), %r24", 50),
+        ("addq %rax, sym@GOTTPOFF(%rip), %r24", 50),
+    ] {
+        let asm = assemble(src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{src}: {}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let relocs: Vec<_> = asm.relocs.iter().map(|r| (r.kind, r.addend)).collect();
+        assert_eq!(relocs, [(kind, -4)], "{src}");
+    }
+}
+
+#[test]
+fn apx_imm32_has_signed_overflow_rules_in_64_bit_operations() {
+    let asm = assemble(
+        "addq $symbol, %rbx, %rax\n\
+                        {nf} addq $symbol, %rax\n\
+                        addl $symbol, %ebx, %eax\n\
+                        {nf} imulq $symbol, %r8, %r9",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let kinds: Vec<_> = asm.relocs.iter().map(|r| r.kind).collect();
+    assert_eq!(kinds, [11, 11, 10, 11]);
+}

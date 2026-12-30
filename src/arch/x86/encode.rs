@@ -287,9 +287,8 @@ pub fn encode(
     let roles = assign_roles(def, ops);
     let mut bytes: Vec<u8> = Vec::with_capacity(8);
     let mut fixups: Vec<Fixup> = Vec::new();
-    // Whether a REX prefix is part of the encoding, which only the two
-    // relaxable `@GOTPCREL` relocation numbers care about.
-    let mut has_rex = false;
+    // Relaxable GOT and TLS relocations identify the prefix to rewrite.
+    let mut prefix_len = 0;
     // REX2 names the opcode map in a bit of its own, so the `0F` escape byte
     // the legacy opcode starts with is not written again.
     let mut drop_escape = false;
@@ -678,7 +677,7 @@ pub fn encode(
                         | ((ext_x as u8) << 1)
                         | (ext_b as u8),
                 );
-                has_rex = true;
+                prefix_len = 2;
             } else if need_rex {
                 let rex = 0x40
                     | ((rex_w as u8) << 3)
@@ -686,7 +685,7 @@ pub fn encode(
                     | ((ext_x as u8) << 1)
                     | (ext_b as u8);
                 bytes.push(rex);
-                has_rex = true;
+                prefix_len = 1;
             }
         }
         Enc::Vex => {
@@ -717,6 +716,7 @@ pub fn encode(
             }
         }
         Enc::Apx => {
+            prefix_len = 4;
             // Extended EVEX: the same `62` prefix with the general-register
             // fields in place of the vector ones. `B4` sits where AVX-512
             // keeps a reserved zero, `X4` where it keeps a reserved one, and
@@ -942,7 +942,8 @@ pub fn encode(
                 // A 32-bit immediate in a 64-bit operation is sign-extended by
                 // the CPU, so the linker must be told to range-check it as
                 // signed rather than let it wrap.
-                let sign_extended = def.opsize == 64 && width == 4 && def.enc == Enc::Legacy;
+                let sign_extended =
+                    def.opsize == 64 && width == 4 && matches!(def.enc, Enc::Legacy | Enc::Apx);
                 let r = if def.flags & IMM64 != 0 {
                     abi.abs(8).unwrap_or(0)
                 } else if sign_extended {
@@ -983,7 +984,8 @@ pub fn encode(
     if let Some((offset, e, dspan, rip_relative, width)) = disp_fixup {
         let trailing = (bytes.len() - offset - width as usize) as i8;
         let kind = if rip_relative {
-            let gotpcrel = modifier(cx, e).as_deref() == Some("gotpcrel");
+            let name = modifier(cx, e);
+            let gotpcrel = name.as_deref() == Some("gotpcrel");
             // A `movq` load through the GOT is one a linker may turn into a
             // `leaq` of the symbol itself, which Mach-O records in the
             // relocation's type; ELF's `R_X86_64_GOTPCREL` does not say.
@@ -993,24 +995,14 @@ pub fn encode(
                 } else {
                     RelocClass::Plain
                 };
-            // ELF says it in a second number instead: the wider set of forms
-            // a linker may rewrite -- every one `R_386_GOT32X` covers --
-            // takes `R_X86_64_GOTPCRELX`, or `R_X86_64_REX_GOTPCRELX` when
-            // the instruction has a REX prefix the rewritten form keeps.
-            // Only `fixup_modifier_reloc` lets this through, so a field with
-            // no `@GOTPCREL` on it cannot pick it up.
-            let reloc = if abi == reloc::Abi::X86_64
-                && gotpcrel
-                && got_load_is_relaxable(def, mem.as_ref())
-            {
-                if has_rex {
-                    reloc::Abi::X86_64_REX_GOTPCRELX
-                } else {
-                    reloc::Abi::X86_64_GOTPCRELX
-                }
-            } else {
-                abi.pcrel(4).unwrap_or(0)
-            };
+            // TLS load shapes were checked by check_tls. Only certain
+            // GOT loads qualify for relaxation, even with a matching prefix.
+            let reloc = name
+                .as_deref()
+                .filter(|_| abi == reloc::Abi::X86_64)
+                .filter(|_| !gotpcrel || got_load_is_relaxable(def, mem.as_ref(), prefix_len))
+                .and_then(|name| reloc::Abi::relaxable_x86_64(name, prefix_len))
+                .unwrap_or_else(|| abi.pcrel(4).unwrap_or(0));
             FixupKind::pcrel(4, trailing + 4)
                 .with_reloc(reloc)
                 .with_class(class)
@@ -1035,7 +1027,7 @@ pub fn encode(
             got_distance(offset as u32)
         } else if abi == reloc::Abi::I386
             && modifier(cx, e).as_deref() == Some("got")
-            && got_load_is_relaxable(def, mem.as_ref())
+            && got_load_is_relaxable(def, mem.as_ref(), prefix_len)
         {
             FixupKind::data(4).with_reloc(reloc::Abi::I386_GOT32X)
         } else {
@@ -1216,7 +1208,13 @@ fn check_tls(
             "lea sym@TLSDESC(%rip), %reg64".to_string(),
         )),
         (reloc::Abi::X86_64, "gottpoff") => Some((
-            disp && load(&[0x8b, 0x03]) && rip && gpr(dest, 8),
+            disp && rip
+                && gpr(dest, 8)
+                && (load(&[0x8b, 0x03])
+                    || def.enc == Enc::Apx
+                        && def.map == 4
+                        && (def.opcode == [0x03]
+                            || def.opcode == [0x01] && def.flags & APX_ND != 0)),
             "mov or add from sym@GOTTPOFF(%rip) into a 64-bit register".to_string(),
         )),
         (reloc::Abi::I386, "tlsgd") => Some((
@@ -1380,18 +1378,25 @@ fn got_distance(offset: u32) -> FixupKind {
 /// through it, all with a base register or no register at all. A word-sized
 /// form is not one of them, since the operand-size prefix leaves no room for
 /// the rewrite. llvm-mc marks only the `mov` on i386.
-fn got_load_is_relaxable(def: &Def, mem: Option<&Mem>) -> bool {
+fn got_load_is_relaxable(def: &Def, mem: Option<&Mem>, prefix_len: u8) -> bool {
     let Some(m) = mem else {
         return false;
     };
-    if m.base.is_none() && m.index.is_some() || def.enc != Enc::Legacy {
+    let apx = def.enc == Enc::Apx && def.map == 4;
+    if m.base.is_none() && m.index.is_some() || !(def.enc == Enc::Legacy || apx) {
         return false;
     }
     match (def.opcode.as_slice(), def.modrm) {
+        // IMUL's 0F escape has to be absorbed into the prefix for its
+        // displacement to sit at the offset the relocation promises.
+        ([0x0f, 0xaf], ModRm::Reg) => prefix_len == 2 && def.opsize != 16,
+        ([0xaf], ModRm::Reg) if apx => def.opsize != 16,
         ([0xff], ModRm::Ext(2 | 4 | 6)) => true,
         ([op], ModRm::Reg) => {
             matches!(def.opsize, 32 | 64)
-                && (*op == 0x8b || *op == 0x85 || (*op & 0xc7 == 0x03 && *op < 0x40))
+                && (*op == 0x8b || *op == 0x85 || (*op & 0xc7 == 0x03 && *op < 0x40)
+                    // APX with a new destination can read either source from memory.
+                    || (apx && def.flags & APX_ND != 0 && *op & 0xc7 == 0x01 && *op < 0x40))
         }
         _ => false,
     }
