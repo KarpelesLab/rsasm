@@ -1495,3 +1495,32 @@ _k:
         ],
     );
 }
+
+#[cfg(feature = "x86")]
+#[test]
+fn section_numbers_fit_n_sect() {
+    let mut src = String::new();
+    // __text is section 1. The last symbol uses every bit of n_sect.
+    for i in 2..=255 {
+        src.push_str(&format!(".section __DATA,__s{i}\n"));
+    }
+    src.push_str("_last: .byte 1\n");
+    let bytes = macho_for("x86_64", &src).unwrap();
+    let nlist = bytes.len() - 8 - 16;
+    assert_eq!(bytes[nlist + 5], 255);
+    src.push_str(".section __DATA,__extra\n");
+    let err = macho_for("x86_64", &src).unwrap_err();
+    assert!(err.contains("255 sections"), "{err}");
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn symbols_share_string_table_suffixes() {
+    let bytes = macho_for("x86_64", "tail:\n_longtail:\nlongtail: .space 16\n").unwrap();
+    assert!(bytes.ends_with(b"\0_longtail\0\0\0\0\0\0"));
+    let nlist = bytes.len() - 16 - 3 * 16;
+    for (i, offset) in [6u32, 1, 2].into_iter().enumerate() {
+        let at = nlist + i * 16;
+        assert_eq!(&bytes[at..at + 4], &offset.to_le_bytes());
+    }
+}

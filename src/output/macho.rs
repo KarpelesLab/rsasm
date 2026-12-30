@@ -57,6 +57,7 @@ use crate::assembler::{Assembler, Relocation};
 use crate::reloc::RelocClass;
 use crate::section::SectionId;
 use crate::symbol::{Binding, SymbolId, SymbolValue, Visibility};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 // ---- the format's constants -------------------------------------------------
@@ -966,7 +967,8 @@ struct Sec {
     addr: u64,
     size: u64,
     zerofill: bool,
-    bytes: Vec<u8>,
+    /// Only relocated sections need a writable copy before serialization.
+    bytes: Option<Vec<u8>>,
     relocs: Vec<Entry>,
 }
 
@@ -1015,8 +1017,8 @@ impl Entry {
 }
 
 /// A symbol as the object will hold it.
-struct OutSym {
-    name: String,
+struct OutSym<'a> {
+    name: Cow<'a, str>,
     n_type: u8,
     n_sect: u8,
     n_desc: u16,
@@ -1050,15 +1052,17 @@ struct Indirect {
 /// of one, which the layout pass has already reported.
 fn write_field(sec: &mut Sec, r: &Relocation, field: i64) {
     let (off, size) = (r.offset as usize, r.desc.size as usize);
-    if off + size <= sec.bytes.len() {
-        crate::arch::Endian::Little.write(&mut sec.bytes[off..off + size], field as u64);
+    if let Some(bytes) = &mut sec.bytes
+        && let Some(dst) = bytes.get_mut(off..off + size)
+    {
+        crate::arch::Endian::Little.write(dst, field as u64);
     }
 }
 
 /// Section addresses and indices, which everything past layout refers to.
 struct Places {
-    index: HashMap<SectionId, usize>,
-    addr: HashMap<SectionId, u64>,
+    // Every section is kept in source order, so SectionId is its index.
+    addr: Vec<u64>,
 }
 
 impl Places {
@@ -1070,7 +1074,7 @@ impl Places {
         };
         offset
             + section_of(asm, id)
-                .and_then(|s| self.addr.get(&s))
+                .and_then(|s| self.addr.get(s.0 as usize))
                 .copied()
                 .unwrap_or(0) as i64
     }
@@ -1083,7 +1087,7 @@ impl Places {
         match n {
             Named::Symbol(id) => self.symbol(asm, id),
             Named::Section(_) => 0,
-            Named::SectionLabel(s) => self.addr.get(&s).copied().unwrap_or(0) as i64,
+            Named::SectionLabel(s) => self.addr.get(s.0 as usize).copied().unwrap_or(0) as i64,
         }
     }
 }
@@ -1112,8 +1116,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     let mut secs = collect_sections(asm)?;
     assign_addresses(&mut secs);
     let places = Places {
-        index: secs.iter().enumerate().map(|(i, s)| (s.id, i)).collect(),
-        addr: secs.iter().map(|s| (s.id, s.addr)).collect(),
+        addr: secs.iter().map(|s| s.addr).collect(),
     };
 
     // What each relocation names. An assembler-local label can end up in the
@@ -1138,8 +1141,8 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     let (syms, index, counts) = (&table.syms, &table.index, table.counts);
     let number = |n: Named| -> Result<(u32, bool), OutputError> {
         Ok(match n {
-            Named::Symbol(id) => match index.get(&id) {
-                Some(&i) => (i, true),
+            Named::Symbol(id) => match index[id.0 as usize] {
+                Some(i) => (i, true),
                 None => {
                     return Err(OutputError::Unsupported(format!(
                         "`{}` is relocated against, but has no symbol table entry",
@@ -1147,20 +1150,18 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                     )));
                 }
             },
-            Named::Section(s) => (places.index[&s] as u32 + 1, false),
+            Named::Section(s) => (s.0 + 1, false),
             Named::SectionLabel(s) => (table.labels[&s], true),
         })
     };
 
     for (r, &(a, b)) in asm.relocs.iter().zip(&named) {
-        let Some(&si) = places.index.get(&r.section) else {
-            continue;
-        };
+        let si = r.section.0 as usize;
         // A symbol an FDE points at is a value this writer can work out,
         // since every section already has an address; llvm-mc writes the
         // number and leaves no relocation behind.
         if r.desc.class == RelocClass::FrameSymbol {
-            let here = places.addr[&r.section] as i64 + r.offset as i64;
+            let here = places.addr[si] as i64 + r.offset as i64;
             let target = r.symbol.map_or(0, |t| places.symbol(asm, t)) + r.addend;
             let value = if r.desc.pcrel { target - here } else { target };
             write_field(&mut secs[si], r, value);
@@ -1176,7 +1177,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             _ => 3,
         };
         let address = r.offset as u32;
-        let here = places.addr[&r.section] as i64 + r.offset as i64;
+        let here = places.addr[si] as i64 + r.offset as i64;
         let target = r.symbol.map_or(0, |t| places.symbol(asm, t)) + r.addend;
         // A 32-bit `@TLVP` names the descriptor and nothing else. Written
         // as a difference from the PIC base, which is how
@@ -1397,14 +1398,14 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                 .sections
                 .get(&section)
                 .is_some_and(|i| i.ty == S_NON_LAZY_SYMBOL_POINTERS);
-            let entry = index.get(&id).map(|&i| &syms[i as usize]);
+            let entry = index[id.0 as usize].map(|i| &syms[i as usize]);
             let local = entry.is_some_and(|s| s.n_type & N_EXT == 0);
             match entry {
                 Some(s) if non_lazy && local => {
                     let abs = s.n_type & N_TYPE == N_ABS;
                     INDIRECT_SYMBOL_LOCAL | if abs { INDIRECT_SYMBOL_ABS } else { 0 }
                 }
-                _ => index.get(&id).copied().unwrap_or(0),
+                _ => index[id.0 as usize].unwrap_or(0),
             }
         })
         .collect();
@@ -1419,10 +1420,19 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
 
 /// Every section of the object, in the order the source created them.
 fn collect_sections(asm: &Assembler) -> Result<Vec<Sec>, OutputError> {
-    let mut out = Vec::new();
-    for s in &asm.sections {
-        let name = asm.interner.get(s.name).to_string();
-        let (segment, section) = split_name(&name).ok_or_else(|| {
+    if asm.sections.len() > u8::MAX as usize {
+        return Err(OutputError::Unsupported(
+            "Mach-O supports at most 255 sections per object".into(),
+        ));
+    }
+    let mut counts = vec![0usize; asm.sections.len()];
+    for r in &asm.relocs {
+        counts[r.section.0 as usize] += 1;
+    }
+    let mut out = Vec::with_capacity(asm.sections.len());
+    for (s, relocations) in asm.sections.iter().zip(counts) {
+        let name = asm.interner.get(s.name);
+        let (segment, section) = split_name(name).ok_or_else(|| {
             OutputError::Unsupported(format!(
                 "`{name}` is not a Mach-O section; Mach-O sections are named `SEGMENT,SECTION`"
             ))
@@ -1450,12 +1460,8 @@ fn collect_sections(asm: &Assembler) -> Result<Vec<Sec>, OutputError> {
             addr: 0,
             size: s.size,
             zerofill,
-            bytes: if zerofill {
-                Vec::new()
-            } else {
-                asm.section_bytes(s.id)
-            },
-            relocs: Vec::new(),
+            bytes: (!zerofill && relocations != 0).then(|| asm.section_bytes(s.id)),
+            relocs: Vec::with_capacity(relocations),
         });
     }
     Ok(out)
@@ -1563,13 +1569,13 @@ fn name_target(
 
 /// The symbol table: locals first, then defined externals, then undefined
 /// symbols, each of the last two sorted by name as Mach-O requires.
-fn collect_symbols(
-    asm: &Assembler,
+fn collect_symbols<'a>(
+    asm: &'a Assembler,
     cpu: Cpu,
     secs: &[Sec],
     places: &Places,
     visible: &HashSet<SymbolId>,
-) -> Symtab {
+) -> Symtab<'a> {
     // `.indirect_symbol` is enough on its own to put a symbol in the table,
     // and where the only thing that named it is a lazy pointer or a stub, the
     // linker is asked to bind it lazily
@@ -1610,7 +1616,7 @@ fn collect_symbols(
         .map(|(i, s)| {
             let mark = asm.macho.section_marks.get(&s.id).copied().unwrap_or(0);
             let label = OutSym {
-                name: format!("ltmp{next}"),
+                name: Cow::Owned(format!("ltmp{next}")),
                 n_type: N_SECT,
                 n_sect: i as u8 + 1,
                 n_desc: 0,
@@ -1627,7 +1633,7 @@ fn collect_symbols(
         while let Some((_, section, label)) = labels.next_if(|l| l.0 <= id.0) {
             locals.push((Local::SectionLabel(section), label));
         }
-        let name = asm.interner.get(sym.name).to_string();
+        let name = Cow::Borrowed(asm.interner.get(sym.name));
         if sym.ty == crate::symbol::SymType::Section {
             continue;
         }
@@ -1644,7 +1650,7 @@ fn collect_symbols(
                 0
             };
         let global = sym.binding != Binding::Local;
-        let section_of = |section: SectionId| places.index.get(&section).map(|&i| i as u8 + 1);
+        let section_of = |section: SectionId| section.0 as u8 + 1;
         let out = match &sym.value {
             SymbolValue::Undefined => OutSym {
                 name,
@@ -1662,9 +1668,7 @@ fn collect_symbols(
                 n_value: *size,
             },
             SymbolValue::Label { section, .. } => {
-                let Some(n_sect) = section_of(*section) else {
-                    continue;
-                };
+                let n_sect = section_of(*section);
                 OutSym {
                     name,
                     n_type: N_SECT | ext_bits(global, sym.visibility),
@@ -1675,9 +1679,7 @@ fn collect_symbols(
             }
             SymbolValue::Expr(e) => match asm.symbol_target_section(id) {
                 Some((section, _)) => {
-                    let Some(n_sect) = section_of(section) else {
-                        continue;
-                    };
+                    let n_sect = section_of(section);
                     // An alias of a position inside a label's code, rather
                     // than of the label, is an alternate entry into it. An
                     // alias of the label itself is the label as far as the
@@ -1730,8 +1732,8 @@ fn collect_symbols(
         locals.push((Local::SectionLabel(section), label));
     }
 
-    externals.sort_by(|a, b| a.1.name.cmp(&b.1.name));
-    undefined.sort_by(|a, b| a.1.name.cmp(&b.1.name));
+    externals.sort_unstable_by(|a, b| a.1.name.cmp(&b.1.name));
+    undefined.sort_unstable_by(|a, b| a.1.name.cmp(&b.1.name));
 
     let mut table = Symtab {
         counts: (
@@ -1739,18 +1741,22 @@ fn collect_symbols(
             externals.len() as u32,
             undefined.len() as u32,
         ),
-        ..Symtab::default()
+        syms: Vec::with_capacity(locals.len() + externals.len() + undefined.len()),
+        index: vec![None; asm.symbols.len()],
+        labels: HashMap::new(),
     };
     for (key, s) in locals {
         let i = table.syms.len() as u32;
         match key {
-            Local::Symbol(id) => table.index.insert(id, i),
-            Local::SectionLabel(section) => table.labels.insert(section, i),
+            Local::Symbol(id) => table.index[id.0 as usize] = Some(i),
+            Local::SectionLabel(section) => {
+                table.labels.insert(section, i);
+            }
         };
         table.syms.push(s);
     }
     for (id, s) in externals.into_iter().chain(undefined) {
-        table.index.insert(id, table.syms.len() as u32);
+        table.index[id.0 as usize] = Some(table.syms.len() as u32);
         table.syms.push(s);
     }
     table
@@ -1764,10 +1770,9 @@ enum Local {
 }
 
 /// The symbol table, and where in it each symbol and section label went.
-#[derive(Default)]
-struct Symtab {
-    syms: Vec<OutSym>,
-    index: HashMap<SymbolId, u32>,
+struct Symtab<'a> {
+    syms: Vec<OutSym<'a>>,
+    index: Vec<Option<u32>>,
     labels: HashMap<SectionId, u32>,
     /// How many locals, defined externals and undefined symbols, in order.
     counts: (u32, u32, u32),
@@ -1940,7 +1945,9 @@ fn write(
     let symoff = indirectoff + indirect.entries.len() as u64 * INDIRECT_SYMBOL_SIZE;
     let stroff = symoff + syms.len() as u64 * nlist_size;
 
-    let mut b = Buf::default();
+    let mut b = Buf {
+        out: Vec::with_capacity(stroff as usize + strings.bytes.len()),
+    };
     let (cputype, cpusubtype) = cpu.header();
     b.u32(if wide { MH_MAGIC_64 } else { MH_MAGIC });
     b.u32(cputype);
@@ -2067,10 +2074,11 @@ fn write(
 
     // ---- section contents -------------------------------------------------
     for s in secs.iter().filter(|s| !s.zerofill) {
-        while b.len() < data_start + s.addr {
-            b.u8(0);
+        b.out.resize((data_start + s.addr) as usize, 0);
+        match &s.bytes {
+            Some(bytes) => b.out.extend_from_slice(bytes),
+            None => asm.append_section(s.id, &mut b.out),
         }
-        b.out.extend_from_slice(&s.bytes);
     }
     b.pad_to(pad as u64);
 
@@ -2092,8 +2100,8 @@ fn write(
         b.u32(entry);
     }
 
-    for s in syms {
-        b.u32(strings.offset(&s.name));
+    for (s, offset) in syms.iter().zip(strings.offsets) {
+        b.u32(offset);
         b.u8(s.n_type);
         b.u8(s.n_sect);
         b.u16(s.n_desc);
@@ -2109,49 +2117,31 @@ fn write(
 /// that one which is a suffix of another follows it, and shares its tail.
 struct Strings {
     bytes: Vec<u8>,
-    offsets: HashMap<String, u32>,
-}
-
-impl Strings {
-    fn offset(&self, name: &str) -> u32 {
-        self.offsets.get(name).copied().unwrap_or(0)
-    }
+    /// String indices in symbol table order.
+    offsets: Vec<u32>,
 }
 
 fn string_table(syms: &[OutSym], pad: usize) -> Strings {
-    let mut names: Vec<&str> = syms.iter().map(|s| s.name.as_str()).collect();
-    names.sort_unstable();
-    names.dedup();
-    // Descending by the reversed name, which puts every suffix right after
-    // the name it can share a tail with.
-    names.sort_by(|a, b| {
-        let (ra, rb): (Vec<u8>, Vec<u8>) = (a.bytes().rev().collect(), b.bytes().rev().collect());
-        rb.cmp(&ra)
-    });
+    // Compare from the end so each suffix follows the string whose tail
+    // it shares. Duplicates also share a tail, including all of it.
+    let mut names: Vec<(usize, &str)> = syms.iter().map(|s| s.name.as_ref()).enumerate().collect();
+    names.sort_unstable_by(|(_, a), (_, b)| b.bytes().rev().cmp(a.bytes().rev()));
 
     let mut bytes = vec![0u8];
-    let mut offsets = HashMap::new();
-    let mut previous: Option<(&str, u32)> = None;
-    for name in names {
+    let mut offsets = vec![0; syms.len()];
+    let mut previous: &str = "";
+    for (index, name) in names {
         if name.is_empty() {
-            offsets.insert(String::new(), 0);
             continue;
         }
-        if let Some((prev, at)) = previous
-            && prev.ends_with(name)
-        {
-            offsets.insert(name.to_string(), at + (prev.len() - name.len()) as u32);
-            continue;
+        if !previous.ends_with(name) {
+            bytes.extend_from_slice(name.as_bytes());
+            bytes.push(0);
+            previous = name;
         }
-        let at = bytes.len() as u32;
-        bytes.extend_from_slice(name.as_bytes());
-        bytes.push(0);
-        offsets.insert(name.to_string(), at);
-        previous = Some((name, at));
+        offsets[index] = (bytes.len() - name.len() - 1) as u32;
     }
     // Padded to a word, as the table ends the file.
-    while !bytes.len().is_multiple_of(pad) {
-        bytes.push(0);
-    }
+    bytes.resize(bytes.len().next_multiple_of(pad), 0);
     Strings { bytes, offsets }
 }
