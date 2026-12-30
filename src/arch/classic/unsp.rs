@@ -36,7 +36,8 @@ fn single(w: u16) -> Encoding {
 // Literals are already word addresses. Scale label references at the
 // leaves, so that "table+1" still means one word after table.
 fn words(cx: &mut AsmCtx<'_>, e: ExprRef) -> ExprRef {
-    if cx.constant(e).is_some() {
+    // VOBJ symbol values and addends are already expressed in words.
+    if cx.format == crate::output::Format::Vobj || cx.constant(e).is_some() {
         return e;
     }
     let span = cx.exprs.span(e);
@@ -50,6 +51,24 @@ fn words(cx: &mut AsmCtx<'_>, e: ExprRef) -> ExprRef {
         _ => ExprKind::Binary(BinOp::Div, e, cx.exprs.int(2, span)),
     };
     cx.exprs.alloc(k, span)
+}
+
+// The core resolves a local relative branch in octets, even in a VOBJ
+// section. Keep a symbolic target intact and convert only its addend.
+fn byte_target(cx: &mut AsmCtx<'_>, e: ExprRef) -> ExprRef {
+    let span = cx.exprs.span(e);
+    if cx.format == crate::output::Format::Vobj && cx.constant(e).is_none() {
+        return match cx.exprs.get(e).kind {
+            ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub), a, b) => {
+                let a = byte_target(cx, a);
+                let b = byte_target(cx, b);
+                cx.exprs.alloc(ExprKind::Binary(op, a, b), span)
+            }
+            _ => e,
+        };
+    }
+    let scale = cx.exprs.int(2, span);
+    cx.exprs.alloc(ExprKind::Binary(BinOp::Mul, e, scale), span)
 }
 
 fn far(v: &mut Variant, op: u16, e: ExprRef, span: Span) {
@@ -82,10 +101,7 @@ fn branch(cx: &mut AsmCtx<'_>, m: &str, ts: &[Token], span: Span) -> Encoding {
     let op = 0x0e00 | (cc as u16) << 12;
     let e = expr_of(cx, ts, span)?;
     let address = words(cx, e);
-    let scale = cx.exprs.int(2, span);
-    let target = cx
-        .exprs
-        .alloc(ExprKind::Binary(BinOp::Mul, address, scale), span);
+    let target = byte_target(cx, address);
     let mut short = word(op);
     let k = FixupKind::pcrel(2, 2)
         .with_field(8, 2)

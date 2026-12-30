@@ -5,6 +5,7 @@ pub mod elf;
 pub mod ihex;
 pub mod macho;
 pub mod raw;
+pub mod vobj;
 
 /// The address-significance table is a sequence of ULEB128 symbol indices.
 /// An explicit empty table is meaningful, so its presence is separate from
@@ -36,6 +37,8 @@ pub enum Format {
     Coff,
     /// Mach-O relocatable object (`MH_OBJECT`).
     MachO,
+    /// Portable vasm relocatable object for retro processors.
+    Vobj,
     /// A flat image of the allocatable sections, with no metadata.
     Binary,
     /// The flat image as Intel HEX records; see [`ihex`].
@@ -56,6 +59,7 @@ impl Format {
             // name the machine as well; see `main`.
             "coff" | "pe" | "win" | "win64" | "win32" => Format::Coff,
             "macho" | "macho64" | "mach-o" => Format::MachO,
+            "vobj" => Format::Vobj,
             "bin" | "binary" | "raw" => Format::Binary,
             "ihex" | "hex" | "intel-hex" => Format::IntelHex,
             _ => return None,

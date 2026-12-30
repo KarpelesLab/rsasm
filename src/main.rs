@@ -21,7 +21,7 @@ options:
                      deployment target (`x86_64-apple-macos10.6`), which is
                      what asks for a compact unwind table on x86-64
   -f, --format <fmt> output format: elf (default), elf32, elf64, coff,
-                     win64, win32, macho, bin or ihex. An explicit word size
+                     win64, win32, macho, vobj, bin or ihex. An explicit word size
                      must agree with the selected architecture
   -s, --syntax <s>   initial operand syntax: att (default) or intel
   -d, --dialect <d>  source dialect: gas, nasm, motorola, renesas (CA78K0),
@@ -389,11 +389,14 @@ fn run(args: Args) -> Result<ExitCode, String> {
 
     // Avoid relocation diagnostics before the output writer has a chance
     // to tell the user which image formats this backend supports.
-    if args.format == Format::Elf && arch.elf_machine() == 0 {
+    if args.format == Format::Elf && (arch.elf_machine() == 0 || output::vobj::supports(&*arch)) {
         return Err(format!(
-            "no ELF machine for `{}`. Use `-f bin` or `-f ihex`",
+            "no ELF machine for `{}`. Use `-f bin`, `-f ihex` or `-f vobj`",
             arch.name()
         ));
+    }
+    if args.format == Format::Vobj && !output::vobj::supports(&*arch) {
+        return Err(format!("no VOBJ writer for `{}`", arch.name()));
     }
 
     let mut options = args.options.clone().with_format(args.format);
@@ -444,6 +447,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
         Format::Elf => output::elf::build(&asm).map_err(|e| e.to_string())?,
         Format::Coff => output::coff::build(&asm).map_err(|e| e.to_string())?,
         Format::MachO => output::macho::build(&asm).map_err(|e| e.to_string())?,
+        Format::Vobj => output::vobj::build(&asm).map_err(|e| e.to_string())?,
         Format::Binary => output::raw::build(&asm).map_err(|e| e.to_string())?,
         Format::IntelHex => output::ihex::build(&asm).map_err(|e| e.to_string())?,
         // `Format` is `#[non_exhaustive]`, so a writer this build does not
@@ -496,6 +500,7 @@ fn format_name(format: Format) -> &'static str {
         Format::Elf => "elf",
         Format::Coff => "coff",
         Format::MachO => "macho",
+        Format::Vobj => "vobj",
         Format::Binary => "bin",
         Format::IntelHex => "ihex",
         _ => "this",

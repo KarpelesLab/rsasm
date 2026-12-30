@@ -28,7 +28,8 @@ pub struct Relocation {
     /// symbol 0.
     pub symbol: Option<SymbolId>,
     pub addend: i64,
-    /// Architecture-specific relocation type, in ELF's numbering.
+    /// Architecture-specific relocation type in ELF's numbering, or
+    /// the source bit mask for a VOBJ relocation (zero for a whole field).
     pub kind: u32,
     /// The same relocation described in terms no format owns, which is what
     /// a writer that numbers relocations differently reads; see
@@ -229,8 +230,8 @@ impl Options {
     }
 
     /// Sets the output format and its layout. Binary and Intel HEX output
-    /// use absolute addresses starting at [`Self::with_base_addr`]. ELF, COFF
-    /// and Mach-O use section-relative addresses and emit relocations.
+    /// use absolute addresses starting at [`Self::with_base_addr`]. Object formats
+    /// use section-relative addresses and emit relocations.
     pub fn with_format(mut self, format: crate::output::Format) -> Options {
         self.format = format;
         self.relocatable = !format.is_flat();
