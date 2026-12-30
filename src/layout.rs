@@ -103,7 +103,9 @@ impl Assembler {
             return false;
         }
 
-        self.assign_addresses();
+        if !self.assign_addresses() {
+            return false;
+        }
         self.report_misaligned_data();
         self.report_uncontained_marks();
         self.apply_fixups();
@@ -174,7 +176,9 @@ impl Assembler {
             // offset within the section. The loop only ends on a pass where no
             // size changed, and addresses are a function of sizes, so the
             // addresses that pass used are the final ones.
-            self.assign_addresses();
+            if !self.assign_addresses() {
+                return false;
+            }
             let sizes_changed = self.assign_offsets();
             let relaxed = self.relax(&mut history);
             if !sizes_changed && !relaxed {
@@ -1143,13 +1147,14 @@ impl Assembler {
     /// Gives each section a base address. Relocatable output leaves them all
     /// at zero; absolute output lays them out end to end, with the ones that
     /// occupy no file space last in NASM source.
-    fn assign_addresses(&mut self) {
+    fn assign_addresses(&mut self) -> bool {
         if self.options.relocatable {
             for s in &mut self.sections {
                 s.addr = 0;
             }
-            return;
+            return true;
         }
+        let alloc_only = self.flat_alloc_only();
         // NASM's flat output lays the sections that occupy file space out
         // first, in the order the source named them, and puts the ones that
         // allocate without writing after them, so that no `.bss` leaves a
@@ -1167,6 +1172,10 @@ impl Assembler {
         let mut addr = self.options.base_addr;
         for i in order {
             let s = &mut self.sections[i];
+            if alloc_only && !s.flags.alloc {
+                s.addr = 0;
+                continue;
+            }
             // An empty section is not aligned: a linker drops it from the
             // image, alignment and all, rather than pad for nothing. NASM
             // aligns it all the same, and what follows starts after the hole,
@@ -1177,13 +1186,28 @@ impl Assembler {
             } else {
                 s.align.max(1)
             };
-            addr = match s.origin {
-                Some(origin) => origin,
-                None => addr.next_multiple_of(align),
+            let start = s.origin.or_else(|| addr.checked_next_multiple_of(align));
+            let Some((start, end)) = start.and_then(|n| n.checked_add(s.size).map(|end| (n, end)))
+            else {
+                self.diags.error(
+                    Span::DUMMY,
+                    format!(
+                        "address overflow laying out section `{}`",
+                        self.interner.get(s.name)
+                    ),
+                );
+                return false;
             };
-            s.addr = addr;
-            addr += s.size;
+            s.addr = start;
+            addr = end;
         }
+        true
+    }
+
+    /// Layout and both flat writers use the same sections. Preserve the
+    /// fallback for sources whose only content lacks the allocation flag.
+    pub(crate) fn flat_alloc_only(&self) -> bool {
+        self.sections.iter().any(|s| s.size > 0 && s.flags.alloc)
     }
 
     // ---- value resolution -------------------------------------------------

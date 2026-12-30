@@ -21,7 +21,7 @@ const RECORD: usize = 16;
 
 /// Builds the Intel HEX text of the flat image.
 pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
-    let image = super::raw::build(asm)?;
+    let image = super::raw::build_image(asm, Some(1 << 32))?;
     let start = super::raw::image_start(asm);
     encode(start, &image)
 }
@@ -30,7 +30,9 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
 /// Not API.
 #[doc(hidden)]
 pub fn encode(start: u64, image: &[u8]) -> Result<Vec<u8>, OutputError> {
-    let end = start + image.len() as u64;
+    let end = start
+        .checked_add(image.len() as u64)
+        .ok_or_else(|| OutputError::Unsupported("Intel HEX address overflow".into()))?;
     if end > 1 << 32 {
         return Err(OutputError::Unsupported(format!(
             "Intel HEX addresses 4 GiB; this image ends at {end:#x}"
