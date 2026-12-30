@@ -638,22 +638,14 @@ impl Architecture for M68k {
         }
         let before = cx.diags.error_count();
         let out = match insn::resolve(&name) {
-            Ok((def, size, stem)) => {
-                let gnu = format!("{stem}{}", size.map_or(String::new(), String::from));
-                let stem = stem.to_string();
+            Ok((def, size, _)) => {
                 let mut asm = ops::Asm {
                     cx,
                     cpu,
-                    name: name.clone(),
+                    name: &name,
                     span: req.span,
                 };
-                let out = asm.assemble(def, size, &stem, req);
-                match out {
-                    Some(v) if cpu.coldfire() => {
-                        generic::coldfire_check(cx, cpu, &gnu, &name, &v[0], req).map(|()| v)
-                    }
-                    out => out,
-                }
+                asm.assemble(def, size, req)
             }
             // GNU as looks a mnemonic up with its dot removed, so `fadd.x` is
             // the table's `faddx`.

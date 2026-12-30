@@ -160,36 +160,52 @@ impl Part {
     }
 }
 
+fn variant<'a>(mut word: u16, selected: impl Iterator<Item = (Place, &'a Alt)> + Clone) -> Variant {
+    // Variants live through layout. Size the buffers for the exact
+    // number of bytes and fixups, especially when only one fixup is used.
+    let (size, count) = selected.clone().fold((2, 0), |(bytes, fixups), (_, alt)| {
+        (bytes + alt.bytes.len(), fixups + alt.fixups.len())
+    });
+    let mut bytes = Vec::with_capacity(size);
+    let mut fixups = Vec::with_capacity(count);
+    bytes.extend([0, 0]);
+    for (place, alt) in selected {
+        match place {
+            Place::None => {}
+            Place::Low => word |= alt.field & 0x3f,
+            Place::MoveDst => {
+                let mode = (alt.field >> 3) & 7;
+                let reg = alt.field & 7;
+                word |= (reg << 9) | (mode << 6);
+            }
+        }
+        let base = bytes.len() as u32;
+        fixups.extend(alt.fixups.iter().map(|f| Fixup {
+            offset: f.offset + base,
+            ..*f
+        }));
+        bytes.extend_from_slice(&alt.bytes);
+    }
+    bytes[..2].copy_from_slice(&word.to_be_bytes());
+    Variant { bytes, fixups }
+}
+
 /// Combines an opcode word with its operands' alternatives into variants,
 /// smallest first.
 pub fn build(opcode: u16, parts: Vec<Part>) -> Vec<Variant> {
+    // The common case has no variable-length operands.
+    let count: usize = parts.iter().map(|p| p.alts.len()).product();
+    if count == 1 {
+        return vec![variant(opcode, parts.iter().map(|p| (p.place, &p.alts[0])))];
+    }
     let mut choice = vec![0usize; parts.len()];
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(count);
     loop {
-        let mut word = opcode;
-        let mut bytes = Vec::new();
-        let mut fixups = Vec::new();
-        bytes.extend_from_slice(&[0, 0]);
-        for (part, &c) in parts.iter().zip(&choice) {
-            let alt = &part.alts[c];
-            match part.place {
-                Place::None => {}
-                Place::Low => word |= alt.field & 0x3f,
-                Place::MoveDst => {
-                    let mode = (alt.field >> 3) & 7;
-                    let reg = alt.field & 7;
-                    word |= (reg << 9) | (mode << 6);
-                }
-            }
-            let base = bytes.len() as u32;
-            fixups.extend(alt.fixups.iter().map(|f| Fixup {
-                offset: f.offset + base,
-                ..*f
-            }));
-            bytes.extend_from_slice(&alt.bytes);
-        }
-        bytes[..2].copy_from_slice(&word.to_be_bytes());
-        out.push(Variant { bytes, fixups });
+        let selected = parts
+            .iter()
+            .zip(&choice)
+            .map(|(p, &c)| (p.place, &p.alts[c]));
+        out.push(variant(opcode, selected));
 
         // Next combination, odometer style.
         let mut i = 0;

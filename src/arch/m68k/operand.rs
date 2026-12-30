@@ -23,6 +23,7 @@ use crate::cursor::Cursor;
 use crate::expr::ExprRef;
 use crate::lexer::{Punct, TokKind, Token};
 use crate::source::Span;
+use std::borrow::Cow;
 
 /// An explicit `.b`, `.w` or `.l` on a displacement or an absolute address.
 ///
@@ -182,9 +183,17 @@ impl Operand {
     }
 }
 
+fn lowercase(s: &str) -> Cow<'_, str> {
+    if s.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(s.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
 /// Text of a single register token, with the syntax's register prefix removed.
 /// Unit-specific names (ACC, E0, etc.) stay ordinary symbols outside the unit.
-pub(super) fn register_text(cx: &AsmCtx<'_>, piece: &[Token]) -> Option<String> {
+pub(super) fn register_text<'a>(cx: &'a AsmCtx<'_>, piece: &[Token]) -> Option<Cow<'a, str>> {
     let t = match piece {
         [sigil, t] if sigil.is_punct(Punct::Percent) && !t.preceded_by_space => t,
         [t] if cx.dialect != crate::lexer::Dialect::Gas => t,
@@ -193,7 +202,7 @@ pub(super) fn register_text(cx: &AsmCtx<'_>, piece: &[Token]) -> Option<String> 
     let TokKind::Ident(name) = t.kind else {
         return None;
     };
-    Some(cx.name(name).to_ascii_lowercase())
+    Some(lowercase(cx.name(name)))
 }
 
 pub(super) fn single(cx: &mut AsmCtx<'_>, piece: &[Token]) -> Option<Operand> {
@@ -249,8 +258,9 @@ pub(crate) fn parse_list(cx: &mut AsmCtx<'_>, cur: &Cursor<'_>) -> Option<Vec<Op
     if cur.at_end() {
         return Some(Vec::new());
     }
-    let mut out = Vec::new();
-    for piece in cur.split_commas() {
+    let pieces = cur.split_commas();
+    let mut out = Vec::with_capacity(pieces.len());
+    for piece in pieces {
         if piece.is_empty() {
             cx.error(cur.remaining_span(), "empty operand");
             return None;
@@ -321,9 +331,9 @@ struct Parser<'a, 'b> {
 }
 
 impl Parser<'_, '_> {
-    fn text(&self, t: &Token) -> Option<String> {
+    fn text(&self, t: &Token) -> Option<Cow<'_, str>> {
         match t.kind {
-            TokKind::Ident(n) => Some(self.cx.name(n).to_ascii_lowercase()),
+            TokKind::Ident(n) => Some(lowercase(self.cx.name(n))),
             _ => None,
         }
     }
@@ -348,7 +358,7 @@ impl Parser<'_, '_> {
             Some((stem, "w")) => (stem, Some(false)),
             Some((stem, "l")) => (stem, Some(true)),
             Some(_) => return None,
-            None => (text.as_str(), None),
+            None => (text.as_ref(), None),
         };
         let reg = match stem.as_bytes() {
             [b'b', n @ b'0'..=b'7'] if self.b_bases => Reg::A(8 + (n - b'0')),
@@ -480,7 +490,7 @@ impl Parser<'_, '_> {
     ///
     /// `s`, for "short", is the other spelling of `b` in both references, and
     /// means the same thing in a displacement as it does in a branch.
-    fn strip_width(&mut self, toks: &[Token]) -> (Vec<Token>, Option<Width>) {
+    fn strip_width<'t>(&mut self, toks: &'t [Token]) -> (Cow<'t, [Token]>, Option<Width>) {
         let n = toks.len();
         let width_of = |s: &str| match s {
             "b" | "s" => Some(Width::B),
@@ -492,31 +502,33 @@ impl Parser<'_, '_> {
             && toks[n - 2].is_punct(Punct::Colon)
             && let Some(w) = self.text(&toks[n - 1]).as_deref().and_then(width_of)
         {
-            return (toks[..n - 2].to_vec(), Some(w));
+            return (Cow::Borrowed(&toks[..n - 2]), Some(w));
         }
         if let Some(last) = toks.last()
             && let TokKind::Ident(name) = last.kind
         {
-            let text = self.cx.name(name).to_string();
+            let text = self.cx.name(name);
             if let Some(dot) = text.rfind('.') {
-                let w = width_of(&text[dot + 1..].to_ascii_lowercase());
+                let w = width_of(&lowercase(&text[dot + 1..]));
                 if let Some(w) = w {
                     let stem = &text[..dot];
                     let mut v = toks[..n - 1].to_vec();
                     if !stem.is_empty() {
-                        let name = self.cx.interner.intern(stem);
+                        // The stem borrows the interner we are about to mutate.
+                        let stem = stem.to_owned();
+                        let name = self.cx.interner.intern(&stem);
                         v.push(Token {
                             kind: TokKind::Ident(name),
                             ..*last
                         });
                     }
                     if !v.is_empty() {
-                        return (v, Some(w));
+                        return (Cow::Owned(v), Some(w));
                     }
                 }
             }
         }
-        (toks.to_vec(), None)
+        (Cow::Borrowed(toks), None)
     }
 
     fn operand(&mut self, toks: &[Token]) -> Option<Operand> {
@@ -558,7 +570,7 @@ impl Parser<'_, '_> {
     fn operand_colon(&self, toks: &[Token]) -> Option<usize> {
         // A register with an index size or scale (`d1:w`, `%d1:l:4`) keeps
         // its colons.
-        if self.looks_like_register_item(toks) {
+        if !toks.iter().any(|t| t.is_punct(Punct::Colon)) || self.looks_like_register_item(toks) {
             return None;
         }
         let mut depth = 0i32;

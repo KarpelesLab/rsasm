@@ -57,7 +57,7 @@ fn general(op: &Operand) -> Option<u16> {
 // AC68080 PRM p. 37. Some counters only exist on earlier cores. Keep
 // Apollo-only names local so they can still be labels on other CPUs.
 fn control(cx: &AsmCtx<'_>, p: &[Token]) -> Option<u16> {
-    Some(match register_text(cx, p)?.as_str() {
+    Some(match register_text(cx, p)?.as_ref() {
         "ccc" => 0x809,
         "iep1" => 0x80a,
         "iep2" => 0x80b,

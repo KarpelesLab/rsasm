@@ -131,6 +131,22 @@ impl G {
     }
 }
 
+// The common case has neither a register pair nor a bit-field suffix.
+// Reuse the operand allocation without moving every element into a new one.
+fn flattened(parsed: Vec<Operand>) -> Vec<Operand> {
+    if parsed
+        .iter()
+        .all(|op| op.brace.is_empty() && !matches!(op.mode, Mode::Pair(..) | Mode::Colon(..)))
+    {
+        return parsed;
+    }
+    let mut out = Vec::new();
+    for op in parsed {
+        flatten(op, &mut out);
+    }
+    out
+}
+
 /// Spreads out what GNU as reads as separate operands: the two sides of a
 /// colon, and the contents of a `{...}` after the operand they follow.
 fn flatten(op: Operand, out: &mut Vec<Operand>) {
@@ -356,10 +372,7 @@ pub fn assemble(
     req: &InsnRequest<'_>,
 ) -> Option<Vec<Variant>> {
     let parsed = super::operand::parse_list(cx, &req.cursor())?;
-    let mut ops = Vec::new();
-    for op in parsed {
-        flatten(op, &mut ops);
-    }
+    let ops = flattened(parsed);
     let mut ok_arch = 0;
     let mut chosen = None;
     let m = Matcher { cx, cpu };
@@ -426,7 +439,8 @@ pub fn coldfire_check(
     name: &str,
     written: &str,
     variant: &Variant,
-    req: &InsnRequest<'_>,
+    span: Span,
+    parsed: Vec<Operand>,
 ) -> Option<()> {
     let name = match table::CF_ALIASES.binary_search_by(|(a, _)| (*a).cmp(name)) {
         Ok(i) => table::CF_ALIASES[i].1,
@@ -438,11 +452,7 @@ pub fn coldfire_check(
         // A spelling of rsasm's own, which the CPU check has already let by.
         return Some(());
     }
-    let parsed = super::operand::parse_list(cx, &req.cursor())?;
-    let mut ops = Vec::new();
-    for op in parsed {
-        flatten(op, &mut ops);
-    }
+    let ops = flattened(parsed);
     let word = |i: usize| {
         variant
             .bytes
@@ -477,7 +487,7 @@ pub fn coldfire_check(
         format!(" with {}", join(&what))
     };
     cx.error(
-        req.span,
+        span,
         format!(
             "`{written}`{with} is not an instruction a {} has",
             cpu.describe()

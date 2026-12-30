@@ -32,7 +32,7 @@ pub struct Asm<'c, 'a> {
     pub cx: &'c mut AsmCtx<'a>,
     pub(crate) cpu: Cpu,
     /// The mnemonic as written, for messages.
-    pub name: String,
+    pub name: &'c str,
     pub span: Span,
 }
 
@@ -82,7 +82,7 @@ impl Asm<'_, '_> {
             1 => "one operand".to_string(),
             _ => format!("{n} operands"),
         };
-        let name = self.name.clone();
+        let name = self.name;
         self.err(self.span, format!("`{name}` takes {what}"))
     }
 
@@ -90,7 +90,7 @@ impl Asm<'_, '_> {
         if encode::class(op) & allowed != 0 {
             return Some(());
         }
-        let name = self.name.clone();
+        let name = self.name;
         self.err(
             op.span,
             format!("`{name}` cannot take {} as its {role}", op.describe()),
@@ -126,7 +126,7 @@ impl Asm<'_, '_> {
     /// A constant immediate within `lo..=hi`.
     fn constant(&mut self, op: &Operand, lo: i64, hi: i64, what: &str) -> Option<i64> {
         let Mode::Imm(e, span) = op.mode else {
-            let name = self.name.clone();
+            let name = self.name;
             return self.err(op.span, format!("`{name}` needs an immediate {what}"));
         };
         match self.cx.constant(e) {
@@ -143,7 +143,7 @@ impl Asm<'_, '_> {
         match op.mode {
             Mode::DReg(n) => Some(n),
             _ => {
-                let name = self.name.clone();
+                let name = self.name;
                 self.err(
                     op.span,
                     format!("`{name}` needs a data register as its {role}"),
@@ -156,7 +156,7 @@ impl Asm<'_, '_> {
         match op.mode {
             Mode::AReg(n) => Some(n),
             _ => {
-                let name = self.name.clone();
+                let name = self.name;
                 self.err(
                     op.span,
                     format!("`{name}` needs an address register as its {role}"),
@@ -178,24 +178,29 @@ impl Asm<'_, '_> {
         vec![Variant::new(op.to_be_bytes().to_vec())]
     }
 
-    /// `stem` is the mnemonic without its size letter.
     pub fn assemble(
         &mut self,
         def: Def,
         size: Option<char>,
-        stem: &str,
         req: &InsnRequest<'_>,
     ) -> Option<Vec<Variant>> {
         // Which CPUs have the instruction is what GNU's table says for the
         // same spelling, size letter included: `addl` is on ColdFire and
         // `addb` is not.
-        let gnu = format!("{stem}{}", size.map_or(String::new(), String::from));
+        let compact;
+        let gnu = if self.name.contains('.') {
+            compact = self.name.replacen('.', "", 1);
+            compact.as_str()
+        } else {
+            self.name
+        };
         let arch = table::HAND_ARCH
-            .binary_search_by(|(n, _)| (*n).cmp(gnu.as_str()))
+            .binary_search_by(|(n, _)| (*n).cmp(gnu))
             .map_or(def.arch, |i| table::HAND_ARCH[i].1);
-        let name = format!("`{}`", self.name);
-        self.need(arch, req.mnemonic_span, &name)?;
-        let ops = super::operand::parse_list(self.cx, &req.cursor())?;
+        if !self.cpu.has(arch) {
+            self.need(arch, req.mnemonic_span, &format!("`{}`", self.name))?;
+        }
+        let mut ops = super::operand::parse_list(self.cx, &req.cursor())?;
         if !matches!(def.kind, Kind::Bf(..)) {
             self.no_bitfield(&ops)?;
         }
@@ -206,7 +211,7 @@ impl Asm<'_, '_> {
             _ => None,
         };
         use Kind::*;
-        match def.kind {
+        let out = match def.kind {
             Move => self.move_(&ops, sz.unwrap_or(Sz::W), sz.is_some()),
             MoveA => {
                 let (src, dst) = self.two(&ops)?;
@@ -297,7 +302,7 @@ impl Asm<'_, '_> {
                         Some(Self::one(base | (*x as u16) << 9 | ss | 8 | *y as u16))
                     }
                     _ => {
-                        let name = self.name.clone();
+                        let name = self.name;
                         self.err(
                             src.span.to(dst.span),
                             format!("`{name}` works between two data registers or two `-(An)`"),
@@ -319,10 +324,10 @@ impl Asm<'_, '_> {
             // GNU as reads `dr:dq` as two operands, and so takes them written
             // with a comma as well.
             MulDiv(w, div, signed) if sz == Some(Sz::L) => {
-                self.muldiv(&pair_up(ops), w, div, signed, Sz::L)
+                self.muldiv(pair_up(&mut ops), w, div, signed, Sz::L)
             }
             MulDiv(w, div, signed) => self.muldiv(&ops, w, div, signed, sz.unwrap_or(Sz::W)),
-            DivL(signed) => self.divl(&pair_up(ops), signed),
+            DivL(signed) => self.divl(pair_up(&mut ops), signed),
             Chk => {
                 let size = sz.unwrap_or(Sz::W);
                 let (src, dst) = self.two(&ops)?;
@@ -340,7 +345,7 @@ impl Asm<'_, '_> {
                     Mode::DReg(n) => n as u16,
                     Mode::AReg(n) => 8 | n as u16,
                     _ => {
-                        let name = self.name.clone();
+                        let name = self.name;
                         return self.err(dst.span, format!("`{name}` compares against a register"));
                     }
                 };
@@ -400,7 +405,7 @@ impl Asm<'_, '_> {
             Word(op) => {
                 let imm = self.single(&ops)?;
                 let Mode::Imm(e, span) = imm.mode else {
-                    let name = self.name.clone();
+                    let name = self.name;
                     return self.err(imm.span, format!("`{name}` needs an immediate"));
                 };
                 let (bytes, fixups) = encode::immediate(self.cx, e, Sz::W, span)?;
@@ -409,7 +414,13 @@ impl Asm<'_, '_> {
             Fixed(op) if ops.is_empty() => Some(Self::one(op)),
             Fixed(_) => self.wrong_count(0),
             Bf(op, shape) => self.bitfield(&ops, op, shape),
+        }?;
+        if self.cpu.coldfire() {
+            super::generic::coldfire_check(
+                self.cx, self.cpu, gnu, self.name, &out[0], req.span, ops,
+            )?;
         }
+        Some(out)
     }
 
     // ---- data movement ----------------------------------------------------
@@ -419,7 +430,7 @@ impl Asm<'_, '_> {
         // The status-register moves exist in one size each.
         let word_only = |this: &mut Self| -> Option<()> {
             if sized && size != Sz::W {
-                let name = this.name.clone();
+                let name = this.name;
                 return this.err(
                     src.span.to(dst.span),
                     format!("`{name}` to or from `sr` or `ccr` is always a word"),
@@ -652,7 +663,7 @@ impl Asm<'_, '_> {
                 ))
             }
             _ => {
-                let name = self.name.clone();
+                let name = self.name;
                 self.err(
                     src.span.to(dst.span),
                     format!("`{name}` needs a data register on one side, or an immediate source"),
@@ -683,7 +694,7 @@ impl Asm<'_, '_> {
         size: Option<Sz>,
     ) -> Option<Vec<Variant>> {
         let Mode::Imm(e, span) = src.mode else {
-            let name = self.name.clone();
+            let name = self.name;
             return self.err(src.span, format!("`{name}` needs an immediate source"));
         };
         let logical = matches!(base, 0x0000 | 0x0200 | 0x0a00);
@@ -694,7 +705,7 @@ impl Asm<'_, '_> {
         };
         if let Some((want, low)) = special {
             if !logical {
-                let name = self.name.clone();
+                let name = self.name;
                 return self.err(
                     dst.span,
                     format!("`{name}` cannot change {}", dst.describe()),
@@ -789,7 +800,7 @@ impl Asm<'_, '_> {
                 ))
             }
             _ => {
-                let name = self.name.clone();
+                let name = self.name;
                 self.err(
                     src.span.to(dst.span),
                     format!("`{name}` needs a data register on one side, or an immediate source"),
@@ -857,7 +868,7 @@ impl Asm<'_, '_> {
             Mode::DReg(q) => (q as u16) << 12 | s | q as u16,
             Mode::Pair(r, q) => (q as u16) << 12 | s | r as u16,
             _ => {
-                let name = self.name.clone();
+                let name = self.name;
                 return self.err(
                     dst.span,
                     format!("`{name}` needs `dq` or `dr:dq` as its destination"),
@@ -886,7 +897,7 @@ impl Asm<'_, '_> {
             [src, dst] => {
                 let size = sz.unwrap_or(Sz::W);
                 let Mode::DReg(y) = dst.mode else {
-                    let name = self.name.clone();
+                    let name = self.name;
                     return self.err(
                         dst.span,
                         format!(
@@ -929,7 +940,7 @@ impl Asm<'_, '_> {
                 }
             },
             _ => {
-                let name = self.name.clone();
+                let name = self.name;
                 self.err(self.span, format!("`{name}` takes one or two operands"))
             }
         }
@@ -1045,7 +1056,7 @@ impl Asm<'_, '_> {
         match op.mode {
             Mode::Abs(v) if v.width.is_none() => Some(v.e),
             _ => {
-                let name = self.name.clone();
+                let name = self.name;
                 self.err(
                     op.span,
                     format!(
@@ -1137,7 +1148,7 @@ impl Asm<'_, '_> {
 }
 
 /// `ea,dh,dl` as `ea,dh:dl`.
-fn pair_up(mut ops: Vec<Operand>) -> Vec<Operand> {
+fn pair_up(ops: &mut Vec<Operand>) -> &[Operand] {
     if let [_, h, l] = ops.as_slice()
         && let (Mode::DReg(h), Mode::DReg(l)) = (&h.mode, &l.mode)
         && ops[1].brace.is_empty()

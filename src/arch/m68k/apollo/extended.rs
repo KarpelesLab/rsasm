@@ -58,7 +58,7 @@ pub(super) fn mac(
     if !matches!(size, "" | "l") {
         return None;
     }
-    let acc = |p: &[Token]| match register_text(cx, p)?.as_str() {
+    let acc = |p: &[Token]| match register_text(cx, p)?.as_ref() {
         "acc0" => Some(0u16),
         "acc1" => Some(1u16),
         _ => None,

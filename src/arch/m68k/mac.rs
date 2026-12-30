@@ -12,7 +12,7 @@ use crate::lexer::{Punct, Token};
 use crate::section::Variant;
 
 fn special(cx: &AsmCtx<'_>, piece: &[Token]) -> Option<u16> {
-    Some(match register_text(cx, piece)?.as_str() {
+    Some(match register_text(cx, piece)?.as_ref() {
         "acc" | "acc0" => 0,
         "acc1" => 1,
         "acc2" => 2,
@@ -102,7 +102,7 @@ pub(super) fn assemble(
 fn gpr(cx: &AsmCtx<'_>, part: &[Token], word: bool) -> Option<(u16, u16)> {
     let text = register_text(cx, part)?;
     let (reg, upper) = if !word {
-        (text.as_str(), 0)
+        (text.as_ref(), 0)
     } else if let Some(reg) = text.strip_suffix('u') {
         (reg, 1)
     } else {
