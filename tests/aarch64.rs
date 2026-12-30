@@ -1457,6 +1457,27 @@ fn dot_product_and_matrix_multiply() {
     ]);
 }
 
+/// The element width applies to the mask and to its complement.
+/// In DUPM .s, N=0, immr=0, imms=10 or 26 encode 11 or 27 low ones.
+#[test]
+fn sve_logical_mask_complements() {
+    check(&[
+        ("mov z15.s, #~0xfffff800", "4f 01 c0 05"),
+        ("mov z15.s, #0xffffffff000007ff", "4f 01 c0 05"),
+        ("mov z17.s, #0xffffffff07ffffff", "51 03 c0 05"),
+        ("dupm z0.h, #0xffffffffffff07ff", "40 05 c0 05"),
+        ("and z1.b, z1.b, #0xffffffffffffff07", "41 06 80 05"),
+        ("bic z2.h, z2.h, #0xffffffffffff07ff", "82 2c 80 05"),
+    ]);
+    for bad in [
+        "dupm z0.h, #0x107ff",
+        "and z0.b, z0.b, #0xfe07",
+        "bic z0.s, z0.s, #0xfffffffe000007ff",
+    ] {
+        rejects(bad, &["does not fit"]);
+    }
+}
+
 /// SVE and SVE2 data processing: predicated and destructive forms, the
 /// `dup`/`dupm` choice behind `mov`, element-width wrapping, patterns and
 /// multipliers, compares and SVE2's cryptography.

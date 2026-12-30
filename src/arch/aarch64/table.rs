@@ -884,37 +884,27 @@ fn transform(xf: Xf, v: Val) -> Result<u64, String> {
             fp_imm8(f).ok_or_else(|| format!("{f} is not an 8-bit floating-point immediate"))
         }
         (Xf::FpImm, Val::Int(_)) => Err("expected a floating-point immediate".into()),
-        (Xf::NotLogImm(esize), Val::Int(v)) => {
-            let bits = esize as u32;
-            if bits < 64 && (v < -(1i64 << (bits - 1)) || v >= (1i64 << bits)) {
+        (kind @ (Xf::LogImm(esize) | Xf::NotLogImm(esize)), Val::Int(v)) => {
+            // SVE DUPM and logical immediates repeat an element-width
+            // bitmask (Arm ARM DecodeBitMasks). GNU syntax permits either
+            // a mask or its complement: e.g. ~0xfffff800 selects 0x7ff
+            // for a 32-bit lane. The unused high bits must be uniform.
+            let bits = u32::from(esize);
+            let mask = u64::MAX >> (64 - bits);
+            let high = v as u64 & !mask;
+            if high != 0 && high != !mask {
                 return Err(format!("{v:#x} does not fit a {bits}-bit element"));
             }
-            let mask = if bits < 64 {
-                (1u64 << bits) - 1
-            } else {
-                u64::MAX
-            };
-            transform(Xf::LogImm(esize), Val::Int((!(v as u64) & mask) as i64))
-                .map_err(|_| format!("{v:#x} is not the complement of a valid logical immediate"))
-        }
-        (Xf::LogImm(esize), Val::Int(v)) => {
-            let bits = esize as u32;
-            // A negative number that fits the element signed is taken as its
-            // low `esize` bits, as both references take `and z0.b, z0.b, #-2`.
-            let value = if bits < 64 {
-                if v < -(1i64 << (bits - 1)) || v >= (1i64 << bits) {
-                    return Err(format!("{v:#x} does not fit a {bits}-bit element"));
-                }
-                (v as u64) & ((1u64 << bits) - 1)
-            } else {
-                v as u64
-            };
+            let inverted = matches!(kind, Xf::NotLogImm(_));
+            let value = (if inverted { !v } else { v }) as u64 & mask;
             logical_imm(value, bits)
                 .map(|(n, immr, imms)| ((n << 12) | (immr << 6) | imms) as u64)
                 .ok_or_else(|| {
-                    format!(
-                        "{v:#x} is not a valid logical immediate: the field holds only a repeating run of ones"
-                    )
+                    if inverted {
+                        format!("{v:#x} is not the complement of a valid logical immediate")
+                    } else {
+                        format!("{v:#x} is not a valid logical immediate: the field holds only a repeating run of ones")
+                    }
                 })
         }
         (Xf::ByteMask, Val::Int(v)) => {
