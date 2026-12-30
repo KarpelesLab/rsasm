@@ -1146,6 +1146,30 @@ pub fn has_simd_operand(cx: &AsmCtx<'_>, toks: &[Token], scalar: bool) -> bool {
     })
 }
 
+fn exclusive_overlap(mnemonic: &str, atoms: &[(Atom, Span)]) -> Option<&'static str> {
+    let [(Atom::Gpr(first, _, _), _), rest @ ..] = atoms else {
+        return None;
+    };
+    match mnemonic {
+        "stxr" | "stxrb" | "stxrh" | "stlxr" | "stlxrb" | "stlxrh" | "stxp" | "stlxp" => {
+            // WZR and SP both encode 31 but denote distinct registers.
+            if rest
+                .iter()
+                .any(|(atom, _)| matches!(atom, Atom::Gpr(n, _, false) if n == first))
+            {
+                return Some(
+                    "unpredictable exclusive store with overlapping status and source registers",
+                );
+            }
+        }
+        "ldxp" | "ldaxp" if matches!(rest.first(), Some((Atom::Gpr(n, _, _), _)) if n == first) => {
+            return Some("unpredictable load into identical registers");
+        }
+        _ => {}
+    }
+    None
+}
+
 /// Assembles `mnemonic` from the table.
 pub fn assemble(
     cx: &mut AsmCtx<'_>,
@@ -1178,7 +1202,15 @@ pub fn assemble(
             continue;
         }
         match encode(form, shape, &atoms) {
-            Ok(w) => return Some(vec![word(w)]),
+            Ok(w) => {
+                // The table checks each operand separately. Exclusive
+                // accesses also constrain the registers used together.
+                if let Some(why) = exclusive_overlap(mnemonic, &atoms) {
+                    cx.error(mnemonic_span, why);
+                    return None;
+                }
+                return Some(vec![word(w)]);
+            }
             // The forms of a shape run narrowest first, so the last one to
             // refuse a value is the most general, and says most about it.
             Err(e) => range_error = Some(e),

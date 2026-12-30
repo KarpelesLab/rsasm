@@ -1032,8 +1032,18 @@ fn parse_memory<'t>(cx: &mut AsmCtx<'_>, pieces: &[&'t [Token]]) -> Option<(Oper
         cx.error(span_of(toks), "expected a base register after `[`");
         return None;
     };
+    if base.is_zr() {
+        cx.error(
+            span_of(toks),
+            "an address base cannot use the zero register",
+        );
+        return None;
+    }
     if base.class != RegClass::X {
-        cx.error(span_of(toks), "an address base must be a 64-bit register");
+        cx.error(
+            span_of(toks),
+            "an address base must be a 64-bit register x0..x30 or sp",
+        );
         return None;
     }
 

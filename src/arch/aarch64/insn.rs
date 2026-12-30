@@ -1950,6 +1950,14 @@ fn ldst_form(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>, rt: Option<Reg>) -> Option<L
     };
     let load = base.starts_with("ld") || base == "prfm";
     let (size, v, opc, scale) = match base {
+        "ldrb" | "strb" | "ldrh" | "strh" if rt?.class != RegClass::W => {
+            cx.error(i.ops[0].span, format!("`{m}` requires a W register"));
+            return None;
+        }
+        "ldrsb" | "ldrsh" if !rt?.is_gpr() => {
+            cx.error(i.ops[0].span, format!("`{m}` requires a W or X register"));
+            return None;
+        }
         "ldrb" | "strb" => (0, false, u32::from(load), 0),
         "ldrh" | "strh" => (1, false, u32::from(load), 1),
         "ldrsb" | "ldrsh" | "ldrsw" => {
@@ -2001,6 +2009,13 @@ fn ldst_form(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>, rt: Option<Reg>) -> Option<L
 
 fn ldst(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
     i.arity(cx, &[2]).then_some(())?;
+    if i.ops[0].reg().is_some_and(Reg::is_sp) {
+        cx.error(
+            i.ops[0].span,
+            "the stack pointer cannot be loaded or stored",
+        );
+        return None;
+    }
     // `ldr x0, =value` puts the value in a literal pool and loads it from
     // there; `ldr x0, label` is a PC-relative literal load, not an
     // addressing mode.
@@ -2016,17 +2031,32 @@ fn ldst(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
         (prefetch_hint(cx, i)?, None)
     } else {
         let r = i.any_reg(cx, 0)?;
-        if r.is_sp() {
-            cx.error(
-                i.ops[0].span,
-                "the stack pointer cannot be loaded or stored",
-            );
-            return None;
-        }
         (r.num, Some(r))
     };
     let form = ldst_form(cx, i, rt)?;
     let mem = i.mem(cx, 1)?;
+    if form.unscaled_only
+        && matches!(
+            mem.kind,
+            MemKind::Reg(_) | MemKind::PreIndex(_) | MemKind::PostIndex(_)
+        )
+    {
+        cx.error(
+            mem.span,
+            format!("`{}` requires an unscaled immediate offset", i.mnemonic),
+        );
+        return None;
+    }
+    if matches!(mem.kind, MemKind::PreIndex(_) | MemKind::PostIndex(_)) {
+        if prefetch {
+            cx.error(mem.span, "prefetch does not support writeback");
+            return None;
+        }
+        if !form.v && !mem.base.is_sp() && mem.base.num == rt_num {
+            cx.error(mem.span, "unpredictable writeback to the data register");
+            return None;
+        }
+    }
     let head = field(form.size, 30, 2)
         | field(u32::from(form.v), 26, 1)
         | field(form.opc, 22, 2)
@@ -2313,6 +2343,20 @@ fn ldst_pair(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
         }
     };
     let mem = i.mem(cx, 2)?;
+    if load && rt.num == rt2.num {
+        cx.error(i.ops[1].span, "unpredictable load into identical registers");
+        return None;
+    }
+    if matches!(mem.kind, MemKind::PreIndex(_) | MemKind::PostIndex(_)) {
+        if matches!(i.mnemonic, "ldnp" | "stnp") {
+            cx.error(mem.span, "a non-temporal pair does not support writeback");
+            return None;
+        }
+        if !v && !mem.base.is_sp() && [rt.num, rt2.num].contains(&mem.base.num) {
+            cx.error(mem.span, "unpredictable writeback to a data register");
+            return None;
+        }
+    }
     let (kind, off) = match &mem.kind {
         MemKind::Offset(off) => (
             if matches!(i.mnemonic, "ldnp" | "stnp") {

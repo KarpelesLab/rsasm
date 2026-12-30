@@ -2251,3 +2251,55 @@ fn the_newest_extensions_are_gated_too() {
         );
     }
 }
+
+#[test]
+fn load_store_registers_and_addressing_modes_must_match_the_opcode() {
+    for src in [
+        "ldr q1,[xzr]",
+        "ldrsb s0,[x1]",
+        "strb b0,[x0]",
+        "ldrh x0,[x1]",
+        "ldursh q2,[sp]",
+        "sturb x1,[x2]",
+        "ldur w0,[x1],#4",
+        "stur w0,[x1,x2]",
+        "ldnp x0,x1,[x2],#16",
+        "stnp d0,d1,[x2,#16]!",
+        "prfm pldl1keep,[x0],#8",
+        "prfum pldl1keep,[x0,x1]",
+        "ldr sp,=1",
+        "ldr wsp,label\nlabel: .word 1",
+    ] {
+        rejects(src, &[]);
+    }
+    check(&[
+        ("ldrsb x0,[sp,#1]", "e0 07 80 39"),
+        ("ldr q0,[x0],#16", "00 04 c1 3c"),
+        ("ldnp x0,x1,[x0,#16]", "00 04 41 a8"),
+        ("ldur w0,[sp,#-4]", "e0 c3 5f b8"),
+        ("prfm pldl1keep,[x1,x2]", "20 68 a2 f8"),
+    ]);
+}
+
+#[test]
+fn unpredictable_load_store_overlaps_are_diagnosed() {
+    for src in [
+        "ldr x1,[x1],#8",
+        "str w1,[x1,#4]!",
+        "ldp x1,x1,[x2]",
+        "ldp q2,q2,[sp]",
+        "stp x0,x1,[x1],#16",
+        "stxr w1,x1,[x0]",
+        "stlxrb w1,w2,[x1]",
+        "stxp w2,x1,x2,[sp]",
+        "ldxp x1,x1,[x0]",
+    ] {
+        rejects(src, &["unpredictable"]);
+    }
+    check(&[
+        ("stxp w3,x1,x2,[sp]", "e1 0b 23 c8"),
+        ("stxr wzr,x0,[sp]", "e0 7f 1f c8"),
+        ("ldr xzr,[sp],#8", "ff 87 40 f8"),
+        ("ldp x0,x1,[sp],#16", "e0 07 c1 a8"),
+    ]);
+}
