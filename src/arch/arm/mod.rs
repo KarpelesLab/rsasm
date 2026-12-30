@@ -347,7 +347,6 @@ impl Architecture for Arm {
             state.cpu_features = [0; 3];
             self.select_option(&mut state, CpuOption::Arch, profile)
                 .expect("known early ARM profile");
-            attrs::set_fpu(&mut state, "softvfp");
         }
         state
     }
@@ -408,19 +407,15 @@ impl Architecture for Arm {
         if !cpu::has(state, cpu_data::V1) {
             state.bits = THUMB_BITS;
         }
-        // The attributes follow the selection the way the directives leave
-        // them, which for `-mfpu=` is not quite what GNU as writes: the
-        // option merges the unit into the CPU's own where the directive
-        // replaces it, and `attrs` is measured through the directive. A name
-        // `attr_data` has not is one GNU as wrote no attributes for, and the
-        // feature model above has already taken it.
+        // Core attributes follow the CPU and extensions. The floating-point
+        // and SIMD attributes are derived directly from cpu::variant.
         let (base, exts) = match name.split_once('+') {
             Some((base, rest)) => (base, rest),
             None => (name, ""),
         };
         let _ = match opt {
             CpuOption::Cpu => attrs::set_cpu(state, base),
-            CpuOption::Fpu => attrs::set_fpu(state, base),
+            CpuOption::Fpu => true,
             _ => attrs::set_arch(state, base),
         };
         for ext in exts.split('+').filter(|e| !e.is_empty()) {
@@ -1074,7 +1069,7 @@ impl Architecture for Arm {
                     return true;
                 };
                 let ok = match name {
-                    ".fpu" => attrs::set_fpu(cx.state, &arg) | cpu::directive_fpu(cx.state, &arg),
+                    ".fpu" => cpu::directive_fpu(cx.state, &arg),
                     ".arch_extension" => {
                         let attr = attrs::set_extension(cx.state, &arg);
                         match cpu::directive_extension(cx.state, &arg) {

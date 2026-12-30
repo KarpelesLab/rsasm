@@ -2037,13 +2037,21 @@ def render_cpu(forms):
     for name, bit in (("V6M", "ARM_EXT_V6M"), ("V7M", "ARM_EXT_V7M"),
                       ("V8M", "ARM_EXT2_V8M"), ("V8M_MAIN", "ARM_EXT2_V8M_MAIN"),
                       ("PACBTI", "ARM_EXT3_PACBTI"),
-                      ("MVE", "ARM_EXT2_MVE")):
+                      ("MVE", "ARM_EXT2_MVE"), ("MVE_FP", "ARM_EXT2_MVE_FP")):
         out.append("pub const %s: Set = %s;\n" % (name, rust_set(feats.of_names([bit]))))
     out.append("pub const CDE_CP: [Set; 8] = [\n")
     for n in range(8):
         out.append("    %s,\n" % rust_set(feats.of_names(["ARM_EXT2_CDE%d" % n])))
     out.append("];\n")
     out.append("pub const V8M_FP: Set = %s;\n" % rust_set(feats.value("FPU_ARCH_VFP_V5_SP_D16")))
+    out.append("\n// Build attributes derived from the selected features.\n")
+    for bit in ("FPU_VFP_EXT_V1xD", "FPU_VFP_EXT_V1", "FPU_VFP_EXT_V2",
+                "FPU_VFP_EXT_FP16", "FPU_VFP_EXT_FMA", "FPU_VFP_EXT_ARMV8xD",
+                "FPU_NEON_EXT_FMA", "FPU_NEON_EXT_ARMV8", "FPU_NEON_EXT_RDMA"):
+        name = bit.replace("FPU_", "").replace("_EXT_", "_").upper()
+        out.append("pub const %s: Set = %s;\n" % (name, rust_set(feats.of_names([bit]))))
+    dsp = feats.of_names(["ARM_EXT_V5E", "ARM_EXT_V5ExP", "ARM_EXT_V6_DSP"])
+    out.append("pub const DSP: Set = %s;\n" % rust_set(dsp))
     out.append("\n// Register file size and the constant moves available to VLDR.\n")
     for name, bit in (("D32", "FPU_VFP_EXT_D32"), ("NEON", "FPU_NEON_EXT_V1"),
                       ("VFP3_SINGLE", "FPU_VFP_EXT_V3xD"), ("VFP3_DOUBLE", "FPU_VFP_EXT_V3")):

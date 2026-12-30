@@ -116,21 +116,14 @@ and the relevant format guide before using compiler-generated input.
 
 ## Arm architecture selection
 
-- ARM: a second `.arch_extension`, or one beside an `.fpu`, takes each build
-  attribute's largest value rather than merging feature bits as GNU as does;
-  one on its own is exactly what GNU as writes, and
-  `tools/tables/arm-attrs.py` checks every such pair. `-mfpu=` leaves the
-  attributes `.fpu` would, where GNU as's option merges the unit into the
-  CPU's own and so can keep a tag the directive replaces. Which instructions
-  the selection has is a separate model and does merge the bits, so the two
-  can disagree about a tag without disagreeing about an instruction
-- ARM's floating-point unit: naming an architecture or a CPU does not take
-  the unit away, because the default selection here has `neon-vfpv4` and
-  nothing but a unit's own name replaces it. GNU as starts an
-  `arm-none-eabi` target with no floating point, so where it refuses a
-  `vadd.f32` under `-mcpu=arm7tdmi` until an `.fpu` or `-mfpu=` names a
-  unit, rsasm assembles it. A unit that means none, `softfpa` or `softvfp`,
-  takes it away in both
+- The `arm` and `thumb` targets use `neon-vfpv4` by default. An explicit
+  `-mcpu=` or `-march=` and [M-profile directives](armv8-m.md) use the
+  selected processor's floating-point features. Other `.cpu` and `.arch`
+  directives preserve the default unit. Use `.fpu softvfp` to turn it off.
+- ARM floating-point, SIMD, DSP and MVE attributes reflect the selected
+  features. Other build attributes combine the effect of each extension
+  separately. Some combinations, especially removing a previously added
+  core extension, can differ from GNU as.
 - With a D16 floating-point unit, rsasm rejects `d16` through `d31` even
   on transfers between D registers and core registers. GNU as 2.47
   accepts some of these transfers despite the missing registers.

@@ -4,6 +4,23 @@ Select `thumb` or use `.thumb` before M-profile code. Use `.arch` or `.cpu`
 to select the processor. See [M-profile system registers](architectures.md#thumb-m-profile-registers)
 for special registers and security instructions.
 
+## Processor and floating-point selection
+
+An M-profile directive selects the processor's own register banks. Select
+`.arch_extension fp` or `.arch_extension fp.dp` on ARMv8-M Mainline to
+enable scalar floating-point arithmetic. On ARMv8.1-M Mainline, `mve`
+adds integer vectors and `mve.fp` also adds floating-point vector and
+scalar single-precision operations. Cortex-M52, Cortex-M55 and Cortex-M85
+include MVE with floating point.
+
+The ELF attributes describe the resulting register banks and features.
+For example, `-mcpu=cortex-m55+nofp` has integer MVE, while
+`-mcpu=cortex-m55+nomve` retains the scalar floating-point unit. A
+`-mfpu=` option adds a unit to those features. A later `.fpu` directive
+replaces the current scalar unit. Like the command-line option,
+`.cpu cortex-m55` followed by `.arch_extension nofp` disables floating
+point here. GNU as 2.47 can ignore this particular directive sequence.
+
 ## Low-overhead loops
 
 ARMv8.1-M Mainline supports `dls`, `wls` and both forms of `le`. The count

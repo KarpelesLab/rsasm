@@ -4028,6 +4028,7 @@ pub const V8M: Set = [0x400000000, 0x0];
 pub const V8M_MAIN: Set = [0x4000000000, 0x0];
 pub const PACBTI: Set = [0x0, 0x1];
 pub const MVE: Set = [0x10000000000000, 0x0];
+pub const MVE_FP: Set = [0x20000000000000, 0x0];
 pub const CDE_CP: [Set; 8] = [
     [0x80000000000000, 0x0],
     [0x100000000000000, 0x0],
@@ -4039,6 +4040,18 @@ pub const CDE_CP: [Set; 8] = [
     [0x4000000000000000, 0x0],
 ];
 pub const V8M_FP: Set = [0x0, 0x8b14200000000000];
+
+// Build attributes derived from the selected features.
+pub const VFP_V1XD: Set = [0x0, 0x800000000000000];
+pub const VFP_V1: Set = [0x0, 0x400000000000000];
+pub const VFP_V2: Set = [0x0, 0x200000000000000];
+pub const VFP_FP16: Set = [0x0, 0x10000000000000];
+pub const VFP_FMA: Set = [0x0, 0x4000000000000];
+pub const VFP_ARMV8XD: Set = [0x0, 0x200000000000];
+pub const NEON_FMA: Set = [0x0, 0x8000000000000];
+pub const NEON_ARMV8: Set = [0x0, 0x1000000000000];
+pub const NEON_RDMA: Set = [0x0, 0x100000000000];
+pub const DSP: Set = [0x4000600, 0x0];
 
 // Register file size and the constant moves available to VLDR.
 pub const D32: Set = [0x0, 0x20000000000000];

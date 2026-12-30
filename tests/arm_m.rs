@@ -366,3 +366,116 @@ fn cde_requires_the_selected_coprocessor_and_its_register_bank() {
         errors_for("thumb", &format!("{head}{src}"));
     }
 }
+
+#[test]
+fn feature_selection_controls_the_m_profile_register_banks_and_elf_tags() {
+    let head = ".arch armv8.1-m.main\n";
+    for (selection, suffix) in [
+        ("", "06 15 07 4d 09 03"),
+        (".arch_extension mve", "06 15 07 4d 09 03 2e 01 30 01"),
+        (
+            ".arch_extension mve.fp",
+            "06 15 07 4d 09 03 0a 08 1b 01 2e 01 30 02",
+        ),
+        (
+            ".arch_extension mve.fp\n.fpu softvfp",
+            "06 15 07 4d 09 03 2e 01 30 02",
+        ),
+        (
+            ".fpu softvfp\n.arch_extension mve.fp",
+            "06 15 07 4d 09 03 0a 08 1b 01 2e 01 30 02",
+        ),
+        (".cpu cortex-m55", "06 15 07 4d 09 03 0a 08 2e 01 30 02"),
+    ] {
+        let asm = assemble_for("thumb", &format!("{head}{selection}\nnop"));
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let tags = hex(&section(&asm, ".ARM.attributes"));
+        assert!(tags.ends_with(suffix), "{selection}: {tags}");
+    }
+    for arch in [
+        "armv6-m",
+        "armv7-m",
+        "armv7e-m",
+        "armv8-m.main",
+        "armv8.1-m.main",
+    ] {
+        for body in ["vadd.i32 q0,q1,q2", "vadd.f32 s0,s1,s2", "vldr d0,[r0]"] {
+            errors_for("thumb", &format!(".arch {arch}\n{body}"));
+        }
+    }
+    for body in [
+        ".arch_extension mve\nvadd.f32 s0,s1,s2",
+        ".arch_extension mve.fp\nvadd.f64 d0,d1,d2",
+        ".arch_extension fp\nvadd.i32 q0,q1,q2",
+        ".arch_extension fp.dp\nvadd.f64 d16,d1,d2",
+        ".cpu cortex-m55\nvadd.f64 d16,d1,d2",
+    ] {
+        errors_for("thumb", &format!("{head}{body}"));
+    }
+    assert_eq!(
+        hex(&text_for(
+            "thumb",
+            &format!("{head}.arch_extension fp\nvadd.f32 s0,s0,s1")
+        )),
+        "30 ee 20 0a"
+    );
+}
+
+#[test]
+fn explicit_cpu_options_use_cpu_float_features_and_merge_mfpu() {
+    use rsasm::arch::{CpuOption, lookup};
+    use rsasm::assembler::{Assembler, Options};
+    let run = |cpu, unit: Option<&str>, src| {
+        let mut options = Options::new().with_cpu_option(CpuOption::Cpu, cpu);
+        if let Some(fpu) = unit {
+            options = options.with_cpu_option(CpuOption::Fpu, fpu);
+        }
+        let mut asm = Assembler::new(lookup("arm").unwrap(), options);
+        asm.assemble_str("test.s", src);
+        asm.finish();
+        asm
+    };
+    assert!(
+        run("arm7tdmi", None, "vadd.f32 s0,s1,s2")
+            .diags
+            .has_errors()
+    );
+    assert!(
+        run("cortex-m55+nofp", None, "vadd.f32 s0,s1,s2")
+            .diags
+            .has_errors()
+    );
+    for (cpu, unit, src, suffix) in [
+        (
+            "cortex-m55+nofp",
+            None,
+            "dlstp.32 lr,r0",
+            "06 15 07 4d 09 03 2e 01 30 01",
+        ),
+        (
+            "cortex-m55+nomve",
+            None,
+            "vadd.f64 d0,d1,d2",
+            "06 15 07 4d 09 03 0a 08 2e 01",
+        ),
+        (
+            "cortex-a53",
+            Some("vfpv2"),
+            "vadd.i32 q0,q1,q2",
+            "0a 07 0c 03 2a 01 44 03",
+        ),
+    ] {
+        let asm = run(cpu, unit, src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let tags = hex(&section(&asm, ".ARM.attributes"));
+        assert!(tags.ends_with(suffix), "{cpu}: {tags}");
+    }
+}

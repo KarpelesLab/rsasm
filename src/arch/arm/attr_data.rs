@@ -3,9 +3,9 @@
 //! `arm-none-eabi-as` by `tools/tables/arm-attrs.py`. Do not edit.
 //!
 //! A CPU's entry is every tag `.arch` or `.cpu` naming it leaves
-//! behind, an FPU's is what `.fpu` puts in place of the tags a unit
-//! decides, and an extension's is what adding it to that CPU
-//! changed. See [`super::attrs`].
+//! behind, and an extension records what adding it to that CPU
+//! changed. [`super::attrs`] recomputes floating-point, SIMD, DSP
+//! and MVE attributes from the final feature set.
 
 use super::attrs::{Cpu, Named};
 
@@ -1407,146 +1407,6 @@ static EXTS_34: &[Named] = &[
 
 /// The tags an `.fpu` replaces, which are the unit's own.
 pub(crate) static FP_TAGS: &[u8] = &[10, 12, 27, 36];
-
-/// Every `.fpu` name, and the tags it leaves.
-pub(crate) static FPUS: &[Named] = &[
-    Named {
-        key: "arm1020e",
-        tags: &[(10, 2)],
-    },
-    Named {
-        key: "arm1020t",
-        tags: &[(10, 1)],
-    },
-    Named {
-        key: "arm1136jf-s",
-        tags: &[(10, 2)],
-    },
-    Named {
-        key: "arm1136jfs",
-        tags: &[(10, 2)],
-    },
-    Named {
-        key: "crypto-neon-fp-armv8",
-        tags: &[(10, 7), (12, 3)],
-    },
-    Named {
-        key: "crypto-neon-fp-armv8.1",
-        tags: &[(10, 7), (12, 4)],
-    },
-    Named {
-        key: "fp-armv8",
-        tags: &[(10, 7)],
-    },
-    Named {
-        key: "fpv4-sp-d16",
-        tags: &[(10, 6), (27, 1)],
-    },
-    Named {
-        key: "fpv5-d16",
-        tags: &[(10, 8)],
-    },
-    Named {
-        key: "fpv5-sp-d16",
-        tags: &[(10, 8), (27, 1)],
-    },
-    Named {
-        key: "neon",
-        tags: &[(10, 3), (12, 1)],
-    },
-    Named {
-        key: "neon-fp-armv8",
-        tags: &[(10, 7), (12, 3)],
-    },
-    Named {
-        key: "neon-fp-armv8.1",
-        tags: &[(10, 7), (12, 4)],
-    },
-    Named {
-        key: "neon-fp16",
-        tags: &[(10, 3), (12, 1), (36, 1)],
-    },
-    Named {
-        key: "neon-vfpv3",
-        tags: &[(10, 3), (12, 1)],
-    },
-    Named {
-        key: "neon-vfpv4",
-        tags: &[(10, 5), (12, 2)],
-    },
-    Named {
-        key: "softfpa",
-        tags: &[],
-    },
-    Named {
-        key: "softvfp",
-        tags: &[],
-    },
-    Named {
-        key: "softvfp+vfp",
-        tags: &[(10, 2)],
-    },
-    Named {
-        key: "vfp",
-        tags: &[(10, 2)],
-    },
-    Named {
-        key: "vfp10",
-        tags: &[(10, 2)],
-    },
-    Named {
-        key: "vfp10-r0",
-        tags: &[(10, 1)],
-    },
-    Named {
-        key: "vfp3",
-        tags: &[(10, 3)],
-    },
-    Named {
-        key: "vfp9",
-        tags: &[(10, 2)],
-    },
-    Named {
-        key: "vfpv2",
-        tags: &[(10, 2)],
-    },
-    Named {
-        key: "vfpv3",
-        tags: &[(10, 3)],
-    },
-    Named {
-        key: "vfpv3-d16",
-        tags: &[(10, 4)],
-    },
-    Named {
-        key: "vfpv3-d16-fp16",
-        tags: &[(10, 4), (36, 1)],
-    },
-    Named {
-        key: "vfpv3-fp16",
-        tags: &[(10, 3), (36, 1)],
-    },
-    Named {
-        key: "vfpv3xd",
-        tags: &[(10, 4), (27, 1)],
-    },
-    Named {
-        key: "vfpv3xd-fp16",
-        tags: &[(10, 4), (27, 1), (36, 1)],
-    },
-    Named {
-        key: "vfpv4",
-        tags: &[(10, 5)],
-    },
-    Named {
-        key: "vfpv4-d16",
-        tags: &[(10, 6)],
-    },
-    Named {
-        key: "vfpxd",
-        tags: &[(10, 1), (27, 1)],
-    },
-];
 
 /// The names `.eabi_attribute` takes for a tag, lowercased,
 /// and the tag each names.

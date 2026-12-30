@@ -20,11 +20,10 @@ with the CPU's own and the directive replaces it.
 
 So a CPU's entry is every tag `.arch <name>` or `.cpu <name>` leaves behind,
 an FPU's is the tags `.fpu <name>` puts in their place, and an extension's is
-what `.arch_extension <name>` changed about its CPU. A CPU with one unit, or
-with one extension, is exactly what GNU as writes, and `verify` assembles
-every such pair to prove it. Two extensions together, or an extension beside
-an `.fpu`, are put together rather than measured -- see `combine`, and the
-backend's `attrs` module, which says so.
+what `.arch_extension <name>` changed about its CPU. `verify` assembles
+each pair to check the measured deltas. At assembly time the backend
+recomputes FP, SIMD, DSP and MVE tags directly from the feature bits,
+including any subsequent changes to the floating-point unit.
 
 Environment: RSASM_ORACLES (default target/oracles), GAS (default
 arm-none-eabi-as from there).
@@ -292,9 +291,9 @@ def rust(cpus, fpu_tags, ext_tags, tag_map):
         "//! `arm-none-eabi-as` by `tools/tables/arm-attrs.py`. Do not edit.",
         "//!",
         "//! A CPU's entry is every tag `.arch` or `.cpu` naming it leaves",
-        "//! behind, an FPU's is what `.fpu` puts in place of the tags a unit",
-        "//! decides, and an extension's is what adding it to that CPU",
-        "//! changed. See [`super::attrs`].",
+        "//! behind, and an extension records what adding it to that CPU",
+        "//! changed. [`super::attrs`] recomputes floating-point, SIMD, DSP",
+        "//! and MVE attributes from the final feature set.",
         "",
         "use super::attrs::{Cpu, Named};",
         "",
@@ -329,11 +328,6 @@ def rust(cpus, fpu_tags, ext_tags, tag_map):
     out.append("/// The tags an `.fpu` replaces, which are the unit's own.")
     out.append("pub(crate) static FP_TAGS: &[u8] = &[")
     out.append("    " + ", ".join(str(t) for t in sorted(FP_TAGS)) + ",")
-    out.append("];")
-    out.append("")
-    out.append("/// Every `.fpu` name, and the tags it leaves.")
-    out.append("pub(crate) static FPUS: &[Named] = &[")
-    out.append(named(fpu_tags))
     out.append("];")
     out.append("")
     out.append("/// The names `.eabi_attribute` takes for a tag, lowercased,")

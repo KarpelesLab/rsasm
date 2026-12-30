@@ -17,8 +17,8 @@
 //!
 //! `.arch`, `.cpu`, `.fpu`, `.arch_extension` and `.object_arch` each change
 //! one part of the selection, which is kept in [`ArchState::features`]: an
-//! index into [`attr_data::ARCHS`] or [`attr_data::CPUS`], one into
-//! [`attr_data::FPUS`], the extensions added since the last `.arch` as a
+//! index into [`attr_data::ARCHS`] or [`attr_data::CPUS`], the
+//! extensions added since the last `.arch` as a
 //! bitmask over that CPU's list, and the `.object_arch` override. Zero
 //! everywhere is the backend's own CPU and unit.
 //!
@@ -38,37 +38,17 @@
 //!
 //! # How the tags are put together
 //!
-//! `src/arch/arm/attr_data.rs` is measured from the reference by
-//! `tools/tables/arm-attrs.py`, through the directives and under that
-//! command line. A CPU with one unit, and a CPU with one extension, are
-//! therefore exactly what GNU as writes, and the generator assembles every
-//! such pair to prove it.
-//!
-//! Beyond that the answer is put together rather than measured, since GNU as
-//! merges feature *bits* and derives the tags from the result, which is not
-//! the same operation. Where two choices give one tag two values the larger
-//! wins, except for `Tag_FP_arch`, whose `-d16` halves are numbered after the
-//! units they are half of, and `Tag_Virtualization_use`, which is a pair of
-//! bits. So a second `.arch_extension`, or one beside an `.fpu`, can differ
-//! from GNU as; either directive on its own does not.
-//!
-//! `.arch_extension no<name>` is taken and changes nothing, which is what
-//! GNU as 2.47 does with it: `-march=armv7ve` keeps `Tag_DIV_use` through
-//! `.arch_extension noidiv`, and an `mp` the directive added survives
-//! `.arch_extension nomp`.
-//!
-//! # Which instructions the selection has
-//!
-//! That is a second model, in [`super::cpu`], over the same names: these
-//! tags are measured through GNU as, and what a target has is read out of
-//! binutils, so the two can disagree about a tag without disagreeing about
-//! an instruction. `.arch armv4t` refuses a `clz` there and writes
-//! `Tag_CPU_arch` 2 here.
+//! The CPU and core extension tables come from `tools/tables/arm-attrs.py`.
+//! GNU as merges floating-point and SIMD features before deriving the
+//! corresponding tags. [`unit_tags`] reads the same set as the instruction
+//! encoders. A later `.fpu` can remove features from that set even when the
+//! CPU normally provides them.
 
-use super::attr_data::{ARCHS, CPUS, FP_TAGS, FPUS};
+use super::attr_data::{ARCHS, CPUS, FP_TAGS};
+use super::{cpu, cpu_data};
 use crate::arch::{ArchState, AttrSection, AttrValue};
 
-/// A floating-point unit, or an extension as one CPU sees it.
+/// An extension as one CPU sees it.
 pub(crate) struct Named {
     pub key: &'static str,
     /// The tags it decides, by tag number.
@@ -91,8 +71,6 @@ pub(crate) struct Cpu {
 // entry's, so that zero can mean "none chosen".
 const CPU_SHIFT: u32 = 0;
 const CPU_BITS: u64 = 0x1ff;
-const FPU_SHIFT: u32 = 9;
-const FPU_BITS: u64 = 0x3f;
 const OBJ_SHIFT: u32 = 15;
 const OBJ_BITS: u64 = 0x1ff;
 /// The extensions added to the selected CPU, as a bitmask over its own list.
@@ -107,32 +85,50 @@ const TAG_CPU_NAME: u32 = 5;
 /// Tag_CPU_arch and Tag_CPU_arch_profile, the two `.object_arch` replaces.
 const TAG_CPU_ARCH: u8 = 6;
 const TAG_CPU_ARCH_PROFILE: u8 = 7;
-/// Tag_FP_arch, numbered so that a `-d16` unit follows the one it is half of.
-const TAG_FP_ARCH: u8 = 10;
-/// Tag_Virtualization_use: bit 0 is TrustZone and bit 1 the virtualization
-/// extensions, so two extensions that each set one make 3.
-const TAG_VIRTUALIZATION_USE: u8 = 68;
-
-/// `Tag_FP_arch` in order of capability: 3 (VFPv3) is more than 4
-/// (VFPv3-d16), and so on up.
-const FP_ARCH_ORDER: [u8; 9] = [0, 1, 2, 4, 3, 6, 5, 8, 7];
-
-fn fp_arch_rank(v: u8) -> usize {
-    FP_ARCH_ORDER
-        .iter()
-        .position(|&x| x == v)
-        .unwrap_or(v as usize)
-}
-
-/// What one tag becomes where the unit and an extension, or two extensions,
-/// each give it a value.
-fn combine(tag: u8, old: u8, new: u8) -> u8 {
-    match tag {
-        TAG_FP_ARCH if fp_arch_rank(new) > fp_arch_rank(old) => new,
-        TAG_FP_ARCH => old,
-        TAG_VIRTUALIZATION_USE => old | new,
-        _ => old.max(new),
-    }
+/// Optional architecture features whose tags can change independently
+/// of the CPU name. These follow GNU as's aeabi_set_public_attributes.
+fn unit_tags(state: &ArchState, out: &mut Vec<(u8, u8)>) {
+    use cpu_data::*;
+    let features = cpu::variant(state);
+    let has = |bits: cpu::Set| features[0] & bits[0] != 0 || features[1] & bits[1] != 0;
+    out.retain(|&(tag, _)| !FP_TAGS.contains(&tag) && !matches!(tag, 46 | 48));
+    let mut tag = |id, v| {
+        if v != 0 {
+            out.push((id, v));
+        }
+    };
+    // Each VFP generation from VFPv3 has a pair of ABI values, the
+    // second for a register bank limited to d0-d15.
+    let small = u8::from(!has(D32));
+    let fp = if has(VFP_ARMV8XD) {
+        7 + small
+    } else if has(VFP_FMA) {
+        5 + small
+    } else if has(D32) || has(VFP3_SINGLE) {
+        3 + small
+    } else if has(VFP_V2) {
+        2
+    } else {
+        u8::from(has(VFP_V1) || has(VFP_V1XD))
+    };
+    tag(10, fp);
+    let simd = if has(NEON_RDMA) {
+        4
+    } else if has(NEON_ARMV8) {
+        3
+    } else if has(NEON) {
+        1 + u8::from(has(NEON_FMA))
+    } else {
+        0
+    };
+    tag(12, simd);
+    tag(27, u8::from(has(VFP_V1XD) && !has(VFP_V1)));
+    tag(
+        36,
+        u8::from(has(VFP_FP16) && (matches!(fp, 3 | 4) || simd == 1)),
+    );
+    tag(46, u8::from(cpu::dsp_extension(state)));
+    tag(48, if has(MVE_FP) { 2 } else { u8::from(has(MVE)) });
 }
 
 /// The CPU the state has selected.
@@ -176,18 +172,6 @@ fn set_selected(state: &mut ArchState, idx: usize) {
     state.features = keep | ((idx as u64 & CPU_BITS) << CPU_SHIFT);
 }
 
-/// `.fpu`.
-pub(crate) fn set_fpu(state: &mut ArchState, name: &str) -> bool {
-    match FPUS.iter().position(|f| f.key == name) {
-        Some(i) => {
-            state.features &= !(FPU_BITS << FPU_SHIFT);
-            state.features |= (i as u64 + 1) << FPU_SHIFT;
-            true
-        }
-        None => false,
-    }
-}
-
 /// `.arch_extension`, and its `no` form, which GNU as 2.47 takes without
 /// changing an attribute.
 pub(crate) fn set_extension(state: &mut ArchState, name: &str) -> bool {
@@ -223,29 +207,21 @@ pub(crate) fn set_object_arch(state: &mut ArchState, name: &str) -> bool {
 fn tags(state: &ArchState) -> Vec<(u32, AttrValue)> {
     let cpu = selected(state);
     let mut out: Vec<(u8, u8)> = cpu.tags.to_vec();
-    let fpu_idx = ((state.features >> FPU_SHIFT) & FPU_BITS) as usize;
-    let fpu = fpu_idx.checked_sub(1).map(|i| &FPUS[i]);
-    if let Some(fpu) = fpu {
-        out.retain(|&(t, _)| !FP_TAGS.contains(&t));
-        out.extend_from_slice(fpu.tags);
-    }
     let mask = state.features >> EXT_SHIFT;
     for (bit, ext) in cpu.exts.iter().enumerate() {
         if mask & (1 << bit) == 0 {
             continue;
         }
         for &(t, v) in ext.tags {
-            // An extension replaces what the CPU said, and combines with
-            // what the unit or another extension said; see the module note.
-            let shared = fpu.is_some_and(|f| f.tags.iter().any(|&(x, _)| x == t))
-                || applied_elsewhere(cpu, mask, bit, t);
             match out.iter_mut().find(|(x, _)| *x == t) {
-                Some(slot) if shared => slot.1 = combine(t, slot.1, v),
+                // Tag_Virtualization_use contains two independent bits.
+                Some(slot) if t == 68 => slot.1 |= v,
                 Some(slot) => slot.1 = v,
                 None => out.push((t, v)),
             }
         }
     }
+    unit_tags(state, &mut out);
     if let Some(i) = (((state.features >> OBJ_SHIFT) & OBJ_BITS) as usize).checked_sub(1) {
         let object = &ARCHS[i];
         for tag in [TAG_CPU_ARCH, TAG_CPU_ARCH_PROFILE] {
@@ -264,14 +240,6 @@ fn tags(state: &ArchState) -> Vec<(u32, AttrValue)> {
         tags.insert(0, (TAG_CPU_NAME, AttrValue::Str(cpu.cpu_name.to_string())));
     }
     tags
-}
-
-/// Whether another extension the state has added also decides tag `t`.
-fn applied_elsewhere(cpu: &'static Cpu, mask: u64, bit: usize, t: u8) -> bool {
-    cpu.exts
-        .iter()
-        .enumerate()
-        .any(|(b, e)| b != bit && mask & (1 << b) != 0 && e.tags.iter().any(|&(x, _)| x == t))
 }
 
 /// The section itself.

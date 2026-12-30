@@ -123,6 +123,10 @@ const FPU_MASK: u64 = 0xff;
 /// Set when `.fpu` chose the unit rather than `-mfpu=`: the directive takes
 /// every unit bit away from the selection first, and the option does not.
 const FPU_REPLACES: u64 = 1 << 8;
+/// The default ARMv7VE unit applies to ordinary A/R-profile source.
+/// A command-line processor or M-profile directive selects its own
+/// unit unless an explicit -mfpu or .fpu was given.
+const IMPLICIT_FPU: u64 = 1 << 9;
 /// The architecture or CPU selected, one more than its index into [`ARCHS`]
 /// followed by [`CPUS`], so that zero can mean the backend's own default.
 const CPU_SHIFT: u32 = 16;
@@ -157,6 +161,11 @@ fn added(state: &ArchState) -> Set {
     [state.cpu_features[EXT_LO], state.cpu_features[EXT_HI]]
 }
 
+/// Tag_DSP_extension describes optional DSP support only.
+pub(super) fn dsp_extension(state: &ArchState) -> bool {
+    any(added(state), super::cpu_data::DSP)
+}
+
 /// The architecture or CPU's own features together with the extensions
 /// added: GNU as's `selected_cpu`.
 fn selected_cpu(state: &ArchState) -> Set {
@@ -174,8 +183,12 @@ fn selected_cpu(state: &ArchState) -> Set {
 
 /// The unit selected: GNU as's `selected_fpu`.
 fn selected_fpu(state: &ArchState) -> Set {
+    let cpu = entry(selected_index(state));
+    if state.cpu_features[WHICH] & IMPLICIT_FPU != 0 && !any(cpu.set, super::cpu_data::V6M) {
+        return FPUS[DEFAULT_FPU].1;
+    }
     match ((state.cpu_features[WHICH] >> FPU_SHIFT) & FPU_MASK) as usize {
-        0 => entry(selected_index(state)).fpu,
+        0 => cpu.fpu,
         n => FPUS[n - 1].1,
     }
 }
@@ -188,9 +201,7 @@ pub(crate) fn variant(state: &ArchState) -> Set {
 /// The three words rsasm's ARM backend starts with; see the module note.
 pub(crate) fn initial() -> [u64; 3] {
     let mut out = [0u64; 3];
-    out[WHICH] = ((DEFAULT_ARCH as u64 + 1) << CPU_SHIFT)
-        | ((DEFAULT_FPU as u64 + 1) << FPU_SHIFT)
-        | FPU_REPLACES;
+    out[WHICH] = ((DEFAULT_ARCH as u64 + 1) << CPU_SHIFT) | IMPLICIT_FPU;
     out
 }
 
@@ -325,14 +336,15 @@ fn set_selected(state: &mut ArchState, idx: usize) {
     let e = entry(idx);
     state.cpu_features[EXT_LO] = e.ext[0];
     state.cpu_features[EXT_HI] = e.ext[1];
-    let keep = state.cpu_features[WHICH] & !(CPU_MASK << CPU_SHIFT);
+    // Like an extension, a fresh selection rebuilds selected_cpu.
+    let keep = state.cpu_features[WHICH] & !((CPU_MASK << CPU_SHIFT) | FPU_REPLACES);
     state.cpu_features[WHICH] = keep | ((idx as u64 + 1) << CPU_SHIFT);
 }
 
 fn set_fpu(state: &mut ArchState, name: &str, replaces: bool) -> bool {
     match FPUS.iter().position(|(key, _)| *key == name) {
         Some(i) => {
-            state.cpu_features[WHICH] &= !((FPU_MASK << FPU_SHIFT) | FPU_REPLACES);
+            state.cpu_features[WHICH] &= !((FPU_MASK << FPU_SHIFT) | FPU_REPLACES | IMPLICIT_FPU);
             state.cpu_features[WHICH] |=
                 ((i as u64 + 1) << FPU_SHIFT) | if replaces { FPU_REPLACES } else { 0 };
             true
@@ -439,6 +451,11 @@ pub(crate) fn option(state: &mut ArchState, opt: CpuOption, arg: &str) -> Result
             CpuOption::Fpu => format!("unknown floating point format `{name}`"),
             _ => format!("unknown architecture `{name}`"),
         });
+    }
+    if opt != CpuOption::Fpu && state.cpu_features[WHICH] & (FPU_MASK << FPU_SHIFT) == 0 {
+        // arm-none-eabi starts with softvfp on an explicit target. A
+        // processor's built-in floating-point extensions still apply.
+        set_fpu(state, "softvfp", false);
     }
     // GNU as reads the shared table forwards without going back, which is
     // why it asks for the suffixes in alphabetical order, and starts it over
