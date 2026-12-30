@@ -11,6 +11,12 @@ on:
   schedule:
     - cron: "17 3 * * *"
 
+# Supersede stale pushes and PR revisions. Keep the nightly fuzz seed
+# independent of pushes to the default branch.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
