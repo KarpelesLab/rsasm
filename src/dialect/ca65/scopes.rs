@@ -355,11 +355,17 @@ impl Scopes {
                     return;
                 };
                 let raw = asm.interner.get(name);
+                let lookup = |path: &str| {
+                    self.sizes.get(path).or_else(|| {
+                        let name = asm.interner.lookup(path)?;
+                        asm.ca65_labels.sizes.get(&name)
+                    })
+                };
                 let value = if let Some(global) = raw.strip_prefix("::") {
-                    self.sizes.get(global)
+                    lookup(global)
                 } else {
                     self.prefixes()
-                        .find_map(|prefix| self.sizes.get(&format!("{prefix}{raw}")))
+                        .find_map(|prefix| lookup(&format!("{prefix}{raw}")))
                 };
                 let kind = if let Some(&size) = value {
                     size

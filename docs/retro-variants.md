@@ -109,7 +109,10 @@ the address width before a local definition supplies the final value. Use
 Use `outer::inner::name` to name a member and `::name` to start at the global
 scope. The named scopes must already exist. The final symbol can be defined
 later. For a closed procedure or named scope that emits code or data in one
-section, `.sizeof(name)` gives its byte count after layout.
+section, `.sizeof(name)` gives its byte count after layout. For an ordinary
+label it counts the bytes emitted on the same statement, including any
+alignment padding. A label on its own line has size zero. Use `.align 4,0`
+to fill with zeros. Code sections default to the processor’s NOP opcode.
 
 ### ca65 structures and unions
 

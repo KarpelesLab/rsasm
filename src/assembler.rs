@@ -2002,6 +2002,14 @@ impl Assembler {
         }
 
         self.bind_positional(mark);
+        if !self.stmt_labels.is_empty()
+            && d == Dialect::EightBit
+            && dialect::ca65::mos(self.arch.name())
+        {
+            for i in 0..self.stmt_labels.len() {
+                dialect::ca65::remember_size(self, self.stmt_labels[i], stmt.span);
+            }
+        }
         self.here_sym = None;
     }
 

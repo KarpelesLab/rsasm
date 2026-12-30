@@ -182,8 +182,8 @@ and the relevant format guide before using compiler-generated input.
 - The [Motorola 8-bit targets](motorola.md) omit vasm's optional
   optimizer switches. HC12 uses the original CPU12 move rules.
 - On [6502 variants](retro-variants.md#ca65-structures-and-unions), ca65’s
-  `.sizeof` currently covers named scopes, procedures, structures, unions,
-  fields and `.tag` instances. Ordinary data labels have no tracked size.
+  `.sizeof` requires the label or declaration to appear before its use.
+  A procedure or scope spanning multiple sections has no single tracked size.
 - The [8080 and 8085](retro-variants.md#z80-family) support Intel word
   operators. The macro-only `NUL` operator is missing, and ordinary arithmetic
   uses rsasm’s full expression width without Intel’s implicit 16-bit wrap.

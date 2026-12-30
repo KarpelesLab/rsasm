@@ -39,6 +39,7 @@ pub(crate) struct Labels {
     unnamed: u64,
     pub(crate) used: bool,
     pub(crate) scopes: Option<Box<Scopes>>,
+    sizes: std::collections::HashMap<Name, TokKind>,
 }
 
 impl Labels {
@@ -123,4 +124,54 @@ impl Labels {
             *name = names.intern(&format!("{PREFIX}{}.{text}", self.scope));
         }
     }
+}
+
+/// A ca65 label describes the bytes on its own statement. A label on a
+/// line by itself therefore has size zero. Snapshot ordinary bytes before
+/// the next statement can merge more data into the same fragment.
+pub(crate) fn remember_size(
+    asm: &mut crate::assembler::Assembler,
+    id: crate::symbol::SymbolId,
+    span: Span,
+) {
+    use crate::expr::{BinOp, ExprKind};
+    use crate::section::FragKind;
+    use crate::symbol::SymbolValue;
+    let symbol = asm.symbols.get(id);
+    let SymbolValue::Label { section, frag } = symbol.value else {
+        return;
+    };
+    let name = symbol.name;
+    let Some(frags) = asm.section(section).frags.get(frag as usize..) else {
+        return;
+    };
+    let fixed = frags.iter().try_fold(0u64, |total, f| {
+        let n = match f.kind {
+            FragKind::Bytes { .. } if f.is_plain_data() => f.size(),
+            FragKind::Space { size, .. } => {
+                u64::try_from(asm.eval_ref(size).ok()?.as_abs()?).ok()?
+            }
+            _ => return None,
+        };
+        total.checked_add(n)
+    });
+    let kind = if let Some(n) = fixed {
+        TokKind::Int(n)
+    } else if section == asm.cur {
+        // Branch relaxation and alignment determine the final boundaries.
+        let end = asm.anon_label(span);
+        let start = asm.exprs.alloc(ExprKind::SymId(id), span);
+        let end = asm.exprs.alloc(ExprKind::SymId(end), span);
+        let e = asm
+            .exprs
+            .alloc(ExprKind::Binary(BinOp::Sub, end, start), span);
+        let key = asm
+            .interner
+            .intern(&format!(".L\0labelsize.{}", asm.interner.get(name)));
+        asm.set_symbol(key, e, span);
+        TokKind::Ident(key)
+    } else {
+        return;
+    };
+    asm.ca65_labels.sizes.insert(name, kind);
 }

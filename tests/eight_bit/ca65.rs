@@ -512,3 +512,31 @@ fn ca65_declaration_errors() {
         errors("6502", bad);
     }
 }
+
+#[test]
+fn sizes_follow_the_statement_that_defined_the_label() {
+    check(
+        "6502",
+        &[
+            Case {
+                name: "plain data labels retain their size when the next statement merges bytes",
+                reference: "ca65 2.19 and ld65",
+                src: "here: .byte 1,2,3\n .word 4\nempty:\n .byte 8\n .byte .sizeof(here), .sizeof(empty)\n",
+                bytes: "01 02 03 04 00 08 03 00",
+            },
+            Case {
+                name: "scope-relative size of code and reserved storage",
+                reference: "ca65 2.19 and ld65",
+                src: ".proc T\nloop: lda #1\nbuf: .res 4\n .byte .sizeof(loop),.sizeof(buf)\n.endproc\n .byte .sizeof(T::loop),.sizeof(T::buf),.sizeof(T)\n",
+                bytes: "a9 01 00 00 00 00 02 04 02 04 08",
+            },
+            Case {
+                name: "alignment size follows layout",
+                reference: "ca65 2.19 and ld65",
+                src: ".byte 0\npad: .align 4,0\n.byte .sizeof(pad)\n",
+                bytes: "00 00 00 00 03",
+            },
+        ],
+    );
+    errors("6502", ".byte .sizeof(later)\nlater: nop\n");
+}
