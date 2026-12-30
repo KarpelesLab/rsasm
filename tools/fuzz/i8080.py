@@ -39,6 +39,11 @@ Each case is classified:
                 used indirectly, and `src/arch/retro/i8080.rs` says so --
                 "`STAX H` is not an instruction".
 
+Intel allows a byte value when its 16-bit high byte is either 00H or FFH
+(8080/8085 Assembly Language Programming Manual, p. 2-15). For valid
+boundary cases outside the range accepted by AS, the generator gives AS
+the equivalent unsigned byte. Both complete images still have to match.
+
 Some programs are made invalid on purpose (`--mutations`, default 0.25): an
 immediate or an `RST` vector past the end of its field, a register pair that
 does not exist for the instruction, a missing or extra operand, a reference to
@@ -52,8 +57,7 @@ company there and nothing is settled by generating it again:
   * `^`, which is exponentiation in AS and XOR in the 8-bit dialect, as it is
     in C; AS spells XOR `!`, which the dialect does not read.
   * a negative port in `IN` or `OUT`: AS takes a negative immediate anywhere
-    else, but reads a port as unsigned, where rsasm's 8-bit fields all run
-    from -128 to 255.
+    else, but reads a port as unsigned.
   * reserved space at the start or the end of a program: `DS` emits nothing,
     so AS's image begins at the first byte actually written and ends at the
     last, where rsasm's covers the whole span from `ORG`. A `DS` between two
@@ -62,9 +66,8 @@ company there and nothing is settled by generating it again:
     pads for the second, AS does the opposite.
   * two spellings of a symbol that differ only in case: AS folds them
     together and rsasm does not.
-  * AS's own extensions -- `DUP`, `MOD`, `SHL`, `NOT`/`AND` as word
-    operators, a string of more than two characters in a `DW` -- and a `D`
-    radix suffix, which AS has not got.
+  * `DUP`, word operators with dialect-specific precedence, a string of
+    more than two characters in a `DW`, and a `D` radix suffix.
 
 Environment: RSASM (default target/debug/rsasm under the repository root) and
 RSASM_ORACLES (default target/oracles), which must hold asl and p2bin in `bin`
@@ -348,10 +351,13 @@ NO_FORM = [
     "LXI PSW,1234H", "ADD A,B", "ADD", "MOV A", "MVI A", "NOP A", "JMP",
     "RST", "MOV A,B,C", "MVI M", "POP A",
 ]
-# Values past the end of their field.
-OUT_OF_RANGE = [
-    "MVI A,256", "MVI A,-129", "ADI 300", "CPI 0FFFFH", "RST 8", "RST -1",
-    "IN 256", "OUT 100H", "LXI B,-32769", "LXI H,10000H", "MVI M,-200",
+# Keep out-of-range cases invalid for both assemblers. Also exercise
+# Intel's accepted boundaries by spelling the same byte two ways.
+RANGE_CASES = [
+    "MVI A,256", ("MVI A,-129", "MVI A,127"), "ADI 300", ("CPI 0FFFFH", "CPI 255"),
+    "RST 8", "RST -1", "IN 256", "OUT 100H", "LXI B,-32769", "LXI H,10000H",
+    ("MVI M,-200", "MVI M,56"), ("MVI A,-256", "MVI A,0"), ("ADI 0FF00H", "ADI 0"),
+    "MVI A,-257", "CPI 0FEFFH", "MVI M,10000H",
 ]
 # The one named deviation: AS reads `STAX H` and `LDAX H` as the equivalent
 # `MOV M,A` and `MOV A,M`. rsasm refuses them, and says why in
@@ -412,7 +418,7 @@ def generate(rng, mutate):
 
 
 def apply_mutation(rng, items):
-    """Break one statement on purpose. Returns the program and the name of the
+    """Change one statement. Returns the program and the name of the
     deviation it is expected to show, if any."""
     kind = rng.choice(MUTATIONS)
     idx = [i for i, it in enumerate(items) if it[0] == "insn"]
@@ -422,7 +428,8 @@ def apply_mutation(rng, items):
     if kind == "no-form":
         items[i] = ("insn", rng.choice(NO_FORM))
     elif kind == "range":
-        items[i] = ("insn", rng.choice(OUT_OF_RANGE))
+        case = rng.choice(RANGE_CASES)
+        items[i] = ("insn", *case) if isinstance(case, tuple) else ("insn", case)
     elif kind == "stax-hl":
         items[i] = ("insn", rng.choice(STAX_HL))
         return items, "stax-hl"
@@ -440,6 +447,7 @@ def apply_mutation(rng, items):
 
 def render_program(items, rng):
     out = []
+    alternate = {}
     for it in items:
         k = it[0]
         if k == "org":
@@ -451,6 +459,8 @@ def render_program(items, rng):
             # without its colon.
             out.append("%s:" % it[1] if rng.random() < 0.6 else it[1])
         elif k == "insn":
+            if len(it) == 3:
+                alternate[len(out)] = "\t" + it[2]
             out.append("\t" + it[1])
         elif k == "str":
             quote = "'" if rng.random() < 0.6 else '"'
@@ -460,7 +470,12 @@ def render_program(items, rng):
         else:
             out.append("\t%s\t%s" % (k.upper(),
                                      ",".join(render_expr(e, rng) for e in it[1])))
-    return "\n".join(out) + "\n"
+    text = "\n".join(out) + "\n"
+    if not alternate:
+        return text, text
+    for index, line in alternate.items():
+        out[index] = line
+    return text, "\n".join(out) + "\n"
 
 
 # --- running the assemblers --------------------------------------------------
@@ -540,9 +555,9 @@ def classify(ref, ours, expect=""):
     return ("rsasm", "")
 
 
-def compare(text, expect=""):
+def compare(text, expect="", reference=None):
     with tempfile.TemporaryDirectory() as d:
-        ref = asl(text, d)
+        ref = asl(text if reference is None else reference, d)
         ours = rsasm(text, d)
     cls, detail = classify(ref, ours, expect)
     return {"class": cls, "detail": detail, "text": text, "as": ref, "rs": ours}
@@ -552,7 +567,8 @@ def one(job):
     seed, mutate = job
     rng = random.Random(seed)
     items, expect = generate(rng, mutate)
-    r = compare(render_program(items, rng), expect)
+    text, reference = render_program(items, rng)
+    r = compare(text, expect, reference)
     r["seed"] = seed
     return r
 
