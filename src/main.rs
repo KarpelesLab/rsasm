@@ -1,6 +1,6 @@
 //! The `rsasm` command line driver.
 
-use rsasm::arch::{self, CpuOption};
+use rsasm::arch::{self, CpuOption, TargetFlag};
 use rsasm::assembler::{Assembler, ImplicitIt, Options};
 use rsasm::lexer::Dialect;
 use rsasm::output::{self, Format};
@@ -40,6 +40,10 @@ options:
                      block of its own gets one made up for it -- never, arm
                      (default), thumb or always -- spelled as GNU as spells
                      it, `-mimplicit-it=<m>`, as well
+  -mrelax, -mno-relax
+                     RISC-V: enable (default) or disable linker relaxation
+  -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
+                     addresses (default). -fPIC is also accepted
   -I <dir>           add <dir> to the .include search path
   -D <sym>[=<val>]   define <sym> before assembling (default value 1)
       --base <addr>  base address for `bin` and `ihex` output (default 0)
@@ -218,6 +222,18 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                 })?;
                 edit(&mut a.options, |o| o.with_dialect(dialect));
                 a.dialect_given = true;
+            }
+            "-mrelax" | "--mrelax" | "-mno-relax" | "--mno-relax" => {
+                let enabled = matches!(arg, "-mrelax" | "--mrelax");
+                edit(&mut a.options, |o| {
+                    o.with_target_flag(TargetFlag::Relax(enabled))
+                });
+            }
+            "-fpic" | "-fPIC" | "--fpic" | "--fPIC" | "-fno-pic" | "--fno-pic" => {
+                let enabled = !arg.ends_with("no-pic");
+                edit(&mut a.options, |o| {
+                    o.with_target_flag(TargetFlag::Pic(enabled))
+                });
             }
             "-I" => {
                 let dir = PathBuf::from(next(&mut i, "-I")?);

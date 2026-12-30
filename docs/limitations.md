@@ -86,9 +86,7 @@ and the relevant format guide before using compiler-generated input.
   the ISA string as the source gave it, where GNU as reads it and writes back what it
   makes of it, so a string that leaves an implied extension out is not
   expanded, and neither it nor `.option arch` changes which instructions are
-  accepted. `-mno-relax` has no counterpart on the command line, there being
-  no per-target options there; `.option norelax` says the same thing for the
-  statements it covers
+  accepted.
 - thread-local storage on the other targets: the symbols and sections are
   right everywhere, and every target with a thread-local model reads the
   access-model operands. SPARC's data operators — `%r_disp32()`, `%r_plt32()`

@@ -1,7 +1,7 @@
 //! The assembler driver: section state, statement processing, layout and
 //! fixup resolution.
 
-use crate::arch::{ArchState, Architecture, AsmCtx, CpuOption, InsnRequest, Syntax};
+use crate::arch::{ArchState, Architecture, AsmCtx, CpuOption, InsnRequest, Syntax, TargetFlag};
 use crate::cursor::Cursor;
 use crate::diag::{DiagBag, Diagnostic};
 use crate::dialect;
@@ -136,6 +136,7 @@ pub struct Options {
     /// target has before the source says anything. Applied in that order, so
     /// that a CPU wins over an architecture as it does in GNU as.
     pub(crate) cpu_options: Vec<(CpuOption, String)>,
+    target_flags: Vec<TargetFlag>,
     /// The target triple the architecture and format were picked from, where
     /// one was given. A Darwin triple says which release of the operating
     /// system the object is for as well, and that is the one thing in it
@@ -157,6 +158,7 @@ impl Default for Options {
             format: crate::output::Format::Elf,
             implicit_it: ImplicitIt::Arm,
             cpu_options: Vec::new(),
+            target_flags: Vec::new(),
             target_triple: None,
         }
     }
@@ -253,6 +255,14 @@ impl Options {
     /// [`Architecture::select_option`]: crate::arch::Architecture::select_option
     pub fn with_cpu_option(mut self, opt: CpuOption, name: impl Into<String>) -> Options {
         self.cpu_options.push((opt, name.into()));
+        self
+    }
+
+    /// Set a flag on the initial target. Later flags take precedence, and
+    /// source directives can override them. Unsupported flags produce a
+    /// diagnostic from [`Assembler::new`].
+    pub fn with_target_flag(mut self, flag: TargetFlag) -> Options {
+        self.target_flags.push(flag);
         self
     }
 
@@ -549,6 +559,15 @@ impl Assembler {
             for (opt, name) in opts {
                 if let Err(msg) = arch.select_option(&mut st, *opt, name) {
                     option_errors.push(msg);
+                }
+            }
+            for &flag in &options.target_flags {
+                if !arch.select_flag(&mut st, flag) {
+                    option_errors.push(format!(
+                        "`{}` is not an option of the {} backend",
+                        flag.flag(),
+                        arch.name()
+                    ));
                 }
             }
             st

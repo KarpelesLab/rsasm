@@ -1474,3 +1474,63 @@ fn a_signed_leb128_of_a_distance_only_the_linker_knows_is_refused() {
     );
     enc64("a: nop\nb: .sleb128 b - a\n.sleb128 a - b\n", "01 00 02 7e");
 }
+
+/// The ELF psABI ties the PCREL_LO12 relocation to its AUIPC instruction.
+/// Relaxation and GOT addressing are independent, including across push/pop.
+#[test]
+fn initial_pic_and_relaxation_flags() {
+    use rsasm::arch::TargetFlag;
+    use rsasm::assembler::Options;
+    for (target, load) in [("rv32", "03 25 05 00"), ("rv64", "03 35 05 00")] {
+        let options = Options::new()
+            .with_target_flag(TargetFlag::Relax(false))
+            .with_target_flag(TargetFlag::Pic(true));
+        let mut asm = Assembler::new(rsasm::arch::lookup(target).unwrap(), options);
+        asm.assemble_str(
+            "test.s",
+            "\
+            la a0, ext
+            .option push
+            .option nopic
+            .option relax
+            la a1, ext
+            .option pop
+            la a0, ext
+            nop
+            .align 2
+            call helper
+        ",
+        );
+        assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+        assert_eq!(
+            relocs_of(&asm),
+            vec![
+                rel(0, GOT_HI20, "ext", 0),
+                rel(4, PCREL_LO12_I, "@0x0", 0),
+                rel(8, PCREL_HI20, "ext", 0),
+                relax(8),
+                rel(12, PCREL_LO12_I, "@0x8", 0),
+                relax(12),
+                rel(16, GOT_HI20, "ext", 0),
+                rel(20, PCREL_LO12_I, "@0x10", 0),
+                rel(28, CALL_PLT, "helper", 0),
+            ]
+        );
+        let code = section(&asm, ".text");
+        assert_eq!(hex(&code[4..8]), load);
+        assert_eq!(code[..8], code[16..24]);
+        assert_eq!(hex(&code[24..28]), "01 00 01 00");
+    }
+}
+
+#[test]
+fn option_rejects_extra_operands_before_changing_state() {
+    for word in [
+        "rvc", "norvc", "pic", "nopic", "relax", "norelax", "push", "pop",
+    ] {
+        let src = format!(".option {word}, extra");
+        assert!(errors_for("riscv32", &src).contains("unexpected operand"));
+    }
+    let asm = assemble_for("riscv64", ".option push extra\n.option pop");
+    assert_eq!(asm.diags.error_count(), 2);
+}

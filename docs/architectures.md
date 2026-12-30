@@ -323,9 +323,13 @@ form by form and in random whole programs as well.
   same in the line table's address advances, the `.eh_frame` and
   `.debug_frame` advances (`R_RISCV_SET6` and its relatives) and the ranges a
   frame table and `.debug_aranges` record. A difference across code nothing
-  can shorten is folded, as llvm-mc folds it. `.option relax`, `.option
-  norelax` and `.option push`/`.option pop` turn all of that off and on again
-  for the statements they cover
+  can shorten is folded, as llvm-mc folds it. Start with `-mno-relax` to
+  disable linker relaxation. The compressed instruction set remains enabled.
+  Use `-fpic` or `-fPIC` to have `la` load the address from the GOT. The
+  defaults are `-mrelax` and `-fno-pic`. Within the source, `.option relax`,
+  `.option norelax`, `.option pic` and `.option nopic` override those settings.
+  `.option push` and `.option pop` save and restore both settings and the
+  compressed instruction mode.
 - diagnostics with source snippets that name the real limit, and assembly that
   continues past the first error
 

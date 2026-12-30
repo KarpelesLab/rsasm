@@ -80,6 +80,10 @@ options:
                      block of its own gets one made up for it -- never, arm
                      (default), thumb or always -- spelled as GNU as spells
                      it, `-mimplicit-it=<m>`, as well
+  -mrelax, -mno-relax
+                     RISC-V: enable (default) or disable linker relaxation
+  -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
+                     addresses (default). -fPIC is also accepted
   -I <dir>           add <dir> to the .include search path
   -D <sym>[=<val>]   define <sym> before assembling (default value 1)
       --base <addr>  base address for `bin` and `ihex` output (default 0)

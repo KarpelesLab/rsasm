@@ -138,6 +138,28 @@ impl CpuOption {
     }
 }
 
+/// Initial target settings that source directives can change locally.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[non_exhaustive]
+pub enum TargetFlag {
+    /// Allow linker relaxation on RISC-V.
+    Relax(bool),
+    /// Select position-independent addressing for RISC-V `la`.
+    Pic(bool),
+}
+
+impl TargetFlag {
+    /// Canonical command-line spelling.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::Relax(true) => "-mrelax",
+            Self::Relax(false) => "-mno-relax",
+            Self::Pic(true) => "-fpic",
+            Self::Pic(false) => "-fno-pic",
+        }
+    }
+}
+
 /// Operand syntax flavour. Distinct from the [`crate::lexer::Dialect`]: GAS can
 /// assemble Intel-syntax operands via `.intel_syntax`, keeping `#` comments.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -1960,6 +1982,12 @@ pub trait Architecture {
             opt.flag(),
             self.name()
         ))
+    }
+
+    /// Apply a target flag before assembling the first statement.
+    /// Return false if the target does not support this flag.
+    fn select_flag(&self, _state: &mut ArchState, _flag: TargetFlag) -> bool {
+        false
     }
 
     /// Words that define a symbol where a label would go, beyond the `EQU`

@@ -27,7 +27,9 @@ pub mod pseudo;
 pub mod reg;
 pub mod reloc;
 
-use crate::arch::{ArchState, Architecture, AsmCtx, Endian, FlatModifier, InsnRequest, Syntax};
+use crate::arch::{
+    ArchState, Architecture, AsmCtx, Endian, FlatModifier, InsnRequest, Syntax, TargetFlag,
+};
 use crate::cursor::Cursor;
 use crate::dwarf::{CfiTarget, DwarfTarget, Flavor, cfi, numbered_register};
 use crate::lexer::TokKind;
@@ -123,6 +125,19 @@ impl Architecture for Riscv {
             used: 0,
             private: 0,
         }
+    }
+
+    fn select_flag(&self, state: &mut ArchState, flag: TargetFlag) -> bool {
+        let (mask, enabled) = match flag {
+            TargetFlag::Relax(enabled) => (RELAX, enabled),
+            TargetFlag::Pic(enabled) => (PIC, enabled),
+        };
+        if enabled {
+            state.features |= mask;
+        } else {
+            state.features &= !mask;
+        }
+        true
     }
 
     fn supports_syntax(&self, syntax: Syntax) -> bool {
@@ -372,21 +387,32 @@ impl Architecture for Riscv {
         if name != ".option" {
             return false;
         }
-        let tok = cur.peek();
-        cur.set_pos(cur.all().len());
+        let tok = cur.advance();
         let TokKind::Ident(n) = tok.kind else {
             cx.error(tok.span, "`.option` needs a name");
+            cur.set_pos(cur.all().len());
             return true;
         };
         let word = cx.name(n).to_ascii_lowercase();
+        if !cur.at_end() && word != "arch" {
+            cx.error(
+                cur.remaining_span(),
+                format!("unexpected operand after `.option {word}`"),
+            );
+            cur.set_pos(cur.all().len());
+            return true;
+        }
+        cur.set_pos(cur.all().len());
         let features = cx.state.features;
         match word.as_str() {
             "rvc" => cx.state.features |= RVC,
             "norvc" => cx.state.features &= !RVC,
-            "pic" => cx.state.features |= PIC,
-            "nopic" => cx.state.features &= !PIC,
-            "relax" => cx.state.features |= RELAX,
-            "norelax" => cx.state.features &= !RELAX,
+            "pic" | "nopic" => {
+                self.select_flag(cx.state, TargetFlag::Pic(word == "pic"));
+            }
+            "relax" | "norelax" => {
+                self.select_flag(cx.state, TargetFlag::Relax(word == "relax"));
+            }
             "push" if option_depth(features) >= 20 => {
                 cx.error(tok.span, "`.option push` nested more than 20 deep");
             }

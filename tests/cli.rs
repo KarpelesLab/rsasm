@@ -81,3 +81,44 @@ fn advertised_targets_are_unique_and_selectable() {
         );
     }
 }
+
+#[cfg(feature = "riscv")]
+#[test]
+fn riscv_flags_use_the_last_setting_for_each_option() {
+    let src = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("riscv-flags.s");
+    std::fs::write(&src, "la a0, ext\ncall helper\n").unwrap();
+    let object = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_rsasm"))
+            .args(args)
+            .args(["-a", "riscv64-unknown-elf", "--hex"])
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out.stdout
+    };
+    let default = object(&[]);
+    let pic = object(&["-fPIC"]);
+    let both = object(&["-fpic", "-mno-relax"]);
+    assert_ne!(default, pic);
+    assert_ne!(pic, both);
+    assert_eq!(
+        object(&["--mno-relax", "-fPIC", "-mrelax", "-fno-pic"]),
+        default
+    );
+    assert_eq!(
+        object(&["--fno-pic", "--mrelax", "-mno-relax", "--fpic"]),
+        both
+    );
+    std::fs::remove_file(src).unwrap();
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn reject_riscv_flags_on_x86() {
+    for arg in ["-fpic", "-mno-relax"] {
+        let out = run(&["-a", "x86-64", arg]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(arg));
+    }
+}
