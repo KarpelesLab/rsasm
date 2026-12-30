@@ -6,6 +6,7 @@
 
 use super::encode::{self, EaCtx, Part, Place, Sz, build};
 mod ammx;
+mod extended;
 mod texture;
 use super::operand::{self, Mode, Operand, register_text};
 use super::{Cpu, M68k, branch, f, generic, insn, table};
@@ -647,6 +648,10 @@ pub(super) fn assemble(
             }
             _ => None,
         }
+    } else if matches!(op, "maac" | "msac" | "maaac" | "masac" | "mssac") {
+        extended::mac(cx, cpu, op, size, &parts)
+    } else if matches!(op, "moveh" | "movs" | "movz" | "move2" | "movz2") {
+        extended::transfer(cx, cpu, op, size, &parts)
     } else if op == "touch" {
         match (size, parts.as_slice()) {
             ("", [addr]) => touch(cx, cpu, addr),

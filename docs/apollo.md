@@ -172,3 +172,45 @@ copy:   move.l  (a0)+,(a1)+
         dbra.l  e3,copy
 done:   rts
 ```
+
+## Multiply and accumulate
+
+On core 12898 and newer, `MAAC` and `MSAC` add or subtract a signed
+32-by-32 product in one accumulator. A double update uses both `ACC0`
+and `ACC1`. `MAAAC` adds to both, `MASAC` adds to the first and subtracts
+from the second, and `MSSAC` subtracts from both. Append `<<` or `>>`
+to the second multiplier to shift the product one bit left or right.
+Reading the accumulator with `MOVEC` clears it.
+
+```asm
+        maac  (a0)+,e10,acc0
+        masac (a1)+,d2<<,acc0,acc1
+        msac  d0,e17>>,acc1
+        movec acc0,d4
+        movec acc1,d5
+```
+
+## Data transfers on newer cores
+
+The following examples use the encodings for core 12898. In these
+instructions the extension word selects E registers directly. The
+effective address still uses ordinary A registers as bases.
+
+```asm
+        moveh   d3,(a1)+
+        movs.b  (a0)+,e7
+        movz.w  e9,e17
+        move2.w (a0),d2:d3
+        move2.l e17:e9,8(a2)
+        movz2.b (a0)+,d4:d5
+```
+
+* `MOVEH` reads or writes bits 31–16 of a data register.
+* `MOVS.B/W` sign-extends a value and `MOVZ.B/W` zero-extends it.
+  Spell the original 68k address-space transfer as `MOVES` on this CPU.
+* `MOVE2.B/W/L` moves two elements between memory and a D or E register
+  pair. The registers may be nonconsecutive. `MOVZ2.B/W` loads and
+  zero-extends two elements into D registers.
+* vasm 2.0f uses the older line-A encodings for `MOVS` and `MOVZ` and
+  the earlier `MOVE2` layout from page 31. rsasm uses the revisions on
+  pages 42–43 and 30 respectively.

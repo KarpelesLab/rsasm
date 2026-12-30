@@ -173,6 +173,9 @@ vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
   `touch` cache prefetch, including version-specific counters.
 * Scalar operations include `movex`, `abs`, `min`, `max`, `perm`, `mov3q`,
   `moviw`, `addiw`, `cmpiw`, `extub` and `extuw`.
+* Recent cores add [multiply and accumulate](apollo.md#multiply-and-accumulate)
+  and [data transfers](apollo.md#data-transfers-on-newer-cores) including
+  `moveh`, `movs`, `movz`, `move2` and `movz2`.
 * [Extended short branches and long loop counters](apollo.md#branches-and-loops)
   include `bcc.s+`, `dbcc.l` and `fdbcc.l`.
 * AMMX uses `d0`–`d7` and `e0`–`e23`. It includes loads, stores, masked

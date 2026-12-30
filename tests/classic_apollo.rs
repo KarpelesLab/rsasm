@@ -440,3 +440,96 @@ fn long_loop_counters_preserve_the_low_bit_through_relaxation() {
     errors_dialect("68060", Motorola, " dbra.l d0,*");
     errors_dialect("68060", Motorola, " fdbeq.l d2,*");
 }
+
+#[test]
+fn apollo_mac_selects_accumulators_scale_and_data_banks() {
+    // AC68080 PRM pp. 25–26, core 12898. The accumulator selectors
+    // occupy bits 4 and 0. Both are set when MSAC updates ACC1.
+    for (src, expected) in [
+        (" maac d1,d2,acc0", "4c 01 20 20"),
+        (" msac e10,e17<<,acc1", "4c 02 1e f5"),
+        (" masac d1,d2,acc0,acc1", "4c 01 24 30"),
+        (" maaac.l (a1)+,d4,acc1,acc0", "4c 19 40 21"),
+        (" mssac -16(a5),e9>>,acc1,acc0", "4c 2d 1c ad ff f0"),
+    ] {
+        assert_eq!(
+            hex(&text_dialect("68080", Motorola, src)),
+            expected,
+            "{src}"
+        );
+    }
+    assert_eq!(
+        hex(&text_dialect("68080", Gas, "msac %e10,%e17<<,%acc1")),
+        "4c 02 1e f5"
+    );
+    for src in [
+        " maac.w d1,d2,acc0",
+        " msac e24,d2,acc1",
+        " masac d0,d1,acc0,acc0",
+        " masac d0,d1,acc0",
+        " maaac (b0),d1,acc1,acc0",
+        " maac d1,a2,acc0",
+        " maac d1,d2<<2,acc0",
+        " maac d1,d2,acc2",
+    ] {
+        errors_dialect("68080", Motorola, src);
+    }
+    errors_dialect("68060", Motorola, " maac d1,d2,acc0");
+}
+
+#[test]
+fn apollo_moves_use_the_register_extensions_on_core_12898() {
+    // PRM pp. 30, 39, 42–44. These include the newer $0E MOVS and
+    // MOVZ and MOVE2 encodings, which differ from the older vasm forms.
+    for (src, expected) in [
+        (" moveh d3,(a1)+", "0e 59 38 13"),
+        (" moveh.w -(a7),e19", "0e 67 30 d3"),
+        (" movs.b d1,d2", "0e 01 20 14"),
+        (" movs.w (a1),d2", "0e 51 20 14"),
+        (" moves.w (a1),d2", "0e 51 20 00"),
+        (" movs.b #42,e7", "0e 3c 70 54 00 2a"),
+        (" movz.w e9,e17", "0e 41 12 d6"),
+        (" move2.w (a0),d2:d3", "0e 50 24 03"),
+        (" move2.l e17:e9,8(a2)", "0e aa 1c e1 00 08"),
+        (" movz2.w (a0),d2:d3", "0e 50 20 d2"),
+    ] {
+        assert_eq!(
+            hex(&text_dialect("68080", Motorola, src)),
+            expected,
+            "{src}"
+        );
+    }
+    assert_eq!(
+        hex(&text_dialect("68080", Gas, "move2.l %e17:%e9,8(%a2)")),
+        "0e aa 1c e1 00 08"
+    );
+    for src in [
+        " moveh.b d0,(a2)",
+        " movz.l d1,d2",
+        " movs.b (a2),(a1)",
+        " movs.b e24,d1",
+        " movz.w d3,#5",
+        " move2.l #42,d0:d1",
+        " move2.w d0,d2:d3",
+        " move2.b d2:d3,d4:d5",
+        " move2.l (a0),e1:e24",
+        " movz2.w d0:d1,(a0)",
+        " movz2.l (a1),d2:d3",
+    ] {
+        errors_dialect("68080", Motorola, src);
+    }
+    let obj = assemble_dialect(
+        "68080",
+        Motorola,
+        " maac address,d2,acc0\n move2.l d0:d1,dest",
+    );
+    assert!(
+        !obj.diags.has_errors(),
+        "{}",
+        obj.diags.render(&obj.sm, false)
+    );
+    assert_eq!(
+        obj.relocs.iter().map(|r| r.offset).collect::<Vec<_>>(),
+        [4, 12]
+    );
+}
