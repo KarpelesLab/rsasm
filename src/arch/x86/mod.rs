@@ -676,6 +676,17 @@ fn assemble_inner(
     // `lock`, `rep`, `fs` and friends prefix the instruction that follows.
     if let Some(kind) = prefix_kind(mnemonic) {
         let bits = cx.state.bits;
+        let repeated = match kind {
+            PrefixKind::Lock | PrefixKind::Rep(_) => prefixes.lock || prefixes.rep.is_some(),
+            PrefixKind::Segment(_) => prefixes.seg.is_some(),
+            PrefixKind::Data(_) => prefixes.data,
+            PrefixKind::Addr(_) => prefixes.addr,
+            PrefixKind::Encoding(_) | PrefixKind::NoFlags => false,
+        };
+        if repeated {
+            cx.error(req.mnemonic_span, "same type of prefix used twice");
+            return None;
+        }
         match kind {
             PrefixKind::Lock => prefixes.lock = true,
             PrefixKind::Rep(r) => prefixes.rep = Some(r),
@@ -907,6 +918,7 @@ fn assemble_inner(
     // `mov eax, [var]` is `a1` there and `8b 05` under GNU as.
     if cx.dialect == crate::lexer::Dialect::Nasm
         && (mnemonic == "mov" || mnemonic == "movq")
+        && depth == 0
         && let Some(v) = try_moffs(cx, bits, abi, &ops, req.span)
     {
         return Some(vec![v]);

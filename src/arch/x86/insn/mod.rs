@@ -282,6 +282,10 @@ pub(crate) const NO_RSP: u32 = 1 << 26;
 /// one pop would otherwise be lost. `push2` only reads them, and GNU as
 /// accepts `push2 %rax, %rax`.
 pub(crate) const DISTINCT_PAIR: u32 = 1 << 27;
+/// A memory r/m operand on this row may be updated under LOCK.
+pub(crate) const LOCKABLE: u32 = 1 << 28;
+/// The row accepts a REP or REPNE prefix.
+pub(crate) const REP_OK: u32 = 1 << 29;
 /// A 64-bit form GNU as writes without REX.W although the register asked for
 /// it. `xchg rax, rax` is the one case: GNU as spells it `90`, the canonical
 /// `nop`, and NASM writes the `48 90` the operands name. Both do nothing, so

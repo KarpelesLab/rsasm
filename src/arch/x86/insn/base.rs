@@ -216,6 +216,45 @@ pub fn install(t: &mut Tbl) {
     install_bits(t);
     install_system(t);
     install_misc(t);
+
+    // Mark only the legacy read-modify-write forms. For XCHG either operand
+    // can name the memory destination. APX promotions get their own rows.
+    for name in [
+        "adc",
+        "add",
+        "and",
+        "btc",
+        "btr",
+        "bts",
+        "cmpxchg",
+        "cmpxchg8b",
+        "cmpxchg16b",
+        "dec",
+        "inc",
+        "neg",
+        "not",
+        "or",
+        "sbb",
+        "sub",
+        "xadd",
+        "xchg",
+        "xor",
+    ] {
+        for row in t.get_mut(name).unwrap() {
+            if name == "xchg" || matches!(row.ops.first(), Some(Op::Rm(_) | Op::M(_))) {
+                row.flags |= super::LOCKABLE;
+            }
+        }
+    }
+    // Besides strings, GNU as accepts REP on near returns, the one-byte
+    // NOP (PAUSE), and the two bit scans (TZCNT/LZCNT with F3).
+    for name in ["ret", "nop", "bsf", "bsr"] {
+        for row in t.get_mut(name).unwrap() {
+            if name != "nop" || row.ops.is_empty() {
+                row.flags |= super::REP_OK;
+            }
+        }
+    }
 }
 
 fn install_moves(t: &mut Tbl) {
@@ -955,7 +994,7 @@ fn install_strings(t: &mut Tbl) {
                 return vec![];
             }
             let opcode = if bits == 8 { op } else { op + 1 };
-            let flags = if bits == 64 { ONLY64 } else { 0 };
+            let flags = super::REP_OK | if bits == 64 { ONLY64 } else { 0 };
             let w = bits / 8;
             let acc = match w {
                 1 => "al",

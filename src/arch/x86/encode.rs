@@ -346,6 +346,21 @@ pub fn encode(
             d
         }));
 
+    if prefixes.lock && (def.flags & super::insn::LOCKABLE == 0 || mem.is_none()) {
+        cx.error(
+            span,
+            "this form cannot be combined with `lock` (requires a lockable memory destination)",
+        );
+        return None;
+    }
+    if prefixes.rep.is_some() && def.flags & super::insn::REP_OK == 0 {
+        cx.error(span, "invalid instruction after repeat prefix");
+        return None;
+    }
+    if prefixes.seg.is_some() && mem.as_ref().is_some_and(|m| m.seg.is_some()) {
+        cx.error(span, "same type of prefix used twice");
+        return None;
+    }
     check_decorators(cx, def, &roles, rounding, mem.is_some(), span)?;
     check_vsib(cx, def, mem.as_ref(), span)?;
 
@@ -510,12 +525,6 @@ pub fn encode(
     }
     if def.flags & DISTINCT_PAIR != 0 && roles.nds.is_some() && roles.nds == rm_reg {
         cx.error(span, "the two registers popped must be different");
-        return None;
-    }
-    // GNU as refuses `lock` on everything APX promoted, extended EVEX having
-    // no encoding for it.
-    if prefixes.lock && def.enc == Enc::Apx {
-        cx.error(span, "this form cannot be combined with `lock`");
         return None;
     }
     // AMX's tile arithmetic reads and writes whole tiles in place, so no two

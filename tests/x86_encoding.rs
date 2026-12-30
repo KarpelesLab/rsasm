@@ -125,6 +125,80 @@ fn instruction_prefixes() {
     enc("lock incq (%rax)", "f0 48 ff 00");
     enc("rep movsb", "f3 a4");
     enc("repne scasb", "f2 ae");
+    enc("rep ret", "f3 c3");
+    enc("rep nop", "f3 90");
+    enc("rep bsf %eax, %ebx", "f3 0f bc d8");
+}
+
+#[test]
+fn lock_accepts_only_lockable_memory_destinations() {
+    enc("lock addl $1, (%rax)", "f0 83 00 01");
+    enc("lock sbbq %rcx, (%rax)", "f0 48 19 08");
+    enc("lock xchgq (%rax), %rcx", "f0 48 87 08");
+    enc("lock xchgq %rcx, (%rax)", "f0 48 87 08");
+    enc("lock cmpxchgq %rcx, (%rax)", "f0 48 0f b1 08");
+    enc("lock cmpxchg8b (%rax)", "f0 0f c7 08");
+    enc("lock cmpxchg16b (%rax)", "f0 48 0f c7 08");
+    enc("lock xaddl %ecx, (%rax)", "f0 0f c1 08");
+    enc("lock notb (%rax)", "f0 f6 10");
+    enc("lock negw (%rax)", "66 f0 f7 18");
+    enc("lock decl (%rax)", "f0 ff 08");
+    enc("lock btsl $4, (%rax)", "f0 0f ba 28 04");
+    enc("lock btrl %ecx, (%rax)", "f0 0f b3 08");
+    enc(
+        ".intel_syntax noprefix\nlock add dword ptr [rax], 1",
+        "f0 83 00 01",
+    );
+
+    for op in [
+        "nop",
+        "ret",
+        "ud2",
+        "leaq (%rbx), %rax",
+        "movl %ebx, %eax",
+        "movl %eax, (%rbx)",
+        "cmpl %ebx, %eax",
+        "testl %ebx, %eax",
+        "addl %eax, %ebx",
+        "addl (%rbx), %eax",
+        "cmpl $1, (%rbx)",
+        "testl $1, (%rbx)",
+        "btl $1, (%rbx)",
+        "xchgl %ebx, %eax",
+        "shll (%rax)",
+        "vaddps (%rax), %xmm1, %xmm2",
+    ] {
+        assert!(errors(&format!("lock {op}")).contains("lockable"), "{op}");
+    }
+    let err = errors_dialect(
+        "i386",
+        rsasm::lexer::Dialect::Nasm,
+        "bits 32\nlock mov eax, [128]",
+    );
+    assert!(err.contains("lockable"), "{err}");
+}
+
+#[test]
+fn repeated_or_misplaced_prefixes_are_diagnosed() {
+    for src in [
+        "lock lock incq (%rax)",
+        "rep repne scasb",
+        "repne repnz scasb",
+        "lock rep addq %rcx, (%rax)",
+        "fs gs movq (%rax), %rax",
+        "fs movq %gs:(%rax), %rax",
+        "addr32 addr32 nop",
+        "data16 data16 nop",
+    ] {
+        assert!(errors(src).contains("prefix used twice"), "{src}");
+    }
+    for src in [
+        "rep addq %rax, %rbx",
+        "rep movsd %xmm1, %xmm0",
+        "repne vzeroupper",
+    ] {
+        assert!(errors(src).contains("repeat prefix"), "{src}");
+    }
 }
 
 #[test]
