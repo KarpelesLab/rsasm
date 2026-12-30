@@ -1,6 +1,6 @@
 //! Mach-O objects, compared byte for byte with llvm-mc's.
 //!
-//! Every expected object below is what `llvm-mc 22 -filetype=obj` wrote for
+//! Every hex fixture below is what `llvm-mc 22 -filetype=obj` wrote for
 //! the same source with the triple named in the test, dumped as hex; none was
 //! written by hand. `tools/macho-diff/run.sh` checks many more cases the same
 //! way, and these keep the important ones checked where llvm-mc is not
@@ -894,19 +894,57 @@ _f:
     );
 }
 
-/// A section can be reopened but only has one indirect symbol table base.
-/// Use the equivalent contiguous source here, since llvm-mc 22 itself
-/// misplaces the final pointer when sections are interleaved.
+/// Apple's mach-o/loader.h, dysymtab_command. Pointer sections index a
+/// contiguous run of 32-bit symbol indices via section_64.reserved1.
+/// Check the references directly because llvm-mc 22 misplaces the last one.
 #[cfg(feature = "x86")]
 #[test]
 fn indirect_symbols_are_contiguous_per_section() {
-    let a = ".non_lazy_symbol_pointer\n.indirect_symbol _a\n.quad 0\n";
-    let b = ".section __DATA,__other,non_lazy_symbol_pointers\n.indirect_symbol _b\n.quad 0\n";
-    let c = ".non_lazy_symbol_pointer\n.indirect_symbol _c\n.quad 0\n";
-    assert_eq!(
-        macho_for("x86-64", &format!("{a}{b}{c}")).unwrap(),
-        macho_for("x86-64", &format!("{a}{c}{b}")).unwrap(),
-    );
+    let b = macho_for(
+        "x86-64",
+        concat!(
+            ".non_lazy_symbol_pointer\n.indirect_symbol _a\n.quad 0\n",
+            ".section __DATA,__other,non_lazy_symbol_pointers\n.indirect_symbol _b\n.quad 0\n",
+            ".non_lazy_symbol_pointer\n.indirect_symbol _c\n.quad 0\n",
+        ),
+    )
+    .unwrap();
+
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let command = |kind| {
+        let mut at = 32; // mach_header_64
+        for _ in 0..word(16) {
+            if word(at) == kind {
+                return at;
+            }
+            at += word(at + 4);
+        }
+        panic!("missing load command {kind:#x}")
+    };
+    let segment = command(0x19); // LC_SEGMENT_64
+    let sym = command(2); // LC_SYMTAB
+    let dysym = command(0xb); // LC_DYSYMTAB
+    assert_eq!(word(dysym + 60), 3);
+    let pointers = |section: &str| {
+        let h = (0..word(segment + 64))
+            .map(|i| segment + 72 + i * 80)
+            .find(|&at| b[at..at + 16].starts_with(section.as_bytes()))
+            .unwrap();
+        let count = u64::from_le_bytes(b[h + 40..h + 48].try_into().unwrap()) as usize / 8;
+        let base = word(h + 68);
+        (base..base + count)
+            .map(|slot| {
+                let index = word(word(dysym + 56) + slot * 4);
+                let name = word(sym + 16) + word(word(sym + 8) + index * 16);
+                std::ffi::CStr::from_bytes_until_nul(&b[name..])
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pointers("__nl_symbol_ptr"), ["_a", "_c"]);
+    assert_eq!(pointers("__other"), ["_b"]);
 }
 
 /// `.indirect_symbol` in a non-lazy and in a lazy pointer section, with the
