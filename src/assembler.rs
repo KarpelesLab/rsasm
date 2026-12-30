@@ -1876,6 +1876,10 @@ impl Assembler {
                     };
                     if let Some(v) = value {
                         e = v;
+                        if self.options.dialect == Dialect::Gas {
+                            // Bind the right-hand side before changing the left.
+                            self.bind_set_values(mark);
+                        }
                         self.set_symbol(*name, e, *span);
                         // Only `.SET` names may be defined again (CC-RL page
                         // 502; CC-RH page 436), and CC-RX has no `.SET`.
@@ -1912,12 +1916,12 @@ impl Assembler {
     /// Replaces each reference this statement made to a symbol that already
     /// has a constant value with that value.
     ///
-    /// A CC-RL/CC-RH `.SET` symbol may be redefined, and every use means the
+    /// A GAS `.set` or CC-RL/CC-RH `.SET` may be redefined. Each use means the
     /// value it had there (CC-RL page 504; CC-RH page 435), as does one
     /// defined with `DEFL` or `SET` in the 8-bit dialect. Instruction
     /// operands are otherwise evaluated once the whole file is read, when only
     /// the last value is left.
-    fn bind_set_values(&mut self, mark: usize) {
+    pub(crate) fn bind_set_values(&mut self, mark: usize) {
         for i in mark..self.exprs.len() {
             let ExprKind::Sym(name) = self.exprs.nodes[i].kind else {
                 continue;
@@ -1998,7 +2002,8 @@ impl Assembler {
                 }
             }
         }
-        if self.options.dialect.is_cc() || self.options.dialect == Dialect::EightBit {
+        let dialect = self.options.dialect;
+        if dialect.is_cc() || matches!(dialect, Dialect::Gas | Dialect::EightBit) {
             self.bind_set_values(mark);
         }
         let Assembler {
@@ -2163,16 +2168,26 @@ impl Assembler {
         }
     }
 
-    pub(crate) fn set_symbol(&mut self, name: Name, e: ExprRef, span: Span) {
-        let id = self.symbols.intern(name, span);
-        let sym = self.symbols.get_mut(id);
-        if sym.is_defined() && !sym.redefinable {
+    /// Checks `=`, `.set` and related directives before they replace a
+    /// symbol. Only an earlier assignment may be replaced, and an
+    /// `.equiv` on either side always forbids a second definition.
+    pub(crate) fn can_assign(&mut self, id: SymbolId, span: Span, once_only: bool) -> bool {
+        let sym = self.symbols.get(id);
+        if sym.is_defined() && (once_only || !sym.redefinable) {
             let prev = sym.def_span;
             let name = self.display_name(id);
             self.diags.emit(
                 Diagnostic::error(span, format!("symbol `{name}` is already defined"))
                     .with_note(prev, "previous definition is here"),
             );
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn set_symbol(&mut self, name: Name, e: ExprRef, span: Span) {
+        let id = self.symbols.intern(name, span);
+        if !self.can_assign(id, span, false) {
             return;
         }
         let sym = self.symbols.get_mut(id);

@@ -142,6 +142,41 @@ fn set_and_expressions() {
 }
 
 #[test]
+fn assignments_use_the_value_at_each_reference() {
+    assert_eq!(text(".set n,1\n.set n,n+1\n.byte n"), [2]);
+    assert_eq!(text("n=1\nn=n+1\n.byte n"), [2]);
+    assert_eq!(text(".set n,1\n.space n,n\n.set n,2\n.byte n"), [1, 2]);
+    assert_eq!(text(".set n,1\n.set a,n+2\n.set n,5\n.byte a"), [3]);
+}
+
+#[test]
+fn assignments_and_common_blocks_respect_prior_definitions() {
+    use rsasm::symbol::SymbolValue;
+    for src in [
+        "x: nop\n.set x,3",
+        "x: nop\n.comm x,8",
+        ".equiv x,1\n.set x,2",
+        ".set x,1\n.equiv x,2",
+        ".comm x,8\n.set x,3",
+        ".equiv x,1\n.comm x,8",
+    ] {
+        assert!(errors(src).contains("already defined"), "{src}");
+    }
+    for (old, new) in [(16, 4), (4, 16)] {
+        let asm = assemble(&format!(".comm x,{old}\n.comm x,{new}"));
+        assert!(!asm.diags.has_errors());
+        assert!(asm.diags.render(&asm.sm, false).contains("ignoring size"));
+        let id = asm
+            .symbols
+            .lookup(asm.interner.lookup("x").unwrap())
+            .unwrap();
+        assert!(
+            matches!(asm.symbols.get(id).value, SymbolValue::Common {size, align} if (size, align) == (old,old))
+        );
+    }
+}
+
+#[test]
 fn label_arithmetic() {
     // A distance between two labels in one section is a constant, so it
     // resolves even in relocatable output.

@@ -1298,18 +1298,17 @@ impl Assembler {
             self.diags.error(span, "expected `,` after the symbol name");
             return true;
         }
+        let mark = self.exprs.len();
         let Some(e) = self.parse_expr(cur) else {
             return true;
         };
         let id = self.symbols.intern(name, nspan);
-        if once_only && self.symbols.get(id).is_defined() {
-            let prev = self.symbols.get(id).def_span;
-            let display = self.display_name(id);
-            self.diags.emit(
-                crate::diag::Diagnostic::error(span, format!("`{display}` is already defined"))
-                    .with_note(prev, "previous definition is here"),
-            );
+        if !self.can_assign(id, nspan, once_only) {
             return true;
+        }
+        if self.options.dialect == Dialect::Gas {
+            // In `.set n,n+1` the right-hand n still has the old value.
+            self.bind_set_values(mark);
         }
         // GNU as copies the symbol's size onto an alias of it, so a `.size`
         // given before the `.set` is the alias's size too and `@SIZE` of the
@@ -1495,7 +1494,22 @@ impl Assembler {
             }
             return true;
         }
+        let id = self.symbols.intern(name, nspan);
         let mut size = size;
+        // GNU as keeps the first nonzero size, but computes alignment from
+        // the retained size and the most recent alignment argument.
+        if let SymbolValue::Common { size: old, .. } = self.symbols.get(id).value {
+            if old != 0 && old != size {
+                let name = self.display_name(id);
+                self.diags.warning(
+                    nspan,
+                    format!("size of `{name}` is already {old}, ignoring size {size}"),
+                );
+                size = old;
+            }
+        } else if !self.can_assign(id, nspan, false) {
+            return true;
+        }
         // A COFF common block records only its size, and `.comm`'s alignment
         // is a power of two there, as both references read it. llvm-mc makes
         // the block at least that large, which is how the linker, placing it
@@ -1526,9 +1540,9 @@ impl Assembler {
                 _ => size.max(1).next_power_of_two().min(16),
             }
         };
-        let id = self.symbols.intern(name, nspan);
         let sym = self.symbols.get_mut(id);
         sym.value = SymbolValue::Common { size, align };
+        sym.redefinable = false;
         sym.def_span = nspan;
         sym.ty = ty;
         sym.binding = Binding::Global;

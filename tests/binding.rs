@@ -48,6 +48,13 @@ fn align(asm: &Assembler, name: &str) -> u64 {
 
 #[cfg(feature = "x86")]
 #[test]
+fn gas_relocations_keep_the_addend_from_the_time_of_use() {
+    let asm = assemble(".set n,1\n.long target+n\n.set n,3\ntarget: ret");
+    assert_eq!(relocs(&asm), vec![reloc(0, 10, ".text", 5)]);
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn x86_64_leaves_preemptible_symbols_to_the_linker_as_gnu_as_does() {
     // A call or a RIP-relative load of a global or weak symbol is relocated;
     // a jump GNU as relaxes is resolved for a global symbol but not for a
