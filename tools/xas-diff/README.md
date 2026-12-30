@@ -14,11 +14,17 @@ $ tools/xas-diff/run.sh           # every target with a corpus
 $ tools/xas-diff/run.sh m68k-mot  # just one
 ```
 
-The references are GNU binutils 2.47, vasm, cc65 2.19's ca65, the Macro
+The references are GNU binutils 2.47, vasm 2.0f, cc65 2.19's ca65, the Macro
 Assembler AS and SDCC 4.4.0's sdas8051 and sdld, built into `target/oracles/`,
 or wherever `RSASM_ORACLES` points — useful for sharing one build between
 worktrees, since binutils takes minutes per target.
 See `tools/oracles/build.sh` for why the versions are pinned.
+
+The [vasm project](https://sun.hasenbraten.de/vasm/index.php?view=srcrel)
+withdrew public source downloads. The build uses two HTTPS mirrors of the
+original 2.0f archive and verifies the same SHA-256 for both. To use a local
+copy, put it at `$RSASM_ORACLES/src/vasm.tar.gz` (by default
+`target/oracles/src/vasm.tar.gz`) before running the build.
 
 ## Targets
 

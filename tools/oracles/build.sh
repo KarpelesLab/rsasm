@@ -18,11 +18,10 @@ BINUTILS_VERSION=2.47
 BINUTILS_URL="https://ftp.gnu.org/gnu/binutils/binutils-$BINUTILS_VERSION.tar.xz"
 BINUTILS_SHA256=154ab23b60070e8f27013c22977f1129425d67d1e8acd6e13010e617811e4cff
 
-# vasm publishes no versioned download — this URL always serves the latest
-# release — and has no working HTTPS. The checksum is what pins it: if the
-# tarball ever changes, the build stops rather than quietly assembling the
-# corpora against a different reference. This is vasm 2.0f, m68k backend 2.8c.
-VASM_URL="http://sun.hasenbraten.de/vasm/release/vasm.tar.gz"
+# Upstream stopped offering public source downloads after vasm 2.0f.
+# Both mirrors carry the original archive (m68k backend 2.8c).
+VASM_URL="https://slackware.uk/sbosrcarch/by-name/development/vasm/vasm2_0f.tar.gz"
+VASM_MIRROR="https://todi.se/brew/vasm/2.0f/vasm.tar.gz"
 VASM_SHA256=c84b2de1cbb87831795fe64a85c5d9a7002a766e3a7c30b0a2d7d5e99d878f49
 
 # cc65's ca65, the most widely used 6502 assembler today, with ld65 to lay the
@@ -33,8 +32,8 @@ CC65_SHA256=157b8051aed7f534e5093471e734e7a95e509c577324099c3c81324ed9d0de77
 
 # The Macro Assembler AS (asl), for the 8080 in Intel's own syntax, which
 # neither GNU as nor vasm (whose `RST` takes a Zilog address) follows. Builds
-# are numbered and each archive is kept, so this URL is stable; plain HTTP
-# only, like vasm, so the checksum is the pin.
+# are numbered and each archive is kept. This host only offers plain HTTP,
+# so the checksum is the pin.
 ASL_BUILD=142-bld311
 ASL_URL="http://john.ccac.rwth-aachen.de:8000/ftp/as/source/c_version/asl-current-$ASL_BUILD.tar.gz"
 ASL_SHA256=b3213b8f6b9dace8eec06e1bdffdfa5a937fa1a6e588edf0205918220e67d6f8
@@ -89,39 +88,36 @@ src="$out/src"
 mkdir -p "$src" "$out/bin"
 jobs=$(nproc 2>/dev/null || echo 4)
 
-wanted="${*:-$BINUTILS_TARGETS vasm vasm-6502 vasm-z80 cc65 asl sdas nasm}"
+# Check the smaller upstream archives before spending minutes building
+# every binutils target on a cold cache.
+wanted="${*:-vasm vasm-6502 vasm-z80 cc65 asl sdas nasm $BINUTILS_TARGETS}"
 
-fetch() { # url dest sha256
-  if [ ! -s "$2" ]; then
-    echo "fetching $1"
-    if ! curl -fsSL --retry 3 --connect-timeout 20 -o "$2.part" "$1"; then
-      # Upstream goes down: vasm's host was unreachable for all of
-      # 2026-10-04, which failed every job that needed any reference at all,
-      # because one archive it could not fetch stops the whole build. The
-      # Internet Archive keeps a copy, and the checksum below is what makes
-      # reading from a mirror no weaker than reading from the source --
-      # whatever arrives is either the pinned archive or a hard failure.
-      echo "  unreachable; trying the Internet Archive" >&2
-      curl -fsSL --retry 2 --connect-timeout 20 -o "$2.part" \
-        "https://web.archive.org/web/2026id_/$1" || {
-        rm -f "$2.part"
-        echo "neither $1 nor the Internet Archive's copy could be fetched" >&2
-        exit 1
-      }
+fetch() { # url dest sha256 [mirror]
+  local dest=$2 expected=$3 mirror=${4:-https://web.archive.org/web/2026id_/$1}
+  local url got
+  if [ -s "$dest" ]; then
+    got=$(sha256sum "$dest" | cut -d' ' -f1)
+    if [ "$got" = "$expected" ]; then return; fi
+    echo "discarding cached $dest with unexpected checksum $got" >&2
+    rm -f "$dest"
+  fi
+  # A missing file can also be an HTML page with HTTP status 200. Only
+  # put verified archives in the cache, whichever host supplied them.
+  for url in "$1" "$mirror"; do
+    echo "fetching $url"
+    if ! curl -fsSL --retry 3 --connect-timeout 20 -o "$dest.part" "$url"; then
+      continue
     fi
-    mv "$2.part" "$2"
-  fi
-  local got
-  got=$(sha256sum "$2" | cut -d' ' -f1)
-  if [ "$got" != "$3" ]; then
-    echo "checksum mismatch for $2" >&2
-    echo "  expected $3" >&2
-    echo "  got      $got" >&2
-    echo "The reference changed upstream. Rebuild it deliberately, re-run the" >&2
-    echo "corpora, and read every difference before updating the checksum." >&2
-    rm -f "$2"
-    exit 1
-  fi
+    got=$(sha256sum "$dest.part" | cut -d' ' -f1)
+    if [ "$got" = "$expected" ]; then
+      mv "$dest.part" "$dest"
+      return
+    fi
+    echo "checksum mismatch for $url: expected $expected, got $got" >&2
+  done
+  rm -f "$dest.part"
+  echo "could not fetch a verified copy of $dest (expected $expected)" >&2
+  return 1
 }
 
 build_binutils() { # target
@@ -149,7 +145,7 @@ build_binutils() { # target
 build_vasm() { # cpu syntax
   local exe="vasm$1_$2"
   if [ -x "$out/bin/$exe" ]; then echo "$exe already built"; return; fi
-  fetch "$VASM_URL" "$src/vasm.tar.gz" "$VASM_SHA256"
+  fetch "$VASM_URL" "$src/vasm.tar.gz" "$VASM_SHA256" "$VASM_MIRROR"
   # One tree per backend: vasm builds a single CPU and syntax per binary, and
   # its objects do not say which, so builds sharing a tree would mix them.
   local b="$out/build/vasm-$1-$2"
