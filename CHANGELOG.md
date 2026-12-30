@@ -7,6 +7,270 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/KarpelesLab/rsasm/compare/v0.1.3...v0.2.0) - 2026-12-30
+
+### Other
+
+- Implement separate Jaguar GPU and DSP encoders and check shared instruction fields
+- Support W65C802 and W65C816, including width declarations and bank addressing
+- Assemble Motorola 6800, 6801, 6803 and 68HC11 flat images
+- Encode Trillek TR3200 register, inline and extended formats
+- Select ARMv1–v4T profiles and encode early status writes, Thumb branches and interworking
+- Apply ca65 CPU selectors within the 6502 family
+- Assemble W65C02, C64 DTV and HuC6280 instructions in the retro backend
+- Let 8-bit and Motorola backends disambiguate bare mnemonics and directives
+- Assemble Apple II SWEET16 programs with register and branch checks
+- Keep the opcode tables required by fuzzers in both CI caches
+- Restore CI's vasm 2.0f builds from checksum-verified mirrors
+- Build and verify fully static Linux releases with fullrust
+- Check load-pair register fields against Arm constraints in the differential fuzzer
+- Enforce APX reserved REX2 opcode rows while retaining valid alternative encodings
+- Keep the README short and organize the architecture, format and verification guides under docs
+- Diagnose invalid NASM TIMES counts only once branch widths settle
+- Support nested NASM DUP, typed data lists and uninitialized storage reservations
+- Enforce Arm load overlap constraints even when other tools encode the instruction
+- Keep earlier references intact when reassigning relocatable GAS symbols
+- Repeat NASM data lists and fixed instruction patterns after layout, including relocations
+- Retain relocatable aliases with same-section distances in their addends
+- Use fixed-size instruction slices in MOVQ field assertions
+- Emit Arm EHABI unwind indices, compact programs and linked exception tables
+- Verify indirect Mach-O pointers through the section and symbol tables
+- Emit LLVM address-significance tables for ELF and COFF
+- Verify MOVQ bit fields, LOCK forms and relocation offsets against the x86 specifications
+- Check x86 displacements before narrowing and use full-width accumulator addresses
+- Use prefix-preserving GOTPCREL for APX references passed to qld by --link
+- Cancel superseded CI runs per branch or pull request
+- Distinguish COFF sections with Clang unique IDs
+- Validate ELF symbol sizes and preserve undefined alias targets
+- Check AArch64 memory operand classes, writeback modes and unpredictable register overlaps
+- Keep FS and GS addresses absolute under NASM default rel unless explicitly overridden
+- Write ELF section groups with COMDAT signatures and associated relocations
+- Preserve APX prefixes during GOT and TLS relaxation and sign-check imm32 relocations
+- Resolve space sizes as constants and relocate symbolic fill bytes
+- Keep flat image origins and alignment, skip unallocated sections and reject overlaps
+- Retain explicit empty ELF sections, numeric types and entry sizes
+- Snapshot absolute GAS assignments and protect existing symbol definitions
+- Validate output class and base addresses and derive layout from the selected format
+- Validate LOCK memory destinations and reject conflicting x86 prefixes
+- Keep Mach-O indirect symbol entries contiguous across section switches
+- Match GAS operator precedence, per-item LEB positions and fill syntax
+- Encode MOVQ general registers in ModRM.r/m for XMM and MMX transfers
+- Use a range pattern for m68k control register digits
+- Merge 32-bit Mach-O objects and x86 compact unwind
+- Recompute the counts after APX
+- Merge x86 APX
+- Recompute the counts after the feature models
+- Merge master into the Mach-O work
+- Say what the corpora check and what reads the triple
+- Merge the ARM and AArch64 feature models
+- Recompute the counts after the AArch64 families
+- Merge branch 'master' into worktree-agent-a2dd6c291a99444e8
+- Drop the fuzzer's ignored class from its own documentation
+- Keep the 32-bit objects and the compact unwind words in the tests too
+- Let `pushp` take `rsp`, and say what the APX table builders take
+- Say which of a 32-bit relocation's fields holds the distance
+- Say the Mach-O writer's arithmetic once
+- Merge remote-tracking branch 'origin/master' into worktree-agent-afa999ab11054ab8e
+- Check APX against both references, and stop ignoring it
+- Assemble APX
+- Merge remote-tracking branch 'origin/master' into worktree-agent-a2dd6c291a99444e8
+- Refuse what the architecture selected does not have, on ARM and AArch64
+- Merge the AArch64 copy, set, atomic and compare-branch families
+- Bring the second Mach-O count up with the first
+- Note the AArch64 extensions in the changelog
+- Pass the Mach-O harness the same AArch64 features as the ELF one
+- Move the memory-tagging system names to the corpus both references read
+- Say in the README what the AArch64 backend now reads
+- Write 32-bit Mach-O objects, for i386
+- Write CodeView line and file information for PE/COFF objects
+- Write a section index with no offset in its field
+- Assemble the one and two forms of the newest extensions
+- Measure FEAT_LSFE, FEAT_LSCP and the SVE2.2 and SVE2.3 additions
+- Assemble FEAT_CMPBR's compare-and-branch
+- Assemble FEAT_MOPS's memory copies and memory sets
+- Fit each shape from a stream of its own
+- Write x86-64's compact unwind table, for the macOS that reads one
+- Read a pinned archive from the Internet Archive when its host is down
+- Build on the Rust the crate says it needs
+- Ask cargo where the binary is, rather than assuming
+- Correct the Mach-O object count
+- Recompute the counts after the four-way merge
+- Merge the AArch64 instructions a family could not hold
+- Merge the RISC-V differences a relaxing linker has to resolve
+- Merge Mach-O compact unwind and the PE unwind of a COMDAT function
+- Count the floating-point atomics the sweep actually found
+- Leave a RISC-V difference of two labels to the linker where it can move
+- Merge remote-tracking branch 'origin/master' into worktree-agent-a16bb58d63b0cd8e5
+- Recompute the counts, and keep two Mach-O objects checked without llvm-mc
+- Make up Thumb's `it` blocks, and read `.thumb_set` and three suffixes
+- Merge remote-tracking branch 'origin/master' into worktree-agent-a84ba1cb31f972f52
+- Assemble the AArch64 general-purpose forms that are one each
+- Let a loaded machine cap the fuzzers it runs
+- Describe an arm64 Mach-O frame in the compact unwind table, and finish the
+- Associate a COMDAT function's unwind data with the code it describes
+- Fuzz against the pinned assembler, and blank what a linker fills in
+- Link against qld 0.1.1
+- Recompute the counts after the AArch64 and RISC-V merges
+- Merge RISC-V linker relaxation and the references it defers
+- Merge the AArch64 atomics, pointer authentication and memory tagging
+- Merge master's m68k work into the AArch64 atomics
+- Merge in-process linking through qld
+- Recompute the counts after the MIPS and debug-information merges
+- Merge remote-tracking branch 'origin/master' into worktree-agent-abab2f3659b615329
+- Write RISC-V's relaxation markers, and leave the linker what it may move
+- Recompute the counts, and record what the two references settle
+- Merge DWARF and call frame information in Mach-O and COFF
+- Merge the MIPS position-independent operators and gp setup
+- Merge remote-tracking branch 'origin/master' into worktree-agent-adfec90d1b679ca29
+- Recompute the counts after the m68k merge
+- Check the non-ELF debugging sections on every run
+- Assemble MIPS position-independent code and the $gp prologues
+- Let the fuzzer reach the AArch64 groups the table gained
+- Assemble AArch64 memory tagging, which llvm-mc was never asked for
+- Assemble the AArch64 pointer-authentication instructions
+- Link assembled objects into a program with qld, in process
+- Assemble m68k's position-independent suffixes, `:b`, and only `.long`
+- Assemble the AArch64 LSE atomics, and the pairs they name
+- Write DWARF and call frame information into Mach-O and PE/COFF objects
+- Assemble the AArch64 load/store exclusives and acquire/release accesses
+- Assemble @SIZE on x86-64, and fold the sizes this file settles
+- Recompute the counts after the modifier-refusal merge
+- Merge master's m68k thread-local operands into the modifier refusal
+- Refuse a relocation modifier the backend does not know in an operand
+- Recompute the counts after the m68k thread-local merge
+- Give m68k its thread-local access models
+- Merge the RISC-V thread-local operands and descriptors
+- Merge master's ARM coprocessor loads into the RISC-V thread-local operands
+- Merge master's AArch64 and m68k work into the RISC-V thread-local operands
+- Recompute the counts after the ARM merge
+- Merge master's MIPS and SPARC thread-local operators into the RISC-V ones
+- Merge the ARM coprocessor loads and the encoder that can relocate them
+- Recompute the counts after the SPARC, AArch64 and m68k merges
+- Recompute the counts after the coprocessor-label merge
+- Assemble RISC-V's thread-local operands, in RV32 and RV64
+- Merge the m68k section directive and the directive sweep behind it
+- Merge the AArch64 literal loads, GOT operators and folded differences
+- Say that m68k drops a thread-local suffix rather than refusing it
+- Merge the SPARC thread-local operators
+- Merge remote-tracking branch 'origin/master' into worktree-agent-aeb1909058a371e5a
+- Assemble the coprocessor transfers that name a label, and adr of a weak symbol
+- Merge remote-tracking branch 'origin/master' into worktree-agent-aabb73d8121fb4cea
+- Read GNU as's .section in Motorola source, and the rest of the m68k directives
+- Give SPARC its thread-local access models, in V8 and V9
+- Follow GNU as on AArch64 literals, GOT operators and label differences
+- Give MIPS its thread-local access models
+- Recompute the counts after the ARM thread-local merge
+- Merge the ARM thread-local suffixes and marks
+- Recompute the counts after the thread-local and common-symbol merges
+- Merge master's AArch64 thread-local operators into the ARM ones
+- Assemble ARM's thread-local operands, in A32 and Thumb
+- Merge the common-symbol alignment and directive-only symbols
+- Merge the PowerPC thread-local modifiers
+- Recount the rows and harness totals after the common-block cases
+- Give PowerPC its thread-local access models, in both word sizes
+- Merge master into the AArch64 thread-local work
+- Merge remote-tracking branch 'origin/master' into worktree-agent-a83896ae72d1683fe
+- Align common blocks and write directive-only symbols as GNU as does
+- Give AArch64 its thread-local access models
+- Bring the Mach-O count up to the thread-local cases
+- Merge ARM loads that name a label
+- Recount the ARM row and the harness totals after the PC-relative loads
+- Merge master into the thread-local storage work
+- Merge remote-tracking branch 'origin/master' into worktree-agent-ac8c8e5ff29ea168b
+- Assemble ARM loads that name a label instead of a pool entry
+- Give thread-local symbols STT_TLS, and x86 its TLS access models
+- Merge master into the MIPS register-mask and fuzzer-coverage work
+- Count a MIPS double as the register pair it is, and fuzz what was being dropped
+- Recompute the case counts and say how the table is derived
+- Merge the ARM relocation suffixes and the halves of an address
+- Merge the SPARC floating-point families
+- Merge the AArch64 address-group operators and the pmov index
+- Merge the PowerPC branch and halfword relocation modifiers
+- Merge the MIPS condition flags, conditional moves and jalx
+- Assemble ARM's GOT and PLT operands and the `:lower16:` halves
+- The SPARC floating-point families the fuzzer was skipping
+- Build an AArch64 address out of move-wide groups, and index pmov
+- Give PowerPC the PLT, GOT, TOC and high-half relocation modifiers
+- Merge master into the condition-flag work
+- Merge the settled NASM dialect differences
+- Settle the NASM differences the fuzzer had only written down
+- Merge the 78K0 fuzzer and the assembler that made it possible
+- Name the floating-point condition flags, and assemble jalx
+- Give the 78K0 the second opinion it was said not to have
+- Merge the ELF attribute sections and the directives that drive them
+- Say why the not-generated list starts at 2
+- Write down the flat-binary branch width NASM and rsasm disagree on
+- List the pmov spelling among what AArch64's fuzzer drops
+- Record the `pmov` index the AArch64 table does not have
+- Say what the branch-over-a-gap cases are for, and what they found
+- Say what the RISC-V program cases reach, and what they found
+- Mention FUZZ_TIMEOUT in the runner's documentation
+- Account for what other seeds turn up
+- Refuse an attribute value of the wrong kind
+- Say in the RISC-V fuzzer's docstring what the program cases are for
+- Kill a fuzzer that hangs, and say which one it was
+- Check for llvm-readobj before the fuzz job runs
+- Describe the three whole-program fuzzers in the README
+- Say how much the fuzz job runs and how long it takes
+- Say which MIPS section GNU as writes differently
+- Match only a section whose name ends in `.attributes`
+- Merge master: one long branch candidate, the shorter of the two
+- Point the MIPS ABI flags at the directive that changes them
+- Put `.gnu_attribute`'s tags where GNU as puts them
+- Fold an index with no base in the NASM dialect
+- Take MIPS's `.module`, which is what `.MIPS.abiflags` records
+- Keep the table-driven ARM attributes over the fixed blob
+- Merge branch 'master' into worktree-agent-af330d8532707c28d
+- Compare the ABI sections and `e_flags` in every harness
+- Give CI three times the cases: 745,000 in under two minutes
+- Record the `adr` expression GNU as refuses
+- Account for what a heavier run turns up
+- Fuzz the NASM dialect against NASM
+- Narrow the RL78 truncation rule to branches
+- cargo fmt
+- Fuzz whole branches over a gap, not only single instructions
+- List the new fuzzers in both READMEs
+- Merge branch 'master' into worktree-agent-aacdb62e96c7282d5
+- Fuzz the 6502 and the 8080, and expand a RISC-V branch that cannot reach
+- Link a program in three objects, with local labels in another section
+- Merge branch 'master' into worktree-agent-ae93b7b64c2f30ed1
+- Fail the PE comparison when objdump does, not silently
+- Say in the README what GNU as refuses and rsasm assembles
+- Take `.gnu_attribute`, and write the section it asks for
+- cargo fmt
+- Write V850's `.note.renesas`
+- Write `.reginfo` and `.MIPS.abiflags`, as llvm-mc does
+- Run the fuzzers in CI, and say how to repeat a failure
+- Note the AArch64 movz/movk modifiers among the gaps
+- Say in the corpora what a difference of two symbols cannot be
+- Link PE/COFF images too
+- Write `.riscv.attributes`, and take `.attribute`
+- Write `.ARM.attributes`, as GNU as does
+- Fuzz SuperH, RX, RL78, V850 and the Z80
+- Wire link-diff into CI and the README
+- Link RX, RL78, MSP430, V850 and AVR programs
+- Say why two things GNU as refuses are assembled here
+- Link SPARC, m68k and SuperH programs, and read `#function`
+- Fuzz SPARC, and read the forms its disassembler prints
+- Link PowerPC and MIPS programs too
+- Pad a section's tail for the instruction set its last fragment holds
+- Widen a RISC-V branch that cannot reach its target
+- Fuzz RISC-V and MIPS, and read the aliases both references read
+- Give ARM objects the .ARM.attributes GNU ld reads
+- Link whole programs, and mark the GOT loads a linker may rewrite
+- Set a Thumb `adr`'s interworking bit in its addend
+- Give every fuzzer one summary line and a runner to drive them from
+- Refuse a wide pool entry that is not a number in the engine too
+- Say what the pools hold in the README, and keep an overflow quiet
+- Test the wider and narrower pool entries
+- Put the pool layouts in the ARM and Thumb corpora
+- Share a pool entry by what the source wrote, not by its i64
+- Assemble the VFP and halfword literal loads
+- Give the literal pool a per-backend layout policy
+- Merge the release commit
+- Reconcile the ARM pool findings with the DWARF comparison
+- ARM whole-program pool fuzzer, and fixes it found
+
 ### Other
 
 - ARM and AArch64: gate what assembles on the architecture, CPU, unit and
