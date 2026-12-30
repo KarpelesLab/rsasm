@@ -1,4 +1,4 @@
-//! The Intel 8051 (MCS-51), in the Intel mnemonics ASM51 defined.
+//! The Intel 8051 and 8052 (MCS-51), in the Intel mnemonics ASM51 defined.
 //!
 //! # Where the table comes from
 //!
@@ -1005,6 +1005,33 @@ pub const BITS: &[(&str, &str, u8)] = &[
     ("CY", "PSW", 7),
 ];
 
+/// The 8052 adds Timer 2 to the original 8051. AS's `stddef51.inc`
+/// and SDCC's `8052.h` agree on the registers and bit addresses.
+const TIMER2_REGISTERS: &[(&str, u8)] = &[
+    ("T2CON", 0xc8),
+    ("RCAP2L", 0xca),
+    ("RCAP2H", 0xcb),
+    ("TL2", 0xcc),
+    ("TH2", 0xcd),
+];
+
+const TIMER2_BITS: &[(&str, &str, u8)] = &[
+    ("T2", "P1", 0),
+    ("T2EX", "P1", 1),
+    ("ET2", "IE", 5),
+    ("PT2", "IP", 5),
+    ("CPRL2", "T2CON", 0),
+    ("CP_RL2", "T2CON", 0),
+    ("CT2", "T2CON", 1),
+    ("C_T2", "T2CON", 1),
+    ("TR2", "T2CON", 2),
+    ("EXEN2", "T2CON", 3),
+    ("TCLK", "T2CON", 4),
+    ("RCLK", "T2CON", 5),
+    ("EXF2", "T2CON", 6),
+    ("TF2", "T2CON", 7),
+];
+
 /// The source assembled ahead of an 8051 program: the register and bit
 /// names, and `USING`.
 ///
@@ -1021,6 +1048,10 @@ pub const BITS: &[(&str, &str, u8)] = &[
 /// 8-bit dialect has the macro; in the GNU dialect the names are defined
 /// with `.set`.
 pub fn prelude(dialect: crate::lexer::Dialect) -> String {
+    prelude_for(dialect, false)
+}
+
+pub(super) fn prelude_for(dialect: crate::lexer::Dialect, timer2: bool) -> String {
     use crate::lexer::Dialect;
     use std::fmt::Write;
     let eight_bit = match dialect {
@@ -1028,8 +1059,10 @@ pub fn prelude(dialect: crate::lexer::Dialect) -> String {
         Dialect::Gas => false,
         _ => return String::new(),
     };
-    let mut out = String::new();
-    let mut define = |name: &str, value: u8| {
+    // Both profiles share the base names and USING. Switching with
+    // `.arch` must preserve overrides and avoid redefining the macro.
+    let mut out = String::from(".ifndef .Lrsasm_mcs51\n.set .Lrsasm_mcs51,1\n");
+    let define = |out: &mut String, name: &str, value: u8| {
         for n in [name.to_string(), name.to_ascii_lowercase()] {
             let _ = if eight_bit {
                 writeln!(out, "{n} EQU {value}")
@@ -1038,17 +1071,21 @@ pub fn prelude(dialect: crate::lexer::Dialect) -> String {
             };
         }
     };
-    for (name, addr) in REGISTERS {
-        define(name, *addr);
-    }
-    for (name, register, bit) in BITS {
-        let addr = REGISTERS
-            .iter()
-            .find(|(n, _)| n == register)
-            .map(|(_, a)| *a)
-            .expect("a bit's register is in the table");
-        define(name, addr + bit);
-    }
+    let definitions = |out: &mut String, registers: &[(&str, u8)], bits: &[(&str, &str, u8)]| {
+        for (name, addr) in registers {
+            define(out, name, *addr);
+        }
+        for (name, register, bit) in bits {
+            let addr = REGISTERS
+                .iter()
+                .chain(TIMER2_REGISTERS)
+                .find(|(n, _)| n == register)
+                .map(|(_, a)| *a)
+                .expect("a bit's register is in the table");
+            define(out, name, addr + bit);
+        }
+    };
+    definitions(&mut out, REGISTERS, BITS);
     if eight_bit {
         out.push_str("USING MACRO BANK\n");
         for n in 0..8 {
@@ -1056,6 +1093,13 @@ pub fn prelude(dialect: crate::lexer::Dialect) -> String {
             let _ = writeln!(out, "ar{n} SET ((BANK)*8)+{n}");
         }
         out.push_str(" ENDM\n");
+    }
+    out.push_str(".endif\n");
+    if timer2 {
+        definitions(&mut out, TIMER2_REGISTERS, TIMER2_BITS);
+        for bit in 0..8 {
+            define(&mut out, &format!("T2CON_{bit}"), 0xc8 + bit);
+        }
     }
     out
 }

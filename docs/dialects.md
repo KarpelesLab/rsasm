@@ -13,7 +13,7 @@ source is normally written in.
 | `ccrl` | `.DB "A",1`, `$IF`, `0x10` or `10H` (Renesas CC-RL) | — |
 | `ccrh` | `.dw #label`, `$IF`, `0x10` (Renesas CC-RH) | — |
 | `ccrx` | `.SECTION P,CODE`, `.LWORD 10H`, `#1:8` (Renesas CC-RX) | — |
-| `8bit` | `lda #$12`, `ld a,(ix+5)`, `MVI A,12H`, `SETB P1.3`, `DB 1`, `; comment` | 6502, Z80, 8080, 8051, Motorola 8-bit families, SPC700 and SWEET16 |
+| `8bit` | `lda #$12`, `ld a,(ix+5)`, `MVI A,12H`, `SETB P1.3`, `DB 1`, `; comment` | 6502, Z80, 8080, 8051/8052, Motorola 8-bit families, SPC700 and SWEET16 |
 | `nasm` | `db 1`, `; comment`, `mov eax, [rel x]`, `%macro`, `0FFh` | — |
 
 ## GNU as
@@ -120,8 +120,11 @@ $ rsasm -a z80 -f bin --hex hello.asm
   word operators. For example, `MVI A,HIGH target` loads the high byte of
   an address and `IF size GT 255` tests an unsigned 16-bit value.
 
-The 8051 adds what its source needs, with AS as the reference and SDCC's
-sdas8051 as the second:
+### Intel 8051 and 8052
+
+Use `-a 8051` for the original MCS-51 or `-a 8052` for the same 255 opcodes
+and the additional Timer 2 names. The aliases are `i8051`, `mcs51`, `mcs-51`
+and `i8052`, `mcs52`, `mcs-52`. Both targets use Intel mnemonics.
 
 ```console
 $ cat blink.asm
@@ -147,6 +150,12 @@ $ rsasm -a 8051 -f ihex --hex blink.asm
   defines them for the 8051, in upper and lower case, with its `USING` and
   the `AR0`–`AR7` names; a label or `EQU` may take one over. `BIT`, `DATA`,
   `IDATA`, `XDATA` and `CODE`, and AS's `SFR` and `SFRB`, define a name.
+- The 8052 adds `T2CON`, `RCAP2L`, `RCAP2H`, `TL2` and `TH2`. Timer 2
+  exposes pins `T2` and `T2EX`, interrupt bits `ET2` and `PT2`, and control
+  bits `CPRL2`, `CT2`, `TR2`, `EXEN2`, `TCLK`, `RCLK`, `EXF2` and `TF2`.
+  SDCC spellings `CP_RL2`, `C_T2` and `T2CON_0` through `T2CON_7` work too.
+  For example, `SETB TR2`, `SETB T2CON.2` and `SETB T2CON_2` all start the
+  timer and assemble to `d2 ca`.
 - **`CY` is the carry flag wherever `C` could stand,** as in AS: `CPL CY` is
   the one-byte `CPL C`, and `JB CY,$` tests bit D7H.
 - **`JMP` and `CALL` become the shortest jump that reaches,** `SJMP`, then

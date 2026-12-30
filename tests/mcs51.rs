@@ -1,7 +1,7 @@
-//! Encoding tests for the Intel 8051 (MCS-51) backend.
+//! Encoding tests for the Intel 8051 and 8052 (MCS-51) backend.
 //!
 //! Every expected image here was produced by the Macro Assembler AS (`asl
-//! -cpu 8051` with `p2bin`, after its own `stddef51.inc`), or where a case
+//! -cpu 8051` or `-cpu 8052` with `p2bin`, after its own `stddef51.inc`), or where a case
 //! says so by SDCC's sdas8051 with sdld, from the same source, the way
 //! `tools/xas-diff/run.sh` runs them. Every refusal was checked to be one in
 //! AS too, except the few marked as rsasm's own, which the backend documents.
@@ -21,7 +21,11 @@ use std::collections::BTreeMap;
 
 /// Assembles `src` the way `rsasm -a 8051 -f bin` does.
 fn assemble(src: &str) -> Assembler {
-    let a = arch::lookup("8051").expect("backend is compiled in");
+    assemble_for("8051", src)
+}
+
+fn assemble_for(cpu: &str, src: &str) -> Assembler {
+    let a = arch::lookup(cpu).expect("backend is compiled in");
     let options = Options::new()
         .with_dialect(a.default_dialect())
         .with_relocatable(false);
@@ -33,7 +37,12 @@ fn assemble(src: &str) -> Assembler {
 
 #[track_caller]
 fn image(src: &str) -> String {
-    let asm = assemble(src);
+    image_for("8051", src)
+}
+
+#[track_caller]
+fn image_for(cpu: &str, src: &str) -> String {
+    let asm = assemble_for(cpu, src);
     assert!(
         !asm.diags.has_errors(),
         "{src}\n{}",
@@ -322,7 +331,10 @@ const OPCODES: &[(&str, &str)] = &[
 #[test]
 fn every_opcode_assembles_as_as_assembles_it() {
     for (src, want) in OPCODES {
-        check(&format!("\t{src}\n"), want);
+        for cpu in ["8051", "8052"] {
+            let got = image_for(cpu, &format!("\t{src}\n"));
+            assert_eq!(got, *want, "{cpu} {src}");
+        }
     }
 }
 
@@ -497,5 +509,84 @@ fn intel_hex_output_is_what_p2hex_writes() {
         ":101235000212350102030405060708090A0B0C0D05\n\
          :041245000E0F101167\n\
          :00000001FF\n"
+    );
+}
+
+#[test]
+fn timer2_names_match_as_on_the_8052() {
+    let src = r#"        MOV T2CON,#0
+        MOV RCAP2L,#034H
+        MOV RCAP2H,#012H
+        MOV TL2,RCAP2L
+        MOV TH2,RCAP2H
+        SETB cprl2
+        CLR ct2
+        SETB TR2
+        SETB EXEN2
+        SETB TCLK
+        SETB RCLK
+        CLR EXF2
+        CLR TF2
+        SETB ET2
+        SETB PT2
+        MOV C,T2CON.7
+        JB TF2,$
+"#;
+    let expected = "75 c8 00 75 ca 34 75 cb 12 85 ca cc 85 cb cd d2 c8 c2 c9 d2 ca d2 cb d2 cc d2 cd c2 ce c2 cf d2 ad d2 bd a2 cf 20 cf fd";
+    for cpu in ["8052", "i8052", "mcs52", "mcs-52"] {
+        assert_eq!(arch::lookup(cpu).unwrap().name(), "8052");
+        assert_eq!(image_for(cpu, src), expected);
+    }
+    for name in ["T2CON", "TL2", "TR2", "T2EX", "ET2", "PT2", "T2CON_3"] {
+        assert!(
+            assemble(&format!(" MOV A,{name}\n")).diags.has_errors(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn timer2_pins_and_sdcc_names() {
+    // SDCC 4.4's 8052.h spells the mode bits with underscores.
+    assert_eq!(
+        image_for("8052", " SETB CP_RL2\n SETB c_t2\n CLR t2\n SETB T2EX\n"),
+        "d2 c8 d2 c9 c2 90 d2 91"
+    );
+    assert_eq!(
+        image_for(
+            "8052",
+            " DB T2CON_0,T2CON_1,T2CON_2,T2CON_3,t2con_4,t2con_5,t2con_6,t2con_7\n"
+        ),
+        "c8 c9 ca cb cc cd ce cf"
+    );
+}
+
+#[test]
+fn switching_8051_profiles_keeps_users_definitions_and_using() {
+    for cpu in ["8051", "8052"] {
+        let src =
+            "P1 EQU 32\n .arch 8052\n SETB TR2\n USING 2\n MOV A,AR1\n .arch 8051\n MOV A,P1\n";
+        assert_eq!(image_for(cpu, src), "d2 ca e5 11 e5 20");
+    }
+}
+
+#[test]
+fn gas_has_8052_bit_names_too() {
+    let mut asm = Assembler::new(
+        arch::lookup("8052").unwrap(),
+        Options::new()
+            .with_dialect(rsasm::lexer::Dialect::Gas)
+            .with_relocatable(false),
+    );
+    asm.assemble_str("gas.s", " mov tl2,#0x12\n setb TR2\n clr T2CON.7\n");
+    asm.finish();
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(
+        hex(&asm.section_bytes(SectionId(0))),
+        "75 cc 12 d2 ca c2 cf"
     );
 }

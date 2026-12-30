@@ -73,7 +73,7 @@ bin="${RSASM_ORACLES:-$root/target/oracles}/bin"
 #
 # The 8051 has two references, which read different source. AS reads the
 # Intel syntax the 8-bit dialect does, but predefines no register names, so
-# every i8051 snippet is assembled after AS's own `stddef51.inc`, the header
+# every i8051 and i8052 snippet is assembled after AS's own `stddef51.inc`, the header
 # rsasm's names were taken from. sdas8051 has asxxxx's directives, `0x`
 # numbers and `.` for the location counter, and needs an absolute area before
 # an `.org`, so its snippets are in a corpus of their own written in the
@@ -140,6 +140,7 @@ z80-vasm|z80|8bit|vasmz80_oldstyle -quiet -Fbin|bin|z80
 i8080|i8080|8bit|asl -cpu 8080|p2bin
 78k0|78k0|renesas|asl -cpu 78070|p2bin
 i8051|8051|8bit|asl -cpu 8051 -i $bin/../share/asl|p2bin
+i8052|8052|8bit|asl -cpu 8052 -i $bin/../share/asl|p2bin|i8051
 i8051-sdas|8051|8bit|sdas8051 -o|sdld
 i8051-hex|8051|8bit|asl -cpu 8051 -i $bin/../share/asl|p2hex
 aarch64|aarch64|gas|aarch64-elf-as -march=armv9.5-a+crc+crypto+fp+lse+lsfe+lse128+lsui+simd+pan+lor+ras+rdma+fp16+fp16fml+fprcvt+profile+sve+tme+fcma+jscvt+rcpc+rcpc2+dotprod+sha2+frintts+sb+predres+predres2+poe2+tev+aes+sm4+sha3+rng+ssbs+lscp+memtag+occmo+cmpbr+sve2+sve2-sm4+sve2-aes+sve2-sha3+sve2-bitperm+sme+sme-f64f64+sme-i16i64+sme2+bf16+i8mm+f32mm+f64mm+ls64+flagm+flagm2+pauth+xs+wfxt+mops+hbc+cssc+chk+gcs+the+rasv2+ite+d128+sve-b16b16+sve-bfscale+sme2p1+sve2p1+sve-f16f32mm+f8f32mm+f8f16mm+sve-aes+sve-aes2+ssve-aes+sve-bitperm+ssve-bitperm+rcpc3+cpa+faminmax+fp8+lut+brbe+sme-lutv2+fp8fma+fp8dot4+fp8dot2+ssve-fp8fma+ssve-fp8dot4+ssve-fp8dot2+sme-f8f32+sme-f8f16+sme-f16f16+sme-b16b16+pops+sve2p2+sme2p2+gcie+ssve-fexpa+sme-tmop+sme-mop4+mops-go+sve2p3+sme2p3+f16f32dot+f16f32mm+f16mm+sve-b16mm+mtetc+tlbid+sme-fa64|elf:.text
@@ -178,7 +179,7 @@ fail=0
 prelude() { # key
   case "$1" in
     arm | thumb) printf '\t.syntax unified\n' ;;
-    i8051 | i8051-hex) printf '\tinclude "stddef51.inc"\n' ;;
+    i8051 | i8051-hex | i8052) printf '\tinclude "stddef51.inc"\n' ;;
     # AS has no name for either; the 78K0 code table's own rows say `PSW` is
     # the short direct address FF1EH and `SP` is FF1CH, and reaching them
     # through AS's short direct form gives the same bytes.

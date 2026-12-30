@@ -106,7 +106,7 @@ linking (`--link`, x86-64 and AArch64 ELF or PE32+ only):
 ## Cargo features
 
 Architectures are cargo features, all on by default — `x86`, `aarch64`, `arm`,
-`riscv`, `powerpc`, `mips`, `sparc`, `retro` ([flat-image targets](architectures.md#processor-selection) and 8051),
+`riscv`, `powerpc`, `mips`, `sparc`, `retro` ([retro targets](architectures.md#processor-selection) and [8051/8052](dialects.md#intel-8051-and-8052)),
 `m68k`, `superh`, `rx`, `rl78`, `v850`, `k78`, `avr` and `msp430` — and so is
 `link`, described in [Linking](linking.md). This example selects two backends.
 

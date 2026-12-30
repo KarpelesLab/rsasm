@@ -83,6 +83,7 @@ targets! {
     I8080 => "i8080" | "8080" | "intel-8080",
     I8085 => "i8085" | "8085" | "intel-8085",
     Mcs51 => "8051" | "i8051" | "mcs51" | "mcs-51",
+    Mcs52 => "8052" | "i8052" | "mcs52" | "mcs-52",
 }
 
 impl Architecture for Retro {
@@ -189,7 +190,7 @@ impl Architecture for Retro {
         // Padding inside a code section has to be executable, so it is the
         // machine's real no-op rather than zero. On the 6502 zero is `BRK`.
         let nop = match self {
-            Z80 | Gb | Z180 | R2 | R3 | R4 | I8080 | I8085 | Mcs51 => 0x00,
+            Z80 | Gb | Z180 | R2 | R3 | R4 | I8080 | I8085 | Mcs51 | Mcs52 => 0x00,
             Mos6502 | Sc02 | Rc02 | C02 | Ce02 | Csg4510 | Mega65 | Dtv | HuC6280 | W802 | W816 => {
                 0xea
             }
@@ -203,7 +204,7 @@ impl Architecture for Retro {
             // first column, where it is also a C preprocessor line marker.
             // The 8051 is the same shape: `;` comments, and `#` is the
             // immediate marker everywhere but the first column.
-            Z80 | Gb | Z180 | R2 | R3 | R4 | Mcs51 => CommentSyntax {
+            Z80 | Gb | Z180 | R2 | R3 | R4 | Mcs51 | Mcs52 => CommentSyntax {
                 anywhere: &[";"],
                 line_start: &["#"],
             },
@@ -215,7 +216,7 @@ impl Architecture for Retro {
         // GNU as for the Z80 also reads `$12` and `%1010`, `12H`-style
         // suffixes, and `AF'`; a lowercase `b` after digits stays a local
         // label reference, as it does there.
-        if let Z80 | Gb | Z180 | R2 | R3 | R4 | Mcs51 = self {
+        if let Z80 | Gb | Z180 | R2 | R3 | R4 | Mcs51 | Mcs52 = self {
             cfg.radix_suffix = true;
             cfg.number_prefixes = vec![('$', 16), ('%', 2)];
             cfg.primed_af = matches!(self, Z80 | Gb | Z180 | R2 | R3 | R4);
@@ -248,7 +249,7 @@ impl Architecture for Retro {
             HuC6280 => |n| mos6502::has_mnemonic(HuC6280, n),
             W802 | W816 => |n| mos6502::has_mnemonic(W816, n),
             Retro::I8080 => i8080::is_mnemonic,
-            Retro::Mcs51 => mcs51::is_mnemonic,
+            Retro::Mcs51 | Retro::Mcs52 => mcs51::is_mnemonic,
         })
     }
 
@@ -261,7 +262,7 @@ impl Architecture for Retro {
 
     fn equates(&self) -> &'static [&'static str] {
         match self {
-            Retro::Mcs51 => mcs51::EQUATES,
+            Retro::Mcs51 | Retro::Mcs52 => mcs51::EQUATES,
             _ => &[],
         }
     }
@@ -269,6 +270,7 @@ impl Architecture for Retro {
     fn prelude(&self, dialect: crate::lexer::Dialect) -> String {
         match self {
             Retro::Mcs51 => mcs51::prelude(dialect),
+            Retro::Mcs52 => mcs51::prelude_for(dialect, true),
             _ => String::new(),
         }
     }
@@ -277,7 +279,7 @@ impl Architecture for Retro {
         // AS sizes the 8051's generic `JMP` and `CALL` afresh on every pass;
         // see [`mcs51`]. The others keep the default.
         match self {
-            Retro::Mcs51 => crate::arch::Relaxation::Shrinking,
+            Retro::Mcs51 | Retro::Mcs52 => crate::arch::Relaxation::Shrinking,
             _ => crate::arch::Relaxation::FromLastPass,
         }
     }
@@ -289,7 +291,7 @@ impl Architecture for Retro {
     fn bit_addressing(&self) -> bool {
         // Only the MCS-51 numbers bit addresses, so only there does `P1.3`
         // mean one; see [`mcs51`].
-        matches!(self, Retro::Mcs51)
+        matches!(self, Retro::Mcs51 | Retro::Mcs52)
     }
 
     fn directive(
@@ -313,7 +315,7 @@ impl Architecture for Retro {
                 mos6502::assemble_for(*self, cx, insn, &mnemonic)
             }
             Retro::I8080 => i8080::assemble(cx, insn, &mnemonic),
-            Retro::Mcs51 => mcs51::assemble(cx, insn, &mnemonic),
+            Retro::Mcs51 | Retro::Mcs52 => mcs51::assemble(cx, insn, &mnemonic),
         }
     }
 }

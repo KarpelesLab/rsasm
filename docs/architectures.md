@@ -55,6 +55,7 @@ for the ISA and ABI checks and [limitations](limitations.md) for known gaps.
 | MOS 6502, in ca65 syntax | `6502` | ca65, vasm | 551 |
 | Intel 8080, in Intel mnemonics | `i8080` | AS | 278 |
 | Intel 8051 (MCS-51), in Intel mnemonics | `8051` | AS, sdas8051 | 960 |
+| [Intel 8052](dialects.md#intel-8051-and-8052) with Timer 2 | `8052` | AS | 453 |
 
 The 8-bit targets are checked against the assemblers their source is written
 for: cc65's ca65 for the 6502, GNU as and vasm for the Z80, and the Macro

@@ -1,0 +1,27 @@
+=== Timer 2 reload, bit aliases and interrupt setup
+        MOV T2CON,#0
+        MOV RCAP2L,#034H
+        MOV RCAP2H,#012H
+        MOV TL2,RCAP2L
+        MOV TH2,RCAP2H
+        SETB cprl2
+        CLR ct2
+        SETB TR2
+        SETB EXEN2
+        SETB TCLK
+        SETB RCLK
+        CLR EXF2
+        CLR TF2
+        SETB ET2
+        SETB PT2
+        MOV C,T2CON.7
+        JB TF2,$
+=== Timer 2 polling with direct bit addressing
+        USING 2
+        MOV AR4,#12H
+        MOV TH2,AR4
+        SETB T2CON.2
+poll:   JNB TF2,poll
+        CLR T2CON.7
+        MOV A,tl2
+        RET

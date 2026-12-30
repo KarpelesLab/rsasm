@@ -38,10 +38,10 @@
 //!   only on a target that has no `SET` instruction.
 //! - **The location counter in a data list is each item's address,** as in
 //!   ca65, vasm and GNU as; AS keeps the statement's.
-//! - **A comparison is 1 when true,** as in ca65 and AS; GNU as and vasm give
-//!   -1. Operators bind as in C, where ca65 puts `&` with `*`.
+//! - **Punctuation comparisons give 1 when true,** as in ca65 and AS.
+//!   Intel's 8080/8085 word comparisons set all 16 bits when true.
 //! - **`.align` counts bytes,** as in ca65. vasm's `align` counts bits.
-//! - **On the 8051, `.` is a bit number and `BIT` defines a name,** as in AS:
+//! - **On the 8051 and 8052, `.` is a bit number and `BIT` defines a name,** as in AS:
 //!   `P1.3` is one operand, and `BIT`, `DATA`, `IDATA`, `XDATA`, `CODE`,
 //!   `SFR` and `SFRB` work as `EQU` does; see `arch::retro::mcs51`.
 //! - **Only dotted names switch segments.** ca65's `.code`, `.data`,

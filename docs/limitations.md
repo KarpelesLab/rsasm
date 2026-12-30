@@ -194,10 +194,10 @@ and the relevant format guide before using compiler-generated input.
 - The [8080 and 8085](retro-variants.md#z80-family) support Intel word
   operators. The macro-only `NUL` operator is missing, and ordinary arithmetic
   uses rsasm’s full expression width without Intel’s implicit 16-bit wrap.
-- 8051: the 8052's timer 2 names and the extended parts (80C320, 80C390,
-  80251 and the rest); address spaces for `DATA`, `BIT`, `CODE` and the other
-  defining words, which define plain values; and ASM51's controls
-  (`$MOD51`, `$NOMOD51`), segments and OMF-51 output
+- [8051 and 8052](dialects.md#intel-8051-and-8052) lack the extended
+  80C320, 80C390 and 80251 instructions. `DATA`, `BIT`, `CODE` and related
+  declarations define plain values without tracking address spaces. ASM51
+  controls (`$MOD51`, `$NOMOD51`), segments and OMF-51 files are unsupported.
 - [Apollo 68080](classic-variants.md#apollo-ac68080) has selected AMMX, banked
   register and floating-point forms. Check the guide for the current subset.
 - The [m68k backend](classic-variants.md#motorola-680x0-and-cpu32) rejects
