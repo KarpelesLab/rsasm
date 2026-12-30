@@ -22,3 +22,7 @@
  fmove.d fp1,e9
  fsqrt.x e17
  ftst.x e8
+ movec ccc,d1
+ movec.l iep2,a3
+ movec d2,stc
+ touch -8(a2,d5.l)

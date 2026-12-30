@@ -169,6 +169,8 @@ vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
 `68080`, `ac68080` and `apollo68080` select the common 68040, 68060 and
 6888x operations, the 68060 `movec` register set and the following additions.
 
+* The [Apollo guide](apollo.md) covers the extra `movec` controls and
+  `touch` cache prefetch, including version-specific counters.
 * Scalar operations include `movex`, `abs`, `min`, `max`, `perm`, `mov3q`,
   `moviw`, `addiw`, `cmpiw`, `extub` and `extuw`.
 * AMMX uses `d0`–`d7` and `e0`–`e23`. It includes loads, stores, masked
@@ -195,8 +197,8 @@ vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
 ```
 
 Coverage is partial. Generalized register banking, B registers as memory
-bases, arbitrary three-operand integer instructions, Apollo-specific `movec`
-controls and later AMMX operations such as `bfly`, `tex` and `trans` remain
+bases, arbitrary three-operand integer instructions and later AMMX
+operations such as `bfly`, `tex` and `trans` remain
 outside this set. See the [Apollo Core reference](https://wiki.apollo-computer.com/doku.php?id=apollo_core:start)
 and the [encoding tests](../tests/classic_apollo.rs).
 

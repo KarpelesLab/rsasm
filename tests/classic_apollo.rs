@@ -113,3 +113,62 @@ fn apollo_fpu_result_registers_and_banks() {
     assert!(!a.diags.has_errors(), "{}", a.diags.render(&a.sm, false));
     assert_eq!(a.relocs.iter().map(|r| r.offset).collect::<Vec<_>>(), [6]);
 }
+
+#[test]
+fn apollo_control_registers_and_cache_touch() {
+    // AC68080 PRM, pp. 37 and 48. IEP3 replaced STH at the same selector.
+    for (name, code) in [
+        ("ccc", 0x809),
+        ("iep1", 0x80a),
+        ("iep2", 0x80b),
+        ("bpc", 0x80c),
+        ("bpw", 0x80d),
+        ("dch", 0x80e),
+        ("dcm", 0x80f),
+        ("acc0", 0x81c),
+        ("acc1", 0x81d),
+        ("str", 10),
+        ("stc", 11),
+        ("sth", 12),
+        ("iep3", 12),
+        ("stb", 13),
+        ("mwr", 14),
+    ] {
+        let src = format!(" movec {name},d1\n movec.l a3,{name}");
+        let mut expected = vec![0x4e, 0x7a];
+        expected.extend((0x1000_u16 | code).to_be_bytes());
+        expected.extend([0x4e, 0x7b]);
+        expected.extend((0xb000_u16 | code).to_be_bytes());
+        assert_eq!(text_dialect("68080", Motorola, &src), expected, "{name}");
+    }
+    assert_eq!(
+        hex(&text_dialect(
+            "68080",
+            Gas,
+            "movec %ccc,%a1\ntouch 4(%a3,%d4.w)"
+        )),
+        "4e 7a 98 09 f6 33 40 04"
+    );
+    assert_eq!(
+        hex(&text_dialect(
+            "68080",
+            Motorola,
+            " touch -8(a2,d5.l)\n movec vbr,d0"
+        )),
+        "f6 32 58 f8 4e 7a 08 01"
+    );
+    for src in [
+        " movec.w ccc,d1",
+        " movec ccc,b0",
+        " movec e1,ccc",
+        " movec d0,acc2",
+        " touch (a1)",
+        " touch 2(pc,d2)",
+        " touch 128(a0,d3)",
+        " touch 0(a0,d3.w*2)",
+    ] {
+        errors_dialect("68080", Motorola, src);
+    }
+    errors_dialect("68060", Motorola, " movec ccc,d1");
+    errors_dialect("68060", Motorola, " touch 2(a0,d1)");
+}

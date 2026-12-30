@@ -181,6 +181,76 @@ fn general(op: &Operand) -> Option<u16> {
     }
 }
 
+// AC68080 PRM p. 37. Some counters only exist on earlier cores. Keep
+// Apollo-only names local so they can still be labels on other CPUs.
+fn control(cx: &AsmCtx<'_>, p: &[Token]) -> Option<u16> {
+    Some(match register_text(cx, p)?.as_str() {
+        "ccc" => 0x809,
+        "iep1" => 0x80a,
+        "iep2" => 0x80b,
+        "bpc" => 0x80c,
+        "bpw" => 0x80d,
+        "dch" => 0x80e,
+        "dcm" => 0x80f,
+        "acc0" => 0x81c,
+        "acc1" => 0x81d,
+        "str" => 0x00a,
+        "stc" => 0x00b,
+        "iep3" | "sth" => 0x00c,
+        "stb" => 0x00d,
+        "mwr" => 0x00e,
+        _ => return None,
+    })
+}
+
+fn movec(cx: &mut AsmCtx<'_>, size: &str, src: &[Token], dst: &[Token]) -> Option<Vec<Variant>> {
+    if !matches!(size, "" | "l") {
+        return None;
+    }
+    let (code, ctl, reg) = if let Some(c) = control(cx, src) {
+        (0x4e7a, c, dst)
+    } else {
+        (0x4e7b, control(cx, dst)?, src)
+    };
+    let reg = operand::single(cx, reg)?;
+    if !reg.brace.is_empty() {
+        return None;
+    }
+    let ext = general(&reg)? << 12 | ctl;
+    Some(build(code, vec![Part::fixed(ext.to_be_bytes().to_vec())]))
+}
+
+// The mode field of TOUCH is fixed at 6. Page 48 mentions a full
+// extension, but the encoding specifies a brief word with no multiplier.
+fn touch(cx: &mut AsmCtx<'_>, cpu: Cpu, t: &[Token]) -> Option<Vec<Variant>> {
+    let addr = operand::single(cx, t)?;
+    let Mode::Indexed {
+        base: operand::Base::A(_),
+        index: Some(index),
+        ..
+    } = addr.mode
+    else {
+        return None;
+    };
+    if index.suppressed || index.scale != 1 || !addr.brace.is_empty() {
+        return None;
+    }
+    let mut alts = encode::ea(
+        cx,
+        &addr,
+        EaCtx {
+            cpu,
+            size: Sz::L,
+            float: None,
+        },
+    )?;
+    alts.retain(|a| a.field >> 3 == 6 && a.bytes.len() == 2 && a.bytes[0] & 1 == 0);
+    if alts.is_empty() {
+        return None;
+    }
+    Some(build(0xf600, vec![Part::low(alts)]))
+}
+
 fn scalar(
     cx: &mut AsmCtx<'_>,
     cpu: Cpu,
@@ -590,6 +660,16 @@ pub(super) fn assemble(
         v.bytes.extend((0xf200 | (b & 7)).to_be_bytes());
         v.bytes.extend((0x7400 | ((a & 7) << 7)).to_be_bytes());
         Some(vec![v])
+    } else if matches!(op, "movec" | "movecl" | "movc")
+        && let [src, dst] = parts.as_slice()
+        && (control(cx, src).is_some() || control(cx, dst).is_some())
+    {
+        movec(cx, size, src, dst)
+    } else if op == "touch" {
+        match (size, parts.as_slice()) {
+            ("", [addr]) => touch(cx, cpu, addr),
+            _ => None,
+        }
     } else if let Some(form) = ammx(op) {
         vector(cx, cpu, form, size, &parts)
     } else {
