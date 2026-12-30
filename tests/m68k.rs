@@ -3023,3 +3023,62 @@ fn floating_word_branches_accept_explicit_size() {
         errors_dialect("68020", Motorola, src);
     }
 }
+
+#[test]
+fn machine_and_fpu_change_the_processor_and_external_units() {
+    // vasm -m68000. MACHINE 68020 needs an explicit FPU and MMU. The
+    // external selections survive a change of CPU until FPU 0.
+    mot000(
+        concat!(
+            " MACHINE MC68020\n extb.l d1\n FPU 3\n fadd.x fp0,fp1\n",
+            " machine 68851\n pmove tc,(a1)\n machine 68000\n fnop\n",
+            " fpu\n fnop\n fpu 0\n machine 68040\n fnop",
+        ),
+        "49 c1 f6 00 00 a2 f0 11 42 00 f6 80 00 00 f2 80 00 00 f2 80 00 00",
+    );
+    mot000(
+        " machine 68030\n pflusha\n machine 68882\n fnop\n machine cpu32\n tblu.w d0:d1,d2",
+        "f0 00 24 00 f2 80 00 00 f8 00 20 41",
+    );
+    mot000(" machine 68080\n paddb d1,d2,d3", "fe 01 23 10");
+    for src in [
+        " machine 68020\n fadd.x fp1,fp2",
+        " machine 68020\n pmove tc,(a1)",
+        " machine 68000\n extb.l d1",
+        " machine 68020\n fpu 1\n fpu 0\n fnop",
+        " machine 68040\n fpu 3",
+        " machine 68080\n machine 68060\n paddb d1,d2,d3",
+        " machine 68099",
+        " machine 68020/68881",
+        " fpu 8",
+        " fpu -1",
+        " fpu unknown",
+    ] {
+        errors_dialect("68000", Motorola, src);
+    }
+    errors_dialect("68020", Motorola, " machine 68020\n fnop");
+    mot(" machine 68040\n fpu 0\n fnop", "f2 80 00 00");
+}
+
+#[test]
+fn mri_chip_takes_a_processor_and_optional_coprocessors() {
+    mot000(
+        concat!(
+            " CHIP 68020/68881/68851\n extb.l d0\n fadd.x fp0,fp1\n",
+            " pmove tc,(a1)\n chip 68000\n fnop",
+        ),
+        "49 c0 f2 00 00 a2 f0 11 42 00 f2 80 00 00",
+    );
+    mot(" chip 68000\n fnop", "f2 80 00 00");
+    for src in [
+        " chip 68020\n fnop",
+        " chip 68881",
+        " chip 68020/unknown",
+        " chip 68000/",
+        " chip 68000/68881\n extb.l d0",
+        " chip cfv4e/68851",
+        " chip",
+    ] {
+        errors_dialect("68000", Motorola, src);
+    }
+}

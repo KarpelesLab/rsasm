@@ -201,8 +201,8 @@ and the relevant format guide before using compiler-generated input.
   (`$MOD51`, `$NOMOD51`), segments and OMF-51 output
 - [Apollo 68080](classic-variants.md#apollo-ac68080) has selected AMMX, banked
   register and floating-point forms. Check the guide for the current subset.
-- The m68k backend lacks `MACHINE`, `FPU` and `CHIP` directives (use `.arch`).
-  rsasm rejects a size on an operand whose width the
+- The [m68k backend](classic-variants.md#motorola-680x0-and-cpu32) rejects
+  a size on an operand whose width the
   instruction itself settles
   (`move.l #x:w,%d0`, `bra x:b`), one written in front of a suffix rather
   than after it (`x:w@GOT`, where `x@GOT:w` is the ordinary spelling), and

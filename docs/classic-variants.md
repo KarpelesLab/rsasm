@@ -108,6 +108,29 @@ disables an extension, for example `--mcpu=68020,no-68851`.
         tblsn.l 4(a0),d4
 ```
 
+Motorola source can also select processors and optional units inline.
+
+```asm
+        machine mc68020
+        fpu 3
+        fadd.x fp0,fp1
+        fpu 0
+        chip 68020/68881/68851
+        fpu
+        fnop
+        pflusha
+```
+
+* The vasm directive `MACHINE` accepts a CPU or adds an external
+  `68881`, `68882` or `68851`. `MACHINE 68020` selects the CPU alone
+  and retains explicitly enabled external units.
+* `FPU` enables an external floating-point unit at ID 1. `FPU n`
+  selects ID 1 through 7. `FPU 0` removes the external FPU. Integrated
+  FPUs stay available at ID 1.
+* The MRI directive `CHIP` accepts a CPU followed by optional
+  slash-separated coprocessors. It retains the current external units,
+  including those enabled by the initial CPU selection.
+
 Use `.fopt id=3` to change the coprocessor ID in subsequent FPU
 instructions. The ID can be a constant expression from 0 to 7 and defaults
 to 1. This directive leaves the selected processor and optional units

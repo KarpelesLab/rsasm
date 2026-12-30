@@ -39,7 +39,8 @@ pub mod reloc;
 pub(crate) mod table;
 
 use crate::arch::{
-    ArchState, Architecture, AsmCtx, CommentSyntax, CpuOption, Endian, InsnRequest, Syntax,
+    ArchState, Architecture, AsmCtx, BareWord, CommentSyntax, CpuOption, Endian, InsnRequest,
+    Syntax,
 };
 use crate::dwarf::{CfiTarget, DwarfTarget, Flavor, cfi, numbered_register};
 use crate::section::Variant;
@@ -78,6 +79,9 @@ pub(crate) const M68010UP: u32 = f::M68010 | f::CPU32 | f::FIDO_A | M68020UP;
 pub(crate) struct Cpu {
     /// What it has, as `table::feature` bits.
     pub arch: u32,
+    /// External coprocessors explicitly selected by the user. MACHINE
+    /// preserves these across processor changes, unlike CPU defaults.
+    external: u32,
     /// The control registers `movec` reaches on it, by `table::rid` number.
     pub ctrl: &'static [u16],
     /// The name it was chosen by.
@@ -242,6 +246,7 @@ fn resolve_cpu(name: &str) -> Option<Cpu> {
         arch |= EMAC_B;
     }
     let mut off = 0;
+    let mut external = 0;
     for ext in parts {
         let (neg, ext) = match ext.strip_prefix("no-") {
             Some(e) => (true, e),
@@ -276,6 +281,7 @@ fn resolve_cpu(name: &str) -> Option<Cpu> {
             off |= bits;
         } else {
             arch |= bits;
+            external |= bits & (f::M68881 | f::M68851);
         }
     }
     arch &= !off;
@@ -295,6 +301,7 @@ fn resolve_cpu(name: &str) -> Option<Cpu> {
     }
     Some(Cpu {
         arch,
+        external: external & arch,
         ctrl,
         name: def_name,
     })
@@ -305,10 +312,22 @@ pub struct M68k {
 }
 
 impl M68k {
+    fn set_cpu(state: &mut ArchState, cpu: Cpu) {
+        let key = if cpu.name == "m68k" {
+            "68020"
+        } else {
+            cpu.name
+        };
+        let i = definitions()
+            .position(|d| d.name == key)
+            .expect("resolved 68k processor");
+        state.cpu_features = [i as u64 + 1, u64::from(cpu.arch), u64::from(cpu.external)];
+    }
+
     fn selected(&self, state: &ArchState) -> Cpu {
         // An option needs both the part's control registers and the
         // extension-adjusted ISA bits. A direct -a selection has both already.
-        let [index, arch, _] = state.cpu_features;
+        let [index, arch, external] = state.cpu_features;
         let Some(def) = index
             .checked_sub(1)
             .and_then(|i| definitions().nth(i as usize))
@@ -319,6 +338,7 @@ impl M68k {
             name: def.name,
             ctrl: def.ctrl,
             arch: arch as u32,
+            external: external as u32,
         }
     }
 }
@@ -364,15 +384,7 @@ impl Architecture for M68k {
         }
         let cpu = resolve_cpu(&name.to_ascii_lowercase())
             .ok_or_else(|| format!("unknown 68k processor `{name}`"))?;
-        let key = if cpu.name == "m68k" {
-            "68020"
-        } else {
-            cpu.name
-        };
-        let i = definitions()
-            .position(|d| d.name == key)
-            .expect("resolved 68k processor");
-        state.cpu_features = [i as u64 + 1, u64::from(cpu.arch), 0];
+        Self::set_cpu(state, cpu);
         Ok(())
     }
 
@@ -474,6 +486,15 @@ impl Architecture for M68k {
         2
     }
 
+    fn bare_word(&self, word: &str) -> Option<BareWord> {
+        Some(BareWord::Directive(match word {
+            "machine" => ".machine",
+            "chip" => ".chip",
+            "fpu" => ".fpu",
+            _ => return None,
+        }))
+    }
+
     /// GNU as for m68k comments with `|`, and with `#` or `*` only at the
     /// start of a line — its `line_comment_chars` — since `#` marks an
     /// immediate and `*` multiplies. `;` still separates statements.
@@ -495,6 +516,8 @@ impl Architecture for M68k {
         match name {
             ".even" => cx.requests.push(crate::arch::Request::AlignZero(2)),
             ".fopt" => directive::fopt(cx, cur),
+            ".fpu" => directive::fpu(self, cx, cur),
+            ".machine" | ".chip" => directive::processor(self, cx, cur, name == ".chip"),
             _ => return false,
         }
         true
