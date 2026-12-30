@@ -284,6 +284,7 @@ fn table() -> &'static HashMap<&'static str, Mnem> {
         add("and", And); add("eor", Eor); add("sub", Sub); add("rsb", Rsb);
         add("add", Add); add("adc", Adc); add("sbc", Sbc); add("rsc", Rsc);
         add("tst", Tst); add("teq", Teq); add("cmp", Cmp); add("cmn", Cmn);
+        add("tstp", Tst); add("teqp", Teq); add("cmpp", Cmp); add("cmnp", Cmn);
         add("orr", Orr); add("mov", Mov); add("bic", Bic); add("mvn", Mvn);
         add("orn", Orn); add("neg", Neg);
         add("lsl", Lsl); add("lsr", Lsr); add("asr", Asr); add("ror", Ror);
@@ -454,6 +455,16 @@ pub fn resolve(text: &str) -> Option<Resolved> {
         return Some(mk(m, AL, false, false));
     }
 
+    // The 26-bit compare suffix follows the condition, e.g. CMPNEP.
+    if let Some(base) = stem.strip_suffix('p')
+        && let Some((op, cc)) = base.split_at_checked(3)
+        && let Some(cond) = condition(cc)
+        && let Some(m) = named(&format!("{op}p"))
+        && m.1.is_compare()
+    {
+        return Some(mk(m, cond, true, false));
+    }
+
     // Condition first: `bls` is `b` + `ls`, not `bl` + `s`. The base may still
     // carry an `s`, giving the UAL order `add` + `s` + `eq`. The split is
     // checked because the mnemonic is user text and need not be ASCII.
@@ -464,7 +475,9 @@ pub fn resolve(text: &str) -> Option<Resolved> {
         && !base.is_empty()
         && let Some(cond) = condition(suffix)
     {
-        if let Some(m) = named(base) {
+        if let Some(m) = named(base)
+            && !(m.1.is_compare() && base.len() == 4)
+        {
             return Some(mk(m, cond, true, false));
         }
         if let Some(base) = base.strip_suffix('s')

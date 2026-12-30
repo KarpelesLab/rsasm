@@ -162,15 +162,32 @@ use crate::symbol::SymType;
 use insn::{AL, Mnem, Width};
 use operand::Operand;
 
-pub const NAMES: &[&str] = &["arm", "thumb"];
+pub const NAMES: &[&str] = &[
+    "arm",
+    "thumb",
+    "armv1",
+    "armv2",
+    "armv2a",
+    "armv2s",
+    "armv3",
+    "armv3m",
+    "armv4",
+    "armv4xm",
+    "armv4t",
+    "armv4txm",
+    "thumbv4t",
+    "thumbv4txm",
+];
 
 pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
-    let thumb = match name {
-        "arm" | "armv7" | "armv7-a" | "arm32" => false,
-        "thumb" | "thumbv7" | "thumb2" => true,
-        _ => return None,
+    let (thumb, profile) = match name {
+        "arm" | "armv7" | "armv7-a" | "arm32" => (false, None),
+        "thumb" | "thumbv7" | "thumb2" => (true, None),
+        "thumbv4t" => (true, Some("armv4t")),
+        "thumbv4txm" => (true, Some("armv4txm")),
+        _ => (false, Some(*NAMES.iter().find(|&&n| n == name)?)),
     };
-    Some(Box::new(Arm { thumb }))
+    Some(Box::new(Arm { thumb, profile }))
 }
 
 /// One instruction, after the mnemonic has been taken apart and the operands
@@ -187,6 +204,8 @@ pub struct Insn<'o> {
     /// apart.
     pub cond_written: bool,
     pub set_flags: bool,
+    /// An early TST/TEQ/CMP/CMN writes the PSR through the Rd field.
+    pub compare_psr: bool,
     pub width: Width,
     /// The mnemonic as written, for diagnostics.
     pub text: &'o str,
@@ -197,6 +216,8 @@ pub struct Insn<'o> {
 pub struct Arm {
     /// Whether a fresh state starts in Thumb mode.
     thumb: bool,
+    /// An explicit early ISA starts without the default ARMv7 NEON unit.
+    profile: Option<&'static str>,
 }
 
 /// The state's `bits` value that means Thumb.
@@ -260,7 +281,7 @@ pub const IW_THUMB_BL: u8 = 4;
 pub const IW_THUMB_BLX: u8 = 5;
 /// Thumb 32-bit `b.w` and `b<cond>.w`.
 pub const IW_THUMB_JUMP: u8 = 6;
-/// Thumb 16-bit `b` and `b<cond>`, which have no relocation.
+/// Thumb 16-bit `b` and `b<cond>`, which can widen on Thumb-2.
 pub const IW_THUMB_JUMP16: u8 = 7;
 /// The 16-bit form of a Thumb `adr` layout may widen.
 pub const IW_THUMB_ADR16: u8 = 8;
@@ -284,6 +305,9 @@ pub const IW_STRONG_ONLY: u8 = 12;
 /// reference GNU as writes for a weak target rather than refusing; see
 /// [`crate::section::FixupKind::without_symbol`].
 pub const IW_THUMB_ADR32: u8 = 13;
+/// Calls that cannot be rewritten to BLX before ARMv5.
+pub const IW_ARM_BL_EARLY: u8 = 14;
+pub const IW_THUMB_BL_EARLY: u8 = 15;
 
 impl Architecture for Arm {
     fn name(&self) -> &'static str {
@@ -303,7 +327,7 @@ impl Architecture for Arm {
     }
 
     fn initial_state(&self) -> ArchState {
-        ArchState {
+        let mut state = ArchState {
             bits: if self.thumb { THUMB_BITS } else { 32 },
             syntax: Syntax::Att,
             features: 0,
@@ -311,7 +335,14 @@ impl Architecture for Arm {
             intel_register_prefix: false,
             used: 0,
             private: 0,
+        };
+        if let Some(profile) = self.profile {
+            state.cpu_features = [0; 3];
+            self.select_option(&mut state, CpuOption::Arch, profile)
+                .expect("known early ARM profile");
+            attrs::set_fpu(&mut state, "softvfp");
         }
+        state
     }
 
     fn supports_syntax(&self, syntax: Syntax) -> bool {
@@ -637,6 +668,12 @@ impl Architecture for Arm {
         let len = len as usize;
         if state.bits == THUMB_BITS {
             let mut out = vec![0; len % 2];
+            if !cpu::has(state, cpu_data::V6T2) {
+                while out.len() < len {
+                    out.extend_from_slice(&0x46c0u16.to_le_bytes()); // mov r8, r8
+                }
+                return out;
+            }
             if !(len - out.len()).is_multiple_of(4) {
                 out.extend_from_slice(&thumb::NOP.to_le_bytes());
             }
@@ -646,7 +683,12 @@ impl Architecture for Arm {
             }
             return out;
         }
-        let nop = encode::NOP.to_le_bytes();
+        let nop = if cpu::has(state, cpu_data::V6K) {
+            encode::NOP
+        } else {
+            0xe1a0_0000 // mov r0, r0
+        }
+        .to_le_bytes();
         let mut out = vec![0; len % nop.len()];
         while out.len() < len {
             out.extend_from_slice(&nop);
@@ -828,13 +870,25 @@ impl Architecture for Arm {
             }
             _ => {}
         }
-        // A 16-bit branch has no relocation, so where the target is not
-        // certain to stay put, GNU as takes the 32-bit form.
+        // Prefer a wide relocation where available. Thumb-1 has only
+        // the narrow relocation and always needs a veneer to change state.
         if class == IW_THUMB_JUMP16 {
-            return if arm || t.preemptible {
+            return if arm && !t.relocatable {
+                Interwork::LinkerOnly("a Thumb-to-ARM veneer")
+            } else if arm || t.preemptible {
                 Interwork::Relocate
             } else {
                 Interwork::AsWritten
+            };
+        }
+        if matches!(class, IW_ARM_BL_EARLY | IW_THUMB_BL_EARLY) {
+            let switch = (class == IW_ARM_BL_EARLY && thumb) || (class == IW_THUMB_BL_EARLY && arm);
+            return if !switch {
+                Interwork::AsWritten
+            } else if t.relocatable {
+                Interwork::Relocate
+            } else {
+                Interwork::LinkerOnly("an ARMv4T interworking veneer")
             };
         }
         if t.relocatable || local {
@@ -915,22 +969,22 @@ impl Architecture for Arm {
             cond: r.cond,
             cond_written: r.cond_written,
             set_flags: r.set_flags,
+            compare_psr: r.mnem.is_compare() && r.stem.len() == 4,
             width: r.width,
             text: &text,
             ops: &ops,
             span: req.span,
         };
         if cx.state.bits == THUMB_BITS {
-            let out = thumb::assemble(cx, &ins)?;
+            let mut out = thumb::assemble(cx, &ins)?;
             // A 32-bit Thumb encoding needs Thumb-2 unless the mnemonic has
-            // never had a narrow one; see `cpu::wide_ok`. The narrowest
-            // encoding decides, since a mnemonic with a 16-bit one to fall
-            // back on takes it.
-            let narrowest = out.iter().map(|v| v.bytes.len()).min().unwrap_or(0);
+            // never had a narrow one. Remove illegal alternatives before
+            // layout can select one to reach a distant label or literal.
             let always_wide = matches!(r.mnem, Mnem::Bl | Mnem::Blx);
-            if narrowest > 2
-                && !cpu::wide_ok(cx.state, cpu::mnemonic_feats(r.stem, true), always_wide)
-            {
+            if !cpu::wide_ok(cx.state, cpu::mnemonic_feats(r.stem, true), always_wide) {
+                out.retain(|v| v.bytes.len() <= 2);
+            }
+            if out.is_empty() {
                 let what = cpu::selected_name(cx.state);
                 cx.error(
                     req.mnemonic_span,

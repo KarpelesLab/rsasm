@@ -251,7 +251,11 @@ fn operand2(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, op: &Operand) -> Option<(u32, u
             }
             // `mov rd, #imm` reaches any 16-bit constant through `movw`,
             // which has no flag-setting form.
-            if ins.mnem == Mnem::Mov && !ins.set_flags && v <= 0xffff {
+            if ins.mnem == Mnem::Mov
+                && !ins.set_flags
+                && v <= 0xffff
+                && super::cpu::has(cx.state, super::cpu_data::V6T2)
+            {
                 return Some((MOVW_INSTEAD, (v >> 12) & 0xf, v & 0xfff));
             }
             cx.error(
@@ -315,7 +319,9 @@ fn data_processing(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> 
     let m = ins.mnem;
     let (rd, rn, src) = if m.is_compare() {
         arity(cx, ins, &[2])?;
-        (0u32, reg_of(cx, &ops[0])? as u32, &ops[1])
+        // With P, TST/TEQ/CMP/CMN write the 26-bit processor status.
+        let status = if ins.compare_psr { 15 } else { 0 };
+        (status, reg_of(cx, &ops[0])? as u32, &ops[1])
     } else if m.is_move() {
         arity(cx, ins, &[2])?;
         (reg_of(cx, &ops[0])? as u32, 0u32, &ops[1])
@@ -1211,7 +1217,16 @@ fn branch(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
         Mnem::Bx | Mnem::Blx if op.reg().is_some() => {
             let rm = reg_of(cx, op)? as u32;
             let sub = if ins.mnem == Mnem::Bx { 1 } else { 3 };
-            Some(one(word(ins.cond, 0x012f_ff00 | (sub << 4) | rm)))
+            let w = word(ins.cond, 0x012f_ff00 | (sub << 4) | rm);
+            if ins.mnem == Mnem::Bx && !super::cpu::has(cx.state, super::cpu_data::V5) {
+                // Permit a linker targeting ARMv4 to replace BX with MOV PC.
+                let kind = FixupKind::data(4)
+                    .with_reloc(reloc::V4BX)
+                    .relocated_in_objects()
+                    .scatter(|word, _| word);
+                return Some(branch_variant(w, cx.exprs.int(0, ins.span), kind, ins.span));
+            }
+            Some(one(w))
         }
         Mnem::Bx => {
             cx.error(op.span, "`bx` takes a register");
@@ -1237,7 +1252,13 @@ fn branch(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
             // make it a `blx`; a conditional one cannot change state, and is
             // relocated as a jump.
             let call = link && ins.cond == AL;
-            let kind = if call { bl_kind() } else { jump_kind() };
+            let kind = if !call {
+                jump_kind()
+            } else if !super::cpu::has(cx.state, super::cpu_data::V5) {
+                bl_kind().link(LinkValue::Interwork(super::IW_ARM_BL_EARLY))
+            } else {
+                bl_kind()
+            };
             let w = word(ins.cond, if link { 0x0b00_0000 } else { 0x0a00_0000 });
             Some(branch_variant(w, e, kind, ins.span))
         }

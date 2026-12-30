@@ -687,12 +687,14 @@ fn branch(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
     match ins.mnem {
         Mnem::Bl => {
             unconditional(cx, ins)?;
-            Some(vec![fixed(
-                wide_bytes(0xf000, 0xd000),
-                e,
-                bl_kind(),
-                ins.span,
-            )])
+            let mut kind = bl_kind();
+            if !super::cpu::has(cx.state, super::cpu_data::V6T2) {
+                kind = kind.with_field(23, 2);
+            }
+            if !super::cpu::has(cx.state, super::cpu_data::V5) {
+                kind = kind.link(LinkValue::Interwork(super::IW_THUMB_BL_EARLY));
+            }
+            Some(vec![fixed(wide_bytes(0xf000, 0xd000), e, kind, ins.span)])
         }
         Mnem::Blx => {
             unconditional(cx, ins)?;
@@ -710,9 +712,13 @@ fn branch(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
         _ if ins.cond != AL => {
             let mut out = Vec::new();
             if want_narrow(ins) {
-                // No relocation: a 2-byte field cannot carry one, so an
-                // unresolved target escalates to the wide form instead.
+                // Thumb-1 cannot escalate an unresolved target to B.W.
                 let kind = FixupKind::pcrel(2, 4)
+                    .with_reloc(if super::cpu::has(cx.state, super::cpu_data::V6T2) {
+                        0
+                    } else {
+                        reloc::THM_JUMP8
+                    })
                     .with_field(9, 2)
                     .link(LinkValue::Interwork(super::IW_THUMB_JUMP16))
                     .scatter(scatter_bcc16);
@@ -749,6 +755,11 @@ fn branch(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
             let mut out = Vec::new();
             if want_narrow(ins) {
                 let kind = FixupKind::pcrel(2, 4)
+                    .with_reloc(if super::cpu::has(cx.state, super::cpu_data::V6T2) {
+                        0
+                    } else {
+                        reloc::THM_JUMP11
+                    })
                     .with_field(12, 2)
                     .link(LinkValue::Interwork(super::IW_THUMB_JUMP16))
                     .scatter(scatter_b16);
@@ -934,6 +945,10 @@ fn mov(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
                     return Some(narrow(((rm as u16) << 3) | rd as u16));
                 }
             } else {
+                if low(rd) && low(rm) && !super::cpu::has(cx.state, super::cpu_data::V6) {
+                    cx.error(ins.span, "Thumb MOV between low registers needs ARMv6 or later; use MOVS to set flags");
+                    return None;
+                }
                 let d = rd as u16;
                 return Some(narrow(
                     0x4600 | ((d & 8) << 4) | ((rm as u16) << 3) | (d & 7),
@@ -2182,7 +2197,9 @@ fn literal_load(
     }
     let constant = encode::literal_constant(cx, op, e)?;
     let moved = constant
-        .filter(|_| rt != reg::SP && rt != reg::PC)
+        .filter(|_| {
+            rt != reg::SP && rt != reg::PC && super::cpu::has(cx.state, super::cpu_data::V6T2)
+        })
         .and_then(|v| {
             if let Some(imm12) = imm::thumb_expand(v) {
                 let (i, rest) = expand_parts(imm12);

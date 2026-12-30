@@ -1874,7 +1874,7 @@ def render_cpu(forms):
                "// target has at all, which `nop` it spells, whether `swp` is\n"
                "// still allowed, and whether `msr` and `mrs` reach the banked\n"
                "// registers.\n")
-    for name in ("V1", "V4T", "V6K", "V6T2", "V6_DSP", "V8", "VIRT"):
+    for name in ("V1", "V4T", "V5", "V6", "V6K", "V6T2", "V6_DSP", "V8", "VIRT"):
         out.append("pub const %s: Set = %s;\n"
                    % (name, rust_set(feats.of_names(["ARM_EXT_" + name]))))
     out.append("\n/// The features GNU as's `known_t32_only_insn` reads as\n"

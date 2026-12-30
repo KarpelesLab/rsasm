@@ -3730,6 +3730,8 @@ pub const FPU_ANY: Set = [0x0, 0xfffffff200000000];
 // registers.
 pub const V1: Set = [0x1, 0x0];
 pub const V4T: Set = [0x40, 0x0];
+pub const V5: Set = [0x80, 0x0];
+pub const V6: Set = [0x1000, 0x0];
 pub const V6K: Set = [0x2000, 0x0];
 pub const V6T2: Set = [0x8000, 0x0];
 pub const V6_DSP: Set = [0x4000000, 0x0];

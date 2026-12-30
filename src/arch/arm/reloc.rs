@@ -9,7 +9,10 @@ pub const THM_CALL: u32 = 10;
 pub const CALL: u32 = 28;
 pub const JUMP24: u32 = 29;
 pub const THM_JUMP24: u32 = 30;
+pub const V4BX: u32 = 40;
 pub const THM_JUMP19: u32 = 51;
+pub const THM_JUMP11: u32 = 102;
+pub const THM_JUMP8: u32 = 103;
 
 /// `sym(GOTOFF)`: the symbol's distance from the GOT, `S + A - GOT_ORG`.
 /// `readelf` prints it as `R_ARM_GOTOFF32`.
