@@ -3,6 +3,7 @@
 //! forward labels, even those following an ORG, select the smaller form.
 mod early;
 mod index;
+mod konami;
 mod nine;
 mod operand;
 
@@ -23,6 +24,8 @@ enum Cpu {
     M6809,
     Hd6309,
     Turbo9,
+    Konami,
+    KonamiExt,
 }
 
 use Cpu::*;
@@ -35,6 +38,12 @@ const TARGETS: &[(Cpu, &str, &[&str])] = &[
     (M6809, "6809", &["m6809", "mc6809", "6809e"]),
     (Hd6309, "6309", &["hd6309", "h6309", "6309e"]),
     (Turbo9, "turbo9", &["turbo-9"]),
+    (Konami, "konami2", &["konami-2", "052001"]),
+    (
+        KonamiExt,
+        "konami2ext",
+        &["konami-2ext", "052526", "053248"],
+    ),
 ];
 
 pub(super) fn names() -> impl Iterator<Item = &'static str> {
@@ -56,6 +65,7 @@ fn is_mnemonic(name: &str) -> bool {
         "fcb" | "fcc" | "fdb" | "rmb" | "dc.b" | "dc.w" | "dc.l" | "ds.b"
     ) || early::is_mnemonic(name)
         || nine::is_mnemonic(name)
+        || konami::is_mnemonic(name)
 }
 
 impl Architecture for Cpu {
@@ -102,6 +112,7 @@ impl Architecture for Cpu {
     fn nop_fill(&self, _: &ArchState, len: u64) -> Vec<u8> {
         let nop = match self {
             M6809 | Hd6309 | Turbo9 => 0x12,
+            Konami | KonamiExt => 0xae,
             _ => 0x01,
         };
         vec![nop; len as usize]
@@ -138,7 +149,7 @@ impl Architecture for Cpu {
         name: &str,
         cur: &mut crate::cursor::Cursor<'_>,
     ) -> bool {
-        if name != ".setdp" || !matches!(self, M6809 | Hd6309 | Turbo9) {
+        if name != ".setdp" || !matches!(self, M6809 | Hd6309 | Turbo9 | Konami | KonamiExt) {
             return false;
         }
         let Some(e) = cx.expr_parser().parse(cur) else {
@@ -158,6 +169,7 @@ impl Architecture for Cpu {
         let name = cx.name(insn.mnemonic).to_ascii_lowercase();
         match self {
             M6809 | Hd6309 | Turbo9 => nine::assemble(*self, cx, insn, &name),
+            Konami | KonamiExt => konami::assemble(*self, cx, insn, &name),
             _ => early::assemble(*self, cx, insn, &name),
         }
     }

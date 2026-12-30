@@ -242,3 +242,57 @@ fn turbo9_uses_the_sequential_arithmetic_unit_opcodes() {
     reject("turbo9", "sexw");
     reject("6809", "ediv");
 }
+
+#[test]
+fn konami_address_and_transfer_postbytes() {
+    check(
+        "052001",
+        "lda #$12\nlda $12\nlda $1234\nlda [$1234]\nlda [<$12]\nlda ,x\nlda [,x+]\nlda ,--s\nlda [d,u]\nlda 128,y",
+        &[
+            0x10, 0x12, 0x12, 0xc4, 0x12, 0x12, 7, 0x12, 0x34, 0x12, 0xf, 0x12, 0x34, 0x12, 0xcc,
+            0x12, 0x12, 0x26, 0x12, 0x28, 0x12, 0x63, 0x12, 0xdf, 0x12, 0x35, 0, 0x80,
+        ],
+    );
+    check(
+        "konami-2",
+        "tfr d,x\nexg a,b\npshs d,x,u\npulu cc,x,s,pc\nsetln #$80\nbmove y,x,u\nmove\nmulxy\ndivxb\nabsd",
+        &[
+            0x3f, 0xa1, 0x3e, 0x10, 0x0c, 0x56, 0x0f, 0xd1, 0x38, 0x80, 0xb6, 0xb7, 0xb4, 0xb5,
+            0xce,
+        ],
+    );
+    // On the Konami chip the indexed PC base precedes the offset bytes.
+    check(
+        "konami2",
+        "org $8000\nstart: leax next,pcr\nnext: lda [start,pc]\ndbjnz start\nlbeq start",
+        &[8, 0x74, 1, 0x12, 0x7c, 0xfb, 0xac, 0xf8, 0x7b, 0xff, 0xf5],
+    );
+    for src in [
+        "bset",
+        "lsrdi #2",
+        "clrd",
+        "incw ,x",
+        "tfr x,d",
+        "exg cc,a",
+        "move x,y,u",
+        "lda 1,x+",
+        "sta #2",
+    ] {
+        reject("konami2", src);
+    }
+}
+
+#[test]
+fn extended_konami_word_operations() {
+    for cpu in ["konami2ext", "052526", "053248"] {
+        check(
+            cpu,
+            "lsrdi #4\naslwa 1,y\nclrd\nincw [d,u]\ntstw $1234\nbset a,x,u\nbsetw d,x,u\nnop",
+            &[
+                0xb8, 4, 0xbf, 0x34, 1, 0xc2, 0xc7, 0xdf, 0xcb, 7, 0x12, 0x34, 0xcf, 0xd0, 0xae,
+            ],
+        );
+        reject(cpu, "bset d,x,u");
+        reject(cpu, "lsrdi $12");
+    }
+}

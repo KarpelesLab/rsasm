@@ -13,6 +13,8 @@ and select the processor with `-a`.
 | `6809` | `m6809`, `mc6809`, `6809e` | MC6809 direct page, indexed modes and S/U stacks |
 | `6309` | `hd6309`, `h6309`, `6309e` | Hitachi HD6309 extensions |
 | `turbo9` | `turbo-9` | MC6809 instructions and Turbo9 multiply/divide extensions |
+| `konami2` | `konami-2`, `052001` | Original Konami-2 arcade processor |
+| `konami2ext` | `konami-2ext`, `052526`, `053248` | Later revisions with extra word and block operations |
 
 ## Source conventions
 
@@ -102,3 +104,23 @@ table:  fdb  $2000,$2100
 
 References include the [6809 and 6309 Programmer's Reference](https://www.manualslib.com/manual/4689651/Motorola-6809.html)
 and [Turbo9 microcode](https://github.com/turbo9team/turbo9/blob/main/rtl/urtl/turbo9_urtl.asm).
+
+## Konami-2
+
+This processor has its own opcode map. `SETDP`, the S and U stack lists
+and most 6809 operand spellings still apply. The direct and extended forms
+both require postbytes. Use `[<address]` for indirect direct-page access
+and `[address]` for indirect extended access. Constant index offsets take
+one or two bytes. The processor samples PC before reading those bytes,
+so a `label,PCR` offset is relative to the byte after the postbyte.
+
+The transfer register field for D reads the whole accumulator and writes
+only B. Use `TFR D,X` and `TFR X,B`. Examples of chip-specific mnemonics
+are `SETLN #3`, `MULXY`, `DIVXB`, `BMOVE`, `MOVE` and `DBJNZ loop`.
+Later revisions also accept `LSRDI #4`, `ASLWA 1,Y`, `INCW [D,U]`,
+`BSET` and `BSETW`. For instructions with fixed registers, either omit
+them or spell them out, for example `BMOVE Y,X,U` and `BSETW D,X,U`.
+
+The opcode and addressing reference for this target is the
+[Konami CPU model in MAME](https://github.com/mamedev/mame/tree/master/src/devices/cpu/m6809).
+The two revision selectors follow the [vasm 6809 documentation](https://sun.hasenbraten.de/vasm/release/vasm.pdf).
