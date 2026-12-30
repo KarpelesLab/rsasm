@@ -108,6 +108,8 @@ impl Deployment {
             }
         });
         let compact_unwind = match cpu {
+            #[cfg(feature = "arm")]
+            Cpu::Arm => None,
             Cpu::Arm64 => Some(CompactUnwind {
                 dwarf_only: 0x0300_0000,
                 without_eh_frame: true,

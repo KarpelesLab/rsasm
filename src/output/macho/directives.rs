@@ -106,6 +106,19 @@ impl Assembler {
     /// a Mach-O object. Returns whether it was one.
     pub(crate) fn macho_directive(&mut self, text: &str, cur: &mut Cursor<'_>, span: Span) -> bool {
         match text {
+            // Darwin's named form marks a symbol without switching state.
+            // The bare directive is handled by the instruction backend.
+            #[cfg(feature = "arm")]
+            ".thumb_func"
+                if !cur.at_end()
+                    && super::Cpu::for_arch(self.target()) == Some(super::Cpu::Arm) =>
+            {
+                if let Some((name, span)) = self.expect_name(cur) {
+                    let id = self.symbols.intern(name, span);
+                    *self.macho.symbol_desc.entry(id).or_default() |= super::arm::N_ARM_THUMB_DEF;
+                }
+                true
+            }
             ".section" => self.macho_dir_section(cur, span),
             ".zerofill" => self.macho_dir_zerofill(cur, span),
             ".tbss" => self.macho_dir_tbss(cur, span),

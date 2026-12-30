@@ -24,9 +24,6 @@ and the relevant format guide before using compiler-generated input.
   `.cv_def_range` says where a local variable lives; the `.cv_fpo_*` family
   describes an i386 frame in a `DEBUG_S_FRAMEDATA` subsection of its own.
   A compiler supplies type records as data in `.debug$T`.
-- in Mach-O objects: armv7, whose relocations are a 32-bit object's with a
-  set of its own above them (`ARM_RELOC_HALF` and its relatives) and whose
-  symbols carry a mark saying which instruction set they are in.
 
 ## ISA extensions and debugging
 

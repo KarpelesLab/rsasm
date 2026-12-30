@@ -618,6 +618,15 @@ fn scatter_blx(_word: u64, v: i64) -> u64 {
     scatter_t4((v + 3) & !3, 0xc000)
 }
 
+/// The T4 encoding of an unconditional wide branch.
+pub(crate) fn bw_kind() -> FixupKind {
+    FixupKind::pcrel(4, 4)
+        .with_field(25, 2)
+        .with_reloc(reloc::THM_JUMP24)
+        .link(LinkValue::Interwork(super::IW_THUMB_JUMP))
+        .scatter(scatter_bw)
+}
+
 /// Thumb `bl label`.
 pub fn bl_kind() -> FixupKind {
     FixupKind::pcrel(4, 4)
@@ -792,11 +801,7 @@ fn branch(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
                 out.push(fixed(0xe000u16.to_le_bytes().to_vec(), e, kind, ins.span));
             }
             if want_wide(ins) {
-                let kind = FixupKind::pcrel(4, 4)
-                    .with_field(25, 2)
-                    .with_reloc(reloc::THM_JUMP24)
-                    .link(LinkValue::Interwork(super::IW_THUMB_JUMP))
-                    .scatter(scatter_bw);
+                let kind = bw_kind();
                 out.push(fixed(wide_bytes(0xf000, 0x9000), e, kind, ins.span));
             }
             if out.is_empty() {

@@ -23,7 +23,7 @@ Use `riscv32` or `riscv64` (also `rv32gc` or `rv64gc`). The narrower
 |---|---|---|
 | `elf` (default), `elf32`, `elf64` | Relocatable object with target-specific metadata | [ELF](elf.md) |
 | `coff`, `win32`, `win64` | Windows object for i386, x86-64 or ARM64 | [PE/COFF](coff.md) |
-| `macho` | Darwin object for i386, x86-64 or arm64 | [Mach-O](macho.md) |
+| `macho` | Darwin object for i386, x86-64, ARMv7, Thumb-2 or arm64 | [Mach-O](macho.md) |
 | `o65` | Relocatable 6502-family object | [o65](o65.md) |
 | `vobj` | Relocatable object for retro processors | [VOBJ](vobj.md) |
 | `bin`, `ihex` | Binary image or Intel HEX records | [Flat images](#flat-images) |

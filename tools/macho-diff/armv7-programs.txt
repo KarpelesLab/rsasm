@@ -1,0 +1,62 @@
+=== ARM and Thumb external branches and addends
+.syntax unified
+.arm
+ bl _callee
+ blx _thumb
+ beq _cond+4
+ blne _callee
+.thumb
+ nop
+ bl _callee
+ blx _arm
+ b.w _jump
+=== named thumb function
+.syntax unified
+.arm
+ bl _target
+.thumb
+ nop
+.globl _target
+.thumb_func _target
+_target:
+ bx lr
+.data
+.long _target, _target+4, _imported
+=== A32 absolute halves
+.arm
+ movw r2, :lower16:(_ext+0x1234)
+ movt r2, :upper16:(_ext+0x1234)
+ movw r3, :lower16:(_other-0x1234)
+ movt r3, :upper16:(_other-0x1234)
+=== A32 difference pairs
+.arm
+Lbase:
+ movw r0, :lower16:(_x-(Lbase+8))
+ movt r0, :upper16:(_x-(Lbase+8))
+ add r0, pc, r0
+.data
+_x:
+ .long _x-Lbase
+=== shared text and data
+.arm
+_f:
+ movw r2, :lower16:(_x+0x6800)
+ movt r2, :upper16:(_x+0x6800)
+ bx lr
+.data
+_x:
+ .byte _extern
+ .short _extern+2
+ .long _extern-4
+ .long _f-_x
+=== external ADR
+.arm
+ adr r0, _ext
+=== external literal
+.arm
+ ldr r0, _ext
+=== unsupported width
+.quad _ext
+=== undefined difference
+.arm
+ movt r1, :upper16:(_ext-.)

@@ -1,0 +1,30 @@
+=== stack frame
+.syntax unified
+.thumb
+.thumb_func _f
+_f:
+.cfi_startproc
+ push {r7, lr}
+ .cfi_def_cfa_offset 8
+ .cfi_offset lr, -4
+ .cfi_offset r7, -8
+ pop {r7, pc}
+.cfi_endproc
+=== personality, FDE and exception table
+.thumb
+_f:
+.cfi_startproc
+.cfi_personality 155, ___gxx_personality_v0
+.cfi_lsda 16, Llsda
+bx lr
+.cfi_endproc
+.section __TEXT,__gcc_except_tab
+Llsda:
+.long 0
+___gxx_personality_v0: bx lr
+=== debug line | -g
+.thumb
+.thumb_func _f
+_f:
+ nop
+ bx lr

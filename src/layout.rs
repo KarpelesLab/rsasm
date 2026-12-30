@@ -480,6 +480,11 @@ impl Assembler {
     }
 
     fn pad_section_tails(&mut self) {
+        // Mach-O aligns each section start separately. Padding the preceding
+        // section would change its last atom and any end-of-section label.
+        if self.macho_object() {
+            return;
+        }
         for si in 0..self.sections.len() {
             let s = &self.sections[si];
             // A section that ends in another backend's code is padded as
@@ -1591,6 +1596,10 @@ impl Assembler {
         else {
             return Interwork::AsWritten;
         };
+        #[cfg(feature = "arm")]
+        if self.macho_object() && self.target().elf_machine() == 40 {
+            return crate::output::macho::arm::interwork(self, p, class);
+        }
         let sym = self.symbols.get(p);
         let defined = sym.is_defined();
         let target = InterworkTarget {

@@ -60,6 +60,8 @@ x86-64-10.5|x86_64-apple-macos10.5|x86_64-apple-macos10.5|
 x86-64-10.6|x86_64-apple-macos10.6|x86_64-apple-macos10.6|
 x86-64-14|x86_64-apple-macos14.1.2|x86_64-apple-macos14.1.2|
 x86-64-darwin|x86_64-apple-darwin19|x86_64-apple-darwin19|
+armv7|armv7-apple-ios9.0|armv7-apple-ios9.0|arm|-mattr=+neon,+vfp4,+fp16
+thumbv7|thumbv7-apple-ios9.0|thumbv7-apple-ios9.0|thumb|-mattr=+neon,+vfp4,+fp16
 arm64-10.6|arm64-apple-macos10.6|arm64-apple-macos10.6|
 arm64|arm64-apple-macos|arm64-apple-macos|aarch64|-mattr=+v9.5a,+sve2,+sve2p1,+sve2-aes,+sve2-sha3,+sve2-sm4,+sve2-bitperm,+sve-aes2,+sve-b16b16,+sve-bfscale,+sve-f16f32mm,+crypto,+dotprod,+i8mm,+fullfp16,+bf16,+lse,+lse128,+lsui,+rcpc,+rand,+mte,+pauth,+fp16fml,+flagm,+sb,+ssbs,+predres,+ls64,+f64mm,+f32mm,+jsconv,+complxnum,+rcpc3,+cssc,+the,+d128,+lut,+faminmax,+fp8,+fp8fma,+fp8dot2,+fp8dot4,+sme,+sme2,+sme2p1,+lsfe,+lscp,+mops,+mops-go,+cmpbr,+sve2p2,+sve2p3,+gcs,+ite,+tev,+poe2
 "
@@ -87,6 +89,12 @@ skipped=0
 
 compare() { # arch, rsasm target, triple, flags, name, source, case flag
   local arch=$1 target=$2 triple=$3 flags=$4 name=$5 src=$6 flag=${7-} m r d mcflag
+  # LLVM only accepts ARM .arch in ELF. Keep these multi-architecture
+  # programs in mc-diff where the directive can actually be exercised.
+  if [[ ( "$arch" = armv7 || "$arch" = thumbv7 ) && "$src" = ".arch "* ]]; then
+    skipped=$((skipped + 1))
+    return
+  fi
   d=$(mktemp -d)
   printf '%s\n' "$src" > "$d/in.s"
   case "$flag" in
@@ -99,20 +107,30 @@ compare() { # arch, rsasm target, triple, flags, name, source, case flag
   # way, since `-g` puts the file's name and the directory in the unit.
   if (cd "$d" && llvm-mc -triple="$triple" $flags $mcflag -filetype=obj -o m.o in.s) 2> "$d/merr"
   then
-    m=$("$here/canon.sh" "$d/m.o")
+    m=accepted
   else
     m="refused"
   fi
   if (cd "$d" && "$rsasm" -a "$target" $flag -o r.o in.s) 2> "$d/rerr"; then
-    r=$("$here/canon.sh" "$d/r.o")
+    r=accepted
   else
     r="refused"
   fi
+  # Most successful pairs are identical. Avoid starting four LLVM tools
+  # per case unless there is an actual difference to interpret.
+  if [ "$m" = accepted ] && [ "$r" = accepted ]; then
+    if cmp -s "$d/m.o" "$d/r.o"; then
+      pass=$((pass + 1))
+      identical=$((identical + 1))
+      rm -rf "$d"
+      return
+    fi
+    m=$("$here/canon.sh" "$d/m.o") || exit 1
+    r=$("$here/canon.sh" "$d/r.o") || exit 1
+  fi
   if [ "$m" = "$r" ]; then
     pass=$((pass + 1))
-    if [ "$m" != refused ] && cmp -s "$d/m.o" "$d/r.o"; then
-      identical=$((identical + 1))
-    elif [ "$m" != refused ] && [ -n "${MACHO_DIFF_BYTES:-}" ]; then
+    if [ "$m" != refused ] && [ -n "${MACHO_DIFF_BYTES:-}" ]; then
       echo "### [$arch] $name (equal, but not byte for byte)"
     fi
   else
@@ -205,5 +223,5 @@ if [ -z "$wanted" ] || [[ " $wanted " == *" deployment "* ]]; then
 fi
 
 echo "--- $pass matched, $fail differed ($identical of the objects byte for byte)"
-[ "$skipped" -gt 0 ] && echo "    $skipped lines of the shared corpora skipped; see <arch>-skip.txt"
+[ "$skipped" -gt 0 ] && echo "    $skipped shared cases skipped (.arch programs on ARM and lines in <arch>-skip.txt)"
 [ "$fail" -eq 0 ]

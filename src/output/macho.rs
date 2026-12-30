@@ -1,4 +1,4 @@
-//! Mach-O relocatable object output (`MH_OBJECT`), for x86-64, i386 and
+//! Mach-O relocatable object output (`MH_OBJECT`), for x86-64, i386, ARMv7 and
 //! arm64.
 //!
 //! Mach-O is not ELF with other numbers. Three things about it shape both
@@ -48,6 +48,8 @@
 //! frame table. The machine and deployment target decide when the linker
 //! reads one. See `CompactUnwind` and `Deployment`.
 
+#[cfg(feature = "arm")]
+pub(crate) mod arm;
 mod deployment;
 mod directives;
 mod relocations;
@@ -73,7 +75,8 @@ const CPU_TYPE_X86: u32 = 7;
 const CPU_TYPE_X86_64: u32 = CPU_ARCH_ABI64 | CPU_TYPE_X86;
 const CPU_SUBTYPE_I386_ALL: u32 = 3;
 const CPU_SUBTYPE_X86_64_ALL: u32 = 3;
-const CPU_TYPE_ARM64: u32 = 0x0100_000c;
+const CPU_TYPE_ARM: u32 = 12;
+const CPU_TYPE_ARM64: u32 = CPU_ARCH_ABI64 | CPU_TYPE_ARM;
 const CPU_SUBTYPE_ARM64_ALL: u32 = 0;
 
 const LC_SYMTAB: u32 = 0x2;
@@ -174,9 +177,8 @@ mod x86_64_reloc {
     pub(crate) const TLV: u8 = 9;
 }
 
-/// The relocation types a 32-bit Mach-O object has, which are the same on
-/// every machine: `<mach-o/reloc.h>`'s `GENERIC_RELOC_*`. A machine adds its
-/// own above them.
+/// From `<mach-o/reloc.h>`. ARM shares the first three types with i386
+/// and assigns the remaining values in `<mach-o/arm/reloc.h>`.
 mod generic_reloc {
     pub(crate) const VANILLA: u8 = 0;
     pub(crate) const PAIR: u8 = 1;
@@ -204,6 +206,8 @@ mod arm64_reloc {
 pub(crate) enum Cpu {
     X86_64,
     I386,
+    #[cfg(feature = "arm")]
+    Arm,
     Arm64,
 }
 
@@ -212,6 +216,8 @@ impl Cpu {
     pub(crate) fn for_arch(arch: &dyn crate::arch::Architecture) -> Option<Cpu> {
         match arch.elf_machine() {
             3 => Some(Cpu::I386),
+            #[cfg(feature = "arm")]
+            40 => Some(Cpu::Arm),
             62 => Some(Cpu::X86_64),
             183 => Some(Cpu::Arm64),
             _ => None,
@@ -222,6 +228,8 @@ impl Cpu {
         match self {
             Cpu::X86_64 => (CPU_TYPE_X86_64, CPU_SUBTYPE_X86_64_ALL),
             Cpu::I386 => (CPU_TYPE_X86, CPU_SUBTYPE_I386_ALL),
+            #[cfg(feature = "arm")]
+            Cpu::Arm => (CPU_TYPE_ARM, arm::CPU_SUBTYPE_ARM_V7),
             Cpu::Arm64 => (CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL),
         }
     }
@@ -230,7 +238,7 @@ impl Cpu {
     /// section records and symbol table entries are all wider, and whose
     /// file is padded to eight bytes rather than four.
     fn wide(self) -> bool {
-        self != Cpu::I386
+        matches!(self, Cpu::X86_64 | Cpu::Arm64)
     }
 
     /// Whether the machine relocates with Mach-O's generic relocations,
@@ -259,14 +267,13 @@ impl Cpu {
         self == Cpu::Arm64
     }
 
-    /// Whether the writer works out an FDE's `initial_location` itself rather
-    /// than leaving the frame table a relocation.
+    /// Whether the writer computes an FDE's `initial_location` from the
+    /// final addresses, including the ARMv7 difference relocation pair.
     ///
     /// Every section of the object has an address here, so the distance from
     /// the field to the function is a number on x86, where llvm-mc writes one
-    /// too. On arm64, where every relocation has to be external, llvm-mc
-    /// writes the difference of the function and the field, which is a
-    /// `SUBTRACTOR` pair.
+    /// too. Arm describes this distance with a relocation pair, SECTDIFF
+    /// on ARMv7 and SUBTRACTOR on arm64.
     pub(crate) fn resolves_frame_address(self) -> bool {
         self != Cpu::Arm64
     }
@@ -649,6 +656,8 @@ pub(crate) fn reloc_type(cpu: Cpu, r: &Relocation) -> Option<u8> {
             RelocClass::SignExtended if d.subtrahend.is_some() => generic_reloc::VANILLA,
             _ => return None,
         }),
+        #[cfg(feature = "arm")]
+        Cpu::Arm => arm::reloc_type(r),
         Cpu::Arm64 => Some(match d.class {
             RelocClass::Branch if d.size == 4 => arm64_reloc::BRANCH26,
             RelocClass::Page => arm64_reloc::PAGE21,
@@ -674,6 +683,8 @@ fn entry_pcrel(cpu: Cpu, ty: u8, r: &Relocation) -> bool {
         // same operator written as a difference from the PIC base does, and
         // the writer sets that entry's bit where it makes the entry.
         Cpu::I386 if ty == generic_reloc::TLV => false,
+        #[cfg(feature = "arm")]
+        Cpu::Arm => r.desc.pcrel,
         Cpu::I386 => r.desc.pcrel,
         Cpu::Arm64 => match ty {
             arm64_reloc::BRANCH26
@@ -703,6 +714,8 @@ enum AddendPlace {
 
 fn addend_place(cpu: Cpu, ty: u8) -> AddendPlace {
     match (cpu, ty) {
+        #[cfg(feature = "arm")]
+        (Cpu::Arm, _) => AddendPlace::Field,
         (Cpu::X86_64 | Cpu::I386, _) => AddendPlace::Field,
         (Cpu::Arm64, arm64_reloc::BRANCH26 | arm64_reloc::PAGE21 | arm64_reloc::PAGEOFF12) => {
             AddendPlace::Entry
@@ -1095,7 +1108,7 @@ impl Places {
 pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     let cpu = Cpu::for_arch(asm.target()).ok_or_else(|| {
         OutputError::Unsupported(format!(
-            "Mach-O output has no machine for `{}`; only x86-64, i386 and arm64 have one",
+            "Mach-O output has no machine for `{}`; only x86-64, i386, ARMv7 and arm64 have one",
             asm.target().name()
         ))
     })?;
@@ -1129,6 +1142,12 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         .iter()
         .map(|r| {
             let a = name_target(asm, cpu, r.symbol, r, &mut visible, true);
+            #[cfg(feature = "arm")]
+            let a = if cpu == Cpu::Arm {
+                arm::branch_target(asm, &places, r, a, &mut visible)
+            } else {
+                a
+            };
             let b = r
                 .desc
                 .subtrahend
@@ -1164,12 +1183,21 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             let here = places.addr[si] as i64 + r.offset as i64;
             let target = r.symbol.map_or(0, |t| places.symbol(asm, t)) + r.addend;
             let value = if r.desc.pcrel { target - here } else { target };
+            #[cfg(feature = "arm")]
+            if cpu == Cpu::Arm && r.desc.pcrel {
+                arm::frame_difference(&mut secs[si], r, target - r.addend, here)?;
+            }
             write_field(&mut secs[si], r, value);
             continue;
         }
         let ty = reloc_type(cpu, r).ok_or_else(|| {
             OutputError::Unsupported("a reference here has no Mach-O relocation".into())
         })?;
+        #[cfg(feature = "arm")]
+        if cpu == Cpu::Arm && ty != generic_reloc::VANILLA {
+            arm::instruction(asm, &places, &mut secs[si], r, ty, number(a)?)?;
+            continue;
+        }
         let length = match r.desc.size {
             1 => 0,
             2 => 1,
@@ -1179,11 +1207,18 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         let address = r.offset as u32;
         let here = places.addr[si] as i64 + r.offset as i64;
         let target = r.symbol.map_or(0, |t| places.symbol(asm, t)) + r.addend;
+        #[cfg(feature = "arm")]
+        let target =
+            if cpu == Cpu::Arm && matches!(a, Named::Section(_)) && arm::thumb_pointer(asm, r) {
+                target | 1
+            } else {
+                target
+            };
         // A 32-bit `@TLVP` names the descriptor and nothing else. Written
         // as a difference from the PIC base, which is how
         // position-independent code reaches it, the distance from that base
         // is left in the field and the base is not named at all.
-        if cpu.generic_relocs()
+        if cpu == Cpu::I386
             && ty == generic_reloc::TLV
             && let Some(sub) = r.desc.subtrahend
         {
@@ -1234,7 +1269,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                     // did, by whether the symbol added is a global one.
                     let global =
                         asm.symbols.get(r.symbol.expect("named")).binding != Binding::Local;
-                    if global {
+                    if cpu != Cpu::I386 || global {
                         generic_reloc::SECTDIFF
                     } else {
                         generic_reloc::LOCAL_SECTDIFF
@@ -1277,7 +1312,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                     Cpu::X86_64 => x86_64_reloc::SUBTRACTOR,
                     Cpu::Arm64 => arm64_reloc::SUBTRACTOR,
                     // Handled above, by a scattered record.
-                    Cpu::I386 => unreachable!("a 32-bit difference is scattered"),
+                    _ => unreachable!("a 32-bit difference is scattered"),
                 };
                 entries.push(Entry {
                     address,
@@ -1563,7 +1598,7 @@ fn name_target(
             Named::Symbol(target)
         }
         // A generic relocation answered above.
-        Cpu::X86_64 | Cpu::I386 => Named::Section(section),
+        _ => Named::Section(section),
     }
 }
 
@@ -1643,7 +1678,14 @@ fn collect_symbols<'a>(
         if !sym.is_defined() && !sym.used && !indirect.contains_key(&id) {
             continue;
         }
-        let desc = asm.macho.desc(id)
+        let desc = asm.macho.desc(id);
+        #[cfg(feature = "arm")]
+        let desc = if cpu == Cpu::Arm && crate::arch::arm::thumb_is_func(sym.target_flags, sym.ty) {
+            desc | arm::N_ARM_THUMB_DEF
+        } else {
+            desc
+        };
+        let desc = desc
             | if indirect.get(&id) == Some(&true) {
                 REFERENCE_FLAG_UNDEFINED_LAZY
             } else {

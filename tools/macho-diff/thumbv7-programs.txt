@@ -1,0 +1,63 @@
+=== non-lazy data pointer and call
+.ios_version_min 9, 0
+.syntax unified
+.section __TEXT,__text,regular,pure_instructions
+.globl _f
+.p2align 1
+.code 16
+.thumb_func _f
+_f:
+ push {r4, r7, lr}
+ add r7, sp, #4
+ mov r4, r0
+ movw r0, :lower16:(L_x$non_lazy_ptr-(LPC0_0+4))
+ movt r0, :upper16:(L_x$non_lazy_ptr-(LPC0_0+4))
+LPC0_0:
+ add r0, pc
+ ldr r0, [r0]
+ ldr r0, [r0]
+ bl _g
+ add r0, r4
+ pop {r4, r7, pc}
+.section __DATA,__nl_symbol_ptr,non_lazy_symbol_pointers
+.p2align 2, 0x0
+L_x$non_lazy_ptr:
+ .indirect_symbol _x
+ .long 0
+.subsections_via_symbols
+=== thumb absolute halves
+.thumb
+ movw r0, :lower16:(_ext+0x1234)
+ movt r0, :upper16:(_ext+0x1234)
+ movw r9, :lower16:(_far-0x1234)
+ movt r9, :upper16:(_far-0x1234)
+=== interleaved function entries
+.thumb
+.globl _foo
+.thumb_func _foo
+_foo:
+ bl _ext
+ bx lr
+.thumb_func _bar
+_bar:
+ b.w _foo
+.subsections_via_symbols
+=== narrow local branch
+.thumb
+ b.n Ldone
+ nop
+Ldone:
+ bx lr
+=== nonrelocatable conditional branch
+.thumb
+ beq.w _ext
+=== negative section delta and split address
+.data
+_dest:
+ .long 0
+.text
+.thumb
+ movw r3, :lower16:(_dest-(Lpc+24))
+ movt r3, :upper16:(_dest-(Lpc+24))
+Lpc:
+ add r3, pc

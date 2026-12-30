@@ -3,10 +3,11 @@
 [Documentation](README.md) · [Project overview](../README.md)
 
 `-f macho`, or a target triple for Darwin in `-a`, writes an `MH_OBJECT` for
-x86-64, i386 or arm64:
+x86-64, i386, ARMv7 or arm64. For example, assemble for macOS or iOS with
 
 ```console
 $ rsasm -a arm64-apple-macos -o hello.o hello.s
+$ rsasm -a thumbv7-apple-ios9.0 -o legacy.o legacy.s
 ```
 
 The source is Darwin's assembly, as llvm-mc reads it for those triples:
@@ -112,6 +113,46 @@ directive, a fixed distance apart there, already defined. Where Mach-O has no
 relocation for something ELF can express — `adr` or a conditional branch to
 another atom, a 32-bit absolute address on x86-64, a page reference without
 `@PAGE` — the reference is refused, as llvm-mc refuses it.
+
+## ARMv7 and Thumb
+
+`-a armv7-apple-ios9.0` starts in ARM state. `-a thumbv7-apple-ios9.0`
+starts in Thumb state. Both produce a 32-bit `CPU_SUBTYPE_ARM_V7` object.
+Use `.arm` and `.thumb` to align the section and switch instruction sets.
+`.code 32` and `.code 16` change state without adding padding. The named
+form `.thumb_func _f` marks a symbol and leaves the current mode alone.
+
+```asm
+.syntax unified
+.thumb
+.globl _f
+.thumb_func _f
+_f:
+    movw r0, :lower16:(_value-(Lpc+4))
+    movt r0, :upper16:(_value-(Lpc+4))
+Lpc:
+    add r0, pc
+    bx lr
+.data
+.p2align 2
+_value:
+    .long 42
+```
+
+The symbol table holds the even address of `_f` with `N_ARM_THUMB_DEF`.
+A pointer to this global function carries bit zero. Branch displacements
+exclude it. `ARM_RELOC_BR24` and `ARM_THUMB_RELOC_BR22` allow the linker to
+choose a call that changes state. An explicitly narrow Thumb branch or a
+conditional Thumb branch must resolve within the assembler. rsasm rejects
+`b.n _external` even when another assembler silently widens it.
+
+Each `movw` or `movt` relocation carries a following `PAIR`. That pair
+preserves the other half of the 32-bit value, including carries and sign
+bits. A difference such as the one above uses `ARM_RELOC_HALF_SECTDIFF`.
+Both symbols must be defined in this object. The 24-bit section offset
+limit on scattered relocations applies. Literal pools are recorded in
+`LC_DATA_IN_CODE` and CFI produces `__TEXT,__eh_frame` with paired address
+differences.
 
 ## Deployment targets
 

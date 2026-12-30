@@ -249,7 +249,7 @@ const DATA_SUFFIXES: &[&str] = &[
 const BRANCH_SUFFIXES: &[&str] = &["plt", "tlscall"];
 
 /// Label flag: defined in Thumb code.
-const LABEL_THUMB: u8 = 1;
+pub(crate) const LABEL_THUMB: u8 = 1;
 /// Label flag: named by `.thumb_func`.
 const LABEL_THUMB_FUNC: u8 = 2;
 
@@ -622,13 +622,18 @@ impl Architecture for Arm {
 
     /// llvm-mc's conventions, as for every ARM encoding, in either
     /// instruction set.
-    fn dwarf(&self, _state: &ArchState, _format: crate::output::Format) -> DwarfTarget {
+    fn dwarf(&self, _state: &ArchState, format: crate::output::Format) -> DwarfTarget {
         DwarfTarget {
             cfi: Some(CfiTarget {
                 data_align: -4,
                 ra_column: 14,
                 initial: vec![cfi::Insn::DefCfa(13, 0)],
-                fde_encoding: 0x1b,
+                // Darwin encodes a PC-relative pointer of native width.
+                fde_encoding: if format == crate::output::Format::MachO {
+                    0x10
+                } else {
+                    0x1b
+                },
                 eh_frame_align: 4,
                 cie_version: 1,
             }),
@@ -1020,19 +1025,19 @@ impl Architecture for Arm {
                 true
             }
             ".arm" | ".code32" => {
-                set_mode(cx, false, cur.peek().span);
+                set_mode(cx, false, name == ".arm", cur.peek().span);
                 true
             }
             ".thumb" | ".code16" => {
-                set_mode(cx, true, cur.peek().span);
+                set_mode(cx, true, name == ".thumb", cur.peek().span);
                 true
             }
             ".code" => {
                 // `.code 16` / `.code 32`, the spelling ARM sources use.
                 let span = cur.peek().span;
                 match cur.peek().kind {
-                    TokKind::Int(16) => set_mode(cx, true, span),
-                    TokKind::Int(32) => set_mode(cx, false, span),
+                    TokKind::Int(16) => set_mode(cx, true, false, span),
+                    TokKind::Int(32) => set_mode(cx, false, false, span),
                     _ => {
                         let span = cur.peek().span;
                         cx.error(span, "`.code` expects 16 or 32");
@@ -1049,7 +1054,7 @@ impl Architecture for Arm {
             // The label after `.thumb_func` is a Thumb function; see
             // `label_flags`. The directive also switches to Thumb.
             ".thumb_func" => {
-                set_mode(cx, true, cur.peek().span);
+                set_mode(cx, true, false, cur.peek().span);
                 cx.state.private |= PENDING_THUMB_FUNC;
                 true
             }
@@ -1258,8 +1263,9 @@ fn tls_descseq(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>) {
 ///
 /// An `it` block the assembler made up also ends here; see
 /// [`thumb::close_implicit_it`].
-fn set_mode(cx: &mut AsmCtx<'_>, thumb: bool, span: crate::source::Span) {
-    if (cx.state.bits == THUMB_BITS) == thumb {
+fn set_mode(cx: &mut AsmCtx<'_>, thumb: bool, align_mode: bool, span: crate::source::Span) {
+    let darwin = cx.format == crate::output::Format::MachO;
+    if !darwin && (cx.state.bits == THUMB_BITS) == thumb {
         return;
     }
     // GNU as's `opcode_select` refuses the switch where the target has no
@@ -1277,10 +1283,21 @@ fn set_mode(cx: &mut AsmCtx<'_>, thumb: bool, span: crate::source::Span) {
     }
     thumb::close_implicit_it(cx.state);
     cx.state.bits = if thumb { THUMB_BITS } else { 32 };
-    if !thumb {
-        cx.requests.push(Request::AlignZero(4));
+    if darwin {
+        // Darwin's .arm and .thumb align the new instruction stream.
+        // .code and the function marker change state without adding padding.
+        if !align_mode {
+            return;
+        }
+        let align = if thumb { 2 } else { 4 };
+        cx.requests.push(Request::AlignZero(align));
+        cx.requests.push(Request::RecordAlign(align));
+    } else {
+        if !thumb {
+            cx.requests.push(Request::AlignZero(4));
+        }
+        cx.requests.push(Request::RecordAlign(2));
     }
-    cx.requests.push(Request::RecordAlign(2));
 }
 
 /// True if `name` is an ARM register, for callers that need to avoid treating

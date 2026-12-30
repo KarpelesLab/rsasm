@@ -1,4 +1,4 @@
-//! Mach-O objects, compared byte for byte with llvm-mc's.
+//! Mach-O objects, checked against Apple headers and llvm-mc fixtures.
 //!
 //! Every hex fixture below is what `llvm-mc 22 -filetype=obj` wrote for
 //! the same source with the triple named in the test, dumped as hex; none was
@@ -1522,5 +1522,152 @@ fn symbols_share_string_table_suffixes() {
     for (i, offset) in [6u32, 1, 2].into_iter().enumerate() {
         let at = nlist + i * 16;
         assert_eq!(&bytes[at..at + 4], &offset.to_le_bytes());
+    }
+}
+
+/// Check the bit fields directly against Apple's mach-o/arm/reloc.h.
+/// In particular, both halves of a 32-bit addend survive the split.
+#[cfg(feature = "arm")]
+mod armv7 {
+    use super::macho_for;
+
+    const TEXT: usize = 28 + 56; // mach_header and segment_command
+    const DATA: usize = TEXT + 68;
+
+    fn word(bytes: &[u8], pos: usize) -> u32 {
+        u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap())
+    }
+
+    fn field(bytes: &[u8], section: usize, offset: usize) -> u32 {
+        word(bytes, word(bytes, section + 40) as usize + offset)
+    }
+
+    fn reloc(bytes: &[u8], section: usize, index: usize) -> (u32, u32) {
+        assert!(index < word(bytes, section + 52) as usize);
+        let at = word(bytes, section + 48) as usize + index * 8;
+        (word(bytes, at), word(bytes, at + 4))
+    }
+
+    #[test]
+    fn split_addends_keep_each_instruction_and_the_complementary_half() {
+        let bytes = macho_for(
+            "armv7",
+            "
+            .arm
+            movw r2, :lower16:(_ext+0x12348765)
+            movt r2, :upper16:(_ext+0x12348765)
+            .thumb
+            movw r9, :lower16:(_ext-0x123456)
+            movt r9, :upper16:(_ext-0x123456)
+        ",
+        )
+        .unwrap();
+        assert_eq!(word(&bytes, 0), 0xfeed_face);
+        assert_eq!((word(&bytes, 4), word(&bytes, 8)), (12, 9));
+        assert_eq!(field(&bytes, TEXT, 0), 0xe308_2765);
+        assert_eq!(field(&bytes, TEXT, 4), 0xe341_2234);
+        // T32 imm4:i:imm3:imm8, with the low halfword stored first.
+        let thumb_immediate = |offset| {
+            let w = field(&bytes, TEXT, offset);
+            assert_eq!((w >> 24) & 15, 9);
+            ((w & 15) << 12) | ((w & 0x400) << 1) | ((w >> 20) & 0x700) | ((w >> 16) & 255)
+        };
+        assert_eq!(thumb_immediate(8), 0xcbaa);
+        assert_eq!(thumb_immediate(12), 0xffed);
+        assert_eq!(word(&bytes, TEXT + 52), 8);
+        for (length, other) in [0x1234, 0x8765, 0xffed, 0xcbaa].into_iter().enumerate() {
+            let i = 6 - length * 2;
+            let len = (length as u32) << 25;
+            assert_eq!(
+                reloc(&bytes, TEXT, i),
+                (4 * length as u32, 0x8800_0000 | len)
+            );
+            assert_eq!(reloc(&bytes, TEXT, i + 1), (other, 0x10ff_ffff | len));
+        }
+    }
+
+    #[test]
+    fn scattered_difference_records_name_both_addresses() {
+        let bytes = macho_for(
+            "thumbv7",
+            "
+            .thumb
+            Lhere:
+            movw r1, :lower16:(_d-(Lhere+12))
+            movt r1, :upper16:(_d-(Lhere+12))
+            .data
+            _d: .long Lhere-_d
+        ",
+        )
+        .unwrap();
+        // Text occupies bytes 0..8. The split difference is 8-12 = -4.
+        assert_eq!(reloc(&bytes, TEXT, 0), (0xb900_0004, 8));
+        assert_eq!(reloc(&bytes, TEXT, 1), (0xb100_fffc, 0));
+        assert_eq!(reloc(&bytes, TEXT, 2), (0xa900_0000, 8));
+        assert_eq!(reloc(&bytes, TEXT, 3), (0xa100_ffff, 0));
+        assert_eq!(field(&bytes, DATA, 0), (-8_i32) as u32);
+        assert_eq!(reloc(&bytes, DATA, 0), (0xa200_0000, 0));
+        assert_eq!(reloc(&bytes, DATA, 1), (0xa100_0000, 8));
+    }
+
+    #[test]
+    fn branch_pc_bias_and_thumb_function_addresses() {
+        let bytes = macho_for(
+            "armv7",
+            "
+            .arm
+            bl _thumb
+            .thumb
+            nop
+            .globl _thumb
+            .thumb_func _thumb
+            _thumb:
+            blx _external
+            bl _arm
+            .arm
+            _arm: bx lr
+            .data
+            .long _thumb
+        ",
+        )
+        .unwrap();
+        // The first call reaches an address congruent to 2 mod 4. The linker
+        // must see the symbol and be able to select BLX.
+        assert_eq!(field(&bytes, TEXT, 0), 0xebff_fffe);
+        assert_eq!(reloc(&bytes, TEXT, 2).1 >> 24, 0x5d);
+        // The Thumb BLX at byte 6 is relative to Align(PC,4) = 8.
+        assert_eq!(field(&bytes, TEXT, 6), 0xeffc_f7ff);
+        assert_eq!(reloc(&bytes, TEXT, 1).1 >> 24, 0x6d);
+        assert_eq!(reloc(&bytes, TEXT, 0).1 >> 24, 0x65);
+        assert_eq!(field(&bytes, DATA, 0), 7);
+        let symtab = 28 + word(&bytes, 32) as usize;
+        assert_eq!(word(&bytes, symtab), 2);
+        let thumb = word(&bytes, symtab + 8) as usize + 12;
+        assert_eq!(word(&bytes, thumb + 4) >> 16, 8);
+        assert_eq!(word(&bytes, thumb + 8), 6);
+    }
+
+    #[test]
+    fn thumb_branch_to_the_current_instruction_stays_narrow() {
+        let bytes = macho_for("thumbv7", "b.n .\nb.n .+4").unwrap();
+        assert_eq!(field(&bytes, TEXT, 0), 0xe000_e7fe);
+        assert_eq!(word(&bytes, TEXT + 52), 0);
+    }
+
+    #[test]
+    fn reject_fields_without_a_linker_representation() {
+        for src in [
+            ".quad _ext",
+            ".arm\nadr r0, _ext",
+            ".arm\nldr r1, _ext",
+            ".thumb\nb.n _ext",
+            ".thumb\nbeq.w _ext",
+            ".arm\nmovt r1, :upper16:(_ext-.)",
+            ".thumb\nmovw r1, :lower16:(_ext+0x100000000)",
+            ".arm\nbl _ext+1",
+            ".thumb\nblx _ext+2",
+        ] {
+            assert!(macho_for("armv7", src).is_err(), "accepted {src}");
+        }
     }
 }

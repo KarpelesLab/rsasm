@@ -302,9 +302,31 @@ impl Assembler {
         let Some(requests) = self.literal_pools.remove(&self.cur) else {
             return;
         };
+        // In Darwin ARM code the literal pool, including its leading
+        // alignment bytes, is a single LC_DATA_IN_CODE range. An explicit
+        // data region in the source already covers the pool.
+        let data = self.macho_object()
+            && self.target().elf_machine() == 40
+            && !self
+                .macho
+                .data_regions
+                .last()
+                .is_some_and(|r| r.end.is_none());
+        let start = data.then(|| self.anon_label(span));
         match self.arch.literal_pool() {
             LiteralPool::ByWidth => self.flush_literals_by_width(requests, span),
             LiteralPool::Slots => self.flush_literal_slots(requests, span),
+        }
+        if let Some(start) = start {
+            let end = self.anon_label(span);
+            self.macho
+                .data_regions
+                .push(crate::output::macho::DataRegion {
+                    start,
+                    end: Some(end),
+                    kind: 1,
+                    span,
+                });
         }
     }
 

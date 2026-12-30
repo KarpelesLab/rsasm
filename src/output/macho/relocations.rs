@@ -169,6 +169,11 @@ impl Assembler {
         // A symbol an FDE points at is a value the writer works out itself on
         // x86-64, as long as this object defines it; one it does not define is
         // an ordinary reference.
+        #[cfg(feature = "arm")]
+        if cpu == Some(super::Cpu::Arm) && desc.class == RelocClass::Got && kind.pcrel {
+            // The CIE personality field on ARMv7 also uses a SECTDIFF.
+            desc.class = RelocClass::FrameSymbol;
+        }
         let resolved = desc.class == RelocClass::FrameSymbol
             && cpu.is_some_and(super::Cpu::resolves_frame_address)
             && v.plus.is_some_and(|s| self.symbols.get(s).is_defined());
