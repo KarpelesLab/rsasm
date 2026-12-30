@@ -688,7 +688,7 @@ impl Encoder<'_, '_> {
                 self.install(p, v);
                 Some(())
             }
-            b'0' | b'1' | b'2' => {
+            b'0'..=b'2' => {
                 let v = match op.mode {
                     Mode::Ctl(rid::CAL) => 4,
                     Mode::Ctl(rid::VAL) => 5,
