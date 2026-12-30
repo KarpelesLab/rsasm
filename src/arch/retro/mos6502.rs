@@ -77,7 +77,17 @@ pub enum Mode {
     IndX,
     IndY,
     Rel,
+    Rel16,
+    Stack,
+    StackY,
+    Long,
+    LongX,
+    LongInd,
+    LongIndY,
+    AbsLongInd,
 }
+
+pub(super) mod wdc;
 
 use Mode::*;
 
@@ -86,8 +96,10 @@ impl Mode {
     pub fn operand_len(self) -> usize {
         match self {
             Imp | Acc => 0,
-            Imm | Zp | ZpX | ZpY | ZpInd | IndX | IndY | Rel => 1,
-            Abs | AbsX | AbsY | Ind | AbsIndX => 2,
+            Imm | Zp | ZpX | ZpY | ZpInd | IndX | IndY | Rel | Stack | StackY | LongInd
+            | LongIndY => 1,
+            Abs | AbsX | AbsY | Ind | AbsIndX | Rel16 | AbsLongInd => 2,
+            Long | LongX => 3,
         }
     }
 
@@ -109,6 +121,14 @@ impl Mode {
             IndX => "(indirect,X)",
             IndY => "(indirect),Y",
             Rel => "relative",
+            Rel16 => "long relative",
+            Stack => "stack relative",
+            StackY => "(stack relative),Y",
+            Long => "long",
+            LongX => "long,X",
+            LongInd => "[direct page]",
+            LongIndY => "[direct page],Y",
+            AbsLongInd => "[absolute]",
         }
     }
 }
@@ -118,6 +138,7 @@ impl Mode {
 enum Size {
     ZeroPage,
     Absolute,
+    Far,
 }
 
 /// The index register an operand was suffixed with.
@@ -288,6 +309,7 @@ pub fn is_mnemonic(name: &str) -> bool {
 pub(super) fn has_mnemonic(cpu: Retro, name: &str) -> bool {
     !forms(cpu, name).is_empty()
         || bit_operation(cpu, name).is_some()
+        || (matches!(cpu, W802 | W816) && matches!(name, "mvn" | "mvp"))
         || (cpu == HuC6280 && (name == "tst" || transfer(name).is_some()))
 }
 
@@ -313,7 +335,12 @@ fn forms(cpu: Retro, mnemonic: &str) -> Vec<(Mode, u8)> {
             add(&[("bra", Rel, 0x12), ("sac", Imm, 0x32), ("sir", Imm, 0x42)]);
             return out;
         }
-        C02 => add(&[("wai", Imp, 0xcb), ("stp", Imp, 0xdb)]),
+        C02 | W802 | W816 => {
+            add(&[("wai", Imp, 0xcb), ("stp", Imp, 0xdb)]);
+            if cpu != C02 {
+                add(wdc::ROWS);
+            }
+        }
         HuC6280 => add(&[
             ("sxy", Imp, 0x02),
             ("st0", Imm, 0x03),
@@ -358,7 +385,18 @@ fn forms(cpu: Retro, mnemonic: &str) -> Vec<(Mode, u8)> {
         ("plx", Imp, 0xfa),
     ]);
     if let Some(row) = G1_OPS.iter().position(|n| *n == mnemonic) {
-        out.push((ZpInd, 0x12 | (row as u8) << 5));
+        let base = (row as u8) << 5;
+        out.push((ZpInd, 0x12 | base));
+        if matches!(cpu, W802 | W816) {
+            out.extend([
+                (Stack, base | 3),
+                (LongInd, base | 7),
+                (Long, base | 0x0f),
+                (StackY, base | 0x13),
+                (LongIndY, base | 0x17),
+                (LongX, base | 0x1f),
+            ]);
+        }
     }
     out
 }
@@ -416,13 +454,23 @@ fn size_prefix<'t>(
     {
         Some("z" | "zp" | "zeropage") => Size::ZeroPage,
         Some("a" | "abs" | "absolute") => Size::Absolute,
+        Some("f" | "far") => Size::Far,
         _ => return (None, toks),
     };
-    if opcode_for(forms, Mode::Rel).is_some() {
+    if forms.iter().any(|(m, _)| matches!(m, Rel | Rel16)) {
         cx.error(span, "a branch target has no address size to name");
         return (None, rest);
     }
     (Some(size), rest)
+}
+
+fn brackets(tokens: &[crate::lexer::Token]) -> Option<&[crate::lexer::Token]> {
+    match tokens {
+        [l, inner @ .., r] if l.is_punct(Punct::LBracket) && r.is_punct(Punct::RBracket) => {
+            Some(inner)
+        }
+        _ => None,
+    }
 }
 
 fn parse_operand(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, forms: &[(Mode, u8)]) -> Option<Arg> {
@@ -451,6 +499,14 @@ fn parse_operand(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, forms: &[(Mode, u8
             {
                 let e = common::expr_of(cx, after, span)?;
                 return Some(Arg::Imm(e, span));
+            }
+            if let Some(inner) = brackets(part) {
+                let mode = if opcode_for(forms, AbsLongInd).is_some() {
+                    AbsLongInd
+                } else {
+                    LongInd
+                };
+                return Some(Arg::Indirect(common::expr_of(cx, inner, span)?, mode, span));
             }
             if common::parenthesised(part) {
                 let inner = common::inside_parens(part);
@@ -502,6 +558,11 @@ fn parse_operand(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, forms: &[(Mode, u8
         [base, idx] => {
             let (base, idx) = (*base, *idx);
             let span = common::span_of(base, whole).to(common::span_of(idx, whole));
+            if opcode_for(forms, Stack).is_some()
+                && matches!(common::sole_ident(cx, idx).as_deref(), Some("s" | "sp"))
+            {
+                return Some(Arg::Indirect(common::expr_of(cx, base, span)?, Stack, span));
+            }
             let Some(index) = parse_index(cx, idx) else {
                 cx.error(
                     common::span_of(idx, whole),
@@ -509,12 +570,35 @@ fn parse_operand(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, forms: &[(Mode, u8
                 );
                 return None;
             };
-            if common::parenthesised(base) && opcode_for(forms, IndY).is_some() {
+            if let Some(inner) = brackets(base) {
+                if index != Index::Y {
+                    cx.error(span, "expected Y after a long indirect operand");
+                    return None;
+                }
+                return Some(Arg::Indirect(
+                    common::expr_of(cx, inner, span)?,
+                    LongIndY,
+                    span,
+                ));
+            }
+            if common::parenthesised(base)
+                && (opcode_for(forms, IndY).is_some() || opcode_for(forms, StackY).is_some())
+            {
                 if index != Index::Y {
                     cx.error(span, "an indirect operand can only be indexed by `y`");
                     return None;
                 }
-                let e = common::expr_of(cx, common::inside_parens(base), span)?;
+                let inner = common::inside_parens(base);
+                if let [disp, reg] = common::operands(inner).as_slice()
+                    && matches!(common::sole_ident(cx, reg).as_deref(), Some("s" | "sp"))
+                {
+                    return Some(Arg::Indirect(
+                        common::expr_of(cx, disp, span)?,
+                        StackY,
+                        span,
+                    ));
+                }
+                let e = common::expr_of(cx, inner, span)?;
                 return Some(Arg::Indirect(e, IndY, span));
             }
             let (size, base) = size_prefix(cx, forms, base, span);
@@ -546,6 +630,9 @@ pub(super) fn assemble_for(
 ) -> Option<Vec<Variant>> {
     if let Some((op, bit)) = bit_operation(cpu, mnemonic) {
         return encode_bit(cx, insn, mnemonic, op, bit);
+    }
+    if matches!(cpu, W802 | W816) && matches!(mnemonic, "mvn" | "mvp") {
+        return wdc::block_move(cx, insn, mnemonic);
     }
     if cpu == HuC6280 {
         if let Some(op) = transfer(mnemonic) {
@@ -594,7 +681,11 @@ pub(super) fn assemble_for(
         Arg::Imm(e, span) => match opcode_for(&forms, Imm) {
             Some(op) => {
                 let mut enc = Enc::op(&[op]);
-                enc.imm8(e, span);
+                if matches!(cpu, W802 | W816) && wdc::wide(cx, mnemonic) {
+                    enc.imm16(e, span);
+                } else {
+                    enc.imm8(e, span);
+                }
                 enc.done()
             }
             None => {
@@ -607,6 +698,8 @@ pub(super) fn assemble_for(
                 let mut enc = Enc::op(&[op]);
                 if mode.operand_len() == 2 {
                     enc.imm16(e, span);
+                } else if matches!(mode, Stack | StackY) {
+                    enc.addr8(e, span);
                 } else {
                     enc.addr8(page_offset(cx, e, span), span);
                 }
@@ -646,6 +739,14 @@ fn direct(
         return Some(enc);
     }
 
+    if index.is_none()
+        && let Some(op) = opcode_for(forms, Rel16)
+    {
+        let mut enc = Enc::op(&[op]);
+        enc.rel16(e, span, 2);
+        return Some(enc);
+    }
+
     let (zp_mode, abs_mode) = match index {
         None => (Zp, Abs),
         Some(Index::X) => (ZpX, AbsX),
@@ -653,6 +754,27 @@ fn direct(
     };
     let zp = opcode_for(forms, zp_mode);
     let abs = opcode_for(forms, abs_mode);
+
+    let far = match index {
+        None => opcode_for(forms, Long),
+        Some(Index::X) => opcode_for(forms, LongX),
+        Some(Index::Y) => None,
+    };
+    if let Some(op) = far
+        && (size == Some(Size::Far)
+            || (size.is_none() && (abs.is_none() || cx.address_now(e).is_some_and(|v| v > 0xffff))))
+    {
+        let mut enc = Enc::op(&[op]);
+        enc.addr24(e, span);
+        return Some(enc);
+    }
+    if size == Some(Size::Far) {
+        cx.error(
+            span,
+            format!("`{mnemonic}` has no long form with this index"),
+        );
+        return None;
+    }
 
     let offset = page_offset(cx, e, span);
     let zero_page = |op: u8| {

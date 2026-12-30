@@ -71,6 +71,8 @@ targets! {
     C02 => "65c02" | "wdc02" | "w65c02" | "r65c02",
     Dtv => "6502dtv" | "dtv" | "dtv02" | "65dtv02",
     HuC6280 => "huc6280" | "hu6280" | "6280",
+    W802 => "65802" | "65c802" | "w65c802" | "802",
+    W816 => "65816" | "65c816" | "w65c816" | "816",
     I8080 => "i8080" | "8080" | "intel-8080",
     Mcs51 => "8051" | "i8051" | "mcs51" | "mcs-51",
 }
@@ -89,12 +91,12 @@ impl Architecture for Retro {
     }
 
     fn pointer_bytes(&self, _state: &ArchState) -> u8 {
-        2
+        if matches!(self, W802 | W816) { 3 } else { 2 }
     }
 
     fn initial_state(&self) -> ArchState {
         ArchState {
-            bits: 16,
+            bits: if matches!(self, W802 | W816) { 24 } else { 16 },
             // These assemblers never had two operand syntaxes to choose
             // between; `Att` is simply the default the core starts from.
             syntax: Syntax::Att,
@@ -137,7 +139,7 @@ impl Architecture for Retro {
         // machine's real no-op rather than zero. On the 6502 zero is `BRK`.
         let nop = match self {
             Retro::Z80 | Retro::I8080 | Retro::Mcs51 => 0x00,
-            Mos6502 | C02 | Dtv | HuC6280 => 0xea,
+            Mos6502 | C02 | Dtv | HuC6280 | W802 | W816 => 0xea,
         };
         vec![nop; len as usize]
     }
@@ -180,6 +182,7 @@ impl Architecture for Retro {
             C02 => |n| mos6502::has_mnemonic(C02, n),
             Dtv => |n| mos6502::has_mnemonic(Dtv, n),
             HuC6280 => |n| mos6502::has_mnemonic(HuC6280, n),
+            W802 | W816 => |n| mos6502::has_mnemonic(W816, n),
             Retro::I8080 => i8080::is_mnemonic,
             Retro::Mcs51 => mcs51::is_mnemonic,
         })
@@ -214,11 +217,22 @@ impl Architecture for Retro {
         matches!(self, Retro::Mcs51)
     }
 
+    fn directive(
+        &self,
+        cx: &mut AsmCtx<'_>,
+        name: &str,
+        cur: &mut crate::cursor::Cursor<'_>,
+    ) -> bool {
+        matches!(self, W802 | W816) && mos6502::wdc::directive(cx, name, cur)
+    }
+
     fn assemble(&self, cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>) -> Option<Vec<Variant>> {
         let mnemonic = cx.name(insn.mnemonic).to_ascii_lowercase();
         match self {
             Retro::Z80 => z80::assemble(cx, insn, &mnemonic),
-            Mos6502 | C02 | Dtv | HuC6280 => mos6502::assemble_for(*self, cx, insn, &mnemonic),
+            Mos6502 | C02 | Dtv | HuC6280 | W802 | W816 => {
+                mos6502::assemble_for(*self, cx, insn, &mnemonic)
+            }
             Retro::I8080 => i8080::assemble(cx, insn, &mnemonic),
             Retro::Mcs51 => mcs51::assemble(cx, insn, &mnemonic),
         }

@@ -93,3 +93,63 @@ fn hudson_direct_page_and_block_transfers() {
     reject("huc6280", "tii $1,$2");
     reject("huc6280", "wai");
 }
+
+#[test]
+fn all_256_wdc_opcodes() {
+    // W65C816S data sheet, opcode matrix. The sample addresses force the
+    // desired width without relying on the assembler's mode tables.
+    let rows = [
+        "brk 0|ora (1,x)|cop 1|ora 1,s|tsb 1|ora 1|asl 1|ora [1]|php|ora #1|asl|phd|tsb 256|ora 256|asl 256|ora $123456",
+        "bpl *|ora (1),y|ora (1)|ora (1,s),y|trb 1|ora 1,x|asl 1,x|ora [1],y|clc|ora 256,y|inc a|tcs|trb 256|ora 256,x|asl 256,x|ora $123456,x",
+        "jsr 256|and (1,x)|jsl $123456|and 1,s|bit 1|and 1|rol 1|and [1]|plp|and #1|rol|pld|bit 256|and 256|rol 256|and $123456",
+        "bmi *|and (1),y|and (1)|and (1,s),y|bit 1,x|and 1,x|rol 1,x|and [1],y|sec|and 256,y|dec a|tsc|bit 256,x|and 256,x|rol 256,x|and $123456,x",
+        "rti|eor (1,x)|wdm 1|eor 1,s|mvp #1,#2|eor 1|lsr 1|eor [1]|pha|eor #1|lsr|phk|jmp 256|eor 256|lsr 256|eor $123456",
+        "bvc *|eor (1),y|eor (1)|eor (1,s),y|mvn #1,#2|eor 1,x|lsr 1,x|eor [1],y|cli|eor 256,y|phy|tcd|jml $123456|eor 256,x|lsr 256,x|eor $123456,x",
+        "rts|adc (1,x)|per *|adc 1,s|stz 1|adc 1|ror 1|adc [1]|pla|adc #1|ror|rtl|jmp (256)|adc 256|ror 256|adc $123456",
+        "bvs *|adc (1),y|adc (1)|adc (1,s),y|stz 1,x|adc 1,x|ror 1,x|adc [1],y|sei|adc 256,y|ply|tdc|jmp (256,x)|adc 256,x|ror 256,x|adc $123456,x",
+        "bra *|sta (1,x)|brl *|sta 1,s|sty 1|sta 1|stx 1|sta [1]|dey|bit #1|txa|phb|sty 256|sta 256|stx 256|sta $123456",
+        "bcc *|sta (1),y|sta (1)|sta (1,s),y|sty 1,x|sta 1,x|stx 1,y|sta [1],y|tya|sta 256,y|txs|txy|stz 256|sta 256,x|stz 256,x|sta $123456,x",
+        "ldy #1|lda (1,x)|ldx #1|lda 1,s|ldy 1|lda 1|ldx 1|lda [1]|tay|lda #1|tax|plb|ldy 256|lda 256|ldx 256|lda $123456",
+        "bcs *|lda (1),y|lda (1)|lda (1,s),y|ldy 1,x|lda 1,x|ldx 1,y|lda [1],y|clv|lda 256,y|tsx|tyx|ldy 256,x|lda 256,x|ldx 256,y|lda $123456,x",
+        "cpy #1|cmp (1,x)|rep #1|cmp 1,s|cpy 1|cmp 1|dec 1|cmp [1]|iny|cmp #1|dex|wai|cpy 256|cmp 256|dec 256|cmp $123456",
+        "bne *|cmp (1),y|cmp (1)|cmp (1,s),y|pei (1)|cmp 1,x|dec 1,x|cmp [1],y|cld|cmp 256,y|phx|stp|jmp [256]|cmp 256,x|dec 256,x|cmp $123456,x",
+        "cpx #1|sbc (1,x)|sep #1|sbc 1,s|cpx 1|sbc 1|inc 1|sbc [1]|inx|sbc #1|nop|xba|cpx 256|sbc 256|inc 256|sbc $123456",
+        "beq *|sbc (1),y|sbc (1)|sbc (1,s),y|pea 256|sbc 1,x|inc 1,x|sbc [1],y|sed|sbc 256,y|plx|xce|jsr (256,x)|sbc 256,x|inc 256,x|sbc $123456,x",
+    ];
+    for cpu in ["65802", "65816"] {
+        for (op, src) in rows.iter().flat_map(|s| s.split('|')).enumerate() {
+            let bytes = text_dialect(cpu, EightBit, src);
+            assert_eq!(bytes.first(), Some(&(op as u8)), "{cpu}: {src}");
+        }
+    }
+}
+
+#[test]
+fn wdc_register_widths_banks_and_long_branches() {
+    enc(
+        "65816",
+        ".a16\nlda #$1234\nbit #$7890\nldx #1\n.i16\nldy #$2345\nrep #$30\n.a8\nadc #$42\nsep #$10\ncpx #$3456\n.i8\ncpy #4",
+        "a9 34 12 89 90 78 a2 01 a0 45 23 c2 30 69 42 e2 10 e0 56 34 c0 04",
+    );
+    enc(
+        "65802",
+        "mvn #1,#2\nmvp $123456,$789abc\nsta (5,s),y\nlda [$12],y\njml [$1234]\njsr ($2345,x)\npea $4321\npei ($32)",
+        "54 02 01 44 78 12 93 05 b7 12 dc 34 12 fc 45 23 f4 21 43 d4 32",
+    );
+    enc(
+        "65816",
+        "loop: brl done\nper loop\ndone: jsl $123456\nlda f:$12,x\n.setdp $8000\nlda $8012\nlda a:$8012",
+        "82 03 00 62 fa ff 22 56 34 12 bf 12 00 00 a5 12 ad 12 80",
+    );
+    for s in [
+        "adc #$100",
+        "lda f:$12,y",
+        "sta $100,s",
+        "jsl $1000000",
+        "rmb0 $00",
+        "lda [$100]",
+        "mvn #0",
+    ] {
+        reject("65816", s);
+    }
+}

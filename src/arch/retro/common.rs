@@ -75,6 +75,17 @@ impl Enc {
         self.field(1, e, FixupKind::pcrel(1, 1), span);
     }
 
+    /// A W65C816 long address.
+    pub fn addr24(&mut self, e: ExprRef, span: Span) {
+        self.field(3, e, FixupKind::data(3).with_limits(0, 0xffffff), span);
+    }
+
+    /// 16-bit displacement. The 65CE02 counts from the high operand byte,
+    /// the W65C816 counts from the following opcode.
+    pub fn rel16(&mut self, e: ExprRef, span: Span, adjust: i8) {
+        self.field(2, e, FixupKind::pcrel(2, adjust), span);
+    }
+
     pub fn into_variant(self) -> Variant {
         Variant {
             bytes: self.bytes,
