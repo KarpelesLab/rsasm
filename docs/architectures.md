@@ -22,7 +22,7 @@ availability and processor-specific differences.
 | IBM POWER and PowerPC | `power`, `ppc403`, `ppc405`, `ppc440`, `ppc460`, `ppc601`, `ppc750`, `ppc7400`, `ppc860`, `booke`, `e300`, `e500` | [Processor profiles](classic-variants.md) |
 
 The first seven rows use the `retro` Cargo feature and produce
-[flat binary or Intel HEX](usage.md#flat-images) output. See the
+[flat images](usage.md#flat-images) or [VOBJ objects](vobj.md). See the
 [vasm comparison programs](../tools/vasm-check) for runnable examples.
 A CPU profile selects a set of encodings. It does not simulate hardware or
 infer changes in runtime processor state.
@@ -61,8 +61,7 @@ for: cc65's ca65 for the 6502, GNU as and vasm for the Z80, and the Macro
 Assembler AS for the 8080 — GNU as has no Intel mnemonics, and vasm's `RST`
 takes a Zilog address — and for the 8051, AS and SDCC's sdas8051. Tests also
 walk each complete opcode space and assert that exactly the documented
-encodings exist. They are for flat binaries, or Intel HEX; ELF has no class
-for a 16-bit target. See [the 8-bit dialect](dialects.md#the-8-bit-dialect).
+encodings exist. See [the 8-bit dialect](dialects.md#the-8-bit-dialect).
 
 The 78K0's table was extracted from NEC's instruction manual, checked against
 the byte counts in a second NEC manual, and cross-checked against MAME's
@@ -82,7 +81,7 @@ form by form and in random whole programs as well.
 - several targets in one file, switched with `.arch`; see
   [Multi-architecture files](multiarch.md)
 - ELF relocatable objects, 32- and 64-bit, REL or RELA as each psABI requires,
-  flat binaries, and flat images as Intel HEX (`-f ihex`); a GOT load on one
+  [VOBJ](vobj.md), flat binaries, and Intel HEX (`-f ihex`); a GOT load on one
   of the instruction forms a linker may rewrite into a direct reference takes
   the relaxable relocation GNU as gives it — `R_386_GOT32X`, or
   `R_X86_64_GOTPCRELX` and its REX, REX2 and extended EVEX forms

@@ -2,7 +2,7 @@
 
 Build with the `retro` feature and choose the processor with `-a`. These
 targets default to the [8-bit dialect](dialects.md#the-8-bit-dialect).
-Use [flat images](usage.md#flat-images) and resolve every symbol locally.
+Use [flat images](usage.md#flat-images) or [VOBJ](vobj.md) for separate modules.
 
 ```sh
 rsasm -a 65c02 -f bin -o rom.bin program.s

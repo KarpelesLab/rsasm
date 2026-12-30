@@ -1,8 +1,8 @@
 # Motorola 6800, 6809, 68HC11, 68HC12 and related processors
 
 Build with the default features or `--no-default-features --features retro`.
-These targets produce big-endian flat images. Pass `-f bin` or `-f ihex`
-and select the processor with `-a`.
+Select the processor with `-a` and use `-f bin` or `-f ihex` for big-endian
+flat images, or [VOBJ](vobj.md) for relocatable objects.
 
 | Target | Also accepts | Instruction set |
 |---|---|---|

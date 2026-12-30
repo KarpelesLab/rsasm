@@ -184,7 +184,8 @@ and the relevant format guide before using compiler-generated input.
 
 ## 8-bit targets, m68k and AVR
 
-- The [flat-image targets](classic.md) require locally resolved symbols.
+- For [classic processors](classic.md), external references require a
+  [VOBJ relocation](vobj.md#what-can-be-relocated) for the operand.
   μnSP uses mnemonic syntax and covers ISA 1.0 and 1.1. PDP-11 includes
   EIS and FIS but lacks the later FP11 extension.
 - The [Motorola 8-bit targets](motorola.md) omit vasm's `DIRECT` declaration
@@ -198,7 +199,7 @@ and the relevant format guide before using compiler-generated input.
 - 8051: the 8052's timer 2 names and the extended parts (80C320, 80C390,
   80251 and the rest); address spaces for `DATA`, `BIT`, `CODE` and the other
   defining words, which define plain values; and ASM51's controls
-  (`$MOD51`, `$NOMOD51`), segments and relocatable output
+  (`$MOD51`, `$NOMOD51`), segments and OMF-51 output
 - [Apollo 68080](classic-variants.md#apollo-ac68080) has selected AMMX, banked
   register and floating-point forms. Check the guide for the current subset.
 - The m68k backend accepts only FPU coprocessor ID 1. It lacks `.fopt id=`

@@ -7,11 +7,8 @@
 //! `EX AF,AF'`/`DJNZ`/`JR` corners — so [`i8080`] builds Intel mnemonics on top
 //! of the tables in [`z80`] rather than repeating the bytes.
 //!
-//! **Flat binary is the intended output.** These machines predate ELF and have
-//! no `EM_*` number, so [`Architecture::elf_machine`] returns 0 and
-//! [`Architecture::data_reloc`] returns `None`; assemble with `-f bin`. An
-//! unresolved external reference is therefore an error rather than a
-//! relocation, which is the right answer for a target with no linker.
+//! Use a flat image when every symbol has a final address or
+//! [VOBJ](crate::output::vobj) to produce a relocatable module.
 //!
 //! ## Syntax
 //!
@@ -124,15 +121,11 @@ impl Architecture for Retro {
     }
 
     fn elf_machine(&self) -> u16 {
-        // No `EM_*` value was ever assigned to any of these. Returning 0
-        // (`EM_NONE`) keeps the ELF writer honest; it refuses a non-64-bit
-        // target anyway, and `-f bin` is what these backends are for.
+        // This backend supplies VOBJ fields independently of ELF.
         0
     }
 
     fn data_reloc(&self, _size: u8, _pcrel: bool) -> Option<u32> {
-        // No relocation format exists for a flat 16-bit binary: everything
-        // must be resolved by the time the assembler finishes.
         None
     }
 

@@ -50,8 +50,8 @@
 //! * **Bit symbols** (`FLAG EQU 0FE20H.3`), which need `EQU` to accept a bit
 //!   term.
 //!
-//! Flat binary is the intended output: CA78K0 writes its own object format,
-//! not ELF, and no `EM_*` number was ever assigned to the 78K0.
+//! Use flat images or [VOBJ](crate::output::vobj) for separate modules.
+//! CA78K0 has its own proprietary object format.
 
 pub mod encode;
 pub mod form;
@@ -113,9 +113,7 @@ impl Architecture for K78 {
     }
 
     fn elf_machine(&self) -> u16 {
-        // No `EM_*` value exists for the 78K0, and CA78K0 does not produce
-        // ELF: this backend targets flat binaries, so the ELF writer is given
-        // `EM_NONE`.
+        // There is no assigned ELF machine number for 78K0.
         0
     }
 
@@ -124,9 +122,6 @@ impl Architecture for K78 {
     }
 
     fn data_reloc(&self, _size: u8, _pcrel: bool) -> Option<u32> {
-        // CA78K0 does not produce ELF, and this backend targets flat binaries,
-        // so there is no relocation to emit: every reference must resolve by
-        // the end of assembly, and one that does not is an error.
         None
     }
 

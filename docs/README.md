@@ -18,6 +18,7 @@
 | [ELF](elf.md) | Sections, COMDAT groups, relocations, address significance, Arm EHABI |
 | [PE/COFF](coff.md) | Windows sections, symbols, CodeView and x86-64 unwind records |
 | [Mach-O](macho.md) | Darwin symbols, deployment targets and [compact unwind](macho.md#compact-unwind) |
+| [VOBJ](vobj.md) | Relocatable retro code, address selectors and linking with vlink |
 | [Debug information](debug.md) | DWARF, source locations and call frame information |
 | [Linking](linking.md) | Executables and shared libraries with qld, supported targets and relocations |
 

@@ -54,6 +54,7 @@ $ tools/mc-diff/run.sh      # needs llvm-mc and llvm-objcopy
 $ tools/link-diff/run.sh    # needs cross binutils with ld
 $ tools/flat-diff/run.sh    # needs cross binutils with ld, and llvm-mc
 $ tools/xas-diff/run.sh     # needs tools/oracles/build.sh
+$ tools/vobj-check/run.sh   # needs tools/oracles/build.sh vlink vasm-6502
 $ tools/vasm-check/run.sh   # needs tools/oracles/build.sh vasm-all
 $ tools/nasm-diff/run.sh    # needs NASM from tools/oracles/build.sh
 $ tools/multiarch-diff/run.sh  # needs all of the above

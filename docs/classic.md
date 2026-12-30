@@ -2,7 +2,7 @@
 
 Build with the default features or `--no-default-features --features retro`.
 Select the processor with `-a` and write a [flat image](usage.md#flat-images)
-with `-f bin` or `-f ihex`. All symbols must resolve during assembly.
+with `-f bin` or `-f ihex`. Use [VOBJ](vobj.md) to link modules separately.
 The assembler emits machine code. It does not add a ROM header, interpreter
 or startup routine.
 

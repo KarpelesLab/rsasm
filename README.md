@@ -48,12 +48,12 @@ rsasm -a x86-64 -d nasm -f bin --hex answer.asm
 `rsasm --list-arch` shows the targets in your build. The default includes
 x86, Arm, AArch64, RISC-V, POWER and PowerPC, MIPS, SPARC, m68k, ColdFire,
 SuperH and [embedded and retro processors](docs/architectures.md#processor-selection).
-Use `-f bin` or `-f ihex` for the flat-image targets.
 
 | To produce | Use |
 |---|---|
 | ELF object | `-f elf` (default) |
 | Windows or Darwin object | `-f coff` or `-f macho` |
+| [Retro object](docs/vobj.md) for vlink | `-f vobj` |
 | Flat binary or Intel HEX | `-f bin` or `-f ihex`, optionally with `--base` |
 | Executable for x86-64 or AArch64 | `--link` with ELF or PE32+ |
 
