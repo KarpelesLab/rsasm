@@ -309,6 +309,15 @@ fn install_moves(t: &mut Tbl) {
                 false,
                 Tuple::None,
             ),
+            ev(
+                vec![Op::Vr(x), Op::Nds(x), Op::V(x)],
+                0xf3,
+                5,
+                0x11,
+                128,
+                false,
+                Tuple::None,
+            ),
         ],
     );
     add(

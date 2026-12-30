@@ -101,6 +101,9 @@ pub enum Op {
     IndirectRm(u8),
     /// A vector or mask register, encoded in ModRM.reg.
     V(Vk),
+    /// A register-only vector r/m operand. Scalar AVX moves with a
+    /// merge source can put the destination here, but cannot use memory.
+    Vr(Vk),
     /// A vector or mask register, or memory, encoded in ModRM.rm. The second
     /// field is the memory operand's width in bytes; `0` means the register
     /// width, which is what all the full-width forms want.
@@ -162,7 +165,7 @@ impl Op {
             Op::Rel(w) => w,
             Op::One | Op::Three => 0,
             Op::Fixed(_) => 0,
-            Op::V(k) | Op::Nds(k) | Op::Is4(k) | Op::Vsib(k) => k.width(),
+            Op::V(k) | Op::Vr(k) | Op::Nds(k) | Op::Is4(k) | Op::Vsib(k) => k.width(),
             Op::Vm(k, 0) => k.width(),
             Op::Vm(_, w) => w,
             Op::Moffs(w) | Op::StrSrc(w) | Op::StrDst(w) => w,

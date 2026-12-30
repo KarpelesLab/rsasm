@@ -326,7 +326,7 @@ fn install_moves(t: &mut Tbl) {
                 ),
                 // `11 /r` with the destination in r/m; see the note above.
                 d(
-                    vec![Op::Vm(Vk::Xmm, w), Op::Nds(Vk::Xmm), Op::V(Vk::Xmm)],
+                    vec![Op::Vr(Vk::Xmm), Op::Nds(Vk::Xmm), Op::V(Vk::Xmm)],
                     &[0x11],
                     ModRm::Reg,
                     0,
@@ -814,7 +814,7 @@ fn install_integer(t: &mut Tbl) {
     add(
         t,
         "vpextrw",
-        vec![
+        [
             vex(
                 vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm(1)],
                 0x66,
@@ -829,14 +829,19 @@ fn install_integer(t: &mut Tbl) {
                 128,
                 false,
             ),
+        ]
+        .into_iter()
+        .chain([Op::R(4), Op::R(8), Op::M(2)].map(|dst| {
             vex(
-                vec![Op::M(2), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![dst, Op::V(Vk::Xmm), Op::Imm(1)],
                 0x66,
                 &[0x0f, 0x3a, 0x15],
                 128,
                 false,
-            ),
-        ],
+            )
+            .flags(R_IN_RM)
+        }))
+        .collect(),
     );
     for (mnem, w) in [("vpextrd", 4u8), ("vpextrq", 8)] {
         add(

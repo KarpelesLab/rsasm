@@ -15,7 +15,7 @@ use crate::reloc::RelocClass;
 use crate::section::{Fixup, FixupKind, Variant};
 use crate::source::Span;
 
-/// Legacy prefixes contributed by `lock`, `rep` and friends.
+/// Prefix bytes and encoding preferences supplied before the mnemonic.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Prefixes {
     pub lock: bool,
@@ -29,6 +29,11 @@ pub struct Prefixes {
     pub addr: bool,
     /// A `{vex}`, `{vex3}`, `{evex}`, `{rex}` or `{rex2}` pseudo-prefix.
     pub(crate) encoding: Option<EncodingPrefix>,
+    /// Preferred displacement width in bytes. A short displacement is
+    /// always conditional on the address actually fitting.
+    pub(crate) displacement: Option<u8>,
+    pub(crate) direction: Option<Direction>,
+    pub(crate) no_imm8s: bool,
     /// `{nf}`: APX's no-flags form, which leaves the flags as they were.
     pub(crate) nf: bool,
     /// The mask `{dfv=...}` supplies for `ccmp` and `ctest`, in the prefix's
@@ -36,6 +41,24 @@ pub struct Prefixes {
     /// pseudo-suffix and takes it only between the mnemonic and the operands,
     /// which is why it belongs here and not with them.
     pub(crate) dfv: Option<(u8, Span)>,
+}
+
+impl Prefixes {
+    /// The address width for an operand without a base or index.
+    pub(super) fn address_size(self, bits: u8) -> u8 {
+        match (bits, self.addr) {
+            (32, true) => 2,
+            (_, true) => 4,
+            _ => bits / 8,
+        }
+    }
+}
+
+/// Which of two equivalent ModRM forms to use for register operands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Direction {
+    Load,
+    Store,
 }
 
 /// The encoding a pseudo-prefix asks for.
@@ -196,7 +219,7 @@ fn assign_roles<'o>(def: &Def, ops: &'o [Operand]) -> Roles<'o> {
                     roles.far = Some((seg, off));
                 }
             }
-            Op::Vm(..) | Op::Vsib(_) if roles.rm.is_none() => roles.rm = Some(o),
+            Op::Vm(..) | Op::Vr(_) | Op::Vsib(_) if roles.rm.is_none() => roles.rm = Some(o),
             Op::V(_) if takes_reg_field && roles.reg.is_none() => roles.reg = o.reg(),
             // A `/digit` encoding has no reg field, so its register operand
             // goes to r/m instead: that is how the shift-by-immediate forms
@@ -489,6 +512,19 @@ pub fn encode(
         );
         return None;
     }
+    if let Some(w @ (2 | 4)) = prefixes.displacement {
+        let address = mem
+            .as_ref()
+            .map(|m| m.addr_size)
+            .or_else(|| roles.rel.map(|_| prefixes.address_size(bits)));
+        if address.is_some_and(|a| a.min(4) != w) {
+            cx.error(
+                span,
+                format!("invalid `{{disp{}}}` prefix for this address size", w * 8),
+            );
+            return None;
+        }
+    }
     if let Some(m) = &mem {
         let uses_regs = m.base.is_some() || m.index.is_some();
         let native = bits / 8;
@@ -659,15 +695,18 @@ pub fn encode(
             // for the opcode map, so it is what carries an `r16`-`r31`
             // operand -- and `{rex2}` asks for it outright, as `pushp` and
             // `jmpabs` need it to be told from the opcode they share.
-            let want_rex2 =
-                prefixes.encoding == Some(EncodingPrefix::Rex2) || def.flags & APX_REX2 != 0;
+            // A pseudo-prefix is only a preference. For ah through bh a
+            // gratuitous REX would change the register. A prefix required
+            // by another operand remains an error below.
+            let prefer = prefixes.encoding.filter(|_| !(bits == 64 && has_high_byte));
+            let want_rex2 = prefer == Some(EncodingPrefix::Rex2) || def.flags & APX_REX2 != 0;
             let need_rex2 = ext_r4 || ext_b4 || ext_x4 || want_rex2;
             let need_rex = rex_w
                 || ext_r
                 || ext_b
                 || ext_x
                 || forced_rex
-                || prefixes.encoding == Some(EncodingPrefix::Rex);
+                || prefer == Some(EncodingPrefix::Rex);
             if need_rex || need_rex2 {
                 if has_high_byte {
                     cx.error(
@@ -906,7 +945,10 @@ pub fn encode(
                     reg_field,
                     rm_operand,
                     mem.as_ref(),
-                    disp_scale,
+                    Displacement {
+                        preferred: prefixes.displacement,
+                        scale: i64::from(disp_scale),
+                    },
                     def,
                 )?,
                 // A lone register in ModRM.reg, with r/m unused and zero, as
@@ -1101,7 +1143,7 @@ pub fn encode(
     if let Some((e, width)) = roles.rel {
         // The wide displacement is as wide as the operand size, which in
         // 16-bit mode is a word.
-        let width = if width == 4 && bits == 16 && def.opsize == 0 {
+        let width = if width == 4 && (bits == 16) != prefixes.data && def.opsize == 0 {
             2
         } else {
             width
@@ -1648,6 +1690,29 @@ fn check_displacement(cx: &mut AsmCtx<'_>, m: &Mem, v: i64, width: u8, signed: b
     Some(())
 }
 
+/// EVEX encodes a short displacement in units of the tuple size. A
+/// requested disp8 cannot override exact divisibility or the signed range.
+#[derive(Clone, Copy)]
+struct Displacement {
+    preferred: Option<u8>,
+    scale: i64,
+}
+
+impl Displacement {
+    fn size(self, value: i64, mandatory: bool, full: u8) -> u8 {
+        if value == 0 && !mandatory && self.preferred.is_none() {
+            0
+        } else if self.preferred != Some(full)
+            && value % self.scale == 0
+            && i8::try_from(value / self.scale).is_ok()
+        {
+            1
+        } else {
+            full
+        }
+    }
+}
+
 /// Emits the ModRM byte plus any SIB and displacement.
 #[allow(clippy::too_many_arguments)]
 fn encode_rm(
@@ -1658,7 +1723,7 @@ fn encode_rm(
     reg_field: u8,
     rm_operand: &Operand,
     mem: Option<&Mem>,
-    disp_scale: u32,
+    displacement: Displacement,
     def: &Def,
 ) -> Option<()> {
     let force_sib = def.flags & SIBMEM != 0;
@@ -1735,7 +1800,15 @@ fn encode_rm(
     let symbolic_disp = has_disp && disp_const.is_none();
 
     if m.addr_size == 2 {
-        return encode_rm16(cx, bytes, disp_fixup, reg_field, m, disp_const);
+        return encode_rm16(
+            cx,
+            bytes,
+            disp_fixup,
+            reg_field,
+            m,
+            disp_const,
+            displacement,
+        );
     }
 
     // No base and no index: an absolute address.
@@ -1763,16 +1836,7 @@ fn encode_rm(
     let disp_size: u8 = if symbolic_disp || base.is_none() {
         4
     } else {
-        let v = disp_const.unwrap_or(0);
-        // Under EVEX a one-byte displacement is stored pre-divided by the size
-        // of the access, so it is only usable when the value divides exactly.
-        let n = disp_scale as i64;
-        let fits8 = v % n == 0 && (-128..=127).contains(&(v / n));
-        match () {
-            _ if v == 0 && !base_forces_disp => 0,
-            _ if fits8 => 1,
-            _ => 4,
-        }
+        displacement.size(disp_const.unwrap_or(0), base_forces_disp, 4)
     };
 
     let mod_bits = if base.is_none() {
@@ -1812,7 +1876,7 @@ fn encode_rm(
 
     match disp_size {
         0 => {}
-        1 => bytes.push((disp_const.unwrap_or(0) / disp_scale as i64) as u8),
+        1 => bytes.push((disp_const.unwrap_or(0) / displacement.scale) as u8),
         _ => push_disp32(cx, bytes, disp_fixup, m, disp_const),
     }
     Some(())
@@ -1827,6 +1891,7 @@ fn encode_rm16(
     reg_field: u8,
     m: &Mem,
     disp_const: Option<i64>,
+    displacement: Displacement,
 ) -> Option<()> {
     let reg = (reg_field & 7) << 3;
     // Numbers of the registers involved: bx 3, bp 5, si 6, di 7.
@@ -1869,25 +1934,17 @@ fn encode_rm16(
             v
         }
     });
+    let value = disp_const.unwrap_or(0) as i16 as i64;
     let disp = match disp_const {
         None if m.disp.is_some() => 2,
         Some(v) if !(-0x8000..=0xffff).contains(&v) => 2,
-        _ => {
-            let v = disp_const.unwrap_or(0) as i16 as i64;
-            if v == 0 && rm != 0b110 {
-                0
-            } else if (-128..=127).contains(&v) {
-                1
-            } else {
-                2
-            }
-        }
+        _ => displacement.size(value, rm == 0b110, 2),
     };
     let mod_bits = [0b00, 0b01, 0b10][disp as usize];
     bytes.push((mod_bits << 6) | reg | rm);
     match disp {
         0 => {}
-        1 => bytes.push(disp_const.unwrap_or(0) as u8),
+        1 => bytes.push((value / displacement.scale) as u8),
         _ => push_disp(cx, bytes, disp_fixup, m, disp_const, 2),
     }
     Some(())

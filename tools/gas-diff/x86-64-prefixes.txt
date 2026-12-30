@@ -1,0 +1,37 @@
+# Address and branch widths, including EVEX disp8*N boundaries.
+{disp8} movq (%rax,%rbx,4),%r10
+{disp32} movq (%rbp),%rbx
+{disp8} movq 128(%r13),%rcx
+{disp8} movq 2(%rip),%rax
+{disp8} vmovaps 8192(%rax),%zmm1
+{disp8} vmovaps 3(%rax),%zmm1
+{disp8} vmovaps 8128(%rax),%zmm1
+{disp32} vmovaps 64(%rax),%zmm1
+{evex} {disp8} vaddps (%rax),%xmm1,%xmm2
+{disp32} movq 4,%rax
+{disp32} call .
+{disp8} jne .
+{disp32} jne .
+{disp32} loop .
+{disp8} {disp32} movl (%rax),%eax
+
+# ModRM direction, including register-only forms of stores.
+{load} add %ecx,%ebx,%eax
+{store} add %ecx,%ebx,%eax
+{load} vmovaps %xmm9,%xmm1
+{store} vmovaps %xmm1,%xmm9
+{store} vmovss %xmm1,%xmm2,%xmm3{%k1}{z}
+{store} vmovsh %xmm1,%xmm2,%xmm3
+{store} vpextrw $2,%xmm3,%r12d
+{evex} {store} vpextrw $2,%xmm19,%r12d
+{store} {load} mov %eax,%ecx
+{store} xchg %eax,%ecx
+{load} xchg %eax,%ecx
+{store} fsub %st,%st
+{rex2} mov %al,%ah
+{noimm8s} imulq $1,%rax,%rcx
+{load} {noimm8s} add $5,%eax
+{store} {noimm8s} cmp $5,%eax
+{noimm8s} pushq $1
+{nooptimize} vmovaps %xmm9,%xmm1
+{nooptimize} movq $1,%rax

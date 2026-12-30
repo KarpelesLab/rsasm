@@ -194,6 +194,133 @@ fn instruction_prefixes() {
     enc("rep bsf %eax, %ebx", "f3 0f bc d8");
 }
 
+/// GNU as's displacement pseudo-prefixes prefer a byte where encodable,
+/// or force the full field at the effective address width. Intel SDM
+/// Vol. 2, Tables 2-1 through 2-3 and "Compressed Displacement".
+#[test]
+fn requested_displacement_respects_the_address_and_tuple() {
+    enc("{disp8} movq (%rax,%rbx,4),%r10", "4c 8b 54 98 00");
+    enc("{disp32} movq (%rbp),%rbx", "48 8b 9d 00 00 00 00");
+    enc("{disp8} movq 128(%r13),%rcx", "49 8b 8d 80 00 00 00");
+    enc("{disp8} movq 2(%rip),%rax", "48 8b 05 02 00 00 00");
+    enc("{disp32} movq 4,%rax", "48 a1 04 00 00 00 00 00 00 00");
+    enc("{disp8} {disp32} movl (%rax),%eax", "8b 80 00 00 00 00");
+    enc32("{disp16} movw (%bp),%ax", "67 66 8b 86 00 00");
+    enc16("{disp8} movw (%si),%di", "8b 7c 00");
+    enc16("{disp32} movl 1(%eax),%ebx", "67 66 8b 98 01 00 00 00");
+
+    // At 512 bits the disp8 range is -128..127 vectors of 64 bytes.
+    for k in [-129, -128, -1, 0, 1, 127, 128] {
+        let offset = k * 64i32;
+        let bytes = text(&format!("{{disp8}} vmovaps {offset}(%rax),%zmm1"));
+        if let Ok(d) = i8::try_from(k) {
+            assert_eq!(&bytes[5..], &[0x48, d as u8]);
+        } else {
+            assert_eq!(bytes[5], 0x88);
+            assert_eq!(&bytes[6..], &offset.to_le_bytes());
+        }
+    }
+    enc(
+        "{disp32} vmovaps 64(%rax),%zmm1",
+        "62 f1 7c 48 28 88 40 00 00 00",
+    );
+    enc32(
+        "{evex} {disp8} vmovaps 128(%bx),%xmm2",
+        "67 62 f1 7c 08 28 57 08",
+    );
+    enc32(
+        "{evex} {disp8} vmovaps 3(%bx),%xmm2",
+        "67 62 f1 7c 08 28 97 03 00",
+    );
+    enc32(
+        "{evex} {disp16} vmovaps 128(%bx),%xmm2",
+        "67 62 f1 7c 08 28 97 80 00",
+    );
+
+    assert!(errors("{disp16} nop").contains("64-bit mode"));
+    for bad in [
+        "{disp16} movb (%ebp),%al",
+        "{disp32} movb (%bp),%al",
+        "{disp16} jmp .",
+        ".code16\n{disp32} jmp .",
+    ] {
+        assert!(errors_for("i386", bad).contains("invalid `{disp"), "{bad}");
+    }
+}
+
+#[test]
+fn branch_hints_keep_short_only_instructions_and_promote_long_jumps() {
+    enc("{disp8} jne .", "75 fe");
+    enc("{disp32} jne .", "0f 85 fa ff ff ff");
+    enc("{disp32} loop .", "e2 fe");
+    enc16("{disp16} jmp .", "e9 fd ff");
+    enc16("{disp16} data32 jmp .", "66 e9 fa ff ff ff");
+    enc32("{disp32} data16 jmp .", "66 e9 fc ff");
+    let jump = text("{disp8} jmp far_away\n.space 128\nfar_away:");
+    assert_eq!(&jump[..5], &[0xe9, 128, 0, 0, 0]);
+}
+
+#[test]
+fn direction_selects_equivalent_register_and_modrm_forms() {
+    enc("{load} mov %eax,%ecx", "8b c8");
+    enc("{store} mov %eax,%ecx", "89 c1");
+    enc(
+        ".intel_syntax noprefix\n{store} {load} mov ecx,eax",
+        "8b c8",
+    );
+    enc("{store} mov $5,%eax", "c7 c0 05 00 00 00");
+    enc("{load} test $1,%al", "f6 c0 01");
+    enc("{store} xchg %eax,%ecx", "87 c1");
+    enc("{load} xchg %eax,%ecx", "87 c8");
+    enc("{store} fsub %st,%st", "dc e0");
+    enc("{store} mov (%rcx),%eax", "8b 01");
+    enc32("{load} movl 4,%eax", "8b 05 04 00 00 00");
+    enc32("{store} movl %eax,4", "89 05 04 00 00 00");
+    enc32("{store} inc %ebx", "ff c3");
+    enc32("{load} pushl %ebp", "ff f5");
+    enc32("{store} popl %eax", "8f c0");
+    enc("{load} add %ecx,%ebx,%eax", "62 f4 7c 18 03 d9");
+    enc("{store} add %ecx,%ebx,%eax", "62 f4 7c 18 01 cb");
+    enc("{load} vmovaps %xmm9,%xmm1", "c4 c1 78 28 c9");
+    enc("{store} vmovaps %xmm1,%xmm9", "c4 c1 78 29 c9");
+    enc(
+        "{store} vmovss %xmm1,%xmm2,%xmm3{%k1}{z}",
+        "62 f1 6e 89 11 cb",
+    );
+    enc("{store} vmovsh %xmm1,%xmm2,%xmm3", "62 f5 6e 08 11 cb");
+    enc("{store} vpextrw $2,%xmm3,%r12d", "c4 c3 79 15 dc 02");
+    enc(
+        "{evex} {store} vpextrw $2,%xmm19,%r12d",
+        "62 c3 7d 08 15 dc 02",
+    );
+    errors("{store} vmovss %xmm1,%xmm2,(%rax)");
+}
+
+#[test]
+fn immediate_and_prefix_preferences_preserve_the_operands() {
+    enc("{noimm8s} imulq $1,%rax,%rcx", "48 69 c8 01 00 00 00");
+    enc("{load} {noimm8s} add $5,%eax", "81 c0 05 00 00 00");
+    enc("{store} {noimm8s} cmp $5,%eax", "3d 05 00 00 00");
+    enc("{noimm8s} pushq $1", "68 01 00 00 00");
+    enc("{nooptimize} vmovaps %xmm9,%xmm1", "c5 78 29 c9");
+    enc("{nooptimize} movq $1,%rax", "48 c7 c0 01 00 00 00");
+    for p in ["{rex}", "{rex2}"] {
+        enc(&format!("{p} mov %al,%ah"), "88 c4");
+        errors(&format!("{p} mov %r8b,%ah"));
+        errors(&format!("{p} mov %spl,%ah"));
+    }
+    for p in [
+        "{disp8}",
+        "{disp32}",
+        "{load}",
+        "{store}",
+        "{noimm8s}",
+        "{nooptimize}",
+    ] {
+        assert!(errors(p).contains("needs an instruction"));
+    }
+}
+
 /// Each operation listed in the Intel SDM Vol. 2 LOCK entry must work
 /// with a memory destination, including either ordering of XCHG.
 #[test]

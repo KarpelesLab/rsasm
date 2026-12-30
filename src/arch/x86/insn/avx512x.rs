@@ -340,7 +340,7 @@ fn install_bw(t: &mut Tbl) {
     add(
         t,
         "vpextrw",
-        vec![
+        [
             ev(
                 vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm(1)],
                 0x66,
@@ -359,16 +359,21 @@ fn install_bw(t: &mut Tbl) {
                 Tuple::None,
             )
             .flags(NOMASK),
+        ]
+        .into_iter()
+        .chain([Op::R(4), Op::R(8), Op::M(2)].map(|dst| {
             ev(
-                vec![Op::M(2), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![dst, Op::V(Vk::Xmm), Op::Imm(1)],
                 0x66,
                 &[0x0f, 0x3a, 0x15],
                 128,
                 false,
                 Tuple::T1s16,
             )
-            .flags(NOMASK),
-        ],
+            .flags(NOMASK)
+            .flags(R_IN_RM)
+        }))
+        .collect(),
     );
     for (mnem, esc, memw, tuple) in [
         ("vpinsrb", &[0x0fu8, 0x3a, 0x20] as &[u8], 1u8, Tuple::T1s8),

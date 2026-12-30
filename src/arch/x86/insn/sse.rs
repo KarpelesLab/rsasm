@@ -98,7 +98,7 @@ fn install_moves(t: &mut Tbl) {
     );
 
     // Scalar moves. Register-to-register uses the load opcode, matching both
-    // oracles; the store opcode is only reached with a memory destination.
+    // oracles, unless the source explicitly asks for `{store}`.
     for (mnem, pfx, w) in [("movss", 0xf3u8, 4u8), ("movsd", 0xf2, 8)] {
         add(
             t,
@@ -707,7 +707,7 @@ fn install_integer(t: &mut Tbl) {
     add(
         t,
         "pextrw",
-        vec![
+        [
             d(
                 vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm(1)],
                 &[0x0f, 0xc5],
@@ -722,15 +722,20 @@ fn install_integer(t: &mut Tbl) {
                 0,
             )
             .pfx(0x66),
-            // The SSE4.1 form can write memory, which `0F C5` cannot.
+        ]
+        .into_iter()
+        // SSE4.1 can write memory or put a register destination in r/m.
+        .chain([Op::R(4), Op::R(8), Op::M(2)].map(|dst| {
             d(
-                vec![Op::M(2), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![dst, Op::V(Vk::Xmm), Op::Imm(1)],
                 &[0x0f, 0x3a, 0x15],
                 ModRm::Reg,
                 0,
             )
-            .pfx(0x66),
-        ],
+            .pfx(0x66)
+            .flags(R_IN_RM)
+        }))
+        .collect(),
     );
     for (mnem, op, w, opsize) in [
         ("pextrd", 0x16u8, 4u8, 0u8),

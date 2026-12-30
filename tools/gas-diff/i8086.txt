@@ -921,3 +921,11 @@ emms
 sfence
 ldmxcsr (%bp,%si)
 stmxcsr (%bp,%si)
+
+# Width hints and address and operand size overrides.
+{disp16} jmp .
+{disp16} data32 jmp .
+{disp32} movl 1(%eax),%ebx
+{disp16} movw (%si),%cx
+{disp8} movw (%bp),%ax
+{disp8} movw (%si),%di

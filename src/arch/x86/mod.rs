@@ -17,7 +17,7 @@ use crate::lexer::{Punct, TokKind};
 use crate::section::Variant;
 use crate::source::Span;
 use crate::symbol::Binding;
-use encode::Prefixes;
+use encode::{Direction, Prefixes};
 use insn::{ATT_ONLY, DEF64, Def, Enc, INTEL_ONLY, NO64, NOTACC, ONLY64, Op};
 use operand::{Operand, OperandKind, OperandParser, RoundCtl};
 use reg::RegClass;
@@ -693,6 +693,10 @@ enum PrefixKind {
     /// `{vex}`, `{vex3}`, `{evex}`, `{rex}`, `{rex2}`: which encoding to
     /// choose. Emits nothing of its own.
     Encoding(encode::EncodingPrefix),
+    Displacement(u8),
+    Direction(Direction),
+    NoImm8s,
+    NoOptimize,
     /// `{nf}`: APX's no-flags form of the instruction.
     NoFlags,
 }
@@ -706,6 +710,13 @@ fn prefix_kind(mnemonic: &str) -> Option<PrefixKind> {
         "{rex}" => PrefixKind::Encoding(E::Rex),
         "{rex2}" => PrefixKind::Encoding(E::Rex2),
         "{nf}" => PrefixKind::NoFlags,
+        "{disp8}" => PrefixKind::Displacement(1),
+        "{disp16}" => PrefixKind::Displacement(2),
+        "{disp32}" => PrefixKind::Displacement(4),
+        "{load}" => PrefixKind::Direction(Direction::Load),
+        "{store}" => PrefixKind::Direction(Direction::Store),
+        "{noimm8s}" => PrefixKind::NoImm8s,
+        "{nooptimize}" => PrefixKind::NoOptimize,
         "lock" => PrefixKind::Lock,
         "rep" | "repe" | "repz" => PrefixKind::Rep(0xf3),
         "repne" | "repnz" => PrefixKind::Rep(0xf2),
@@ -750,7 +761,7 @@ fn assemble_inner(
     abi: reloc::Abi,
     depth: u32,
 ) -> Option<Vec<Variant>> {
-    if depth > 4 {
+    if depth > 12 {
         cx.error(req.span, "too many instruction prefixes");
         return None;
     }
@@ -763,7 +774,14 @@ fn assemble_inner(
             PrefixKind::Segment(_) => prefixes.seg.is_some(),
             PrefixKind::Data(_) => prefixes.data,
             PrefixKind::Addr(_) => prefixes.addr,
-            PrefixKind::Encoding(_) | PrefixKind::NoFlags => false,
+            _ if req.cursor().at_end() => {
+                cx.error(
+                    req.mnemonic_span,
+                    format!("`{mnemonic}` needs an instruction after it"),
+                );
+                return None;
+            }
+            _ => false,
         };
         if repeated {
             cx.error(req.mnemonic_span, "same type of prefix used twice");
@@ -774,13 +792,6 @@ fn assemble_inner(
             PrefixKind::Rep(r) => prefixes.rep = Some(r),
             PrefixKind::Segment(s) => prefixes.seg = Some(s),
             PrefixKind::Encoding(e) => {
-                if req.cursor().at_end() {
-                    cx.error(
-                        req.mnemonic_span,
-                        format!("`{mnemonic}` needs an instruction after it"),
-                    );
-                    return None;
-                }
                 // `{rex2}` wins over `{rex}` whichever order the two were
                 // written in, as GNU as resolves the pair.
                 if prefixes.encoding != Some(encode::EncodingPrefix::Rex2)
@@ -789,16 +800,20 @@ fn assemble_inner(
                     prefixes.encoding = Some(e);
                 }
             }
-            PrefixKind::NoFlags => {
-                if req.cursor().at_end() {
-                    cx.error(
-                        req.mnemonic_span,
-                        format!("`{mnemonic}` needs an instruction after it"),
-                    );
-                    return None;
-                }
-                prefixes.nf = true;
+            PrefixKind::NoFlags => prefixes.nf = true,
+            PrefixKind::NoImm8s => prefixes.no_imm8s = true,
+            // GNU as uses this to suppress its optional -O rewrites. We
+            // already preserve the unoptimized instruction by default.
+            PrefixKind::NoOptimize => {}
+            PrefixKind::Direction(d) => prefixes.direction = Some(d),
+            PrefixKind::Displacement(2) if bits == 64 => {
+                cx.error(
+                    req.mnemonic_span,
+                    "`{disp16}` is not available in 64-bit mode",
+                );
+                return None;
             }
+            PrefixKind::Displacement(w) => prefixes.displacement = Some(w),
             // A size prefix names the size it switches to, so the mode's own
             // size is refused as redundant, and long mode has no 32-bit
             // operand or 16-bit address prefix to write.
@@ -917,11 +932,7 @@ fn assemble_inner(
 
     // For a bare address no register fixes its width. An explicit address
     // prefix changes the displacement width, including on a moffs form.
-    let addr_size = match (bits, prefixes.addr) {
-        (32, true) => 2,
-        (_, true) => 4,
-        _ => bits / 8,
-    };
+    let addr_size = prefixes.address_size(bits);
 
     // Parse the operand list. `short` and `near` are only read as the width
     // of a displacement, so they are offered to the parser for an instruction
@@ -1100,7 +1111,10 @@ fn assemble_inner(
             }
         }
     }
-    let mut matches = select(cx, bits, resolved.defs, &resolved, &ops);
+    let mut matches = select(cx, bits, resolved.defs, &resolved, &ops, prefixes);
+    if prefixes.no_imm8s {
+        matches.retain(|d| !d.ops.contains(&Op::Imm8s));
+    }
     if let Some(w) = mov_width {
         matches.retain(|d| d.ops.last() == Some(&Op::Imm(w)));
     }
@@ -1271,6 +1285,9 @@ fn assemble_inner(
     }
     let matches = prefer_evex_when_required(matches, &ops, rounding.is_some());
     let mut matches = prefer_apx_when_required(matches, &ops);
+    if let Some(direction) = prefixes.direction {
+        prefer_direction(&mut matches, &ops, direction);
+    }
 
     if deferred_mov {
         // Start with a zero-extending register write. Layout promotes it
@@ -1346,6 +1363,11 @@ fn assemble_inner(
         v.retain(|d| d.opsize == width && matches!(d.ops.first(), Some(Op::Rel(_))));
         v.sort_by_key(|d| d.ops[0].width());
         v.dedup_by_key(|d| d.ops[0].width());
+        // A wide displacement chooses the near form if there is one.
+        // Loop instructions only have rel8.
+        if matches!(prefixes.displacement, Some(2 | 4)) && v.len() > 1 {
+            v.retain(|d| d.ops[0].width() > 1);
+        }
         // `short`, `near` and a size keyword pin the displacement instead,
         // leaving the layout pass nothing to choose; a width the instruction
         // has no form for is an error rather than the next size up, since the
@@ -1397,7 +1419,7 @@ fn assemble_inner(
         )?);
     }
 
-    if !is_rel && chosen[0].enc == Enc::Vex {
+    if !is_rel && chosen[0].enc == Enc::Vex && prefixes.direction.is_none() {
         prefer_shorter_vex(
             cx,
             encode::Target { bits, abi },
@@ -1499,6 +1521,61 @@ fn rounding_in_place(ops: &[Operand], pos: usize, syntax: Syntax) -> bool {
         Syntax::Intel => {
             after.iter().all(|o| imm(o) || gpr(o)) && after.iter().filter(|o| gpr(o)).count() <= 1
         }
+    }
+}
+
+/// A register move or ALU operation can often put the same registers in
+/// either ModRM field. NDS operands occupy vvvv regardless of direction.
+/// Some short opcodes also have equivalent ModRM forms, selected by
+/// asking for a direction (GNU as, "i386 Mnemonics").
+fn prefer_direction(matches: &mut [&Def], ops: &[Operand], direction: Direction) {
+    use Direction::{Load, Store};
+    let first = matches[0];
+    // When both operands name st(0), either x87 stack slot is possible.
+    if first.ops == [Op::Fixed("st"), Op::St] && direction == Store {
+        if let Some(pos) = matches
+            .iter()
+            .position(|d| d.ops == [Op::St, Op::Fixed("st")])
+        {
+            matches.swap(0, pos);
+        }
+        return;
+    }
+    let want_modrm = first.modrm == insn::ModRm::None
+        && match first.opcode.as_slice() {
+            [0x40 | 0x48 | 0x90] => true, // inc, dec, xchg
+            [0x50] => direction == Load,  // push
+            [0x58 | 0xb0 | 0xb8] => direction == Store && first.flags & insn::IMM64 == 0,
+            [0xa0..=0xa3] => {
+                let load = matches!(first.ops.last(), Some(Op::Moffs(_)));
+                (direction == Load) == load
+                    && ops
+                        .iter()
+                        .any(|o| matches!(&o.kind, OperandKind::Mem(m) if m.addr_size != 8))
+            }
+            [0x3c | 0x3d | 0xa8 | 0xa9] => direction == Load, // cmp, test
+            [op] if op & 0xc6 == 0x04 => true,                // other ALU accumulator forms
+            _ => false,
+        };
+    if !want_modrm && (first.modrm != insn::ModRm::Reg || ops.iter().any(Operand::is_mem)) {
+        return;
+    }
+    let row_direction = |d: &Def| {
+        d.ops.iter().find_map(|op| match op {
+            Op::Rm(_) | Op::Vm(..) | Op::Vr(_) => Some(Store),
+            Op::R(_) if d.flags & insn::R_IN_RM != 0 => Some(Store),
+            Op::R(_) | Op::V(_) => Some(Load),
+            _ => None,
+        })
+    };
+    if let Some(pos) = matches.iter().position(|d| {
+        d.enc == first.enc
+            && d.opsize == first.opsize
+            && d.vlen == first.vlen
+            && d.modrm != insn::ModRm::None
+            && (want_modrm && first.opcode != [0x90] || row_direction(d) == Some(direction))
+    }) {
+        matches.swap(0, pos);
     }
 }
 
@@ -1714,6 +1791,7 @@ fn select<'d>(
     defs: &'d [Def],
     resolved: &Resolved,
     ops: &[Operand],
+    prefixes: Prefixes,
 ) -> Vec<&'d Def> {
     let mut out = Vec::new();
     for def in defs {
@@ -1733,6 +1811,23 @@ fn select<'d>(
             if rm != Some(want) {
                 continue;
             }
+        }
+        // In long mode a short absolute address normally uses ModRM.
+        // GNU as suppresses this shortening for `{disp32}` as well.
+        if def.flags & insn::AUTO_MOFFS != 0
+            && prefixes.displacement != Some(4)
+            && ops.iter().any(|o| {
+                let OperandKind::Mem(m) = &o.kind else {
+                    return false;
+                };
+                m.addr_size == 8
+                    && !m.force_moffs
+                    && m.disp
+                        .and_then(|e| cx.constant(e))
+                        .is_none_or(|v| i32::try_from(v).is_ok())
+            })
+        {
+            continue;
         }
         if def.flags & NOTACC != 0 && all_accumulator(ops) {
             continue;
@@ -1918,7 +2013,7 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
             let nasm_int3 = *pat == Op::Three && cx.dialect == crate::lexer::Dialect::Nasm;
             !nasm_int3 && cx.constant(*e) == Some(if *pat == Op::One { 1 } else { 3 })
         }
-        Op::V(k) | Op::Nds(k) | Op::Is4(k) => o.reg().is_some_and(|r| k.accepts(r)),
+        Op::V(k) | Op::Vr(k) | Op::Nds(k) | Op::Is4(k) => o.reg().is_some_and(|r| k.accepts(r)),
         Op::NdsR(w) => o.reg().is_some_and(|r| r.is_gpr() && r.size == w),
         Op::Vm(k, msz) => match &o.kind {
             OperandKind::Reg(r) => k.accepts(*r),
@@ -1958,8 +2053,6 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
         Op::Moffs(w) => match &o.kind {
             OperandKind::Mem(m) => {
                 let Some(e) = m.disp else { return false };
-                // In long mode the ModRM form is shorter unless an
-                // address-size override or a full 64-bit address is needed.
                 // GNU as keeps @GOT in the form the linker can relax.
                 m.base.is_none()
                     && m.index.is_none()
@@ -1967,10 +2060,6 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
                     && o.size_hint.is_none_or(|h| h == w)
                     && (cx.dialect == crate::lexer::Dialect::Nasm
                         || encode::modifier(cx, e).as_deref() != Some("got"))
-                    && (def.flags & insn::AUTO_MOFFS == 0
-                        || m.addr_size != 8
-                        || m.force_moffs
-                        || cx.constant(e).is_some_and(|v| i32::try_from(v).is_err()))
             }
             _ => false,
         },

@@ -24,9 +24,7 @@ and the relevant format guide before using compiler-generated input.
   user-mode MSR accesses (`urdmsr`, `uwrmsr`), the map-7 register forms of
   `rdmsr` and `wrmsrns`, AMX-TRANSPOSE's `t2rpntlvwz*` and AMX-MOVRS's
   `tileloaddrs*`, and VMX's `invept`/`invvpid`; the Xeon Phi 4FMAPS and
-  4VNNIW register-group instructions, the
-  `{disp8}`/`{disp32}`/`{load}`/`{store}`/`{nooptimize}` pseudo-prefixes,
-  SGX, VMX, SVM, MPX and VIA PadLock
+  4VNNIW register-group instructions, SGX, VMX, SVM, MPX and VIA PadLock
 - DWARF: 64-bit DWARF, compressed debug sections, the `.cfi_*` directives
   beyond the common set (`.cfi_label`, `.cfi_val_encoded_addr`,
   `.cfi_inline_lsda`, `.cfi_fde_data` and llvm-mc's `.cfi_llvm_*`), and
