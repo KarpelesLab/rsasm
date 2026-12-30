@@ -228,8 +228,9 @@ object. CPU options alone keep the existing object format and width.
 
 For SPE memory instructions the displacement is in bytes. A doubleword
 load such as `evldd 6,24(7)` uses a five-bit scaled field and accepts
-multiples of eight from 0 through 248. VLE, `.machine push` and
-`.machine pop` are outside these profiles.
+multiples of eight from 0 through 248. VLE, static branch prediction
+suffixes (`beq+`, `bne-`), `.machine push` and `.machine pop` are
+outside these profiles.
 
 ## Verification
 

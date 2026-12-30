@@ -43,9 +43,9 @@
 # virtualization and divide extensions, which together are the whole set this
 # backend claims -- `smc`, `hvc`, `sdiv` and the banked `msr` need them, and
 # `-mfpu=neon-vfpv4` adds the floating-point unit and NEON. Its
-# snippets are assembled after `.syntax unified`, GNU as's default being the
-# older divided syntax, and rsasm knowing only the unified one; the
-# `-relocs` snippets say so themselves, since they are whole programs.
+# snippets are assembled after `.syntax unified` to align GNU as's divided
+# default with rsasm's unified default. The `-relocs` snippets say so
+# themselves, since they are whole programs.
 #
 # A vendor syntax no reference assembler reads (CC-RL, CC-RH, CC-RX) is checked in
 # pairs instead: <key>-pairs.txt holds snippets separated by `=== <name>`, each

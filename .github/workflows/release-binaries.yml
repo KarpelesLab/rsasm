@@ -77,12 +77,32 @@ jobs:
         shell: bash
         run: cargo build --release --bin rsasm --target ${{ matrix.target }}
 
-      - name: Stage archive contents
+      - &stage-docs
+        name: Stage documentation and assembly examples
         shell: bash
         run: |
           mkdir -p staging/bin staging/examples
           cp README.md LICENSE staging/
           cp examples/hello.s staging/examples/
+          # Manual retries can target tags from before the docs split.
+          if [[ -d docs ]]; then
+            mkdir -p staging/docs
+            # Keep guide links local. Link to the tagged sources for files
+            # that are only present in a development checkout.
+            repo="https://github.com/$GITHUB_REPOSITORY/blob/$(git rev-parse HEAD)"
+            for guide in docs/*.md; do
+              sed -E "s@\]\(\.\./(src|tests|\.github|tools/(oracles|tables|fuzz|xas-diff))/@]($repo/\\1/@g" \
+                "$guide" > "staging/$guide"
+            done
+          fi
+          if [[ -d tools/vasm-check ]]; then
+            mkdir -p staging/tools
+            cp -R tools/vasm-check staging/tools/
+          fi
+
+      - name: Stage the CLI
+        shell: bash
+        run: |
           td="target/${{ matrix.target }}/release"
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             cp "$td/rsasm.exe" staging/bin/
@@ -134,14 +154,13 @@ jobs:
             cargo build --release --bin rsasm --target "$t"
           done
 
+      - *stage-docs
+
       - name: Lipo into a universal binary
         run: |
-          mkdir -p staging/bin staging/examples
           lipo -create -output staging/bin/rsasm \
             target/x86_64-apple-darwin/release/rsasm \
             target/aarch64-apple-darwin/release/rsasm
-          cp README.md LICENSE staging/
-          cp examples/hello.s staging/examples/
           file staging/bin/rsasm
 
       - name: Pack archive

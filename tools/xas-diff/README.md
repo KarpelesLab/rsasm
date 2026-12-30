@@ -133,9 +133,11 @@ snippet named `refused: ...` matches when both assemblers reject it.
 GNU as is run with `-march=armv7ve -mfpu=neon-vfpv4`: without a `-march` it
 assumes a CPU with no Thumb-2 and no `blx`, and `armv7ve` is ARMv7-A with
 the security, virtualization and divide extensions, which together are the
-whole set this backend claims. The FPU option adds VFPv4 and NEON. Every snippet starts with `.syntax unified`, because
-GNU as reads Thumb in the older divided syntax unless told otherwise, and
-rsasm only knows the unified one.
+whole set this backend claims. The FPU option adds VFPv4 and NEON.
+Every snippet starts with `.syntax unified` to give GNU as and rsasm
+the same Thumb syntax. GNU as defaults to divided syntax. In rsasm,
+[`.syntax divided`](../../docs/classic-variants.md#armv1-through-armv4t)
+enables the older Thumb-1 shorthand.
 
 Where the two still differ, on purpose:
 
