@@ -44,7 +44,10 @@ use crate::dwarf::{CfiTarget, DwarfTarget, Flavor, cfi, numbered_register};
 use crate::section::Variant;
 use table::feature as f;
 
-pub const NAMES: &[&str] = &["m68k"];
+pub const NAMES: &[&str] = &[
+    "m68k", "68000", "68010", "68020", "68030", "68040", "68060", "68080", "cpu32", "fidoa",
+    "isaa", "isaaplus", "isab", "isac", "cfv2", "cfv3", "cfv4", "cfv4e",
+];
 
 /// Every 68k CPU, as against ColdFire.
 pub(crate) const M68000UP: u32 = f::M68000 | M68010UP;
@@ -204,14 +207,22 @@ fn resolve_cpu(name: &str) -> Option<Cpu> {
     } else {
         // V2 and V3 have multiple parts with different optional units.
         // Use the 5206 and 5329 as the family defaults.
+        let base = base
+            .strip_prefix("mcf")
+            .filter(|b| b.starts_with('5'))
+            .unwrap_or(base);
         let base = match base {
             "ac68080" | "apollo68080" => "68080",
             "cfv2" => "5206",
             "cfv3" => "5329",
-            _ => base
-                .strip_prefix("mcf")
-                .filter(|b| b.starts_with('5'))
-                .unwrap_or(base),
+            // The MCF52235 reference manual covers the 5223x family.
+            // The 31 and 32 share the V2 core and MOVEC register set.
+            "52231" | "52232" | "5223x" => "52235",
+            "520x" => "5200",
+            "5301x" => "53017",
+            "5445x" => "54455",
+            "5441x" => "54418",
+            _ => base,
         };
         let bare = base
             .strip_prefix("mc")
@@ -296,10 +307,7 @@ impl Architecture for M68k {
     }
 
     fn aliases(&self) -> &'static [&'static str] {
-        &[
-            "68000", "68010", "68020", "68030", "68040", "68060", "68080", "cpu32", "fidoa",
-            "isaa", "isaaplus", "isab", "isac", "cfv2", "cfv3", "cfv4", "cfv4e",
-        ]
+        &NAMES[1..]
     }
 
     fn endian(&self) -> Endian {

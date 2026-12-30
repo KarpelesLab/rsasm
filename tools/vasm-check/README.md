@@ -28,3 +28,10 @@ puts the destination register in bits 8 through 6 and the source
 specifier in bits 5 through 0. This gives octal `070100`.
 vasm 2.0f emits `070001` and similarly exchanges fields on `DIV`,
 `ASH` and `ASHC`.
+
+The default run also assembles a common ISA program separately on each
+ColdFire model in [coldfire.txt](coldfire.txt). Pass e.g. `mcf52231` to
+check just one. The list uses the actual selector `52223`. The spelling
+`52553` in the vasm 2.0f manual is rejected by vasm and is absent from
+NXP's part list. [MCF52235RM](https://www.nxp.com/docs/en/reference-manual/MCF52235RM.pdf)
+covers the 5223x models, including 52231 and 52232.

@@ -16,10 +16,20 @@ fi
 cases=tools/vasm-check/cases
 if [ "$#" = 0 ]; then
   for f in "$cases"/*.args; do set -- "$@" "$(basename "$f" .args)"; done
+  while read -r -a models; do
+    for model in "${models[@]}"; do set -- "$@" "mcf$model"; done
+  done < tools/vasm-check/coldfire.txt
 fi
 for arch in "$@"; do
   base=$cases/$arch
-  read -r -a args < "$base.args"
+  if [[ $arch == mcf5* ]]; then
+    # Check the common ISA on each part. The cfv2..cfv4e fixtures exercise
+    # the differences between generations and optional execution units.
+    base=$cases/cfv2
+    args=(m68k mot -no-opt "-m${arch#mcf}")
+  else
+    read -r -a args < "$base.args"
+  fi
   exe=$refs/vasm${args[0]}_${args[1]}
   opts=()
   if [ -f "$base.opts" ]; then read -r -a opts < "$base.opts"; fi

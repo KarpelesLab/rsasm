@@ -90,3 +90,29 @@ fn cpu32_table_lookup_forms() {
     errors_dialect("cpu32", Dialect::Motorola, " tbls.w (a0)+,d4");
     errors_dialect("68040", Dialect::Motorola, " tblu.w d0:d1,d2");
 }
+
+#[test]
+fn model_numbers_select_coldfire_cores_and_control_registers() {
+    for model in include_str!("../tools/vasm-check/coldfire.txt").split_whitespace() {
+        let name = format!("mcf{model}");
+        let plain = arch::lookup(model).unwrap();
+        let a = arch::lookup(&name).unwrap();
+        assert_eq!(plain.name(), a.name(), "{model}");
+        assert_eq!(
+            hex(&text_dialect(&name, Dialect::Motorola, " moveq #2,d0\n")),
+            "70 02"
+        );
+    }
+    for model in ["52231", "mcf52232", "5223x", "5301x"] {
+        assert_eq!(
+            hex(&text_dialect(
+                model,
+                Dialect::Motorola,
+                " movclr.l acc2,d2\n"
+            )),
+            "a5 c2"
+        );
+    }
+    errors_dialect("520x", Dialect::Motorola, " movclr.l acc2,d2\n");
+    assert!(arch::lookup("mcf52553").is_none());
+}
