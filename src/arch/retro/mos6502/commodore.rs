@@ -47,60 +47,52 @@ pub(super) const ROWS: &[(&str, Mode, u8)] = &[
 
 // Ordinary conditional branches may grow to three bytes. LBcc, Bcc.W and
 // Bcc.L force the wide instruction even when the target is nearby.
-pub(super) fn branch(name: &str, out: &mut Vec<(Mode, u8)>) {
-    let (base, force) = if let Some(b) = name.strip_prefix("lb") {
-        (b, true)
-    } else if let Some(b) = name.strip_prefix('b') {
-        let base = b.strip_suffix(".w").or_else(|| b.strip_suffix(".l"));
-        (base.unwrap_or(b), base.is_some())
-    } else {
-        return;
+macro_rules! long_branches {
+    ($($name:literal => $op:literal),* $(,)?) => {
+        &[$(
+            ($name, CeRel16, $op),
+            (concat!("l", $name), CeRel16, $op),
+            (concat!($name, ".w"), CeRel16, $op),
+            (concat!($name, ".l"), CeRel16, $op),
+        )*]
     };
-    let op = match base {
-        "pl" => 0x13,
-        "mi" => 0x33,
-        "vc" => 0x53,
-        "vs" => 0x73,
-        "ra" => 0x83,
-        "cc" => 0x93,
-        "cs" => 0xb3,
-        "ne" => 0xd3,
-        "eq" => 0xf3,
-        _ => return,
-    };
-    if force || opcode_for(out, Rel).is_some() {
-        out.push((CeRel16, op));
-    }
 }
+
+pub(super) const BRANCHES: &[(&str, Mode, u8)] = long_branches! {
+    "bpl" => 0x13, "bmi" => 0x33, "bvc" => 0x53, "bvs" => 0x73,
+    "bra" => 0x83, "bcc" => 0x93, "bcs" => 0xb3, "bne" => 0xd3,
+    "beq" => 0xf3,
+};
 
 // The Q operations use the corresponding A or memory opcode after two
 // NEG bytes. The combinations reserved by the MEGA65 are not Q instructions.
-pub(super) fn quad(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "ldq" => "lda",
-        "stq" => "sta",
-        "orq" | "oraq" => "ora",
-        "andq" => "and",
-        "eorq" => "eor",
-        "adcq" => "adc",
-        "sbcq" => "sbc",
-        "cmpq" | "cpq" => "cmp",
-        "bitq" => "bit",
-        "aslq" => "asl",
-        "asrq" => "asr",
-        "lsrq" => "lsr",
-        "rolq" => "rol",
-        "rorq" => "ror",
-        "inq" | "incq" => "inc",
-        "deq" | "decq" => "dec",
-        _ => return None,
-    })
-}
+pub(super) const QUAD: &[(&str, &str)] = &[
+    ("ldq", "lda"),
+    ("stq", "sta"),
+    ("orq", "ora"),
+    ("oraq", "ora"),
+    ("andq", "and"),
+    ("eorq", "eor"),
+    ("adcq", "adc"),
+    ("sbcq", "sbc"),
+    ("cmpq", "cmp"),
+    ("cpq", "cmp"),
+    ("bitq", "bit"),
+    ("aslq", "asl"),
+    ("asrq", "asr"),
+    ("lsrq", "lsr"),
+    ("rolq", "rol"),
+    ("rorq", "ror"),
+    ("inq", "inc"),
+    ("incq", "inc"),
+    ("deq", "dec"),
+    ("decq", "dec"),
+];
 
-pub(super) fn quad_forms(base: &str) -> Vec<(Mode, u8)> {
+pub(super) fn quad_forms(base: &str, modes: &[(Mode, u8)]) -> Vec<(Mode, u8)> {
     let mut out = Vec::new();
     let shift = matches!(base, "asl" | "asr" | "lsr" | "rol" | "ror" | "inc" | "dec");
-    for (mode, op) in forms(Ce02, base) {
+    for &(mode, op) in modes {
         match mode {
             Zp | Abs => out.push((mode, op)),
             AbsX | ZpX if shift => out.push((mode, op)),

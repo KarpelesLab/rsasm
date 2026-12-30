@@ -59,6 +59,8 @@ use crate::expr::{BinOp, ExprKind, ExprRef, UnOp};
 use crate::lexer::{Dialect, Punct};
 use crate::section::Variant;
 use crate::source::Span;
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -321,25 +323,28 @@ pub(super) fn has_mnemonic(cpu: Retro, name: &str) -> bool {
         || (cpu == HuC6280 && (name == "tst" || transfer(name).is_some()))
 }
 
-/// Every (mode, opcode) pair `mnemonic` has. Empty when the mnemonic is not a
-/// 6502 instruction at all.
-fn forms(cpu: Retro, mnemonic: &str) -> Vec<(Mode, u8)> {
-    if cpu == Mega65
-        && let Some(base) = commodore::quad(mnemonic)
-    {
-        return commodore::quad_forms(base);
-    }
-    let mut out = Vec::new();
+type OpcodeIndex = HashMap<&'static str, Vec<(Mode, u8)>>;
+
+/// The parser checks the first word of each statement for a mnemonic. Build
+/// each CPU's index once and share its mode lists with the encoder. The
+/// target-name array and Retro discriminants come from the same declaration.
+fn forms(cpu: Retro, mnemonic: &str) -> &'static [(Mode, u8)] {
+    static INDEX: [OnceLock<OpcodeIndex>; super::NAMES.len()] =
+        [const { OnceLock::new() }; super::NAMES.len()];
+    INDEX[cpu as usize]
+        .get_or_init(|| build_index(cpu))
+        .get(mnemonic)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn build_index(cpu: Retro) -> OpcodeIndex {
+    let mut out = OpcodeIndex::with_capacity(100);
     for_each_opcode(|name, mode, opcode| {
-        if name == mnemonic {
-            out.push((mode, opcode));
-        }
+        out.entry(name).or_default().push((mode, opcode));
     });
-    let mut add = |table: &[(&str, Mode, u8)]| {
+    let mut add = |table: &[(&'static str, Mode, u8)]| {
         for &(name, mode, op) in table {
-            if name == mnemonic {
-                out.push((mode, op));
-            }
+            out.entry(name).or_default().push((mode, op));
         }
     };
     match cpu {
@@ -348,11 +353,11 @@ fn forms(cpu: Retro, mnemonic: &str) -> Vec<(Mode, u8)> {
             add(commodore::DTV_ROWS);
             // RLA and RRA share the NMOS ALU address columns, except for
             // immediate. Only the subset implemented by DTV is enabled.
-            if matches!(mnemonic, "rla" | "rra") {
-                let base = if mnemonic == "rla" { 0x23 } else { 0x63 };
+            for (name, base) in [("rla", 0x23), ("rra", 0x63)] {
+                let modes = out.entry(name).or_default();
                 for (col, mode) in G1_MODES.into_iter().enumerate() {
                     if mode != Imm {
-                        out.push((mode, base | (col as u8) << 2));
+                        modes.push((mode, base | (col as u8) << 2));
                     }
                 }
             }
@@ -416,20 +421,21 @@ fn forms(cpu: Retro, mnemonic: &str) -> Vec<(Mode, u8)> {
         ("plx", Imp, 0xfa),
     ]);
     if matches!(cpu, Ce02 | Mega65) {
-        commodore::branch(mnemonic, &mut out);
+        add(commodore::BRANCHES);
     }
-    if let Some(row) = G1_OPS.iter().position(|n| *n == mnemonic) {
+    for (row, name) in G1_OPS.into_iter().enumerate() {
+        let modes = out.entry(name).or_default();
         let base = (row as u8) << 5;
         if matches!(cpu, Ce02 | Mega65) {
-            out.push((IndZ, 0x12 | base));
+            modes.push((IndZ, 0x12 | base));
             if cpu == Mega65 {
-                out.push((LongIndZ, 0x12 | base));
+                modes.push((LongIndZ, 0x12 | base));
             }
         } else {
-            out.push((ZpInd, 0x12 | base));
+            modes.push((ZpInd, 0x12 | base));
         }
         if matches!(cpu, W802 | W816) {
-            out.extend([
+            modes.extend([
                 (Stack, base | 3),
                 (LongInd, base | 7),
                 (Long, base | 0x0f),
@@ -437,6 +443,12 @@ fn forms(cpu: Retro, mnemonic: &str) -> Vec<(Mode, u8)> {
                 (LongIndY, base | 0x17),
                 (LongX, base | 0x1f),
             ]);
+        }
+    }
+    if cpu == Mega65 {
+        for &(name, base) in commodore::QUAD {
+            let modes = commodore::quad_forms(base, &out[base]);
+            out.insert(name, modes);
         }
     }
     out
@@ -730,12 +742,12 @@ pub(super) fn assemble_for(
         cx.error(insn.span, format!("`{mnemonic}` takes no operand"));
         return None;
     }
-    let arg = parse_operand(cx, insn, &forms)?;
+    let arg = parse_operand(cx, insn, forms)?;
     if let Arg::Direct(e, None, None, span) = arg
-        && let Some(op) = opcode_for(&forms, CeRel16)
+        && let Some(op) = opcode_for(forms, CeRel16)
     {
         let mut variants = vec![];
-        if let Some(short) = opcode_for(&forms, Rel) {
+        if let Some(short) = opcode_for(forms, Rel) {
             let mut enc = Enc::op(&[short]);
             enc.rel8(e, span);
             variants.push(enc.into_variant());
@@ -748,7 +760,7 @@ pub(super) fn assemble_for(
 
     let prefix = if cpu == Mega65 {
         match (
-            commodore::quad(mnemonic).is_some(),
+            mnemonic.ends_with('q') && commodore::QUAD.iter().any(|&(q, _)| q == mnemonic),
             matches!(arg, Arg::Indirect(_, LongInd | LongIndZ, _)),
         ) {
             (true, true) => &[0x42, 0x42, 0xea][..],
@@ -763,9 +775,9 @@ pub(super) fn assemble_for(
         Arg::Implied => {
             // A shift written without an operand means the accumulator, which
             // is how most 6502 sources spell it.
-            let op = opcode_for(&forms, Imp)
-                .or_else(|| opcode_for(&forms, Acc))
-                .or_else(|| opcode_for(&forms, Quad));
+            let op = opcode_for(forms, Imp)
+                .or_else(|| opcode_for(forms, Acc))
+                .or_else(|| opcode_for(forms, Quad));
             match op {
                 Some(op) => Enc::op(&[op]).done(),
                 None => {
@@ -774,11 +786,11 @@ pub(super) fn assemble_for(
                 }
             }
         }
-        Arg::Acc => match opcode_for(&forms, Acc).or_else(|| opcode_for(&forms, Quad)) {
+        Arg::Acc => match opcode_for(forms, Acc).or_else(|| opcode_for(forms, Quad)) {
             Some(op) => Enc::op(&[op]).done(),
             None => common::bad_operands(cx, insn.span, mnemonic),
         },
-        Arg::Imm(e, span) => match opcode_for(&forms, Imm) {
+        Arg::Imm(e, span) => match opcode_for(forms, Imm) {
             Some(op) => {
                 let mut enc = Enc::op(&[op]);
                 if mnemonic == "phw" || (matches!(cpu, W802 | W816) && wdc::wide(cx, mnemonic)) {
@@ -793,7 +805,7 @@ pub(super) fn assemble_for(
                 None
             }
         },
-        Arg::Indirect(e, mode, span) => match opcode_for(&forms, mode) {
+        Arg::Indirect(e, mode, span) => match opcode_for(forms, mode) {
             Some(op) => {
                 let mut enc = Enc::op(&[op]);
                 if mode.operand_len() == 2 {
@@ -814,7 +826,7 @@ pub(super) fn assemble_for(
             }
         },
         Arg::Direct(e, index, size, span) => {
-            direct(cx, mnemonic, &forms, e, index, size, span)?.done()
+            direct(cx, mnemonic, forms, e, index, size, span)?.done()
         }
     }?;
     if !prefix.is_empty() {

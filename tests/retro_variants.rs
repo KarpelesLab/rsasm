@@ -198,6 +198,39 @@ fn commodore_65ce02_opcodes_and_branch_sizes() {
 }
 
 #[test]
+fn commodore_branch_and_quad_aliases_share_their_canonical_encodings() {
+    for cpu in ["65ce02", "45gs02"] {
+        for (name, op) in [
+            ("bpl", 0x13),
+            ("bmi", 0x33),
+            ("bvc", 0x53),
+            ("bvs", 0x73),
+            ("bra", 0x83),
+            ("bcc", 0x93),
+            ("bcs", 0xb3),
+            ("bne", 0xd3),
+            ("beq", 0xf3),
+        ] {
+            for alias in [format!("l{name}"), format!("{name}.w"), format!("{name}.l")] {
+                let src = format!("{alias} *");
+                assert_eq!(
+                    text_dialect(cpu, EightBit, &src),
+                    [op, 0xfe, 0xff],
+                    "{cpu} {src}"
+                );
+            }
+        }
+    }
+    enc(
+        "45gs02",
+        "oraq $12\ncmpq $12\nincq q\ndecq q",
+        "42 42 05 12 42 42 c5 12 42 42 1a 42 42 3a",
+    );
+    reject("65ce02", "oraq $12");
+    reject("65c02", "lbne *");
+}
+
+#[test]
 fn mega65_extended_addresses_and_q_register() {
     enc(
         "45gs02",
