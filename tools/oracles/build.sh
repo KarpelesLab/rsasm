@@ -90,7 +90,7 @@ jobs=$(nproc 2>/dev/null || echo 4)
 
 # Check the smaller upstream archives before spending minutes building
 # every binutils target on a cold cache.
-wanted="${*:-vasm vasm-6502 vasm-z80 cc65 asl sdas nasm $BINUTILS_TARGETS}"
+wanted="${*:-vasm-all cc65 asl sdas nasm $BINUTILS_TARGETS}"
 
 fetch() { # url dest sha256 [mirror]
   local dest=$2 expected=$3 mirror=${4:-https://web.archive.org/web/2026id_/$1}
@@ -259,6 +259,18 @@ build_nasm() {
 
 for w in $wanted; do
   case "$w" in
+    vasm-all)
+      # The original xas-diff corpora always need these three.
+      build_vasm m68k mot
+      build_vasm 6502 oldstyle
+      build_vasm z80 oldstyle
+      # Build each additional CPU/syntax combination used by vasm-check.
+      for fixture in "$root"/tools/vasm-check/cases/*.args; do
+        read -r cpu syntax _ < "$fixture"
+        [[ $cpu =~ ^[a-z0-9]+$ && $syntax =~ ^[a-z0-9]+$ ]] || exit 1
+        build_vasm "$cpu" "$syntax"
+      done
+      ;;
     vasm) build_vasm m68k mot ;;
     vasm-6502) build_vasm 6502 oldstyle ;;
     vasm-z80) build_vasm z80 oldstyle ;;

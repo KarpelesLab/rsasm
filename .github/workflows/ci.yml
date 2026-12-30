@@ -290,7 +290,7 @@ jobs:
             ${{ github.workspace }}/../oracles/src/binutils-*/opcodes
             ${{ github.workspace }}/../oracles/src/binutils-*/gas/config
             ${{ github.workspace }}/../oracles/src/vasm/cpus/m68k/opcodes.h
-          key: oracles-${{ runner.os }}-${{ hashFiles('tools/oracles/build.sh') }}
+          key: oracles-${{ runner.os }}-${{ hashFiles('tools/oracles/build.sh', 'tools/vasm-check/cases/*.args') }}
 
       # The archives the build unpacks, kept apart from what it builds. A
       # cache of binaries is evicted after a week of disuse and a rebuild then
@@ -305,7 +305,7 @@ jobs:
           path: |
             ${{ github.workspace }}/../oracles/src/*.tar.*
             ${{ github.workspace }}/../oracles/src/*.zip
-          key: oracle-src-${{ hashFiles('tools/oracles/build.sh') }}
+          key: oracle-src-${{ hashFiles('tools/oracles/build.sh', 'tools/vasm-check/cases/*.args') }}
           restore-keys: oracle-src-
 
       - &build-references
@@ -343,6 +343,9 @@ jobs:
           grep -q "skipping\|no pinned" gas-diff.log \
             && { echo "::error::gas-diff did not use the pinned GNU as, or skipped its object corpora"; exit 1; }
           exit $status
+
+      - name: Compare flat images against vasm
+        run: tools/vasm-check/run.sh
 
       - name: tools/xas-diff/run.sh
         run: |

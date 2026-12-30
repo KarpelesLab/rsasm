@@ -1,0 +1,34 @@
+#!/bin/bash
+# Compare complete flat images using the checksum-pinned vasm 2.0f.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root"
+refs=${RSASM_ORACLES:-$root/target/oracles}/bin
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+if [ -z "${RSASM:-}" ]; then
+  cargo build --quiet --all-features --bin rsasm --message-format=json > "$tmp/build.json"
+  RSASM=$(python3 -c 'import json,sys
+for line in sys.stdin:
+    obj=json.loads(line)
+    if obj.get("executable"): print(obj["executable"])' < "$tmp/build.json")
+fi
+cases=tools/vasm-check/cases
+if [ "$#" = 0 ]; then
+  for f in "$cases"/*.args; do set -- "$@" "$(basename "$f" .args)"; done
+fi
+for arch in "$@"; do
+  base=$cases/$arch
+  read -r -a args < "$base.args"
+  exe=$refs/vasm${args[0]}_${args[1]}
+  opts=()
+  if [ -f "$base.opts" ]; then read -r -a opts < "$base.opts"; fi
+  source=$base.s
+  if [ -f "$base.rsasm.s" ]; then source=$base.rsasm.s; fi
+  echo "Checking $arch against $(basename "$exe")"
+  "$exe" -quiet -Fbin "${args[@]:2}" -o "$tmp/$arch.ref" "$base.s"
+  "$RSASM" -a "$arch" -f bin "${opts[@]}" -o "$tmp/$arch.bin" "$source"
+  test -s "$tmp/$arch.ref"
+  cmp "$tmp/$arch.ref" "$tmp/$arch.bin"
+done
+echo "Matched $# non-empty images"
