@@ -175,6 +175,66 @@ mod nasm {
         assert_eq!(fields, [(2, 10, 1), (6, 10, -2), (10, 10, 1), (14, 10, -2)]);
     }
 
+    /// NASM manual §3.2.1 allows a type and another list inside DUP.
+    #[test]
+    fn dup_repeats_nested_data_and_typed_elements() {
+        assert_eq!(flat("db 3 dup(0)"), "00 00 00");
+        assert_eq!(flat("db 0 dup (1), 2"), "02");
+        assert_eq!(flat("db (1+2) DUP (33, 34), 35"), "21 22 21 22 21 22 23");
+        assert_eq!(
+            flat("db 2 dup ('xy', 2 dup word (0x1234), 7), 8"),
+            "78 79 34 12 34 12 07 78 79 34 12 34 12 07 08"
+        );
+        assert_eq!(flat("db %(44,55)\ndw byte (?,44)"), "2c 37 00 2c");
+        assert_eq!(flat("dw 2 dup ('A', 0x1234)"), "41 00 34 12 41 00 34 12");
+        assert_eq!(flat("times 2 db 2 dup (1,2)"), "01 02 01 02 01 02 01 02");
+        assert_eq!(
+            flat("jmp done\ntimes 4-($-$$) db 2 dup (1,2)\ndone: ret"),
+            "eb 08 01 02 01 02 01 02 01 02 c3"
+        );
+    }
+
+    #[test]
+    fn dup_copies_fixups_and_reserves_uninitialized_storage() {
+        let asm = assemble_dialect(
+            "x86-64",
+            Nasm,
+            "extern target\nsection .data\ndd 0,2 dup (target+1, target-2)\nsection .bss\nbuf: db 2 dup dword (?, word ?, ?)",
+        );
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let fields: Vec<_> = asm
+            .relocs
+            .iter()
+            .map(|r| (r.offset, r.kind, r.addend))
+            .collect();
+        assert_eq!(fields, [(4, 10, 1), (8, 10, -2), (12, 10, 1), (16, 10, -2)]);
+        let bss = asm
+            .sections
+            .iter()
+            .find(|s| asm.interner.get(s.name) == ".bss")
+            .unwrap();
+        assert_eq!(bss.size, 20);
+        assert!(asm.section_bytes(bss.id).is_empty());
+    }
+
+    #[test]
+    fn dup_requires_a_valid_count_and_list() {
+        for (src, msg) in [
+            ("db -1 dup(0)", "out of range"),
+            ("db n dup(0)", "constant"),
+            ("db 3 dup(0", "parenthesized"),
+            ("db 2 dup (1,)", "expected a value"),
+            ("db 0x10000000 dup('0123456789abcdef')", "too large"),
+        ] {
+            let error = errors_dialect("x86-64", Nasm, src);
+            assert!(error.contains(msg), "{src}: {error}");
+        }
+    }
+
     #[test]
     fn struc_lays_out_offsets() {
         // `struc`/`endstruc` define field offsets; `istruc`/`at` fill them.

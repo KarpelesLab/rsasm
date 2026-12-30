@@ -146,3 +146,9 @@ extern target
 jmp done
 times 4-($-$$) dd target+1, target-2
 done: ret
+=== dup copies relocations and reserves uninitialized storage
+extern target
+section .data
+dd 0,2 dup (target+1, target-2)
+section .bss
+buf: db 2 dup dword (?, word ?, ?)

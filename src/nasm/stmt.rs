@@ -50,6 +50,21 @@ fn data_width(name: &str) -> Option<u8> {
     })
 }
 
+/// The optional element type on a NASM data item or nested list.
+fn element_width(name: &str) -> Option<u8> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "byte" => 1,
+        "word" => 2,
+        "dword" => 4,
+        "qword" => 8,
+        "tword" => 10,
+        "oword" => 16,
+        "yword" => 32,
+        "zword" => 64,
+        _ => return None,
+    })
+}
+
 /// The instruction prefixes NASM knows, which are never labels either.
 const PREFIXES: &[&str] = &[
     "lock", "rep", "repe", "repz", "repne", "repnz", "a16", "a32", "a64", "o16", "o32", "o64",
@@ -416,12 +431,26 @@ impl Assembler {
                 return;
             }
             let frag = section.frags.pop().unwrap();
-            let FragKind::Bytes { mut variants, .. } = frag.kind else {
-                self.diags
-                    .error(span, "`times` requires a fixed-size data list");
-                return;
-            };
-            variants.pop().unwrap()
+            match frag.kind {
+                FragKind::Bytes { mut variants, .. } => variants.pop().unwrap(),
+                FragKind::Space { size, fill, .. } => {
+                    let size = self
+                        .exprs
+                        .alloc(ExprKind::Binary(BinOp::Mul, count, size), span);
+                    self.cur_section().push(Fragment::new(
+                        FragKind::Space {
+                            size,
+                            fill,
+                            resolved: 0,
+                        },
+                        span,
+                    ));
+                    return;
+                }
+                _ => unreachable!(
+                    "data lists emit one fixed pattern or an uninitialized reservation"
+                ),
+            }
         } else if PSEUDO.contains(&word.as_str()) {
             let Some(n) = known else {
                 self.diags.error(
@@ -514,11 +543,126 @@ impl Assembler {
             Some(h) => Some(h),
             None => self.nasm_here_for(&toks, span),
         };
-        let cur = Cursor::new(&toks);
-        for item in cur.split_commas() {
+        if let Some(reserved) = self.nasm_data_list(width, &toks, span, here, 0)
+            && reserved != 0
+        {
+            let size = self.exprs.int(reserved, span);
+            let fill = self.exprs.int(0, span);
+            self.cur_section().push(Fragment::new(
+                FragKind::Space {
+                    size,
+                    fill,
+                    resolved: 0,
+                },
+                span,
+            ));
+        }
+    }
+
+    /// NASM manual §3.2.1. DUP, a type or % introduces a list. Bare
+    /// parentheses instead belong to an expression. In .bss only '?' is
+    /// emitted, so count its bytes without allocating storage for them.
+    fn nasm_data_list(
+        &mut self,
+        width: u8,
+        toks: &[Token],
+        span: Span,
+        here: Option<Here>,
+        depth: u32,
+    ) -> Option<u64> {
+        if depth > 64 {
+            self.diags.error(span, "data lists nested too deeply");
+            return None;
+        }
+        let nobits = self.section(self.cur).kind == SectionKind::Nobits;
+        let mut reserved = 0u64;
+        for item in Cursor::new(toks).split_commas() {
+            let mut nesting = 0i32;
+            let dup = item.iter().position(|t| {
+                if t.is_punct(Punct::LParen) {
+                    nesting += 1;
+                }
+                if t.is_punct(Punct::RParen) {
+                    nesting -= 1;
+                }
+                nesting == 0
+                    && t.ident()
+                        .is_some_and(|n| self.interner.get(n).eq_ignore_ascii_case("dup"))
+            });
+            let (n, item) = if let Some(pos) = dup {
+                let mut cur = Cursor::new(&item[..pos]);
+                let mark = self.exprs.len();
+                let count = self.parse_expr(&mut cur)?;
+                self.expect_end(&mut cur);
+                self.nasm_bind_positional(mark, here);
+                let Some(n) = self
+                    .eval(count)
+                    .ok()
+                    .and_then(|v| v.as_abs().or_else(|| self.nasm_fixed_value(v)))
+                else {
+                    self.diags
+                        .error(item[pos].span, "`dup` count must be a constant");
+                    return None;
+                };
+                if !(0..=1 << 28).contains(&n) {
+                    self.diags
+                        .error(item[pos].span, format!("`dup` count {n} is out of range"));
+                    return None;
+                }
+                (n as usize, &item[pos + 1..])
+            } else {
+                (1, item)
+            };
+            let mut c = Cursor::new(item);
+            let typed = c
+                .peek()
+                .ident()
+                .and_then(|name| element_width(self.interner.get(name)));
+            if typed.is_some() {
+                c.advance();
+            }
+            let width = typed.unwrap_or(width);
+            let percent = c.eat_punct(Punct::Percent).is_some();
+            let item = c.rest();
+            if dup.is_some() || percent || typed.is_some() && c.check_punct(Punct::LParen) {
+                let [open, inner @ .., close] = item else {
+                    self.diags.error(span, "expected a parenthesized data list");
+                    return None;
+                };
+                if !open.is_punct(Punct::LParen)
+                    || !close.is_punct(Punct::RParen)
+                    || inner.is_empty()
+                {
+                    self.diags
+                        .error(span, "expected a nonempty parenthesized data list");
+                    return None;
+                }
+                if n == 0 {
+                    continue;
+                }
+                let start = if !nobits && n > 1 {
+                    let run = self.cur_section().data_run(span);
+                    Some((run.bytes.len(), run.fixups.len()))
+                } else {
+                    None
+                };
+                let size = self.nasm_data_list(width, inner, span, here, depth + 1)?;
+                reserved = size
+                    .checked_mul(n as u64)
+                    .and_then(|s| reserved.checked_add(s))
+                    .filter(|s| *s <= i64::MAX as u64)
+                    .or_else(|| {
+                        self.diags.error(span, "`dup` reservation is too large");
+                        None
+                    })?;
+                if let Some((offset, first)) = start {
+                    self.nasm_duplicate_tail(offset, first, n, span)?;
+                }
+                continue;
+            }
             if item.is_empty() {
                 self.diags.error(span, "expected a value");
-                return;
+                return None;
             }
             // A string that is a whole item is its bytes, padded to the
             // width; anywhere else a string is a number.
@@ -534,10 +678,14 @@ impl Assembler {
                 continue;
             }
             if let [t] = item
-                && t.ident().is_some_and(|n| self.interner.get(n) == "?")
+                && (t.is_punct(Punct::Question)
+                    || t.ident().is_some_and(|n| self.interner.get(n) == "?"))
             {
-                let zeros = vec![0u8; width as usize];
-                self.emit_bytes(&zeros, span);
+                if nobits {
+                    reserved += u64::from(width);
+                } else {
+                    self.emit_bytes(&[0; 64][..width as usize], span);
+                }
                 continue;
             }
             if let Some(bytes) = self.nasm_float(item, width) {
@@ -549,17 +697,15 @@ impl Assembler {
                     item[0].span,
                     format!("a {width}-byte data item must be a floating-point constant"),
                 );
-                return;
+                return None;
             }
             let mut c = Cursor::new(item);
             let mark = self.exprs.len();
-            let Some(e) = self.parse_expr(&mut c) else {
-                return;
-            };
+            let e = self.parse_expr(&mut c)?;
             if !c.at_end() {
                 self.diags
                     .error(c.peek().span, "comma expected after operand");
-                return;
+                return None;
             }
             self.nasm_bind_positional(mark, here);
             if let Some(v) = self.eval_ref(e).ok().and_then(|v| v.as_abs()) {
@@ -577,6 +723,44 @@ impl Assembler {
             }
             self.emit_value(width, e, span);
         }
+        Some(reserved)
+    }
+
+    /// Copy the suffix assembled for the first instance, relocating each
+    /// symbolic field to the corresponding offset in its own copy.
+    fn nasm_duplicate_tail(
+        &mut self,
+        offset: usize,
+        first: usize,
+        n: usize,
+        span: Span,
+    ) -> Option<()> {
+        let run = self.cur_section().data_run(span);
+        let stride = run.bytes.len() - offset;
+        let fields = run.fixups.len() - first;
+        let Some(end) = stride
+            .checked_mul(n)
+            .and_then(|len| offset.checked_add(len))
+            .filter(|&len| u32::try_from(len).is_ok())
+        else {
+            self.diags.error(span, "`dup` data is too large");
+            return None;
+        };
+        run.bytes.reserve(end - run.bytes.len());
+        while run.bytes.len() < end {
+            let chunk = (run.bytes.len() - offset).min(end - run.bytes.len());
+            run.bytes.extend_from_within(offset..offset + chunk);
+        }
+        if fields != 0 {
+            for i in 1..n {
+                for idx in first..first + fields {
+                    let mut fixup = run.fixups[idx].clone();
+                    fixup.offset += (i * stride) as u32;
+                    run.fixups.push(fixup);
+                }
+            }
+        }
+        Some(())
     }
 
     /// A floating-point data item, as IEEE bytes of `width`.

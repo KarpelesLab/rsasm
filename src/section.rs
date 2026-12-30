@@ -830,42 +830,12 @@ impl Section {
         idx
     }
 
-    /// Appends raw bytes, merging into the previous data fragment when that is
-    /// safe. Merging keeps fragment counts (and therefore layout cost) low for
-    /// data-heavy files.
-    /// Not API.
-    #[doc(hidden)]
-    pub fn emit_bytes(&mut self, bytes: &[u8], span: Span) {
-        if let Some(i) = self.open_data
-            && let FragKind::Bytes { variants, .. } = &mut self.frags[i].kind
-        {
-            variants[0].bytes.extend_from_slice(bytes);
-            self.frags[i].span = self.frags[i].span.to(span);
-            return;
-        }
-        let idx = self.frags.len();
-        self.frags.push(Fragment::new(
-            FragKind::Bytes {
-                variants: vec![Variant::new(bytes.to_vec())],
-                chosen: 0,
-            },
-            span,
-        ));
-        self.open_data = Some(idx);
-    }
-
-    /// Appends `size` bytes to be filled in later from `expr`.
-    /// Not API.
-    #[doc(hidden)]
-    pub fn emit_fixup(&mut self, size: u8, expr: ExprRef, kind: FixupKind, span: Span) {
-        let placeholder = vec![0u8; size as usize];
-        let (idx, base) = match self.open_data {
-            Some(i) => {
-                let FragKind::Bytes { variants, .. } = &self.frags[i].kind else {
-                    unreachable!("open_data always points at a Bytes fragment")
-                };
-                (i, variants[0].bytes.len() as u32)
-            }
+    /// Return the current data run, beginning a new one after a label or
+    /// instruction. NASM DUP needs both coordinates of a run (bytes and
+    /// fixups) so it can copy a nested list without parsing it again.
+    pub(crate) fn data_run(&mut self, span: Span) -> &mut Variant {
+        let i = match self.open_data {
+            Some(i) => i,
             None => {
                 let i = self.frags.len();
                 self.frags.push(Fragment::new(
@@ -876,20 +846,38 @@ impl Section {
                     span,
                 ));
                 self.open_data = Some(i);
-                (i, 0)
+                i
             }
         };
-        let FragKind::Bytes { variants, .. } = &mut self.frags[idx].kind else {
-            unreachable!()
+        let frag = &mut self.frags[i];
+        frag.span = frag.span.to(span);
+        let FragKind::Bytes { variants, .. } = &mut frag.kind else {
+            unreachable!("open_data always points at a Bytes fragment")
         };
-        variants[0].bytes.extend_from_slice(&placeholder);
-        variants[0].fixups.push(Fixup {
-            offset: base,
+        &mut variants[0]
+    }
+
+    /// Appends raw bytes, merging into the previous data fragment when that is
+    /// safe. Merging keeps fragment counts (and therefore layout cost) low for
+    /// data-heavy files.
+    /// Not API.
+    #[doc(hidden)]
+    pub fn emit_bytes(&mut self, bytes: &[u8], span: Span) {
+        self.data_run(span).bytes.extend_from_slice(bytes);
+    }
+
+    /// Appends `size` bytes to be filled in later from `expr`.
+    /// Not API.
+    #[doc(hidden)]
+    pub fn emit_fixup(&mut self, size: u8, expr: ExprRef, kind: FixupKind, span: Span) {
+        let run = self.data_run(span);
+        run.fixups.push(Fixup {
+            offset: run.bytes.len() as u32,
             expr,
             kind,
             span,
         });
-        self.frags[idx].span = self.frags[idx].span.to(span);
+        run.bytes.resize(run.bytes.len() + size as usize, 0);
     }
 
     /// Appends a pre-encoded instruction with one or more size variants.

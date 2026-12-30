@@ -267,3 +267,15 @@ bits 64
 jmp done
 times 4-($-$$) mov eax, 5
 done: ret
+=== dup and typed data lists
+db 3 dup(0)
+db 2 dup ('xy', 2 dup word (0x1234), 7), 8
+db %(44,55)
+dw byte (?,44)
+db (1+2) dup (33, 34), 35
+times 2 db 2 dup (1,2)
+=== times repeats a nested dup list
+bits 64
+jmp done
+times 4-($-$$) db 2 dup (1,2)
+done: ret
