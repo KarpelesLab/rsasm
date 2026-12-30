@@ -704,6 +704,33 @@ fn an_unresolved_alias_keeps_its_undefined_target() {
 }
 
 #[test]
+fn aliases_can_add_a_distance_to_a_relocatable_symbol() {
+    let src = ".set first,alias
+.set alias,addr + (end-start)
+.set ext,missing + (end-start)*2
+start: .long first,ext
+end:
+.data
+addr: .quad 0";
+    let asm = assemble(src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let syms = symbols_of(&output::elf::build(&asm).unwrap());
+    let addr = syms.iter().find(|s| s.0 == "addr").unwrap();
+    for name in ["first", "alias"] {
+        let sym = syms.iter().find(|s| s.0 == name).unwrap();
+        assert_eq!((sym.2, sym.3), (addr.2, 8));
+    }
+    assert_eq!(asm.relocs.len(), 2);
+    assert_eq!(asm.relocs[0].addend, 8);
+    assert_eq!(asm.display_name(asm.relocs[1].symbol.unwrap()), "missing");
+    assert_eq!(asm.relocs[1].addend, 16);
+}
+
+#[test]
 fn elf_symbol_sizes_must_be_constant_after_layout() {
     for src in [
         "f: ret\n.size f,typo-f",

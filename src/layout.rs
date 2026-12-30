@@ -113,10 +113,10 @@ impl Assembler {
         }
         self.report_misaligned_data();
         self.report_uncontained_marks();
-        self.apply_fixups();
         if self.options.relocatable && self.options.format == crate::output::Format::Elf {
             self.check_elf_symbols();
         }
+        self.apply_fixups();
         // After the fixups, which intern the symbols they name, so that these
         // follow them in the symbol table as they do in GNU as's.
         self.add_section_symbols();
@@ -2896,11 +2896,28 @@ impl Assembler {
     /// Check expressions that may only appear in the symbol table, after
     /// layout has settled label distances and before the ELF writer runs.
     fn check_elf_symbols(&mut self) {
+        let gas = self.options.dialect == crate::lexer::Dialect::Gas;
+        // An alias such as `addr + (end - start)` cannot be expressed as
+        // a symbol and an addend until layout fixes the inner distance.
+        // Settle these first so forward aliases and fixups see it too.
+        if gas {
+            for i in 0..self.symbols.len() {
+                if let SymbolValue::Expr(e) = self.symbols.get(SymbolId(i as u32)).value
+                    && self.eval_ref(e).is_err()
+                {
+                    self.fold_alias_distances(e);
+                }
+            }
+        }
         for i in 0..self.symbols.len() {
             let id = SymbolId(i as u32);
             let sym = self.symbols.get(id);
+            let alias = match sym.value {
+                SymbolValue::Expr(e) if gas => Some(e),
+                _ => None,
+            };
             if let Some(e) = sym.size
-                && self.size_value(e).is_none()
+                && self.eval_absolute_quiet(e).is_none()
             {
                 let name = self.display_name(id);
                 self.diags.error(
@@ -2908,12 +2925,9 @@ impl Assembler {
                     format!("`.size` expression for `{name}` must be a constant"),
                 );
             }
-            let SymbolValue::Expr(e) = sym.value else {
+            let Some(e) = alias else {
                 continue;
             };
-            if self.options.dialect != crate::lexer::Dialect::Gas {
-                continue;
-            }
             // Even an unreferenced alias can be the only mention of an
             // external symbol. Evaluate it with the same symbol tracking
             // as a fixup, so that the linker sees the undefined target.
@@ -2934,6 +2948,28 @@ impl Assembler {
                     );
                 }
             }
+        }
+    }
+
+    /// Fold only differences whose two section bases cancel. A remaining
+    /// label or external symbol still determines the alias's section or
+    /// the relocation target.
+    fn fold_alias_distances(&mut self, e: ExprRef) {
+        match self.exprs.get(e).kind {
+            ExprKind::Unary(_, inner) | ExprKind::Modifier(_, inner) => {
+                self.fold_alias_distances(inner);
+            }
+            ExprKind::Binary(_, left, right) => {
+                self.fold_alias_distances(left);
+                self.fold_alias_distances(right);
+            }
+            _ => return,
+        }
+        if let Ok(v) = self.eval(e)
+            && v.minus.is_some()
+            && let Some(n) = self.resolve_absolute(v)
+        {
+            self.exprs.set_kind(e, ExprKind::Int(n as u64));
         }
     }
 

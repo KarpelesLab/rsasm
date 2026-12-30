@@ -29,6 +29,15 @@ fn gas_operator_precedence() {
         [17, 5, 3, 2, 1, 16]
     );
     assert_eq!(text(".if 1<<2+1 == 5\n.byte 42\n.endif"), [42]);
+    // NASM §3.5 places addition above shifts and the bitwise operators.
+    assert_eq!(
+        text_dialect(
+            "x86-64",
+            rsasm::lexer::Dialect::Nasm,
+            "db 1<<4-1,1+2<<3,1<<2+1,1+2&2,1|2&2"
+        ),
+        [8, 24, 8, 2, 3]
+    );
 }
 
 #[test]
