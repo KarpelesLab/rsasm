@@ -56,7 +56,13 @@ fn address(cx: &mut AsmCtx<'_>, v: &mut Variant, arg: &[Token], span: Span) -> O
         }
         // The PC has advanced past this particular extension word when
         // the processor evaluates the offset. Source comes before destination.
-        _ => (0o67 | indirect, ts, FixupKind::pcrel(2, 2)),
+        // The 16-bit PC wraps. Either direction around the address
+        // space is reachable through the full 16-bit displacement.
+        _ => (
+            0o67 | indirect,
+            ts,
+            FixupKind::pcrel(2, 2).with_field(17, 1),
+        ),
     };
     let e = expr_of(cx, value, span)?;
     append(v, e, kind, span_of(value, span));

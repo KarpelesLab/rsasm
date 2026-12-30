@@ -271,3 +271,20 @@ fn unsp_word_addresses_and_isa_10_11() {
         );
     }
 }
+
+#[test]
+fn addresses_are_measured_in_cpu_units() {
+    check("unsp", "jmp dest+1\ndest: nop\nretf\n", "01 ee 65 f1 90 9a");
+    check("unsp", "here: jmp here\n", "41 ee");
+    check("pdp11", "mov 0xff00,r0\n", "c0 1d fc fe");
+    check(
+        "tr3200",
+        "mov %flags,%ia\njmp %bp,0x40\ncall 0x1234\n",
+        "0e 00 3c 40 10 00 b0 4b 8d 04 80 26",
+    );
+    check(
+        "jaguar-gpu",
+        "jump cc_nz,(r7)\njump cs_z,(r8)\njump nn_nz,(r9)\n",
+        "d0 e5 d1 0a d1 35",
+    );
+}

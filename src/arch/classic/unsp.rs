@@ -81,12 +81,11 @@ fn branch(cx: &mut AsmCtx<'_>, m: &str, ts: &[Token], span: Span) -> Encoding {
     };
     let op = 0x0e00 | (cc as u16) << 12;
     let e = expr_of(cx, ts, span)?;
-    let target = if cx.constant(e).is_some() {
-        let scale = cx.exprs.int(2, span);
-        cx.exprs.alloc(ExprKind::Binary(BinOp::Mul, e, scale), span)
-    } else {
-        e
-    };
+    let address = words(cx, e);
+    let scale = cx.exprs.int(2, span);
+    let target = cx
+        .exprs
+        .alloc(ExprKind::Binary(BinOp::Mul, address, scale), span);
     let mut short = word(op);
     let k = FixupKind::pcrel(2, 2)
         .with_field(8, 2)
@@ -108,7 +107,7 @@ fn branch(cx: &mut AsmCtx<'_>, m: &str, ts: &[Token], span: Span) -> Encoding {
     } else {
         word((op ^ 0x1000) | 2)
     };
-    far(&mut full, 0xfe80, words(cx, e), span);
+    far(&mut full, 0xfe80, address, span);
     Some(vec![short, full])
 }
 
