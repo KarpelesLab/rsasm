@@ -188,8 +188,9 @@ form by form and in random whole programs as well.
 
 - PE/COFF relocatable objects for x86-64, i386 and ARM64 (`-f coff`, or NASM's
   `-f win64` and `-f win32`): COMDAT sections, weak externals, `.def`, `.rva`,
-  `.secrel32` and `@IMGREL`, x86-64 and ARM64 unwind data from `.seh_*`, DWARF, and
-  CodeView line and file information from `.cv_*`; see [PE/COFF](coff.md)
+  `.secrel32` and `@IMGREL`, x86-64 and ARM64 unwind data from `.seh_*`,
+  i386 SafeSEH and DWARF. CodeView supports file and line tables,
+  inline sites, variable locations and i386 frame data. See [PE/COFF](coff.md).
 - Mach-O relocatable objects for x86-64, i386, ARMv7 and arm64 (`-f macho`, or a
   Darwin triple such as `-a arm64-apple-macos`), with Darwin's section, symbol
   and data-in-code directives and its `__DWARF` segment. See [Mach-O objects](macho.md).
