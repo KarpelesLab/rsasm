@@ -1883,3 +1883,17 @@ const PROGRAMS_X: &[(&str, &str, &str)] = &[
         "35 40 34 12 22 12 32 12 b0 12 00 80 30 40 00 80 f5 44 00 00 01 3c 30 41",
     ),
 ];
+
+#[test]
+fn a_scaled_distance_needs_the_final_linked_code_size() {
+    // MSP430 GNU as refuses to fold distances in code into data fields.
+    let asm = assemble_for("msp430", "a: nop\nb: .word (b-a)/2");
+    assert!(asm.diags.has_errors());
+    let asm = assemble_for("msp430", ".data\na: .word 42\nb: .word (b-a)/2");
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".data"), [42, 0, 1, 0]);
+}

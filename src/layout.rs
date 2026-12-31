@@ -1904,7 +1904,9 @@ impl Assembler {
                     }
                 });
             }
-            Err(_) => return None,
+            // A scaled distance, e.g. an AVR word count (end-start)/2,
+            // becomes a number only after layout fixes the label offsets.
+            Err(_) => self.eval_with_distances(e, kind, section.0 as usize, fi)?,
         };
         // Within one section the two section bases cancel, so a PC-relative
         // reference resolves even in relocatable output. Across sections it
@@ -1971,23 +1973,7 @@ impl Assembler {
         // relocatable output. In a flat image every label already has its
         // final address, so a distance across sections is fixed too.
         if let (Some(p), Some(m)) = (v.plus, v.minus) {
-            let (ps, ms) = (self.symbol_section(p), self.symbol_section(m));
-            // Unless the target's linker may move the labels apart; see
-            // `Architecture::defers_difference`.
-            let deferred = |asm: &Self| {
-                asm.options.relocatable
-                    && ps.is_some_and(|s| {
-                        let flags = asm.section(s).flags;
-                        let arch = asm.frag_arch(section.0 as usize, fi).0;
-                        arch.defers_difference(kind, &flags, asm.code_moves_for(s, p, m))
-                    })
-            };
-            if ps.is_some() && (ps == ms || !self.options.relocatable) && !deferred(self) {
-                // Unless the linker may move them apart: a Mach-O object
-                // keeps a difference between two atoms for the linker.
-                if self.macho_object() && !crate::output::macho::folds_difference(self, p, m) {
-                    return None;
-                }
+            if self.fixed_for_fixup(p, m, kind, section.0 as usize, fi) {
                 return self.resolve_value(v);
             }
             return None;
@@ -2585,7 +2571,7 @@ impl Assembler {
         }
         let v = match self.eval(e) {
             Ok(v) => v,
-            Err(err) => match self.eval_with_distances(e) {
+            Err(err) => match self.eval_with_distances(e, kind, si, fi) {
                 Some(v) => v,
                 None => {
                     self.diags.emit(err.into_diagnostic());
@@ -2984,6 +2970,32 @@ impl Assembler {
         }
     }
 
+    /// Does the assembler know the distance between these labels? A linker
+    /// that relaxes the code or moves Mach-O atoms can change a distance
+    /// even within one section. Never bake such a distance into arithmetic.
+    fn fixed_for_fixup(
+        &self,
+        p: SymbolId,
+        m: SymbolId,
+        kind: &FixupKind,
+        si: usize,
+        fi: usize,
+    ) -> bool {
+        let Some(s) = self.symbol_section(p) else {
+            return false;
+        };
+        if !self.options.relocatable {
+            return true;
+        }
+        self.symbol_section(m) == Some(s)
+            && !self.frag_arch(si, fi).0.defers_difference(
+                kind,
+                &self.section(s).flags,
+                self.code_moves_for(s, p, m),
+            )
+            && (!self.macho_object() || crate::output::macho::folds_difference(self, p, m))
+    }
+
     /// Evaluates `e` for a relocation with every difference of two labels in
     /// one section inside it taken as the distance it now is, for a value
     /// ordinary evaluation refuses because it holds a second symbol.
@@ -2993,16 +3005,30 @@ impl Assembler {
     /// `add rn, pc, rn` at `.LPIC0` to the word, which the linker needs to
     /// find the GOT entry from the PC. GNU as folds that distance while it
     /// reads the line, or once the fragments between are sized, and
-    /// relocates `x` with it as the addend. Only the parts of a sum are
-    /// folded, never the whole value: `sym - label` on its own is a
-    /// PC-relative reference, which has its own relocation.
-    fn eval_with_distances(&mut self, e: ExprRef) -> Option<Value> {
+    /// relocates `x` with it as the addend. A distance may also be scaled
+    /// or masked. Fold only operands, preserving a top-level `sym - label`
+    /// for its own PC-relative relocation.
+    fn eval_with_distances(
+        &mut self,
+        e: ExprRef,
+        kind: &FixupKind,
+        si: usize,
+        fi: usize,
+    ) -> Option<Value> {
+        let fold = |asm: &Self, v: Value| {
+            if let (Some(p), Some(m)) = (v.plus, v.minus)
+                && !asm.fixed_for_fixup(p, m, kind, si, fi)
+            {
+                return None;
+            }
+            asm.fold_distance(v)
+        };
         let node = self.exprs.get(e);
         let span = node.span;
         match node.kind {
-            ExprKind::Binary(op @ (expr::BinOp::Add | expr::BinOp::Sub), l, r) => {
-                let r = self.eval_with_distances(r)?;
-                let l = match self.eval_with_distances(l) {
+            ExprKind::Binary(op, l, r) => {
+                let r = self.eval_with_distances(r, kind, si, fi)?;
+                let l = match self.eval_with_distances(l, kind, si, fi) {
                     Some(v) => v,
                     None if op == expr::BinOp::Sub => {
                         // `symbol + $$ - label` in NASM PIC code is parsed
@@ -3016,17 +3042,17 @@ impl Assembler {
                         let b = self.eval(b).ok()?;
                         return [(a, b), (b, a)].into_iter().find_map(|(base, pos)| {
                             let diff = expr::eval_binary(op, pos, r, span).ok()?;
-                            let distance = self.fold_distance(diff)?.as_abs()?;
+                            let distance = fold(self, diff)?.as_abs()?;
                             expr::eval_binary(expr::BinOp::Add, base, Value::abs(distance), span)
                                 .ok()
                         });
                     }
                     None => return None,
                 };
-                let (l, r) = (self.fold_distance(l)?, self.fold_distance(r)?);
+                let (l, r) = (fold(self, l)?, fold(self, r)?);
                 expr::eval_binary(op, l, r, span).ok()
             }
-            ExprKind::Modifier(_, inner) => self.eval_with_distances(inner),
+            ExprKind::Modifier(_, inner) => self.eval_with_distances(inner, kind, si, fi),
             _ => self.eval(e).ok(),
         }
     }

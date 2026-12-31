@@ -247,6 +247,19 @@ fn label_arithmetic() {
     // resolves even in relocatable output.
     assert_eq!(text("a: nop\nnop\nb:\n.byte b - a"), vec![0x90, 0x90, 2]);
     assert_eq!(text("a:\n.long . - a\n"), vec![0, 0, 0, 0]);
+    // GNU as resolves nested arithmetic on forward differences once the
+    // alignment and both label offsets are known.
+    let asm = assemble(".byte (b-a)/2, (b-a)*2, (b-a)&7\na: nop\n.balign 8,0\nb:");
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".text"), [2, 10, 5, 0x90, 0, 0, 0, 0]);
+    assert!(asm.relocs.is_empty());
+    for src in ["a:.byte (b-a)/2\n.data\nb:", ".byte (b-a)*2", "a:.byte a/2"] {
+        assert!(assemble(src).diags.has_errors(), "{src}");
+    }
     // A bare label address is not: it needs a relocation.
     assert_eq!(text("nop\na:\n.byte a"), vec![0x90, 0]);
     let asm = assemble_flat("nop\na:\n.byte a", 0);
