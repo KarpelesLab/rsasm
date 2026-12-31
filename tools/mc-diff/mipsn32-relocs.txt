@@ -1,0 +1,28 @@
+=== 64-bit GPRs and 32-bit addresses
+        .set noreorder
+        .text
+        daddu $a4, $a5, $t0
+        daddiu $sp, $sp, -32
+        sd $a4, 16($sp)
+        la $a7, var+12
+        dla $t0, var-8($a4)
+        .data
+        .word ext+4
+        .quad ext-8
+
+=== composite GP-relative relocations
+        .set noreorder
+        .text
+        lui $gp, %hi(%neg(%gp_rel(ext)))
+        addiu $gp, $gp, %lo(%neg(%gp_rel(ext)))
+        addu $gp, $gp, $25
+
+=== TLS references with explicit addends
+        .set noreorder
+        .text
+        addiu $4, $gp, %tlsgd(var)
+        lw $2, %gottprel(var)($gp)
+        lui $3, %tprel_hi(var)
+        addiu $3, $3, %tprel_lo(var)
+        .section .tdata,"awT",@progbits
+var:    .word 42

@@ -19,6 +19,13 @@ A complete ISA or profile also works as the target name, for example
 `-a rv32i`, `-a rv64g` or `-a rva23u64`. An explicit `-march` takes
 precedence and must have the same register width.
 
+MIPS targets support both byte orders for every ABI. The suffix `el`
+selects little endian. Use `mips` for o32, `mipsn32` for n32, or `mips64`
+for n64. A triple such as `mips64el-unknown-linux-gnuabin32` selects n32.
+Override the ABI with `-mabi=32`, `-mabi=n32` or `-mabi=64` (also `-32`,
+`-n32` or `-64`). n32 uses 64-bit registers and 32-bit pointers, so
+`-f elf32` is the matching format.
+
 ## Output
 
 | Format | Result | Guide |
@@ -88,6 +95,7 @@ options:
                      RISC-V: warn about unavailable or read-only CSRs (off by default)
   -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
                      addresses (default). -fPIC is also accepted
+  -mabi=<abi>        MIPS ABI, 32 (o32), n32 or 64 (n64)
   -KPIC              MIPS: use GOT loads and indirect calls
   -I <dir>           add <dir> to the .include search path
   -D <sym>[=<val>]   define <sym> before assembling (default value 1)

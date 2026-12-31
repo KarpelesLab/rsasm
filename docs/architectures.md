@@ -41,7 +41,7 @@ for the ISA and ABI checks and [limitations](limitations.md) for known gaps.
 | ARM A32 / Thumb, with VFPv4, NEON and [ARMv8 extensions](#armv8-extensions) | `arm` `thumb` | llvm-mc, GNU as | 3252 |
 | [RISC-V RV32/RV64 I/E, M, A, F, D, C, B and scalar extensions](riscv.md) | `riscv32` `riscv64` | llvm-mc | 596 |
 | PowerPC 32-bit big-endian and 64-bit in both byte orders, with AltiVec, VSX, decimal floating point, [POWER8–10 system instructions, MMA and VSX AES](verification.md#powerpc) | `powerpc` `powerpc64` `powerpc64le` | llvm-mc, GNU as | 13008 |
-| MIPS 32/64, both endians | `mips` `mipsel` `mips64` `mips64el` | llvm-mc | 880 |
+| MIPS 32/64, both endians | `mips` `mipsel` `mipsn32` `mipsn32el` `mips64` `mips64el` | llvm-mc | 897 |
 | SPARC V8 / V9 | `sparc` `sparcv9` | llvm-mc | 344 |
 | m68k: 68000–68060, CPU32, 68881/68882, 68851, ColdFire, GNU and Motorola syntax | `m68k` `68000` … `68060` `cpu32` `5475` … | GNU as, vasm | 3791 |
 | SuperH SH-1 to SH-4A, both endians | `sh` `shl` | GNU as | 1285 |
@@ -91,11 +91,13 @@ form by form and in random whole programs as well.
 
 ## Addressing, relocation and storage
 
-- MIPS n64 uses `$a4` through `$a7` for registers 8 through 11 and `$t0`
+- MIPS n32 and n64 use `$a4` through `$a7` for registers 8 through 11 and `$t0`
   through `$t3` for 12 through 15. Use `dli` for a 64-bit constant.
-  In absolute code `la` and `dla` build full-width addresses with
+  In absolute n64 code `la` and `dla` build full-width addresses with
   `%highest`, `%higher`, `%hi` and `%lo`. Under `.set noat`, they use
-  the destination alone where possible.
+  the destination alone where possible. n32 uses 32-bit pointers and
+  address loads. Both ABIs use explicit relocation addends. n32 stores
+  a composite relocation as consecutive ELF32 RELA entries at one offset.
 - MIPS position-independent code, which reaches everything outside the object
   through a global offset table `$gp` points into: the operators `%got`,
   `%call16`, `%got_disp`, `%got_page`, `%got_ofst`, `%got_hi`, `%got_lo`,
@@ -167,7 +169,7 @@ form by form and in random whole programs as well.
   `la.tls.ie` and `la.tls.gd` expanding to such a pair; there is no
   thread-local modifier in a RISC-V data word, since GNU as has none. MIPS
   reads the seven operators
-  GNU as has, in o32 and n64 alike and in any 16-bit field: `%tlsgd` and
+  GNU as has, in o32, n32 and n64 alike and in any 16-bit field: `%tlsgd` and
   `%tlsldm` for the GOT entries `__tls_get_addr` is given, `%gottprel` for
   the one initial exec reads, `%dtprel_hi`/`%dtprel_lo` for an offset within
   a module's block and `%tprel_hi`/`%tprel_lo` for one from the thread

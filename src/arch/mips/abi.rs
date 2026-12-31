@@ -60,6 +60,7 @@
 //! `.MIPS.abiflags` is what the default CPU needs, changed only by
 //! `.module`; see `Mips::module`.
 
+use super::Abi;
 use super::reg::{Reg, RegClass};
 use crate::arch::{ArchState, AttrBody, AttrSection, Endian};
 
@@ -153,12 +154,12 @@ impl Buf {
 }
 
 /// The two sections, in the order llvm-mc writes them.
-pub(crate) fn sections(bits: u8, endian: Endian, state: &ArchState) -> Vec<AttrSection> {
+pub(super) fn sections(abi: Abi, endian: Endian, state: &ArchState) -> Vec<AttrSection> {
     let mut b = Buf {
         bytes: Vec::new(),
         endian,
     };
-    let reginfo = if bits == 64 {
+    let reginfo = if abi == Abi::N64 {
         // n64 keeps the register information in a `.MIPS.options` entry,
         // whose header is the kind, its length, and two fields a linker
         // fills in. `Elf64_RegInfo` has a word of padding that the 32-bit
@@ -193,7 +194,7 @@ pub(crate) fn sections(bits: u8, endian: Endian, state: &ArchState) -> Vec<AttrS
             name: ".reginfo",
             sh_type: SHT_MIPS_REGINFO,
             sh_flags: SHF_ALLOC,
-            align: 4,
+            align: if abi == Abi::N32 { 8 } else { 4 },
             entsize: 24,
             body: AttrBody::Bytes(std::mem::take(&mut b.bytes)),
         }
@@ -202,7 +203,7 @@ pub(crate) fn sections(bits: u8, endian: Endian, state: &ArchState) -> Vec<AttrS
     // `Elf_Internal_ABIFlags_v0`: what a loader needs of the processor. Both
     // references write the same one for the default CPU, and `.module` is
     // what a source changes it with.
-    let wide = bits == 64;
+    let wide = abi != Abi::O32;
     let soft = state.features & super::FEATURE_SOFTFLOAT != 0;
     let fp64 = fp64(state);
     let odd_spreg = state.features & super::FEATURE_NO_ODD_SPREG == 0;

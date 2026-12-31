@@ -132,7 +132,7 @@ impl Mips {
     ) -> bool {
         // The new ABIs are the ones whose `$gp` is a function's own
         // business; o32 has the caller hand it over in `$t9`.
-        let newabi = self.bits == 64;
+        let newabi = self.abi != super::Abi::O32;
         // A directive of the other ABI, or any of them before the file has
         // asked for position-independent code, is read and does nothing.
         let ignored = |d: &str| match d {
@@ -257,7 +257,7 @@ impl Mips {
     /// even in noreorder mode. An explicit `jalr` leaves the slot alone.
     pub(super) fn restore_gp(&self, cx: &mut AsmCtx<'_>, w: &mut Words) {
         let save = cx.state.private >> 32;
-        if self.bits != 32 || !pic(cx) || save == 0 {
+        if self.abi != super::Abi::O32 || !pic(cx) || save == 0 {
             return;
         }
         let off = (save - 1) as i64;
@@ -279,7 +279,7 @@ impl Mips {
     /// sd    $gp, offset($sp)     or   move  $reg2, $gp
     /// lui   $gp, %hi(%neg(%gp_rel(label)))
     /// addiu $gp, $gp, %lo(%neg(%gp_rel(label)))
-    /// daddu $gp, $gp, $reg1
+    /// daddu $gp, $gp, $reg1      (addu on n32)
     /// ```
     ///
     /// The composite relocation is what the whole nesting exists for: the
@@ -341,7 +341,12 @@ impl Mips {
             neg_gp_rel(false),
             span,
         );
-        w.push(rd(gp.num) | rs(gp.num) | rt(from.num) | DADDU);
+        let add = if self.abi == super::Abi::N64 {
+            DADDU
+        } else {
+            ADDU
+        };
+        w.push(rd(gp.num) | rs(gp.num) | rt(from.num) | add);
         emit(cx, w);
     }
 
@@ -386,9 +391,8 @@ impl Mips {
     ///
     /// In position-independent code neither takes an addend: GNU as calls
     /// anything but a bare symbol an unsupported use. Eight bytes is
-    /// `GPREL32` composed with `R_MIPS_64`, which only an n64 `r_info` has
-    /// room for — in an o32 object GNU as writes two separate entries for
-    /// the one field, which no linker reads, so that spelling is refused.
+    /// `GPREL32` composed with `R_MIPS_64`, packed into an n64 `r_info`
+    /// or separate n32 RELA entries at the same offset. o32 lacks both.
     ///
     /// Neither is aligned here. GNU as rounds `.gpword` up to four bytes
     /// and `.gpdword` to eight, as it rounds `.word` up on this target;
@@ -408,12 +412,10 @@ impl Mips {
                 }
             }
         }
-        if size == 8 && self.bits != 64 {
+        if size == 8 && self.abi == super::Abi::O32 {
             cx.error(
                 span,
-                "`.gpdword` needs the n64 `r_info`, which holds the two relocation types \
-                 it takes; in an o32 object GNU as writes two entries for the one field, \
-                 which no linker reads",
+                "`.gpdword` needs n32 or n64 to compose two relocations on one field",
             );
             skip(cur);
             return;

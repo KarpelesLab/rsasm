@@ -1,0 +1,22 @@
+=== PIC GP setup using a stack slot
+        .set noreorder
+        .abicalls
+        .text
+        .cpsetup $25, 16, func
+        .cpreturn
+
+=== PIC GP setup using a register
+        .set noreorder
+        .abicalls
+        .text
+        .cpsetup $25, $16, func
+        .cpreturn
+
+=== PIC loads have the width of a pointer
+        .set noreorder
+        .abicalls
+        .text
+        la $t0, ext
+        dla $a7, ext($a4)
+        jal ext
+        nop

@@ -1,9 +1,8 @@
 //! MIPS, 32- and 64-bit, big and little endian. `EM_MIPS`.
 //!
-//! Four targets share one backend, differing only in byte order and register
-//! width: `mips` and `mipsel` are 32-bit, `mips64` and `mips64el` 64-bit. The
-//! instruction words are identical; only how they are laid down in memory and
-//! which doubleword instructions are legal change.
+//! The ABI decides both register and address widths. o32 uses 32 bits for
+//! both and n64 uses 64 bits for both. n32 uses 64-bit registers with
+//! 32-bit pointers in an ELF32 object. Each ABI supports both byte orders.
 //!
 //! **Delay slots are the programmer's problem.** GNU as defaults to
 //! `.set reorder`, in which the assembler may move an instruction into the
@@ -29,7 +28,14 @@ use crate::section::Variant;
 use encode::Args;
 use operand::{Operand, OperandParser};
 
-pub const NAMES: &[&str] = &["mips", "mipsel", "mips64", "mips64el"];
+pub const NAMES: &[&str] = &[
+    "mips",
+    "mipsel",
+    "mipsn32",
+    "mipsn32el",
+    "mips64",
+    "mips64el",
+];
 
 /// `ArchState::features` bit: the source has said `.set noreorder`, which
 /// the header records as `EF_MIPS_NOREORDER`.
@@ -50,25 +56,35 @@ pub(crate) const FEATURE_NO_ODD_SPREG: u64 = 8;
 pub(crate) const FEATURE_PIC: u64 = 16;
 const FEATURE_NOAT: u64 = 32;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Abi {
+    O32,
+    N32,
+    N64,
+}
+
 pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
-    let (canonical, endian, bits) = match name {
-        "mips" | "mips32" => ("mips", Endian::Big, 32),
-        "mipsel" | "mips32el" | "mipsle" => ("mipsel", Endian::Little, 32),
-        "mips64" => ("mips64", Endian::Big, 64),
-        "mips64el" | "mips64le" => ("mips64el", Endian::Little, 64),
+    use Abi::*;
+    let (canonical, endian, abi) = match name {
+        "mips" | "mips32" => ("mips", Endian::Big, O32),
+        "mipsel" | "mips32el" | "mipsle" => ("mipsel", Endian::Little, O32),
+        "mipsn32" | "mips64n32" => ("mipsn32", Endian::Big, N32),
+        "mipsn32el" | "mips64eln32" | "mips64n32el" => ("mipsn32el", Endian::Little, N32),
+        "mips64" => ("mips64", Endian::Big, N64),
+        "mips64el" | "mips64le" => ("mips64el", Endian::Little, N64),
         _ => return None,
     };
     Some(Box::new(Mips {
         name: canonical,
         endian,
-        bits,
+        abi,
     }))
 }
 
 pub struct Mips {
     name: &'static str,
     endian: Endian,
-    bits: u8,
+    abi: Abi,
 }
 
 impl Architecture for Mips {
@@ -77,7 +93,15 @@ impl Architecture for Mips {
     }
 
     fn aliases(&self) -> &'static [&'static str] {
-        &["mips32", "mips32el", "mipsle", "mips64le"]
+        &[
+            "mips32",
+            "mips32el",
+            "mipsle",
+            "mips64le",
+            "mips64n32",
+            "mips64eln32",
+            "mips64n32el",
+        ]
     }
 
     fn endian(&self) -> Endian {
@@ -85,12 +109,12 @@ impl Architecture for Mips {
     }
 
     fn pointer_bytes(&self, _state: &ArchState) -> u8 {
-        self.bits / 8
+        if self.abi == Abi::N64 { 8 } else { 4 }
     }
 
     fn initial_state(&self) -> ArchState {
         ArchState {
-            bits: self.bits,
+            bits: if self.abi == Abi::O32 { 32 } else { 64 },
             syntax: Syntax::Att,
             features: 0,
             cpu_features: [0; 3],
@@ -124,7 +148,7 @@ impl Architecture for Mips {
     /// `.reginfo` (or, on n64, `.MIPS.options`) and `.MIPS.abiflags`, which
     /// llvm-mc writes into every MIPS object; see [`abi`].
     fn elf_attributes(&self, state: &ArchState) -> Vec<crate::arch::AttrSection> {
-        abi::sections(self.bits, self.endian, state)
+        abi::sections(self.abi, self.endian, state)
     }
 
     /// What llvm-mc writes for the default CPUs: MIPS32 with the o32 ABI and
@@ -135,10 +159,10 @@ impl Architecture for Mips {
     /// file, so an `.abicalls` taken back by a later `.option pic0` leaves
     /// `EF_MIPS_CPIC` alone.
     fn elf_flags(&self, state: &ArchState) -> u32 {
-        let base = if self.bits == 64 {
-            0x6000_0004
-        } else {
-            0x5000_1004
+        let base = match self.abi {
+            Abi::O32 => 0x5000_1004,
+            Abi::N32 => 0x6000_0024, // EF_MIPS_ABI2
+            Abi::N64 => 0x6000_0004,
         };
         let noreorder = u32::from(state.features & FEATURE_NOREORDER != 0);
         let pic = 2 * u32::from(state.features & FEATURE_PIC != 0);
@@ -196,7 +220,7 @@ impl Architecture for Mips {
     /// are absolute, a pointer's width, where other targets measure them from
     /// the field.
     fn dwarf(&self, _state: &ArchState, _format: crate::output::Format) -> DwarfTarget {
-        let wide = self.bits == 64;
+        let wide = self.abi == Abi::N64;
         DwarfTarget {
             cfi: Some(CfiTarget {
                 data_align: if wide { -8 } else { -4 },
@@ -207,7 +231,7 @@ impl Architecture for Mips {
                 eh_frame_align: if wide { 8 } else { 4 },
                 cie_version: 1,
             }),
-            private_prefix: if wide { ".L" } else { "$" },
+            private_prefix: if self.abi != Abi::O32 { ".L" } else { "$" },
             ..DwarfTarget::lines_only(Flavor::Llvm, 1)
         }
     }
@@ -226,7 +250,7 @@ impl Architecture for Mips {
         if let Some(n) = numbered_register(name, "", 31) {
             return Some(n);
         }
-        reg::abi_name(name, self.bits == 64)
+        reg::abi_name(name, self.abi != Abi::O32)
             .filter(|r| r.is_gpr())
             .map(|r| u32::from(r.num))
     }
@@ -348,7 +372,7 @@ impl Architecture for Mips {
         // Macros are tried first: `b` and `move` are not real opcodes, so
         // there is nothing in the table for them to shadow.
         if pseudo::is_pseudo(&mnemonic) {
-            return pseudo::expand(cx, &mnemonic, &args, self.endian, self.bits == 64)
+            return pseudo::expand(cx, &mnemonic, &args, self.endian, self.abi != Abi::O32)
                 .map(|v| vec![v]);
         }
 
@@ -359,7 +383,7 @@ impl Architecture for Mips {
             );
             return None;
         };
-        encode::encode(cx, &def, &args, self.endian, self.bits == 64).map(|v| vec![v])
+        encode::encode(cx, &def, &args, self.endian, self.abi != Abi::O32).map(|v| vec![v])
     }
 }
 
@@ -392,7 +416,7 @@ impl Mips {
                 word = format!("fp={v}");
             }
         }
-        let wide = self.bits == 64;
+        let wide = self.abi != Abi::O32;
         match word.as_str() {
             // A 64-bit target's floating-point file is 64 bits already, and
             // neither reference lets it be anything else.

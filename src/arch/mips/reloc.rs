@@ -11,8 +11,8 @@
 //! then narrowed to a high half by `HI16`. [`compose`] packs such a chain
 //! into the single number a fixup carries, one type per byte, and the ELF
 //! writer unpacks it into the `r_type`, `r_type2` and `r_type3` of an n64
-//! entry; an o32 entry has room for the first alone, which is why GNU as
-//! reads only one operator there.
+//! entry. n32 uses successive ELF32 RELA records for the same field.
+//! o32 only accepts a single type.
 
 pub const R16: u32 = 1;
 pub const R32: u32 = 2;
@@ -91,8 +91,7 @@ pub const TLS_DTPREL64: u32 = 41;
 pub const TLS_TPREL32: u32 = 47;
 
 /// Packs a chain of relocation types, innermost first, into the one number
-/// a fixup carries; see the module note. Only n64 has room for more than
-/// the first.
+/// a fixup carries. Both n32 and n64 can represent all three.
 pub fn compose(types: &[u32]) -> u32 {
     let mut packed = 0;
     for (i, t) in types.iter().enumerate().take(3) {

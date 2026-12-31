@@ -2074,10 +2074,10 @@ impl Assembler {
         // while the field is still reachable. Relocation numbering is ELF's
         // throughout, so asking the ELF writer which convention the target
         // uses is consistent rather than a layering slip.
-        let rela = crate::output::elf::uses_rela(
-            self.target().elf_machine(),
-            crate::output::elf::is_elf64(self.target()),
-        );
+        let rela = crate::output::elf::target_uses_rela(self.target());
+        let mips_n32 = rela
+            && self.target().elf_machine() == 8
+            && !crate::output::elf::is_elf64(self.target());
         // COFF keeps every addend in the field, and numbers its relocations
         // its own way; the translation happens here, where a field that COFF
         // cannot describe still has a span to blame.
@@ -2301,6 +2301,22 @@ impl Assembler {
                                         continue;
                                     }
                                     relocs.push(r);
+                                    continue;
+                                }
+                                // n32 has 64-bit data fields but only a signed
+                                // 32-bit explicit addend. A word also accepts
+                                // its unsigned spelling, e.g. 0xffffffff.
+                                if mips_n32
+                                    && i32::try_from(r.addend).is_err()
+                                    && (kind.size > 4 || u32::try_from(r.addend).is_err())
+                                {
+                                    self.diags.error(
+                                        span,
+                                        format!(
+                                            "addend {} does not fit in a MIPS n32 relocation",
+                                            r.addend
+                                        ),
+                                    );
                                     continue;
                                 }
                                 let (arch, _) = self.frag_arch(si, fi);

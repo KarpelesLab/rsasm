@@ -46,10 +46,7 @@ and the relevant format guide before using compiler-generated input.
   writes and llvm-mc, the reference here, does not; the `.module` options
   that would change which instructions are accepted (the ISA names, the
   application-specific extensions), where the ones that only describe the
-  floating-point unit are there; and the n32 ABI, since no target name
-  selects it — `mips` and `mipsel` are o32, `mips64` and `mips64el` n64 —
-  so of the two shapes of `$gp` prologue each is checked in one ABI rather
-  than two. Five spellings GNU as takes are refused with
+  floating-point unit are there. Five spellings GNU as takes are refused with
   the reason: `%neg` written as the outermost operator, which GNU as stops
   on with an internal error; a number under a composite operator, which it
   relocates against nothing; `%half` of a number, for which it writes the

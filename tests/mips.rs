@@ -621,7 +621,14 @@ fn alignment_padding_is_all_zero_because_that_is_what_nop_is() {
 
 #[test]
 fn object_level_properties() {
-    for name in ["mips", "mipsel", "mips64", "mips64el"] {
+    for name in [
+        "mips",
+        "mipsel",
+        "mips64",
+        "mips64el",
+        "mipsn32",
+        "mipsn32el",
+    ] {
         let a = rsasm::arch::lookup(name).expect("backend present");
         assert_eq!(a.elf_machine(), 8, "{name}");
         assert_eq!(a.data_reloc(4, false), Some(2), "{name}"); // R_MIPS_32
@@ -791,7 +798,14 @@ const BAD: &[&str] = &[
 
 #[test]
 fn malformed_input_never_panics() {
-    for arch in ["mips", "mipsel", "mips64", "mips64el"] {
+    for arch in [
+        "mips",
+        "mipsel",
+        "mips64",
+        "mips64el",
+        "mipsn32",
+        "mipsn32el",
+    ] {
         for src in BAD {
             // Either outcome is fine; a panic or a hang is not.
             let _ = try_text_for(arch, src);
@@ -823,6 +837,101 @@ fn unknown_set_options_are_diagnosed_but_assignments_still_work() {
     assert!(e.contains("not an option"), "{e}");
     // `.set name, value` is still an assignment.
     assert_eq!(text_for("mips", ".set n, 7\n.byte n\n"), vec![7]);
+}
+
+#[test]
+fn n32_combines_wide_registers_with_word_addresses() {
+    let target = rsasm::arch::lookup("mipsn32").unwrap();
+    let state = target.initial_state();
+    assert_eq!(state.bits, 64);
+    assert_eq!(target.pointer_bytes(&state), 4);
+    assert_eq!(target.elf_flags(&state), 0x6000_0024);
+    let src = "daddu $a7,$t0,$t3\ndla $2,ext($4)";
+    assert_eq!(
+        hex(&text_for("mipsn32", src)),
+        "01 8f 58 2d 3c 02 00 00 24 42 00 00 00 44 10 21"
+    );
+    assert_eq!(relocs("mipsn32", src), [5, 6]);
+    for source in [
+        ".word ext+0x100000000",
+        ".quad ext+0xffffffff",
+        ".quad ext-0x80000001",
+    ] {
+        assert!(
+            errors_for("mipsn32", source).contains("n32 relocation"),
+            "{source}"
+        );
+    }
+    assert_eq!(relocs("mipsn32", ".word ext+0xffffffff"), [2]);
+    let pic = ".abicalls\nla $2,ext\njal target\ntarget: nop";
+    assert_eq!(relocs("mipsn32", pic), [19, 19, 37]);
+    assert_eq!(
+        hex(&text_for("mipsn32", pic)),
+        "8f 82 00 00 8f 99 00 00 03 20 f8 09 00 00 00 00"
+    );
+}
+
+#[test]
+fn n32_elf32_composes_rela_entries_at_the_same_offset() {
+    for arch in ["mipsn32", "mipsn32el"] {
+        let asm = assemble_for(
+            arch,
+            ".abicalls\n.cpsetup $25, 16, ext\n.cpreturn\n.word ext+12\n.gpdword ext",
+        );
+        assert!(!asm.diags().has_errors());
+        let elf = rsasm::output::elf::build(&asm).unwrap();
+        let little = arch.ends_with("el");
+        assert_eq!(elf[4], 1, "ELF32");
+        assert_eq!(elf[5], if little { 1 } else { 2 });
+        let word = |offset: usize| {
+            let bytes = elf[offset..offset + 4].try_into().unwrap();
+            if little {
+                u32::from_le_bytes(bytes)
+            } else {
+                u32::from_be_bytes(bytes)
+            }
+        };
+        assert_eq!(word(36), 0x6000_0026);
+        assert_eq!(&section(&asm, ".MIPS.abiflags")[2..8], &[64, 1, 2, 2, 0, 1]);
+        let shoff = word(32) as usize;
+        let rela = (shoff..elf.len())
+            .step_by(40)
+            .find(|&sh| word(sh + 4) == 4)
+            .expect("SHT_RELA");
+        assert_eq!(word(rela + 20), 9 * 12);
+        let start = word(rela + 16) as usize;
+        let sym = word(start + 4) & !255;
+        assert_ne!(sym, 0);
+        for (i, (offset, info, addend)) in [
+            (4, sym | 7, 0),
+            (4, 24, 0),
+            (4, 5, 0),
+            (8, sym | 7, 0),
+            (8, 24, 0),
+            (8, 6, 0),
+            (20, sym | 2, 12),
+            (24, sym | 12, 0),
+            (24, 18, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let entry = start + i * 12;
+            assert_eq!(
+                (word(entry), word(entry + 4), word(entry + 8)),
+                (offset, info, addend),
+                "{arch} relocation {i}"
+            );
+        }
+    }
+}
+
+#[test]
+fn indirect_calls_record_the_implicit_return_register() {
+    for src in ["jal $2", "jalr $2", ".abicalls\njal ext"] {
+        let asm = assemble_for("mipsn32", src);
+        assert_eq!(section(&asm, ".reginfo")[0] & 0x80, 0x80, "{src}");
+    }
 }
 
 /// The contents of the section named `name` in a little-endian ELF64 object.
@@ -1299,7 +1408,7 @@ fn gpword_measures_from_gp() {
         [12 | (18 << 8)]
     );
     let e = errors_for("mips", ".abicalls\n.data\n.gpdword x");
-    assert!(e.contains("needs the n64 `r_info`"), "{e}");
+    assert!(e.contains("needs n32 or n64"), "{e}");
     // Without `.abicalls` they are the plain absolute words, and take a list.
     assert_eq!(relocs("mips", ".data\n.gpword x, y"), [2, 2]);
     assert_eq!(relocs("mips64", ".data\n.gpdword x"), [18]);

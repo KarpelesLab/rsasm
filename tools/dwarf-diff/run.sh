@@ -88,6 +88,8 @@ powerpc64le|powerpc64le|mc powerpc64le||cfi
 mips|mips|mc mips||cfi
 mipsel|mipsel|mc mipsel||cfi
 mips64|mips64|mc mips64||cfi
+mipsn32|mipsn32|mc mips64 -target-abi=n32||cfi
+mipsn32el|mipsn32el|mc mips64el -target-abi=n32||cfi
 sparc|sparc|mc sparc||cfi
 sparcv9|sparcv9|mc sparcv9||cfi
 m68k|m68k -d gas|xas m68k-elf-as||cfi

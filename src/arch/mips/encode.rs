@@ -708,6 +708,7 @@ pub fn encode(
         Form::Jalr => {
             a.arity_between(cx, 1, 2)?;
             let (d, s) = if a.ops.len() == 1 {
+                super::abi::mark(cx.state, reg::RA);
                 (reg::RA, a.gpr(cx, 0)?)
             } else {
                 (a.gpr(cx, 0)?, a.gpr(cx, 1)?)

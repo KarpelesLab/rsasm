@@ -88,8 +88,9 @@ impl Mips {
     pub(super) fn load_address(&self, cx: &mut AsmCtx<'_>, a: &Args<'_>) -> Option<Vec<Variant>> {
         a.arity(cx, 2)?;
         let dest = a.gpr(cx, 0)?;
-        let wide = self.bits == 64;
-        if !wide && a.mnemonic == "dla" {
+        let new_abi = self.abi != super::Abi::O32;
+        let wide = self.abi == super::Abi::N64;
+        if !new_abi && a.mnemonic == "dla" {
             cx.error(a.span, "`dla` needs a 64-bit MIPS target");
             return None;
         }
@@ -177,14 +178,14 @@ impl Mips {
             let call = !local && dest.num == 25 && base == reg::ZERO && addend == 0;
             let relocation = if call {
                 reloc::CALL16
-            } else if wide {
+            } else if new_abi {
                 reloc::GOT_DISP
             } else {
                 reloc::GOT16
             };
             let expr = if !local {
                 symbol
-            } else if !wide && large {
+            } else if !new_abi && large {
                 // The high part is added separately. Bias the GOT page by
                 // the sign-extended low part that the LO16 will complete.
                 let low = cx.exprs.int(addend as i16 as u64, v.span);
@@ -195,7 +196,7 @@ impl Mips {
             };
             w.push_fixup(load, expr, got_fixup(relocation, false, true), v.span);
 
-            let needs_add = if local { !wide } else { addend != 0 };
+            let needs_add = if local { !new_abi } else { addend != 0 };
             let early = large && needs_add && temp == reg::AT;
             if early {
                 w.push(add_base);
@@ -262,7 +263,7 @@ impl Mips {
             w.push(branch | imm(n >> 2));
         } else {
             let mut kind = super::encode::branch_fixup();
-            if self.bits == 32 {
+            if self.abi == super::Abi::O32 {
                 kind = kind.with_reloc_symbol(RelocSymbol::Symbol);
             }
             w.push_fixup(branch, v.expr, kind, v.span);
@@ -279,23 +280,25 @@ impl Mips {
         let gp = gp::current(cx.state);
         abi::mark(cx.state, gp);
         abi::mark(cx.state, Reg::gpr(25));
-        let wide = self.bits == 64;
+        abi::mark(cx.state, reg::RA);
+        let new_abi = self.abi != super::Abi::O32;
+        let wide = self.abi == super::Abi::N64;
         let mut expand = |local: bool| {
             let mut w = Words::new(self.endian);
             let relocation = if !local {
                 reloc::CALL16
-            } else if wide {
+            } else if new_abi {
                 reloc::GOT_DISP
             } else {
                 reloc::GOT16
             };
             let load = (if wide { LD } else { LW }) | rt(25) | rs(gp.num);
             let mut kind = got_fixup(relocation, false, true);
-            if !local && !wide {
+            if !local && !new_abi {
                 kind = kind.with_addend_limits(-0x8000, 0x7fff);
             }
             w.push_fixup(load, v.expr, kind, v.span);
-            if local && !wide {
+            if local && !new_abi {
                 w.push_fixup(
                     ADDIU | rt(25) | rs(25),
                     v.expr,
@@ -306,12 +309,12 @@ impl Mips {
                 );
             }
             let jalr = JALR | rd(31) | rs(25);
-            if wide || addend == 0 {
+            if new_abi || addend == 0 {
                 let mut hint = FixupKind::data(4)
                     .with_reloc(reloc::JALR)
                     .linker_only()
                     .scatter(|word, _| word);
-                if !wide {
+                if !new_abi {
                     hint = hint.with_reloc_symbol(RelocSymbol::Symbol);
                 }
                 w.push_fixup(jalr, v.expr, hint, v.span);
@@ -332,6 +335,7 @@ impl Mips {
         } else {
             a.arity_between(cx, 1, 2)?;
             let dest = if a.ops.len() == 1 {
+                abi::mark(cx.state, reg::RA);
                 reg::RA
             } else {
                 a.gpr(cx, 0)?

@@ -65,6 +65,8 @@ powerpc64le|powerpc64le|powerpc64le|
 mips|mips|mips|
 mipsel|mipsel|mipsel|
 mips64|mips64|mips64|
+mipsn32|mipsn32|mips64|-target-abi=n32
+mipsn32el|mipsn32el|mips64el|-target-abi=n32 -position-independent
 mips-pic|mips|mips|-position-independent
 mips64-pic|mips64|mips64|-position-independent
 sparc|sparc|sparc|

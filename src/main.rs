@@ -51,6 +51,7 @@ options:
   -mmcu=<device>     MSP430: select the processor by TI device name
   -ml                MSP430: large code and data models (default small)
   -mdata-region=<r>  MSP430: lower (default), upper, either or none
+  -mabi=<abi>        MIPS ABI, 32 (o32), n32 or 64 (n64)
   -KPIC              MIPS: use GOT loads and indirect calls
   -I <dir>           add <dir> to the .include search path
   -D <sym>[=<val>]   define <sym> before assembling (default value 1)
@@ -181,6 +182,8 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
         format_given: false,
     };
     let mut base = None;
+    let mut mips_abi = None;
+    let mut kpic = false;
     let mut i = 0;
     // A value may be written `-o x`, `-ox` or `--out=x`.
     let next = |i: &mut usize, flag: &str| -> Result<String, String> {
@@ -260,7 +263,11 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                     o.with_target_flag(TargetFlag::CsrCheck(enabled))
                 });
             }
+            "-32" | "-mabi=32" | "-mabi=o32" => mips_abi = Some("mips"),
+            "-n32" | "-mabi=n32" => mips_abi = Some("mipsn32"),
+            "-64" | "-mabi=64" | "-mabi=n64" => mips_abi = Some("mips64"),
             "-fpic" | "-fPIC" | "--fpic" | "--fPIC" | "-fno-pic" | "--fno-pic" | "-KPIC" => {
+                kpic |= arg == "-KPIC";
                 let enabled = !arg.ends_with("no-pic");
                 edit(&mut a.options, |o| {
                     o.with_target_flag(TargetFlag::Pic(enabled))
@@ -369,11 +376,32 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
         if !a.format_given {
             a.format = Format::for_target(&name[split + 1..]);
         }
+        if name.starts_with("mips") && name.ends_with("abin32") {
+            mips_abi.get_or_insert("mipsn32");
+        }
         a.arch = Some(name[..split].to_string());
         // A Darwin triple says which macOS the object is for, which decides
         // its version load command and whether the linker is given a
         // compact unwind table; see `rsasm::output::macho`.
         edit(&mut a.options, |o| o.with_target_triple(name));
+    }
+    // The ABI selects the pointer width, register names, ELF class and
+    // relocation format together. Retain the target's byte order.
+    if kpic || mips_abi.is_some() {
+        let target = a
+            .arch
+            .as_deref()
+            .map_or_else(arch::default_arch, arch::lookup)
+            .filter(|t| t.elf_machine() == 8)
+            .ok_or("the selected ABI or -KPIC requires a MIPS target")?;
+        if let Some(abi) = mips_abi {
+            let suffix = if target.endian() == arch::Endian::Little {
+                "el"
+            } else {
+                ""
+            };
+            a.arch = Some(format!("{abi}{suffix}"));
+        }
     }
     if let Some(base) = base {
         if !a.format.is_flat() || a.link.wanted {
@@ -704,5 +732,25 @@ mod tests {
         assert_eq!(lines[16], "ff 0a");
         assert!(out.ends_with(b"\n"));
         assert!(hex_dump(&mut &mut [0u8; 2][..], &[1]).is_err());
+    }
+
+    #[cfg(feature = "mips")]
+    #[test]
+    fn mips_abi_selection_preserves_byte_order_and_overrides_the_triple() {
+        for (triple, flag, expected) in [
+            ("mips64el-unknown-linux-gnuabin32", None, "mipsn32el"),
+            ("mips64-unknown-linux-gnuabin32", Some("-64"), "mips64"),
+            ("mips64el", Some("-mabi=32"), "mipsel"),
+            ("mips", Some("-mabi=n32"), "mipsn32"),
+            ("mipsn32el", Some("-mabi=n64"), "mips64el"),
+        ] {
+            let args = flag
+                .into_iter()
+                .chain(["-a", triple, "file.s"])
+                .map(String::from)
+                .collect::<Vec<_>>();
+            let parsed = parse_args(&args).unwrap().unwrap();
+            assert_eq!(parsed.arch.as_deref(), Some(expected));
+        }
     }
 }

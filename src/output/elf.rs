@@ -134,7 +134,7 @@ impl Class {
 ///
 /// Mostly a property of the machine, not of the ELF class: i386 and ARM use
 /// `REL` while PowerPC, SPARC, RISC-V, AArch64 and x86-64 use `RELA`. MIPS is
-/// the exception that needs the class: o32 is `REL` and n64 `RELA`.
+/// the exception. For n32 use `target_uses_rela` to distinguish it from o32.
 /// Not API.
 #[doc(hidden)]
 pub fn uses_rela(machine: u16, elf64: bool) -> bool {
@@ -143,6 +143,13 @@ pub fn uses_rela(machine: u16, elf64: bool) -> bool {
         8 => elf64,                // EM_MIPS
         _ => true,
     }
+}
+
+/// MIPS o32 and n32 both use ELF32. The new ABIs (64-bit registers)
+/// use RELA even when the pointers are 32 bits wide.
+pub(crate) fn target_uses_rela(arch: &dyn crate::arch::Architecture) -> bool {
+    uses_rela(arch.elf_machine(), is_elf64(arch))
+        || (arch.elf_machine() == EM_MIPS && arch.initial_state().bits == 64)
 }
 
 /// Width of the ELF container, in bytes. The GNU ABIs for Z80, 68HC11,
@@ -369,7 +376,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             "cannot write ELF after assembly errors".into(),
         ));
     }
-    let rela = uses_rela(asm.target().elf_machine(), class == Class::Elf64);
+    let rela = target_uses_rela(asm.target());
     let rel_size = class.rel_size(rela);
 
     let mut shstrtab = StrTab::new();
@@ -542,7 +549,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             flags,
             addr: 0,
             offset: 0,
-            size: list.len() as u64 * rel_size,
+            size: 0, // Filled after emitting any composite n32 entries.
             // Patched below once the symtab index is known.
             link: 0,
             info: target as u32,
@@ -655,7 +662,9 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         );
     }
 
-    let mips64el = asm.target().elf_machine() == 8 && class == Class::Elf64 && !big_endian;
+    let mips = asm.target().elf_machine() == EM_MIPS;
+    let n32 = mips && class == Class::Elf32 && rela;
+    let mips64el = mips && class == Class::Elf64 && !big_endian;
     for (sid, idx) in &rela_for {
         buf.pad_to(class.table_align());
         shdrs[*idx as usize].offset = buf.len();
@@ -684,7 +693,22 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             if rela {
                 buf.saddr(r.addend);
             }
+            // n32 carries the same composite operations as n64, one
+            // ELF32 RELA entry per operation. Only the first names the
+            // symbol and addend. Each subsequent operation takes the
+            // preceding result at the same address as its input.
+            if n32 {
+                let mut rest = r.kind >> 8;
+                while rest != 0 {
+                    buf.addr(r.offset);
+                    buf.u32(rest & 0xff);
+                    buf.saddr(0);
+                    rest >>= 8;
+                }
+            }
         }
+        let sh = &mut shdrs[*idx as usize];
+        sh.size = buf.len() - sh.offset;
     }
 
     if let Some(idx) = addrsig {
