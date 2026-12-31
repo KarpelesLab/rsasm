@@ -514,6 +514,12 @@ pub(super) fn assemble(
         extended::mac(cx, cpu, op, size, &parts)
     } else if matches!(op, "moveh" | "movs" | "movz" | "move2" | "movz2") {
         extended::transfer(cx, cpu, op, size, &parts)
+    } else if let Some(form) = extended::block_form(op) {
+        if !size.is_empty() {
+            None
+        } else {
+            extended::block(cx, cpu, form, &parts, req)
+        }
     } else if op == "touch" {
         match (size, parts.as_slice()) {
             ("", [addr]) => touch(cx, cpu, addr),

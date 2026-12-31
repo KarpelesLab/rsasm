@@ -1,8 +1,8 @@
 //! AC68080 longword MAC and data transfers. On core 12898 these opcodes
 //! have their own two-bit register extensions in place of a BANK prefix.
 use super::{
-    AsmCtx, Cpu, EaCtx, Part, Punct, Sz, Token, Variant, build, encode, number, operand,
-    register_text, vector_reg,
+    AsmCtx, Cpu, EaCtx, InsnRequest, Operand, Part, Place, Punct, Sz, Token, Variant, build,
+    encode, number, operand, register_text, vector_reg,
 };
 
 fn data_reg(n: u16) -> u16 {
@@ -24,14 +24,8 @@ fn address(
         let alts = vec![encode::Alt::field(0, (n & 7) as u8)];
         return Some(((n >> 3) << 8, Part::low(alts)));
     }
-    // An invalid register must not silently become a symbol reference.
-    if register_text(cx, ea)
-        .is_some_and(|s| ['e', 'd', 'b'].iter().any(|p| number(&s, *p).is_some()))
-    {
-        return None;
-    }
-    let (operand, b_base) = operand::apollo(cx, ea)?;
-    if b_base || !operand.brace.is_empty() || encode::class(&operand) & allowed == 0 {
+    let operand = unbanked(cx, ea)?;
+    if encode::class(&operand) & allowed == 0 {
         return None;
     }
     let ctx = EaCtx {
@@ -40,6 +34,17 @@ fn address(
         float: None,
     };
     Some((0, Part::low(encode::ea(cx, &operand, ctx)?)))
+}
+
+fn unbanked(cx: &mut AsmCtx<'_>, ea: &[Token]) -> Option<Operand> {
+    // An invalid register must not silently become a symbol reference.
+    if register_text(cx, ea)
+        .is_some_and(|s| ['e', 'd', 'b'].iter().any(|p| number(&s, *p).is_some()))
+    {
+        return None;
+    }
+    let (operand, b_base) = operand::apollo(cx, ea)?;
+    (!b_base && operand.brace.is_empty()).then_some(operand)
 }
 
 fn words(opcode: u16, ext: u16, ea: Part) -> Vec<Variant> {
@@ -151,4 +156,98 @@ pub(super) fn transfer(
     let (bank, ea) = address(cx, cpu, size, addr, allowed)?;
     let ext = data_reg(reg) | dir | bank | code;
     Some(words(0x0e00 | size.bits() << 6, ext, ea))
+}
+
+pub(super) enum Block {
+    Clear(Sz),
+    Move(u16),
+    Count(u16),
+}
+
+// AC68080 PRM pp. 18, 32–36. The plain and masked versions encode
+// different size numbers. In a counted move the mask is in the first word.
+pub(super) fn block_form(op: &str) -> Option<Block> {
+    use Block::*;
+    Some(match op {
+        "clr8" => Clear(Sz::B),
+        "clr16" => Clear(Sz::W),
+        "clr32" => Clear(Sz::L),
+        "move8" => Move(0x4400),
+        "move16" => Move(0x5400),
+        "move32" => Move(0x6400),
+        "move8bm" => Move(0xa400),
+        "move8wm" => Move(0xb400),
+        "move16bm" => Move(0xc400),
+        "move16wm" => Move(0xd400),
+        "move32bm" => Move(0xe400),
+        "move32wm" => Move(0xf400),
+        "move16c" | "mov16c" => Count(0x04c0),
+        "move16cbm" | "mov16cbm" => Count(0x0ac0),
+        "move16cwm" | "mov16cwm" => Count(0x0cc0),
+        _ => return None,
+    })
+}
+
+pub(super) fn block(
+    cx: &mut AsmCtx<'_>,
+    cpu: Cpu,
+    form: Block,
+    parts: &[&[Token]],
+    req: &InsnRequest<'_>,
+) -> Option<Vec<Variant>> {
+    use encode::{ABS, CONTROL, IND, MEM_ALT, PCREL, POST};
+    let move16 = matches!(form, Block::Move(0x5400));
+    let (opcode, ext, src, dst, allowed) = match (form, parts) {
+        (Block::Clear(size), [dst]) => {
+            let (_, ea) = address(cx, cpu, size, dst, MEM_ALT)?;
+            return Some(words(0x0e00 | size.bits() << 6, 0x081e, ea));
+        }
+        (Block::Move(ext), [src, dst]) => (0x0ec0, ext, src, dst, MEM_ALT),
+        (Block::Count(opcode), [count, src, dst]) => {
+            let n = vector_reg(cx, count)?;
+            let ext = (n & 7) << 13 | (n >> 3) << 11 | 0x0400;
+            (opcode, ext, src, dst, CONTROL & !PCREL)
+        }
+        _ => return None,
+    };
+    let src = unbanked(cx, src)?;
+    let dst = unbanked(cx, dst)?;
+    let (from, to) = (encode::class(&src), encode::class(&dst));
+    if from & (allowed | PCREL) == 0 || to & allowed == 0 {
+        return None;
+    }
+    // Preserve the original 68040 MOVE16 where its addressing modes suffice.
+    if move16
+        && matches!(
+            (from, to),
+            (POST, POST) | (IND | POST, ABS) | (ABS, IND | POST)
+        )
+    {
+        use super::super::generic;
+        return generic::assemble(cx, cpu, "move16", generic::forms("move16")?, req);
+    }
+    let ctx = EaCtx {
+        cpu,
+        size: Sz::L,
+        float: None,
+    };
+    let source = Part::low(encode::ea(cx, &src, ctx)?);
+    // The destination mode belongs in the low six bits of word two.
+    // Only PC-relative addresses relax, so the writable EA has one form.
+    let dest = encode::ea(cx, &dst, ctx)?;
+    let [field] = dest.as_slice() else {
+        return None;
+    };
+    let second = Part::fixed((ext | field.field).to_be_bytes().to_vec());
+    Some(build(
+        opcode,
+        vec![
+            second,
+            source,
+            Part {
+                alts: dest,
+                place: Place::None,
+            },
+        ],
+    ))
 }

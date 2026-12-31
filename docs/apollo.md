@@ -215,6 +215,27 @@ effective address still uses ordinary A registers as bases.
   the earlier `MOVE2` layout from page 31. rsasm uses the revisions on
   pages 42–43 and 30 respectively.
 
+## Block transfers
+
+The core 12898 encodings on pages 18 and 32–36 support memory blocks
+of 8, 16 or 32 bytes. The manual marks some of these instructions as
+unvalidated, including the clears. Check support on the target core.
+
+```asm
+        clr8      (a1)+
+        move16    32(a0),48(a1)
+        move8bm   (a0)+,(a1)+
+        move16cwm d3,(a0),(a1)
+```
+
+* `CLR8`, `CLR16` and `CLR32` clear a block of memory.
+* `MOVE8`, `MOVE16` and `MOVE32` copy a block. `MOVE16` retains the 68040
+  encoding for the original addressing modes.
+* Add `BM` to skip zero bytes or `WM` to skip words equal to `$F81F`.
+* `MOVE16C`, `MOVE16CBM` and `MOVE16CWM` use the low four bits of a
+  D or E register for the byte count. Neither memory operand can
+  auto-increment or auto-decrement. The `MOV16C` spellings also work.
+
 ## Floating-point conversions
 
 `FMOVE` supports double and Apollo extended formats with a data register.

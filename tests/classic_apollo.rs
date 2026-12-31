@@ -572,3 +572,72 @@ fn explicit_apollo_fp_conversion_direction_and_rounding() {
     }
     errors_dialect("68060", Motorola, " fmoverz.l fp1,d2");
 }
+
+#[test]
+fn apollo_block_operations_and_masks() {
+    // Apollo PRM pp. 18 and 32–36. The two effective addresses occupy
+    // different opcode words. Their extensions follow in source order.
+    for (src, expected) in [
+        (
+            " clr8 (a0)\n clr16 -(a2)\n clr32 4(a1)",
+            "0e 10 08 1e 0e 62 08 1e 0e a9 08 1e 00 04",
+        ),
+        (" move8 (a1)+,(a2)+", "0e d9 44 1a"),
+        (" move16 (a1),(a2)", "0e d1 54 12"),
+        (" move32 4(a0),8(a1)", "0e e8 64 29 00 04 00 08"),
+        (
+            " move8bm (a0),(a1)\n move8wm (a0),(a1)",
+            "0e d0 a4 11 0e d0 b4 11",
+        ),
+        (
+            " move16bm (a0),(a1)\n move16wm (a0),-(a5)",
+            "0e d0 c4 11 0e d0 d4 25",
+        ),
+        (
+            " move32bm (a0),(a1)\n move32wm (a0),(a1)",
+            "0e d0 e4 11 0e d0 f4 11",
+        ),
+        (" move16c d3,(a1),(a2)", "04 d1 64 12"),
+        (" move16c e10,(a1),$1000", "04 d1 54 38 10 00"),
+        (" mov16cbm e23,8(a0),12(a1)", "0a e8 fc 29 00 08 00 0c"),
+        (" move16cwm d0,(a0),(a2)", "0c d0 04 12"),
+        // Preserve the original 68040 encodings.
+        (" move16 (a1)+,(a2)+", "f6 21 a0 00"),
+        (" move16 (a3),$1000", "f6 13 00 00 10 00"),
+        (" move16 $20000,(a5)+", "f6 0d 00 02 00 00"),
+    ] {
+        assert_eq!(
+            hex(&text_dialect("68080", Motorola, src)),
+            expected,
+            "{src}"
+        );
+    }
+    assert_eq!(
+        hex(&text_dialect("68080", Gas, "move16cbm %e23,8(%a0),12(%a1)")),
+        "0a e8 fc 29 00 08 00 0c"
+    );
+    let a = assemble_dialect("68080", Motorola, " move32 first,second\n clr8 third");
+    assert!(!a.diags.has_errors(), "{}", a.diags.render(&a.sm, false));
+    assert_eq!(
+        a.relocs.iter().map(|r| r.offset).collect::<Vec<_>>(),
+        [4, 8, 16]
+    );
+    for src in [
+        " clr8 d0",
+        " clr16 (pc)",
+        " clr16.l (a1)",
+        " clr32 e1",
+        " move8 e0,(a1)",
+        " move16 (a0),b2",
+        " move32 (b2),(a0)",
+        " move16wm (a1),#7",
+        " move8bm (a2),4(pc)",
+        " move16c e24,(a0),(a1)",
+        " move16cbm d1,(a0)+,(a1)",
+        " move16cwm d2,(a0),-(a1)",
+        " mov16c (a0),(a1)",
+    ] {
+        errors_dialect("68080", Motorola, src);
+    }
+    errors_dialect("68060", Motorola, " move8 (a1),(a2)");
+}
