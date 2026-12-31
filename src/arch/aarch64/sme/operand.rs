@@ -48,11 +48,27 @@ pub(super) struct Reg(pub Bank, pub u32, pub Size);
 pub(super) enum Op {
     Reg(Reg),
     Pred(Reg, bool), // true for zeroing, false for merging
-    Indexed { base: u32, index: u32, shift: u32 },
-    List { first: Reg, len: u32, stride: u32 },
+    Indexed {
+        base: u32,
+        index: u32,
+        shift: u32,
+    },
+    List {
+        first: Reg,
+        len: u32,
+        stride: u32,
+    },
     Lane(Reg, u32),
-    Slice { reg: Reg, w: u32, offset: u32 },
-    Address { base: u32, offset: i64 },
+    Slice {
+        reg: Reg,
+        w: u32,
+        offset: u32,
+    },
+    Address {
+        base: u32,
+        offset: i64,
+        scaled: bool,
+    },
     Vl(u32),
 }
 
@@ -212,7 +228,11 @@ fn address(cx: &mut AsmCtx<'_>, t: &[Token]) -> Option<Op> {
         [_, off] if table::constant(cx, off, "a vector-length offset")? == 0 => 0,
         _ => return None,
     };
-    Some(Op::Address { base, offset })
+    Some(Op::Address {
+        base,
+        offset,
+        scaled: parts.len() == 3,
+    })
 }
 
 pub(super) fn parse(cx: &mut AsmCtx<'_>, t: &[Token]) -> Option<Op> {

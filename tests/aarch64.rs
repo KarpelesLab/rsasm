@@ -2578,3 +2578,58 @@ fn inst_emits_a64_words_and_switches_back_to_code() {
     rejects(".inst 1,", &["expression"]);
     rejects(".inst.n 0", &["unknown directive"]);
 }
+
+#[test]
+fn scalable_vector_groups_and_strided_memory() {
+    check(&[
+        ("ld1b {z30.b-z31.b},pn8/z,[sp,#-16,mul vl]", "fe 03 48 a0"),
+        ("stnt1d {z28.d-z31.d},pn15,[x17,#28,mul vl]", "3d fe 67 a0"),
+        ("ldnt1w {z7.s,z15.s},pn11/z,[x2,x4,lsl #2]", "4f 4c 04 a1"),
+        (
+            "st1h {z19.h,z23.h,z27.h,z31.h},pn10,[sp,x30,lsl #1]",
+            "f3 ab 3e a1",
+        ),
+        (
+            "sel {z28.d-z31.d},pn15,{z4.d-z7.d},{z16.d-z19.d}",
+            "9c 9c f1 c1",
+        ),
+        ("aesemc {z8.b-z11.b},{z8.b-z11.b},z30.q[3]", "c8 eb 3f 45"),
+        ("aesdimc {z30.b,z31.b},{z30.b-z31.b},z1.q[0]", "3e ec 23 45"),
+        ("aese {z4.b,z5.b},{z4.b,z5.b},z5.q[2]", "a4 e8 32 45"),
+        ("aesd {z20.b-z23.b},{z20.b-z23.b},z9.q[1]", "34 ed 2e 45"),
+        ("pmull {z0.q,z1.q},z1.d,z31.d", "20 f8 3f 45"),
+        ("pmlal {z30.q-z31.q},z0.d,z1.d", "1e fc 21 45"),
+    ]);
+    for src in [
+        "ld1b {z1.b,z2.b},pn8/z,[sp]",
+        "ld1b {z8.b,z16.b},pn8/z,[sp]",
+        "ld1b {z4.b,z8.b,z12.b,z16.b},pn8/z,[sp]",
+        "ld1b {z4.b,z8.b,z12.b,z17.b},pn8/z,[sp]",
+        "ld1d {z0.d-z3.d},pn8/z,[sp,#30,mul vl]",
+        "ld1d {z0.d-z3.d},pn8/z,[sp,#32,mul vl]",
+        "stnt1w {z0.s,z1.s},pn7,[sp]",
+        "stnt1d {z0.d,z1.d},pn9,[sp,x1,lsl #2]",
+        "st1h {z0.h,z1.h},pn8/z,[sp]",
+        "ld1w za1h.s[w15,2],p0/z,[sp]",
+        "st1h za1v.h[w12,2],p0,[sp]",
+        "ld1w {za1h.s[w15,2]},p0/z,[sp,#0,mul vl]",
+        "sel {z0.d-z3.d},pn8,{z0.d-z1.d},{z4.d-z7.d}",
+        "aesd {z0.b,z1.b},{z0.b,z1.b},z0.q[4]",
+        "aesemc {z0.b,z1.b},{z2.b,z3.b},z0.q[0]",
+        "pmull {z0.q-z3.q},z0.d,z1.d",
+    ] {
+        rejects(src, &["invalid"]);
+    }
+    check(&[(
+        ".arch armv9-a+sve2p1\nld1b {z30.b-z31.b},pn8/z,[sp,#-16,mul vl]",
+        "fe 03 48 a0",
+    )]);
+    rejects(
+        ".arch armv9-a+sve2p1\nld1b {z0.b,z8.b},pn8/z,[sp]",
+        &["+sme2"],
+    );
+    rejects(
+        ".arch armv9-a+sme2\npmull {z0.q,z1.q},z1.d,z31.d",
+        &["+sve-aes2"],
+    );
+}

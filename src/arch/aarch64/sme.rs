@@ -1,6 +1,7 @@
 //! SME and SVE instructions with predicate counters, indexed predicates
 //! and matrix operands. Arm DDI 0602 defines the per-form feature gates.
 
+mod group;
 mod operand;
 mod tile;
 
@@ -23,18 +24,32 @@ fn is_matrix(cx: &AsmCtx<'_>, tok: &Token) -> bool {
 /// Only intercept overloaded mnemonics when the operands select a matrix,
 /// a counter or a pair. Other SVE and integer forms keep their own parser.
 pub(super) fn owns(cx: &AsmCtx<'_>, name: &str, toks: &[Token]) -> bool {
+    let list = toks.first().is_some_and(|t| t.is_punct(Punct::LBrace));
     let token = match name {
+        "aesdimc" | "aesemc" => return true,
+        "sel" | "aese" | "aesd" | "pmull" | "pmlal" => return list,
+        "ldnt1b" | "ldnt1h" | "ldnt1w" | "ldnt1d" | "stnt1b" | "stnt1h" | "stnt1w" | "stnt1d"
+        | "ld1b" | "ld1h" | "ld1w" | "ld1d" | "ld1q" | "st1b" | "st1h" | "st1w" | "st1d"
+        | "st1q" => {
+            if toks.iter().take(2).any(|t| is_matrix(cx, t)) {
+                return true;
+            }
+            if !list {
+                return false;
+            }
+            Cursor::new(toks)
+                .comma_slices()
+                .nth(1)
+                .and_then(|s| s.first())
+        }
         "zero" | "psel" | "pext" | "mova" | "addha" | "addva" | "smopa" | "smops" | "sumopa"
         | "sumops" | "umopa" | "umops" | "usmopa" | "usmops" | "bmopa" | "bmops" | "bfmopa"
         | "bfmops" | "fmopa" | "fmops" => return true,
-        "ld1b" | "ld1h" | "ld1w" | "ld1d" | "ld1q" | "st1b" | "st1h" | "st1w" | "st1d" | "st1q" => {
-            return toks.iter().take(2).any(|t| is_matrix(cx, t));
-        }
         "mov" if toks.iter().any(|t| is_matrix(cx, t)) => return true,
         "ldr" | "str" if toks.first().is_some_and(|t| is_matrix(cx, t)) => return true,
         "whilege" | "whilegt" | "whilehi" | "whilehs" | "whilele" | "whilelo" | "whilels"
         | "whilelt" => {
-            if toks.first().is_some_and(|t| t.is_punct(Punct::LBrace)) {
+            if list {
                 return true;
             }
             toks.first()
@@ -70,19 +85,17 @@ pub(super) fn assemble(
         let mut ops = Vec::with_capacity(5);
         for mut part in req.cursor().comma_slices() {
             if ops.is_empty()
-                && matches!(
-                    name,
-                    "ld1b"
-                        | "ld1h"
-                        | "ld1w"
-                        | "ld1d"
-                        | "ld1q"
-                        | "st1b"
-                        | "st1h"
-                        | "st1w"
-                        | "st1d"
-                        | "st1q"
-                )
+                && (name.starts_with("ld1") || name.starts_with("st1"))
+                && part.first().is_some_and(|t| is_matrix(cx, t))
+            {
+                cx.error(
+                    req.span,
+                    "invalid tile transfer, expected a slice in braces",
+                );
+                return None;
+            }
+            if ops.is_empty()
+                && (name.starts_with("ld1") || name.starts_with("st1"))
                 && let [open, inner @ .., close] = part
                 && open.is_punct(Punct::LBrace)
                 && close.is_punct(Punct::RBrace)
@@ -99,7 +112,9 @@ pub(super) fn assemble(
             };
             ops.push(op);
         }
-        predicate(name, &ops).or_else(|| tile::encode(name, &ops))
+        predicate(name, &ops)
+            .or_else(|| tile::encode(name, &ops))
+            .or_else(|| group::encode(name, &ops))
     };
     let Some((word, need, feature)) = result else {
         cx.error(
@@ -209,7 +224,7 @@ fn predicate(name: &str, ops: &[Op]) -> Option<Encoding> {
                 "+sve or +sme",
             ));
         }
-        ("ldr" | "str", [R(Reg(Pn, n, Bare)), Address { base, offset }])
+        ("ldr" | "str", [R(Reg(Pn, n, Bare)), Address { base, offset, .. }])
             if (-256..256).contains(offset) =>
         {
             let imm = *offset as u32 & 0x1ff;

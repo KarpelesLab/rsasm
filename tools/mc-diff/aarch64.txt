@@ -879,3 +879,14 @@ ldr za[w15, 15], [x5, #15, mul vl]
 str za[w12, 0], [sp]
 ldr zt0, [x2]
 str zt0, [sp]
+ld1b {z30.b-z31.b},pn8/z,[sp,#-16,mul vl]
+stnt1d {z28.d-z31.d},pn15,[x17,#28,mul vl]
+ldnt1w {z7.s,z15.s},pn11/z,[x2,x4,lsl #2]
+st1h {z19.h,z23.h,z27.h,z31.h},pn10,[sp,x30,lsl #1]
+sel {z28.d-z31.d},pn15,{z4.d-z7.d},{z16.d-z19.d}
+aesemc {z8.b-z11.b},{z8.b-z11.b},z30.q[3]
+aesdimc {z30.b,z31.b},{z30.b-z31.b},z1.q[0]
+aese {z4.b,z5.b},{z4.b,z5.b},z5.q[2]
+aesd {z20.b-z23.b},{z20.b-z23.b},z9.q[1]
+pmull {z0.q,z1.q},z1.d,z31.d
+pmlal {z30.q-z31.q},z0.d,z1.d

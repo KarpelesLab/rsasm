@@ -71,3 +71,27 @@ The SME2 table uses `ldr zt0, [x1]` or `str zt0, [x1]`.
 
 See Arm's [A64 instruction set architecture, DDI 0602](https://developer.arm.com/documentation/ddi0602/latest/)
 for the encodings and feature requirements.
+
+## Vector groups
+
+Use a range or an explicit list for two or four consecutive Z registers.
+The first register number must be a multiple of the group size. SME2 also
+allows strided loads and stores. The stride is eight for pairs and four
+for groups of four, and the entire group must fit within Z0–Z15 or Z16–Z31.
+
+```asm
+.arch armv9-a+sme2
+ld1b {z30.b-z31.b}, pn8/z, [sp, #-16, mul vl]
+ldnt1w {z7.s, z15.s}, pn11/z, [x2, x4, lsl #2]
+st1h {z19.h, z23.h, z27.h, z31.h}, pn10, [sp, x30, lsl #1]
+sel {z28.d-z31.d}, pn15, {z4.d-z7.d}, {z16.d-z19.d}
+```
+
+A vector-length offset counts vectors and must be a whole number of groups
+from −8 through 7. Loads take a zeroing counter and stores a bare counter,
+both from `pn8` through `pn15`. Consecutive loads and stores are also
+available with `+sve2p1`.
+
+With `+sve-aes2`, `aese`, `aesd`, `aesemc` and `aesdimc` take two identical
+byte-vector lists and one indexed quadword. The index is 0–3. `pmlal`
+and `pmull` take a quadword destination pair and two doubleword sources.

@@ -64,7 +64,9 @@ pub(super) fn encode(name: &str, ops: &[Op]) -> Option<Encoding> {
                 w,
                 offset,
             },
-            Address { base, offset: imm },
+            Address {
+                base, offset: imm, ..
+            },
         ] if matches!(name, "ldr" | "str")
             && (12..=15).contains(w)
             && *offset < 16
@@ -75,12 +77,17 @@ pub(super) fn encode(name: &str, ops: &[Op]) -> Option<Encoding> {
                 "sme",
             )
         }
-        [R(Reg(Zt, _, Bare)), Address { base, offset: 0 }] if matches!(name, "ldr" | "str") => {
-            gated(
-                0xe11f_8000 | u32::from(name == "str") << 21 | base << 5,
-                "sme2",
-            )
-        }
+        [
+            R(Reg(Zt, _, Bare)),
+            Address {
+                base,
+                offset: 0,
+                scaled: false,
+            },
+        ] if matches!(name, "ldr" | "str") => gated(
+            0xe11f_8000 | u32::from(name == "str") << 21 | base << 5,
+            "sme2",
+        ),
         [tile, pg, other] => {
             if matches!(name, "mov" | "mova") && matches!(other, Slice { .. }) {
                 transfer(name, *other, *pg, *tile, true)
@@ -142,7 +149,11 @@ fn transfer(name: &str, tile: Op, pg: Op, other: Op, from_tile: bool) -> Option<
         return None;
     }
     let (n, m) = match other {
-        Address { base, offset: 0 } => (base, 31),
+        Address {
+            base,
+            offset: 0,
+            scaled: false,
+        } => (base, 31),
         Indexed { base, index, shift } if shift == size => (base, index),
         _ => return None,
     };
