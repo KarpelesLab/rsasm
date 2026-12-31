@@ -168,6 +168,9 @@ impl Assembler {
             span,
         };
         match flavor {
+            // OMF segments have no executable bit. Record every instruction,
+            // including those in mixed and user-defined segments.
+            _ if self.options.format == crate::output::Format::Omf => {}
             Flavor::Gnu => {
                 let key = (path.clone(), line);
                 if self.dwarf.line.source.last.as_ref() == Some(&key) {

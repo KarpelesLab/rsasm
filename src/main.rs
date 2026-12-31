@@ -80,7 +80,7 @@ options:
   -D <sym>[=<val>]   define <sym> before assembling (default value 1)
       --base <addr>  base address for `bin` and `ihex` output (default 0)
       --hex          print the output as hex instead of writing a file
-  -g                 describe the assembly source in DWARF line information
+  -g                 write source lines as DWARF or OMF LINNUM records
       --gdwarf-<n>   the same, as DWARF version <n> (2 to 5); the version
                      also applies to `.loc` source
       --dwarf64      use 64-bit DWARF offsets (64-bit ELF or Mach-O,

@@ -220,6 +220,21 @@ impl Assembler {
                 return false;
             }
         }
+        // OMF consumes the settled source rows in LINNUM records.
+        if self.options.format == crate::output::Format::Omf {
+            if self.options.dwarf_version.is_some()
+                || self.options.debug_names
+                || self.options.debug_macro
+                || self.dwarf.line.used
+                || !self.dwarf.cfi.fdes.is_empty()
+            {
+                self.diags.error(
+                    Span::DUMMY,
+                    "OMF supports -g line numbers but cannot encode DWARF",
+                );
+            }
+            return false;
+        }
         // A flat image has no room for sections nobody loads, and the only
         // consumer of the others is a linker it will never see.
         if !self.options.relocatable {

@@ -196,6 +196,9 @@ impl Assembler {
     pub(crate) fn nasm_assemble_text(&mut self, text: &str, origin: Span) {
         let name = self.nasm_origin_name(origin);
         let file = self.sm.add(name, text.to_string());
+        if self.dwarf.line.source.on {
+            self.dwarf_expansion(file, origin, None);
+        }
         let mut parser = Parser::new(file, self.lex_config());
         while let Some(stmt) = parser.next_statement(
             false,
@@ -1481,6 +1484,9 @@ impl Assembler {
         let file = self
             .sm
             .add(format!("<macro {}>", call.mac.name), call.mac.body.clone());
+        if self.dwarf.line.source.on {
+            self.dwarf_expansion(file, span, None);
+        }
         self.nasm.depth += 1;
         self.assemble_file(file);
         self.nasm.depth -= 1;
@@ -1515,6 +1521,9 @@ impl Assembler {
         }
         let text = body.repeat(count as usize);
         let file = self.sm.add("<%rep>", text);
+        if self.dwarf.line.source.on {
+            self.dwarf_expansion(file, span, Some(body.lines().count() as u32));
+        }
         self.nasm.reps += 1;
         self.nasm.depth += 1;
         self.assemble_file(file);

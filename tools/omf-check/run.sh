@@ -19,9 +19,11 @@ for f in entry respond absolute test32 more32; do
     if [[ $f == *32 ]]; then fmt=omf32; fi
     "$rsasm" -d nasm -f "$fmt" "tools/omf-check/$f.asm" -o "$tmp/$f.obj"
 done
+"$rsasm" -g -d nasm -f obj tools/omf-check/absolute.asm -o "$tmp/debug.obj"
 cd "$tmp"
 "$jwlink" format dos name dos.exe file entry.obj,respond.obj
 "$jwlink" format dos name absolute.exe file absolute.obj
+"$jwlink" debug lines format dos name debug.exe file debug.obj
 "$jwlink" format windows pe name win.exe file test32.obj,more32.obj
 python3 - <<'PY'
 from pathlib import Path
@@ -44,6 +46,10 @@ absolute = Path("absolute.exe").read_bytes()
 count, paragraphs = unpack_from("<HH", absolute, 6)
 assert count == 0  # Both selectors are fixed, even under relocation.
 assert absolute[16*paragraphs:] == bytes.fromhex("b800b8 bb00b8 b91000 ba0000 b8004c cd21")
+
+debug = Path("debug.exe").read_bytes()
+start = 16 * unpack_from("<H", debug, 8)[0]
+assert debug[start:start+17] == absolute[16*paragraphs:]
 
 pe = Path("win.exe").read_bytes()
 header, = unpack_from("<I", pe, 60)

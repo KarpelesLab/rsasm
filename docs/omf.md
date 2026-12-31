@@ -65,13 +65,22 @@ resb 1024
   segment may span exactly 65536 bytes. A larger segment needs `use32`, which allows
   up to 4 GiB including uninitialized storage.
 
+## Source lines
+
+Add `-g` to generate Microsoft-style `LINNUM` records after instruction
+sizes settle. Each entry refers to the source file, segment and byte
+offset of an instruction. Offsets are 16 or 32 bits according to the
+segment. Macro instructions refer to their call site. `times` has one
+entry at the start of a run. Microsoft LINK reserves line 0 and limits
+source lines to 32767. An instruction past this limit produces a diagnostic.
+OMF has no DWARF output or type information.
+
 ## Interoperability
 
 The writer follows the [TIS Portable Formats Specification 1.1](https://refspecs.linuxfoundation.org/elf/TIS1.1.pdf),
 Relocatable Object Module Format. It uses Microsoft 32-bit fixup
 locations, explicit frames or the target's frame, and addends in data.
-The output omits debugger records, DLL imports and exports, and COMDAT
-selection.
+The output omits DLL imports and exports and COMDAT selection.
 Use an OMF linker to combine modules. The built-in `--link` handles
 [other formats](linking.md).
 

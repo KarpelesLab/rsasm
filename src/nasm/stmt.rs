@@ -509,6 +509,10 @@ impl Assembler {
                     return;
                 };
                 self.nasm_bind_positional(mark, here);
+                if self.dwarf.line.source.on && !variants.is_empty() {
+                    let pos = self.dwarf_pos();
+                    self.dwarf_instruction(pos, &variants, span);
+                }
                 variants
             };
         if patterns.is_empty() {

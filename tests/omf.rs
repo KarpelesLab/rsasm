@@ -244,3 +244,71 @@ fn exactly_four_gib_uses_the_big_bit_and_no_initialized_data() {
     assert_eq!(r[2], (0x99, &[0x2b, 0, 0, 0, 0, 2, 1, 1][..]));
     assert_eq!(r.len(), 4);
 }
+
+fn debug_object(first: &str, second: Option<&str>) -> Result<Vec<u8>, String> {
+    let opts = Options::new()
+        .with_dialect(Dialect::Nasm)
+        .with_format(Format::Omf)
+        .with_debug_source(true);
+    let mut asm = Assembler::new(arch::lookup("i8086").unwrap(), opts);
+    asm.assemble_str("test.asm", first);
+    if let Some(src) = second {
+        asm.assemble_str("more.asm", src);
+    }
+    if !asm.finish() {
+        return Err(asm.diags.render(&asm.sm, false));
+    }
+    omf::build(&asm).map_err(|e| e.to_string())
+}
+
+#[test]
+fn line_numbers_follow_relaxation_macro_sites_and_source_changes() {
+    let bytes = debug_object(
+        "%define N 3\n%macro plus 1\nadd ax,%1\n%endmacro\nsegment code\ngroup GROUP1 code\n..start:\njmp end\nplus N\ntimes 2 nop\nend: ret\nsegment big use32\nresb 0x10000\nnop\n",
+        Some("segment code\nxor bx,bx\n"),
+    ).unwrap();
+    let r = records(&bytes);
+    assert_eq!(r[1], (0x88, &b"\0\xa1\x01CV"[..]));
+    let lines: Vec<_> = r
+        .into_iter()
+        .skip(1)
+        .filter(|r| matches!(r.0, 0x80 | 0x94 | 0x95))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (
+                0x94,
+                &[1, 1, 8, 0, 0, 0, 9, 0, 2, 0, 10, 0, 5, 0, 11, 0, 7, 0][..]
+            ),
+            (0x80, &b"\x08more.asm"[..]),
+            (0x94, &[1, 1, 2, 0, 8, 0][..]),
+            (0x80, &b"\x08test.asm"[..]),
+            (0x95, &[0, 2, 14, 0, 0, 0, 1, 0][..]),
+        ]
+    );
+}
+
+#[test]
+fn linnum_blocks_preserve_whole_pairs_and_enforce_debugger_limits() {
+    let bytes = debug_object(&"nop\n".repeat(500), None).unwrap();
+    let mut n = 0u16;
+    for (kind, body) in records(&bytes) {
+        if kind != 0x94 {
+            continue;
+        }
+        assert_eq!(&body[..2], &[0, 1]);
+        assert_eq!((body.len() - 2) % 4, 0);
+        for entry in body[2..].as_chunks::<4>().0 {
+            assert_eq!(&entry[0..2], &(n + 1).to_le_bytes());
+            assert_eq!(&entry[2..4], &n.to_le_bytes());
+            n += 1;
+        }
+    }
+    assert_eq!(n, 500);
+    assert!(
+        debug_object(&format!("{}ret", "\n".repeat(32767)), None)
+            .unwrap_err()
+            .contains("32767")
+    );
+}

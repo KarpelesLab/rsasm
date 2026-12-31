@@ -609,6 +609,72 @@ impl<'a> Module<'a> {
         Ok(())
     }
 
+    /// TIS OMF 1.1, pp. 33–34. A THEADR identifies the source file for
+    /// subsequent LINNUM groups. Each group references a single segment.
+    fn lines(&mut self) -> Result<()> {
+        let asm = self.asm;
+        let mut current = asm
+            .dwarf
+            .line
+            .source
+            .main
+            .and_then(|id| asm.sm.file(id).name.to_str());
+        let mut body = Vec::new();
+        for (section, rows) in &asm.dwarf.line.sequences {
+            if rows.is_empty() {
+                continue;
+            }
+            let seg = self.segment(*section)?;
+            let d = &self.defs[usize::from(seg) - 1];
+            let wide = d.attributes.wide;
+            let kind = if wide { 0x95 } else { 0x94 };
+            let stride = if wide { 6 } else { 4 };
+            for row in rows {
+                let off = asm.row_addr(row);
+                // A deferred TIMES count may have become zero during layout.
+                if off >= d.section.size
+                    || d.section
+                        .frags
+                        .get(row.pos.1 as usize)
+                        .is_some_and(|f| f.size() == 0)
+                {
+                    continue;
+                }
+                let path = row
+                    .gen_path
+                    .as_deref()
+                    .ok_or_else(|| error("missing OMF line source"))?;
+                let line = row.loc.line;
+                if !(1..=0x7fff).contains(&line) {
+                    return Err(error(format!(
+                        "OMF line number exceeds 32767 at {path}:{line}"
+                    )));
+                }
+                if !body.is_empty() && (body.len() + stride > MAX_BODY || current != Some(path)) {
+                    record(&mut self.bytes, kind, &body)?;
+                    body.clear();
+                }
+                if current != Some(path) {
+                    string(&mut body, path)?;
+                    record(&mut self.bytes, 0x80, &body)?;
+                    body.clear();
+                    current = Some(path);
+                }
+                if body.is_empty() {
+                    index(&mut body, d.group);
+                    index(&mut body, seg);
+                }
+                number(&mut body, line, false);
+                number(&mut body, off as u32, wide);
+            }
+            if !body.is_empty() {
+                record(&mut self.bytes, kind, &body)?;
+                body.clear();
+            }
+        }
+        Ok(())
+    }
+
     fn end(&mut self) -> Result<()> {
         let asm = self.asm;
         let Some(sym) = asm
@@ -642,9 +708,6 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>> {
             "OMF requires relocatable i8086 or i386 layout with Format::Omf",
         ));
     }
-    if asm.options.debug_source || asm.options.debug_names || asm.options.debug_macro {
-        return Err(error("OMF debug records are not supported"));
-    }
     let mut module = Module {
         asm,
         defs: Vec::new(),
@@ -663,9 +726,16 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>> {
     let mut header = Vec::new();
     string(&mut header, name)?;
     record(&mut module.bytes, 0x80, &header)?;
+    if asm.options.debug_source {
+        // COMENT class A1, Microsoft debugger style, version 1.
+        record(&mut module.bytes, 0x88, &[0, 0xa1, 1, b'C', b'V'])?;
+    }
     module.definitions()?;
     module.symbols()?;
     module.data()?;
+    if asm.options.debug_source {
+        module.lines()?;
+    }
     module.end()?;
     Ok(module.bytes)
 }
