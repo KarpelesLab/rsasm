@@ -551,7 +551,7 @@ impl Assembler {
         match (flavor, requested) {
             (Flavor::Gnu, Some(v)) => v as u16,
             // GNU as's `-g` alone asks for version 2.
-            (Flavor::Gnu, None) if self.options.debug_source => 2,
+            (Flavor::Gnu, None) if self.options.debug_source && !self.options.dwarf64 => 2,
             (Flavor::Gnu, None) => 3,
             (Flavor::Llvm, Some(v)) => v as u16,
             (Flavor::Llvm, None) => 4,

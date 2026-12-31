@@ -10,6 +10,15 @@ assembler makes up for the table is written too. `-g` (or `--gdwarf-<n>`)
 instead describes the assembly source: a row for each instruction, at its
 line, and a unit naming the file.
 
+By default the assembler writes DWARF32 even on 64-bit targets. Use
+`--dwarf64` (also `-dwarf64`, `-gdwarf64` or `Options::with_dwarf64(true)`)
+for eight-byte section offsets and extended unit lengths in generated
+debug sections. This requires 64-bit ELF or Mach-O and DWARF version 3
+or newer. The format switch leaves address sizes and `.eh_frame` alone.
+Combine it with `-g` or `--gdwarf-5` to describe the assembly source itself.
+`-g` normally selects version 2 on GNU targets and selects version 3
+with `--dwarf64`. The corresponding `--dwarf32` switch restores the default.
+
 The two references agree on the formats and disagree on nearly everything
 inside them, so each target follows the one that checks its encodings: GNU as
 for x86, m68k, SuperH, RX, RL78, V850, AVR and MSP430, and llvm-mc for the rest. That

@@ -1182,11 +1182,9 @@ impl Assembler {
             if eh && self.dwarf.cfi.compact {
                 offsets.push((base, b.len()));
             }
-            let len_at = b.bytes.len();
-            b.int(0, 4);
-            let after_len = b.len();
+            let length = b.start_unit(!eh && self.options.dwarf64);
             if eh {
-                b.int(after_len - cies[cie].offset, 4);
+                b.int(b.len() - cies[cie].offset, 4);
             } else {
                 let off = cies[cie].offset;
                 self.dwarf_offset(&mut b, base, off);
@@ -1225,8 +1223,7 @@ impl Assembler {
                 (false, _) => ptr as u64,
             };
             b.align(0, fde_align, 0);
-            let len = b.len() - after_len;
-            b.patch(len_at, len, 4);
+            length.finish(&mut b);
         }
         self.push_blob(sec, b, Span::DUMMY);
         offsets
@@ -1256,10 +1253,8 @@ impl Assembler {
         target: &super::DwarfTarget,
         ptr: u8,
     ) {
-        let len_at = b.bytes.len();
-        b.int(0, 4);
-        let after_len = b.len();
-        b.int(if eh { 0 } else { 0xffff_ffff }, 4);
+        let length = b.start_unit(!eh && self.options.dwarf64);
+        b.int(if eh { 0 } else { u64::MAX }, length.width);
         let version = if eh { cfi.cie_version } else { 1 };
         b.u8(version);
         if eh {
@@ -1303,8 +1298,7 @@ impl Assembler {
             self.write_insn(b, insn, base, target, cfi, ptr);
         }
         b.align(0, if eh { 4 } else { ptr as u64 }, 0);
-        let len = b.len() - after_len;
-        b.patch(len_at, len, 4);
+        length.finish(b);
     }
 
     // ---- llvm-mc -----------------------------------------------------------
@@ -1380,10 +1374,8 @@ impl Assembler {
                 Some(c) => c,
                 None => {
                     let off = b.len();
-                    let len_at = b.bytes.len();
-                    b.int(0, 4);
-                    let after = b.len();
-                    b.int(if eh { 0 } else { 0xffff_ffff }, 4);
+                    let length = b.start_unit(!eh && self.options.dwarf64);
+                    b.int(if eh { 0 } else { u64::MAX }, length.width);
                     b.u8(cie_version);
                     if eh {
                         b.u8(b'z');
@@ -1451,18 +1443,15 @@ impl Assembler {
                         }
                     }
                     b.align(0, if eh { 4 } else { ptr as u64 }, 0);
-                    let len = b.len() - after;
-                    b.patch(len_at, len, 4);
+                    length.finish(&mut b);
                     cies.push((k.clone(), off, cfa));
                     (off, cfa)
                 }
             };
 
-            let len_at = b.bytes.len();
-            b.int(0, 4);
-            let after = b.len();
+            let length = b.start_unit(!eh && self.options.dwarf64);
             if eh {
-                b.int(after - cie_off, 4);
+                b.int(b.len() - cie_off, 4);
             } else {
                 self.dwarf_offset(&mut b, base, cie_off);
             }
@@ -1527,8 +1516,7 @@ impl Assembler {
                 ptr as u64
             };
             b.align(0, fde_align, 0);
-            let len = b.len() - after;
-            b.patch(len_at, len, 4);
+            length.finish(&mut b);
         }
         self.push_blob(sec, b, Span::DUMMY);
     }

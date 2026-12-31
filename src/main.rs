@@ -51,6 +51,8 @@ options:
   -g                 describe the assembly source in DWARF line information
       --gdwarf-<n>   the same, as DWARF version <n> (2 to 5); the version
                      also applies to `.loc` source
+      --dwarf64      use 64-bit DWARF offsets (64-bit ELF or Mach-O,
+                     version 3 or newer). --dwarf32 restores the default
       --list-arch    list the architectures this build supports
       --no-color     do not colorize diagnostics
   -h, --help         show this message
@@ -259,6 +261,12 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                 if let Ok(v) = arg[arg.len() - 1..].parse() {
                     edit(&mut a.options, |o| o.with_dwarf_version(v));
                 }
+            }
+            "--dwarf64" | "-dwarf64" | "-gdwarf64" => {
+                edit(&mut a.options, |o| o.with_dwarf64(true))
+            }
+            "--dwarf32" | "-dwarf32" | "-gdwarf32" => {
+                edit(&mut a.options, |o| o.with_dwarf64(false))
             }
             "--no-color" => a.color = false,
             "--link" => a.link.wanted = true,

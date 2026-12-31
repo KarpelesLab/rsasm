@@ -91,6 +91,8 @@ options:
   -g                 describe the assembly source in DWARF line information
       --gdwarf-<n>   the same, as DWARF version <n> (2 to 5); the version
                      also applies to `.loc` source
+      --dwarf64      use 64-bit DWARF offsets (64-bit ELF or Mach-O,
+                     version 3 or newer). --dwarf32 restores the default
       --list-arch    list the architectures this build supports
       --no-color     do not colorize diagnostics
   -h, --help         show this message

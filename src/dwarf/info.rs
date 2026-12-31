@@ -34,6 +34,7 @@ const DW_AT_RANGES: u64 = 0x55;
 const DW_FORM_ADDR: u64 = 0x01;
 const DW_FORM_DATA2: u64 = 0x05;
 const DW_FORM_DATA4: u64 = 0x06;
+const DW_FORM_DATA8: u64 = 0x07;
 const DW_FORM_STRING: u64 = 0x08;
 const DW_FORM_BLOCK: u64 = 0x09;
 const DW_FORM_FLAG: u64 = 0x0c;
@@ -91,7 +92,18 @@ impl Assembler {
         b.fixup(size, e, kind);
     }
 
-    /// A four-byte offset into `section`, `offset` bytes past `pos`.
+    /// Before DWARF 4, section offsets use the corresponding data form.
+    fn section_offset_form(&self, version: u16) -> u64 {
+        if version >= 4 {
+            DW_FORM_SEC_OFFSET
+        } else if self.options.dwarf64 {
+            DW_FORM_DATA8
+        } else {
+            DW_FORM_DATA4
+        }
+    }
+
+    /// An offset into a section, `offset` bytes past `pos`.
     fn section_offset(&mut self, b: &mut Blob, pos: Pos, offset: u64) {
         self.dwarf_offset(b, pos, offset);
     }
@@ -106,7 +118,7 @@ impl Assembler {
     /// table.
     fn line_table_offset(&mut self, b: &mut Blob) {
         if self.options.format == crate::output::Format::MachO {
-            b.int(0, 4);
+            b.int(0, if self.options.dwarf64 { 8 } else { 4 });
             return;
         }
         let pos = (self.debug_section(".debug_line", 1), 0);
@@ -131,7 +143,6 @@ impl Assembler {
             ..SectionFlags::default()
         };
         let str_sec = self.dwarf_section(".debug_str", str_flags, 1, 1);
-        let info_start = self.next_pos(info_sec);
         let abbrev_start = self.next_pos(abbrev_sec);
         let str_start = self.next_pos(str_sec);
         let line_start = match self.section_id(".debug_line") {
@@ -161,27 +172,26 @@ impl Assembler {
                 let sec = self.debug_section(".debug_rnglists", 1);
                 let start = self.next_pos(sec);
                 let mut b = Blob::new(endian);
-                b.int(0, 4);
+                let length = b.start_unit(self.options.dwarf64);
                 b.int(5, 2);
                 b.u8(ptr);
                 b.u8(0);
-                b.int(0, 4);
+                b.int(0, 4); // offset_entry_count
+                ranges_at = Some((start, b.len()));
                 for &s in &segs {
                     b.u8(DW_RLE_START_LENGTH);
                     self.address(&mut b, (s, 0), 0, ptr);
                     b.uleb(self.code_end(s));
                 }
                 b.u8(DW_RLE_END_OF_LIST);
-                let len = b.len() - 4;
-                b.patch(0, len, 4);
+                length.finish(&mut b);
                 self.push_blob(sec, b, Span::DUMMY);
-                ranges_at = Some((start, 12));
             }
         }
 
         // .debug_aranges
         let mut b = Blob::new(endian);
-        b.int(0, 4);
+        let length = b.start_unit(self.options.dwarf64);
         b.int(2, 2);
         self.section_offset(&mut b, (info_sec, 0), 0);
         b.u8(ptr);
@@ -194,8 +204,7 @@ impl Assembler {
         }
         b.int(0, ptr as usize);
         b.int(0, ptr as usize);
-        let len = b.len() - 4;
-        b.patch(0, len, 4);
+        length.finish(&mut b);
         self.push_blob(aranges_sec, b, Span::DUMMY);
 
         // The functions, in symbol table order.
@@ -220,11 +229,7 @@ impl Assembler {
 
         // .debug_abbrev
         let mut a = Blob::new(endian);
-        let secoff = if version < 4 {
-            DW_FORM_DATA4
-        } else {
-            DW_FORM_SEC_OFFSET
-        };
+        let secoff = self.section_offset_form(version);
         a.uleb(1);
         a.uleb(DW_TAG_COMPILE_UNIT);
         a.u8(!functions.is_empty() as u8);
@@ -334,7 +339,7 @@ impl Assembler {
         // follows them, by its offset in the unit, which a first pass finds.
         let body = |asm: &mut Assembler, no_type: u64| -> Blob {
             let mut b = Blob::new(endian);
-            b.int(0, 4);
+            let length = b.start_unit(asm.options.dwarf64);
             b.int(version as u64, 2);
             if version < 5 {
                 asm.section_offset(&mut b, abbrev_start, 0);
@@ -393,6 +398,7 @@ impl Assembler {
                 }
                 b.uleb(0);
             }
+            length.finish(&mut b);
             b
         };
         let base = self.section(info_sec).size;
@@ -410,9 +416,6 @@ impl Assembler {
                 b = body(self, no_type);
             }
         }
-        let len = b.len() - 4;
-        b.patch(0, len, 4);
-        let _ = info_start;
         self.push_blob(info_sec, b, Span::DUMMY);
     }
 
@@ -444,18 +447,12 @@ impl Assembler {
 
         // .debug_aranges
         let mut b = Blob::new(endian);
-        let header = 4 + 2 + 4 + 1 + 1;
-        let unit = 2 * ptr as u64;
-        let pad = (unit - header % unit) % unit;
-        let length = header + pad + unit * segs.len() as u64 + unit;
-        b.int(length - 4, 4);
+        let length = b.start_unit(self.options.dwarf64);
         b.int(2, 2);
         self.section_offset(&mut b, info_start, 0);
         b.u8(ptr);
         b.u8(0);
-        for _ in 0..pad {
-            b.u8(0);
-        }
+        b.align(0, 2 * ptr as u64, 0);
         for &s in &segs {
             let end = self.section(s).size;
             self.address(&mut b, (s, 0), 0, ptr);
@@ -472,6 +469,7 @@ impl Assembler {
         }
         b.int(0, ptr as usize);
         b.int(0, ptr as usize);
+        length.finish(&mut b);
         self.push_blob(aranges_sec, b, Span::DUMMY);
 
         let mut ranges_at = None;
@@ -480,11 +478,12 @@ impl Assembler {
                 let sec = self.debug_section(".debug_rnglists", 1);
                 let start = self.next_pos(sec);
                 let mut b = Blob::new(endian);
-                b.int(0, 4);
+                let length = b.start_unit(self.options.dwarf64);
                 b.int(5, 2);
                 b.u8(ptr);
                 b.u8(0);
-                b.int(0, 4);
+                b.int(0, 4); // offset_entry_count
+                ranges_at = Some((start, b.len()));
                 for &s in &segs {
                     let end = self.section(s).size;
                     b.u8(DW_RLE_START_LENGTH);
@@ -492,10 +491,8 @@ impl Assembler {
                     b.uleb(end);
                 }
                 b.u8(DW_RLE_END_OF_LIST);
-                let len = b.len() - 4;
-                b.patch(0, len, 4);
+                length.finish(&mut b);
                 self.push_blob(sec, b, Span::DUMMY);
-                ranges_at = Some((start, 12));
             } else {
                 let sec = self.debug_section(".debug_ranges", 1);
                 let start = self.next_pos(sec);
@@ -517,11 +514,7 @@ impl Assembler {
         // .debug_abbrev
         let comp_dir = super::line::current_dir();
         let mut a = Blob::new(endian);
-        let secoff = if version >= 4 {
-            DW_FORM_SEC_OFFSET
-        } else {
-            DW_FORM_DATA4
-        };
+        let secoff = self.section_offset_form(version);
         let attr = |a: &mut Blob, at: u64, form: u64| {
             a.uleb(at);
             a.uleb(form);
@@ -556,7 +549,7 @@ impl Assembler {
 
         // .debug_info
         let mut b = Blob::new(endian);
-        b.int(0, 4);
+        let length = b.start_unit(self.options.dwarf64);
         b.int(version as u64, 2);
         if version >= 5 {
             b.u8(DW_UT_COMPILE);
@@ -602,8 +595,7 @@ impl Assembler {
             self.address(&mut b, pos, 0, ptr);
         }
         b.u8(0);
-        let len = b.len() - 4;
-        b.patch(0, len, 4);
+        length.finish(&mut b);
         self.push_blob(info_sec, b, Span::DUMMY);
     }
 

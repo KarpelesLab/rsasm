@@ -120,6 +120,8 @@ pub struct Options {
     /// and `.debug_frame` follow unless the source asks for version 5 with
     /// `.file 0`.
     pub(crate) dwarf_version: Option<u8>,
+    /// Use the DWARF64 initial length and eight-byte section offsets.
+    pub(crate) dwarf64: bool,
     /// Describe the assembly source itself in a line table and a
     /// compilation unit, as `-g` asks GNU as and llvm-mc to.
     pub(crate) debug_source: bool,
@@ -154,6 +156,7 @@ impl Default for Options {
             dialect: Dialect::Gas,
             syntax: None,
             dwarf_version: None,
+            dwarf64: false,
             debug_source: false,
             format: crate::output::Format::Elf,
             implicit_it: ImplicitIt::Arm,
@@ -222,6 +225,14 @@ impl Options {
     /// version 5 with `.file 0`.
     pub fn with_dwarf_version(mut self, version: u8) -> Options {
         self.dwarf_version = Some(version);
+        self
+    }
+
+    /// Use DWARF64 lengths and section offsets for generated debug information.
+    /// Requires a 64-bit ELF or Mach-O target and DWARF version 3 or newer.
+    /// This does not enable source debugging or change `.eh_frame`.
+    pub fn with_dwarf64(mut self, yes: bool) -> Options {
+        self.dwarf64 = yes;
         self
     }
 
@@ -306,6 +317,11 @@ impl Options {
     /// The DWARF version asked for, if any.
     pub fn dwarf_version(&self) -> Option<u8> {
         self.dwarf_version
+    }
+
+    /// Whether to generate DWARF64 instead of the default DWARF32 format.
+    pub fn dwarf64(&self) -> bool {
+        self.dwarf64
     }
 
     /// Whether the assembly source itself is described in DWARF.

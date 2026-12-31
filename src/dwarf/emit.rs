@@ -56,6 +56,23 @@ pub(crate) struct Blob {
     pub endian: Endian,
 }
 
+/// The initial length is a 4-byte count in DWARF32 or a marker and an
+/// 8-byte count in DWARF64. Neither field counts towards the length.
+pub(super) struct InitialLength {
+    at: usize,
+    pub width: usize,
+}
+
+impl InitialLength {
+    pub fn finish(self, b: &mut Blob) {
+        self.finish_at(b, b.len());
+    }
+
+    fn finish_at(self, b: &mut Blob, end: u64) {
+        b.patch(self.at, end - (self.at + self.width) as u64, self.width);
+    }
+}
+
 impl Blob {
     pub fn new(endian: Endian) -> Blob {
         Blob {
@@ -63,6 +80,20 @@ impl Blob {
             fixups: Vec::new(),
             endian,
         }
+    }
+
+    /// Reserve a length field and return the location to patch once all
+    /// fragments of the unit (including any padding) are complete.
+    pub(super) fn start_unit(&mut self, dwarf64: bool) -> InitialLength {
+        let width = if dwarf64 {
+            self.int(u32::MAX as u64, 4);
+            8
+        } else {
+            4
+        };
+        let at = self.bytes.len();
+        self.int(0, width);
+        InitialLength { at, width }
     }
 
     pub fn len(&self) -> u64 {
@@ -145,6 +176,29 @@ impl Assembler {
     /// source asked for, now that layout has settled. Returns whether it added
     /// anything, which means layout has to run again.
     pub(crate) fn emit_dwarf(&mut self) -> bool {
+        if let Some(v) = self.options.dwarf_version
+            && !(2..=5).contains(&v)
+        {
+            self.diags
+                .error(Span::DUMMY, "expected DWARF version 2 to 5");
+            return false;
+        }
+        if self.options.dwarf64 {
+            use crate::output::Format;
+            let ptr = self.target().pointer_bytes(&self.target().initial_state());
+            if ptr != 8 || !matches!(self.options.format, Format::Elf | Format::MachO) {
+                self.diags.error(
+                    Span::DUMMY,
+                    "DWARF64 requires a 64-bit ELF or Mach-O target",
+                );
+                return false;
+            }
+            if self.options.dwarf_version == Some(2) {
+                self.diags
+                    .error(Span::DUMMY, "DWARF64 requires DWARF version 3 or newer");
+                return false;
+            }
+        }
         // A flat image has no room for sections nobody loads, and the only
         // consumer of the others is a linker it will never see.
         if !self.options.relocatable {
@@ -292,7 +346,7 @@ impl Assembler {
         FixupKind::pcrel(size, 0).with_reloc(reloc)
     }
 
-    /// A four-byte offset into another generated DWARF section, at `pos`
+    /// An offset into another generated DWARF section, at `pos`
     /// plus `offset`.
     ///
     /// Each format says it differently. ELF relocates the field against the
@@ -303,17 +357,18 @@ impl Assembler {
     /// so llvm-mc writes the number
     /// (`MCAsmInfoDarwin::DwarfUsesRelocationsAcrossSections` is false).
     pub(crate) fn dwarf_offset(&mut self, b: &mut Blob, pos: Pos, offset: u64) {
+        let width = if self.options.dwarf64 { 8 } else { 4 };
         if self.options.format == crate::output::Format::MachO {
             let at = self.pos_offset(pos) + offset;
-            b.int(at, 4);
+            b.int(at, width as usize);
             return;
         }
         let e = self.pos_expr(pos, offset);
-        let mut kind = self.abs_kind(4);
+        let mut kind = self.abs_kind(width);
         if self.options.format.is_coff() {
             kind = kind.with_class(crate::reloc::RelocClass::SectionRelative);
         }
-        b.fixup(4, e, kind);
+        b.fixup(width, e, kind);
     }
 
     /// Numbers GNU as's views: a row at the same address as the one before
@@ -377,14 +432,14 @@ impl Assembler {
         let str_pos = str_sec.map(|s| self.next_pos(s));
 
         let mut b = Blob::new(endian);
-        b.int(0, 4); // unit_length, patched below
+        let length = b.start_unit(self.options.dwarf64);
         b.int(version as u64, 2);
         if version >= 5 {
             b.u8(ptr);
             b.u8(0);
         }
         let header_len_at = b.bytes.len();
-        b.int(0, 4);
+        b.int(0, length.width);
         let header_start = b.bytes.len();
         b.u8(target.min_insn_length);
         if version >= 4 {
@@ -562,7 +617,7 @@ impl Assembler {
             }
         }
         let header_len = b.bytes.len() - header_start;
-        b.patch(header_len_at, header_len as u64, 4);
+        b.patch(header_len_at, header_len as u64, length.width);
 
         let line_pos = self.next_pos(line_sec);
         let sequences = std::mem::take(&mut self.dwarf.line.sequences);
@@ -590,8 +645,8 @@ impl Assembler {
             self.relocs_by_fragment.push(line_sec);
         }
 
-        let total = pieces.iter().map(|p| p.bytes.len() as u64).sum::<u64>() - 4;
-        pieces[0].patch(0, total, 4);
+        let total = pieces.iter().map(Blob::len).sum();
+        length.finish_at(&mut pieces[0], total);
         for (i, piece) in pieces.into_iter().enumerate() {
             if i > 0 && piece.bytes.is_empty() {
                 continue;

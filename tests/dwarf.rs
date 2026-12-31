@@ -344,3 +344,88 @@ fn compact_directives_check_the_selected_format_and_frame() {
         assert!(msg.contains(want), "{src}\n{msg}");
     }
 }
+
+#[cfg(feature = "aarch64")]
+#[test]
+fn dwarf64_widens_debug_frame_only() {
+    let src = ".cfi_sections .eh_frame,.debug_frame\n.text\nf:\n\
+               .cfi_startproc\nnop\nnop\n.cfi_endproc\n";
+    let default = assemble_with("aarch64", src, false);
+    let mut asm = Assembler::new(
+        rsasm::arch::lookup("aarch64").unwrap(),
+        Options::new().with_dwarf64(true),
+    );
+    asm.assemble_str("test.s", src);
+    assert!(asm.finish());
+    assert_eq!(
+        section(&asm, ".debug_frame"),
+        unhex(
+            "ffffffff1400000000000000ffffffffffffffff04000800017c1e0c1f000000\
+             ffffffff1c0000000000000000000000000000000000000000000000080000000000000000000000"
+        )
+    );
+    assert_eq!(relocs_in(&asm, ".debug_frame"), [(0x2c, 257), (0x34, 257)]);
+    assert_eq!(section(&asm, ".eh_frame"), section(&default, ".eh_frame"));
+    assert_eq!(
+        relocs_in(&asm, ".eh_frame"),
+        relocs_in(&default, ".eh_frame")
+    );
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn dwarf64_ranges_offsets_and_forms() {
+    let src = format!("{LINES}.section .text.other,\"ax\"\n.loc 1 8 0\nnop\n");
+    for version in 3..=5 {
+        let options = Options::new()
+            .with_dwarf64(true)
+            .with_dwarf_version(version);
+        let mut asm = Assembler::new(rsasm::arch::lookup("x86-64").unwrap(), options);
+        asm.assemble_str("test.s", &src);
+        assert!(asm.finish());
+        for name in [".debug_info", ".debug_line", ".debug_aranges"] {
+            let data = section(&asm, name);
+            assert_eq!(&data[..4], &[0xff; 4]);
+            assert_eq!(
+                u64::from_le_bytes(data[4..12].try_into().unwrap()),
+                data.len() as u64 - 12
+            );
+            assert!(relocs_in(&asm, name).iter().all(|&(_, kind)| kind == 1));
+        }
+        let form = if version == 3 { 7 } else { 0x17 };
+        assert_eq!(
+            &section(&asm, ".debug_abbrev")[3..7],
+            &[0x10, form, 0x55, form]
+        );
+        if version == 5 {
+            let ranges = section(&asm, ".debug_rnglists");
+            assert_eq!(&ranges[..4], &[0xff; 4]);
+            assert_eq!(ranges[20], 7); // DW_RLE_start_length
+            let offset = asm
+                .relocs
+                .iter()
+                .find(|r| {
+                    asm.interner.get(asm.section(r.section).name) == ".debug_info"
+                        && r.offset == 0x21
+                })
+                .unwrap();
+            assert_eq!(offset.addend, 20);
+        }
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn dwarf64_requires_supported_arch_format_and_version() {
+    use rsasm::output::Format;
+    for (arch, opts) in [
+        ("i386", Options::new()),
+        ("x86-64", Options::new().with_format(Format::Coff)),
+        ("x86-64", Options::new().with_dwarf_version(2)),
+    ] {
+        let mut asm = Assembler::new(rsasm::arch::lookup(arch).unwrap(), opts.with_dwarf64(true));
+        asm.assemble_str("test.s", "nop\n");
+        assert!(!asm.finish());
+        assert!(asm.diags.render(&asm.sm, false).contains("DWARF64"));
+    }
+}

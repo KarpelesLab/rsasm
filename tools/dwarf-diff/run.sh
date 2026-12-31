@@ -39,6 +39,7 @@
 # refuses), <key>.txt for each target's own, and <key>-compiler.txt with whole
 # files from GCC (x86) and Clang (every target whose code it assembles), see
 # compiler.sh. compact.txt uses GNU as for MIPS compact exception tables.
+# dwarf64.txt exercises 64-bit DWARF on the 64-bit llvm-mc ELF targets.
 # A snippet using `.cfi_*` is skipped for a target whose
 # reference has no CFI, and one that aligns code for a target marked `relax`,
 # whose alignment in code is the linker's: RISC-V hands an alignment wider
@@ -308,6 +309,10 @@ while IFS='|' read -r key rs ref format quirks; do
     for f in "$common"*.txt "$here/$key.txt" "$here/$key"-*.txt; do
       run_file "$f" "$key" "$rs" "$ref" "$format" "$quirks"
     done
+    case "$key" in
+      aarch64|riscv64|powerpc64|powerpc64le|mips64|sparcv9)
+        run_file "$here/dwarf64.txt" "$key" "$rs --dwarf64" "$ref --dwarf64" "$format" "$quirks" ;;
+    esac
   fi
   echo "[$key] $((pass + fail - before)) cases"
 done <<< "$TARGETS

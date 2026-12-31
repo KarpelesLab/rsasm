@@ -1,0 +1,46 @@
+=== explicit .loc, debug and EH frames
+.cfi_sections .eh_frame,.debug_frame
+.file 1 "a.c"
+.text
+f:
+.cfi_startproc
+.loc 1 1 0
+nop
+.loc 1 2 3
+.cfi_def_cfa_offset 16
+nop
+.cfi_endproc
+.section .text.more,"ax"
+g:
+.cfi_startproc
+.loc 1 3 0
+nop
+.cfi_endproc
+=== version 3 range and statement list forms | --gdwarf-3
+.text
+first:
+nop
+.section .text.other,"ax"
+second:
+nop
+=== generated unit and labels | -g
+.text
+a:
+nop
+b:
+nop
+=== generated DWARF 5 range lists and line strings | --gdwarf-5
+.text
+a:
+nop
+.section .text.other,"ax"
+b:
+nop
+=== DWARF 5 explicit paths
+.file 0 "dir" "a.c"
+.file 1 "inc" "b.h"
+.text
+.loc 0 1 2
+nop
+.loc 1 7 0
+nop
