@@ -358,35 +358,71 @@ fn jam_crc(data: &[u8]) -> u32 {
 
 /// The string table: names longer than eight bytes live here and the symbol
 /// or section header points at them.
-struct StrTab<'a> {
+struct StrTab {
     bytes: Vec<u8>,
-    seen: HashMap<&'a str, u32>,
+    symbols: Vec<u32>,
+    sections: Vec<u32>,
 }
 
-impl<'a> StrTab<'a> {
-    fn build(mut names: Vec<&'a str>, nasm: bool) -> Self {
-        // LLVM places names with a common suffix together, longest first,
-        // so a reference can point into the tail of a preceding string.
-        // NASM keeps first-mention order and shares only exact matches.
-        if !nasm {
-            names.sort_unstable_by(|a, b| b.bytes().rev().cmp(a.bytes().rev()));
+impl StrTab {
+    fn build(syms: &[OutSym], section_count: usize, nasm: bool) -> Self {
+        // Sort compact keys. The last byte of a name compares first, so
+        // the last eight bytes form a little-endian key. Only ties need
+        // to look up the preceding bytes. Long names have at least nine.
+        let mut names = Vec::new();
+        for (i, s) in syms.iter().enumerate() {
+            let name = s.name.as_bytes();
+            if name.len() > 8 {
+                let key = u64::from_le_bytes(name[name.len() - 8..].try_into().unwrap());
+                names.push((key, i));
+            }
         }
         let mut bytes = vec![0; 4];
+        let mut symbols = vec![0; syms.len()];
+        let mut sections = vec![0; section_count];
+        // LLVM places names with a common suffix together, longest first.
+        // NASM keeps first-mention order and shares only exact matches.
+        if !nasm {
+            let prefix = |i: usize| {
+                let name = syms[i].name.as_bytes();
+                name[..name.len() - 8].iter().rev()
+            };
+            names.sort_unstable_by(|&(a, i), &(b, j)| {
+                b.cmp(&a).then_with(|| prefix(j).cmp(prefix(i)))
+            });
+        }
         let mut seen = HashMap::new();
         let mut previous = "";
-        for name in names {
-            seen.entry(name).or_insert_with(|| {
-                if nasm || !previous.ends_with(name) {
+        for (_, i) in names {
+            let name = syms[i].name.as_ref();
+            let offset = if nasm {
+                *seen.entry(name).or_insert_with(|| {
+                    let offset = bytes.len() as u32;
+                    bytes.extend_from_slice(name.as_bytes());
+                    bytes.push(0);
+                    offset
+                })
+            } else {
+                if !previous.ends_with(name) {
                     bytes.extend_from_slice(name.as_bytes());
                     bytes.push(0);
                     previous = name;
                 }
                 (bytes.len() - name.len() - 1) as u32
-            });
+            };
+            // Both the symbol and its section header use the same offset.
+            symbols[i] = offset;
+            if let Some(Aux::Section { index, .. }) = syms[i].aux {
+                sections[index] = offset;
+            }
         }
         let size = bytes.len() as u32;
         bytes[..4].copy_from_slice(&size.to_le_bytes());
-        StrTab { bytes, seen }
+        StrTab {
+            bytes,
+            symbols,
+            sections,
+        }
     }
 }
 
@@ -620,9 +656,6 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         }
     }
     let symbol_table_at = offset(end)?;
-    // Each section also has a symbol. This pass therefore collects
-    // every long name the section headers and symbol records will use.
-    let mut names = Vec::new();
     let mut nsyms = 0u32;
     for s in &syms {
         let aux_count = u8::try_from(s.aux.as_ref().map_or(0, Aux::count)).map_err(|_| {
@@ -632,11 +665,8 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             ))
         })?;
         nsyms += 1 + u32::from(aux_count);
-        if s.name.len() > 8 {
-            names.push(s.name.as_ref());
-        }
     }
-    let strtab = StrTab::build(names, nasm);
+    let strtab = StrTab::build(&syms, secs.len(), nasm);
     let length = offset(end + 18 * u64::from(nsyms) + strtab.bytes.len() as u64)? as usize;
     let mut buf = Buf::default();
     buf.out
@@ -651,12 +681,12 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     buf.u32(nsyms);
     buf.u16(0); // no optional header in an object
     buf.u16(0); // Characteristics
-    for s in &secs {
+    for (s, &offset) in secs.iter().zip(&strtab.sections) {
         let mut name = [0u8; 8];
         if s.name.len() <= 8 {
             name[..s.name.len()].copy_from_slice(s.name.as_bytes());
         } else {
-            name = long_section_name(strtab.seen[s.name]);
+            name = long_section_name(offset);
         }
         buf.out.extend_from_slice(&name);
         buf.u32(0); // VirtualSize: zero in an object
@@ -711,8 +741,8 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         buf.out[at..at + 4].copy_from_slice(&index.to_le_bytes());
     }
 
-    for s in &syms {
-        write_symbol(&mut buf, s, &strtab, &secs, nasm);
+    for (s, &offset) in syms.iter().zip(&strtab.symbols) {
+        write_symbol(&mut buf, s, offset, &secs, nasm);
     }
     buf.out.extend_from_slice(&strtab.bytes);
     debug_assert_eq!(buf.out.len(), length);
@@ -741,15 +771,14 @@ fn long_section_name(mut offset: u32) -> [u8; 8] {
 
 /// A long name is written as four zero bytes and an offset into the string
 /// table; a short one sits in the eight bytes themselves.
-fn write_symbol(buf: &mut Buf, s: &OutSym, strtab: &StrTab, secs: &[OutSec], nasm: bool) {
+fn write_symbol(buf: &mut Buf, s: &OutSym, offset: u32, secs: &[OutSec], nasm: bool) {
     if s.name.len() <= 8 {
         let mut name = [0u8; 8];
         name[..s.name.len()].copy_from_slice(s.name.as_bytes());
         buf.out.extend_from_slice(&name);
     } else {
-        let off = strtab.seen[s.name.as_ref()];
         buf.u32(0);
-        buf.u32(off);
+        buf.u32(offset);
     }
     buf.u32(s.value);
     buf.i16(s.section);

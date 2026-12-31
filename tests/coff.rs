@@ -852,6 +852,38 @@ fn long_coff_names_share_string_table_suffixes() {
     assert_eq!(u32at(&b, syms + 7 * 18 + 4), 4);
 }
 
+#[test]
+fn coff_suffix_keys_preserve_section_offsets_and_nasm_order() {
+    // All names tie on the final eight bytes. The section header and
+    // symbol must still point at the correct suffix of the longest name.
+    let b = coff(
+        "x86-64",
+        ".section .same_tail,\"dr\"\na.same_tail:\nb.same_tail:\n",
+    );
+    let syms = u32at(&b, 8) as usize;
+    let strings = syms + 18 * u32at(&b, 12) as usize;
+    assert_eq!(&b[strings + 4..], b"b.same_tail\0a.same_tail\0");
+    assert_eq!(&b[20 + 3 * 40..][..8], b"/17\0\0\0\0\0");
+    assert_eq!(u32at(&b, syms + 6 * 18 + 4), 17);
+    assert_eq!(u32at(&b, syms + 8 * 18 + 4), 16);
+    assert_eq!(u32at(&b, syms + 9 * 18 + 4), 4);
+
+    let asm = assemble(
+        "x86-64",
+        Dialect::Nasm,
+        Format::Coff,
+        "long_suffix: db 1\nlong_long_suffix: db 2\n",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let b = output::coff::build(&asm).unwrap();
+    let strings = u32at(&b, 8) as usize + 18 * u32at(&b, 12) as usize;
+    assert_eq!(&b[strings + 4..], b"long_suffix\0long_long_suffix\0");
+}
+
 /// Use the same input as the differential tests, and check the ABI fields
 /// directly so this suite also runs on hosts without LLVM.
 fn codeview_case(arch: &str, name: &str) -> Vec<u8> {
