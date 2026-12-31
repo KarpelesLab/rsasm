@@ -46,14 +46,10 @@ pub(super) fn is_vector(cx: &AsmCtx<'_>, req: &InsnRequest<'_>, text: &str) -> b
 /// The low four bits hold the encoded mask. Bit 4 remembers whether the
 /// current slot is Else. Each set mask bit flips the polarity for the
 /// following slot, except the final set bit which ends the block.
-pub(super) fn consume_predicate(
-    cx: &mut AsmCtx<'_>,
-    req: &InsnRequest<'_>,
-    text: &mut String,
-) -> Option<bool> {
+pub(super) fn advance_predicate(cx: &mut AsmCtx<'_>) -> Option<char> {
     let mask = (cx.state.private & SECTION_STATE) >> SHIFT;
     if mask == 0 {
-        return Some(false);
+        return None;
     }
     let next = if mask & 7 == 0 {
         0
@@ -61,7 +57,17 @@ pub(super) fn consume_predicate(
         ((mask << 1) & 31) ^ (mask & 16)
     };
     cx.state.private = (cx.state.private & !SECTION_STATE) | (next << SHIFT);
-    let suffix = if mask & 16 == 0 { 't' } else { 'e' };
+    Some(if mask & 16 == 0 { 't' } else { 'e' })
+}
+
+pub(super) fn consume_predicate(
+    cx: &mut AsmCtx<'_>,
+    req: &InsnRequest<'_>,
+    text: &mut String,
+) -> Option<bool> {
+    let Some(suffix) = advance_predicate(cx) else {
+        return Some(false);
+    };
     let stem = text.split('.').next()?;
     if !stem.ends_with(suffix)
         || !stem.starts_with('v')

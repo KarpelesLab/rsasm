@@ -141,6 +141,7 @@ pub mod encode;
 pub(crate) mod generic;
 pub mod imm;
 pub mod insn;
+mod inst;
 mod mprofile;
 mod mve;
 pub mod operand;
@@ -1066,6 +1067,10 @@ impl Architecture for Arm {
                     }
                 }
                 cur.advance();
+                true
+            }
+            ".inst" | ".inst.n" | ".inst.w" => {
+                inst::emit(cx, name, cur);
                 true
             }
             ".ltorg" | ".pool" => {

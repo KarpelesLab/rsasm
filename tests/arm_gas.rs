@@ -196,6 +196,49 @@ fn thumb_adr() {
     );
 }
 
+#[test]
+fn inst_emits_code_in_manual_word_order_and_consumes_predicate_slots() {
+    let src = ".inst 0xe1a00000\n.word 1\n.thumb\n.inst 0xbf00, 0xf0008000\n.inst.w 0x1234\n.inst.n 0xe800";
+    assert_eq!(
+        hex(&text_for("arm", src)),
+        "00 00 a0 e1 01 00 00 00 00 bf 00 f0 00 80 00 00 34 12 00 e8"
+    );
+    assert_eq!(
+        mapping("arm", src),
+        text(&[(0, "$a"), (4, "$d"), (8, "$t")])
+    );
+    assert_eq!(
+        hex(&text_for(
+            "thumb",
+            "ite eq\n.inst.n 0xbf00\nmovne r0,r1\nnop"
+        )),
+        "0c bf 00 bf 08 46 00 bf"
+    );
+    assert_eq!(
+        hex(&text_for(
+            "thumb",
+            ".cpu cortex-m55\nvpste\n.inst.w 0xef020844\nvsube.i8 q0,q1,q2"
+        )),
+        "71 fe 4d 8f 02 ef 44 08 02 ff 44 08"
+    );
+    assert_eq!(
+        hex(&text_for("thumb", ".inst 0xe7ff,0xe8000000,-1")),
+        "ff e7 00 e8 00 00 ff ff ff ff"
+    );
+    for src in [
+        ".inst.n 0x10000",
+        ".inst.n -1",
+        ".inst 0xe800",
+        ".inst 0x12345678",
+        ".inst symbol",
+        ".inst.w 1,",
+    ] {
+        errors_for("thumb", src);
+    }
+    errors_for("arm", ".inst.n 1");
+    errors_for("arm", ".inst.w 0xf0000000");
+}
+
 // ---- mapping symbols -----------------------------------------------------------
 
 /// Every change between code and data is marked, alignment padding with no-ops

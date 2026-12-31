@@ -245,3 +245,14 @@ vstrbe.16 q1,[r4,q5]
 vld21.8 {q6,q7},[sp]
 vst42.16 {q3,q4,q5,q6},[r10]!
 vld43.32 {q4,q5,q6,q7},[lr]!
+=== ARM and Thumb literal instructions and predication
+.arm
+.inst 0xe1a00000
+.word 1
+.thumb
+.inst 0xbf00, 0xf0008000
+.inst.w 0x1234
+.inst.n 0xe800
+ite eq
+.inst.n 0xbf00
+movne r0,r1

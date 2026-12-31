@@ -425,6 +425,24 @@ The following conventions matter when comparing object files.
   vasm writes both correctly, from a C `double`, and so does rsasm. The m68k
   backend follows GNU as otherwise.
 
+## Literal ARM and Thumb instructions
+
+Use `.inst` for the encoding of an instruction. It accepts one or more
+comma-separated constants and switches ELF mapping symbols back to code.
+In ARM mode each constant emits one 32-bit word. In Thumb mode `.inst`
+infers the size from the opcode. Use `.inst.n` for a 16-bit encoding and
+`.inst.w` for a 32-bit encoding when the size would be ambiguous.
+
+```asm
+.arm
+.inst 0xe1a00000
+.thumb
+.inst 0xbf00, 0xf0008000
+```
+
+Write a Thumb-2 instruction with its first halfword in the high bits.
+Each constant consumes one slot of an active IT or VPT block.
+
 ## ARM floating-point constants
 
 Scalar `vmov.f32 s0, #1.0` and `vmov.f64 d0, #0.5` take the 256 values
@@ -503,6 +521,10 @@ loads such as `vldr.16 s0, =0x3c00` use four-byte pool entries and load the
 halfword at the entry's address.
 
 ## Thumb M-profile registers
+
+See [ARMv8-M and ARMv8.1-M](armv8-m.md) for processor selection,
+low-overhead loops, branch future, conditional selection, CDE and
+MVE integer and floating-point vectors.
 
 M-profile targets such as `-a thumb -mcpu=cortex-m4` use `mrs` and `msr`
 with M-profile register names. The selection also applies after a
