@@ -1969,3 +1969,128 @@ fn gcc_isr_requires_the_option_and_well_formed_markers() {
         assert!(asm.diags.has_errors(), "{src}");
     }
 }
+
+#[test]
+fn arch_and_mmcu_accumulate_features_for_one_machine() {
+    for src in [
+        ".arch avr5\n.arch atmega328p\nelpm",
+        ".arch atmega328p\n.arch avr5\nelpm",
+    ] {
+        assert_eq!(hex(&text_for("avr", src)), "d8 95");
+    }
+    let asm = with_options("avr", &["-mmcu=ATMEGA328P", "-mmcu=avr5"], "elpm");
+    assert!(asm.diags.is_empty(), "{}", asm.diags.render(&asm.sm, false));
+    assert_eq!(hex(&section(&asm, ".text")), "d8 95");
+    assert_eq!(rsasm::output::elf::build(&asm).unwrap()[0x24], 0x85);
+    refused("avr5", ".arch avr6\nnop", "different machine");
+    refused("avr", ".arch avr1\nld r0,X", "not available");
+    assert!(
+        with_options("avr5", &["-mmcu=avr6"], "nop")
+            .diags
+            .has_errors()
+    );
+    assert!(arch::AvrFlag::parse("-mmcu=not-a-core").is_none());
+}
+
+#[test]
+fn avr_switches_select_extensions_wrapping_and_dollar_names() {
+    let asm = with_options("avrxmega7", &["-mrmw"], "xch Z, r0");
+    assert!(asm.diags.is_empty());
+    assert_eq!(hex(&section(&asm, ".text")), "04 92");
+    let asm = with_options(
+        "avr1",
+        &["-mall-opcodes"],
+        "ld r26, X+\nlpm r2,Z+\nmul r3,r4",
+    );
+    assert!(asm.diags.is_empty());
+    assert_eq!(hex(&section(&asm, ".text")), "ad 91 25 90 34 9c");
+    let asm = with_options(
+        "avr",
+        &["-mno-dollar-line-separator"],
+        "$first$label: rjmp $first$label",
+    );
+    assert!(asm.diags.is_empty(), "{}", asm.diags.render(&asm.sm, false));
+    let target = asm.relocs[0].symbol.unwrap();
+    assert_eq!(
+        asm.interner.get(asm.symbols.get(target).name),
+        "$first$label"
+    );
+    for src in ["rjmp 0x2002", "rcall 0x2002"] {
+        assert!(with_options("avr", &["-mno-wrap"], src).diags.has_errors());
+        assert!(with_options("avr", &[], src).diags.is_empty());
+    }
+}
+
+#[test]
+fn avr_operand_and_skip_warnings_are_core_and_section_aware() {
+    for src in [
+        "ld r26, X+",
+        "ld r31,-Z",
+        "st Y+,r28",
+        "lpm r31,Z+",
+        "elpm r30,Z+",
+    ] {
+        let asm = object("avr5", src);
+        assert!(
+            asm.diags
+                .render(&asm.sm, false)
+                .contains("undefined combination"),
+            "{src}"
+        );
+    }
+    for skip in [
+        "cpse r0,r1",
+        "sbic 2,3",
+        "sbis 1,0",
+        "sbrc r0,4",
+        "sbrs r1,5",
+    ] {
+        let src = format!("{skip}\nlds r1,0x60");
+        let asm = object("avr", &src);
+        assert!(
+            asm.diags
+                .render(&asm.sm, false)
+                .contains("skipping two-word"),
+            "{src}"
+        );
+        assert!(
+            with_options("avr", &["-mno-skip-bug"], &src)
+                .diags
+                .is_empty()
+        );
+        assert!(object("avr5", &src).diags.is_empty());
+    }
+    for src in [
+        "cpse r0,r1\n.word 0\nlds r1,0x60",
+        "cpse r0,r1\n.data\nlds r1,0x60",
+        "ld r31,Z\nst -X,r31",
+    ] {
+        assert!(object("avr", src).diags.is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn no_link_relax_changes_flags_local_targets_and_property_records() {
+    let src = "rjmp here\nhere: nop\n.align 3";
+    let asm = with_options("avr5", &["-mno-link-relax"], src);
+    assert!(asm.diags.is_empty());
+    assert_eq!(rsasm::output::elf::build(&asm).unwrap()[0x24], 5);
+    assert!(
+        !asm.sections
+            .iter()
+            .any(|s| asm.interner.get(s.name) == ".avr.prop")
+    );
+    assert_eq!(asm.relocs.len(), 1);
+    let reloc = &asm.relocs[0];
+    assert_eq!(reloc.addend, 2);
+    assert_eq!(reloc.symbol, asm.sections[0].sym);
+    let asm = with_options("avr5", &["-mno-link-relax", "-mlink-relax"], src);
+    assert!(asm.diags.is_empty());
+    assert_eq!(rsasm::output::elf::build(&asm).unwrap()[0x24], 0x85);
+    assert!(
+        asm.sections
+            .iter()
+            .any(|s| asm.interner.get(s.name) == ".avr.prop")
+    );
+    assert_eq!(asm.relocs[0].addend, 0);
+}

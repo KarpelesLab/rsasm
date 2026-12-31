@@ -213,7 +213,7 @@ pub(super) fn marker(
     mcu: Mcu,
     handler: &mut Option<Block>,
 ) -> Option<Vec<Variant>> {
-    if cx.state.features & super::GCC_ISR == 0 {
+    if cx.state.features & super::option::GCC_ISR == 0 {
         cx.error(req.span, "`__gcc_isr` requires `-mgcc-isr`");
         return None;
     }

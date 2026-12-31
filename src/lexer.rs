@@ -184,6 +184,9 @@ pub struct LexConfig {
     /// has it. AVR's port takes it out (`LEX_DOLLAR 0`), since there `$`
     /// separates statements.
     pub dollar_in_idents: bool,
+    /// `$` may also begin a name. GNU AVR with
+    /// `-mno-dollar-line-separator` accepts names such as `$main`.
+    pub dollar_starts_ident: bool,
     /// `AF'`, the Z80's alternate register pair, is a name: a quote straight
     /// after `AF` is its prime rather than the start of a character literal.
     pub primed_af: bool,
@@ -222,6 +225,7 @@ impl LexConfig {
                 at_in_idents: false,
                 ca65_labels: false,
                 dollar_in_idents: true,
+                dollar_starts_ident: false,
                 primed_af: false,
                 primed_registers: &[],
                 bit_dot: false,
@@ -244,6 +248,7 @@ impl LexConfig {
                 at_in_idents: false,
                 ca65_labels: false,
                 dollar_in_idents: true,
+                dollar_starts_ident: false,
                 primed_af: false,
                 primed_registers: &[],
                 bit_dot: false,
@@ -270,6 +275,7 @@ impl LexConfig {
                 at_in_idents: false,
                 ca65_labels: false,
                 dollar_in_idents: true,
+                dollar_starts_ident: false,
                 primed_af: false,
                 primed_registers: &[],
                 bit_dot: false,
@@ -290,6 +296,7 @@ impl LexConfig {
                 at_in_idents: false,
                 ca65_labels: false,
                 dollar_in_idents: true,
+                dollar_starts_ident: false,
                 primed_af: false,
                 primed_registers: &[],
                 bit_dot: false,
@@ -316,6 +323,7 @@ impl LexConfig {
                 at_in_idents: true,
                 ca65_labels: false,
                 dollar_in_idents: true,
+                dollar_starts_ident: false,
                 primed_af: false,
                 primed_registers: &[],
                 bit_dot: false,
@@ -339,6 +347,7 @@ impl LexConfig {
                 at_in_idents: true,
                 ca65_labels: false,
                 dollar_in_idents: true,
+                dollar_starts_ident: false,
                 primed_af: false,
                 primed_registers: &[],
                 bit_dot: false,
@@ -363,6 +372,7 @@ impl LexConfig {
                 at_in_idents: false,
                 ca65_labels: false,
                 dollar_in_idents: true,
+                dollar_starts_ident: false,
                 primed_af: false,
                 primed_registers: &[],
                 bit_dot: false,
@@ -388,6 +398,7 @@ impl LexConfig {
                 at_in_idents: false,
                 ca65_labels: false,
                 dollar_in_idents: true,
+                dollar_starts_ident: false,
                 primed_af: true,
                 primed_registers: &[],
                 bit_dot: false,
@@ -818,7 +829,11 @@ impl<'a> Lexer<'a> {
             } else {
                 is_ident_start(self.peek_at(1))
             };
-        if is_ident_start(c) || (at && c == b'@') || dot_starts {
+        if is_ident_start(c)
+            || (at && c == b'@')
+            || dot_starts
+            || (dollar && self.config.dollar_starts_ident && c == b'$')
+        {
             // The leading `.` is taken here, since where it is the bit
             // separator it does not continue a name.
             if c == b'.' {

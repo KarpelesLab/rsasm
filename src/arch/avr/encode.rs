@@ -73,7 +73,10 @@ pub(super) fn assemble(
         return None;
     }
     // The first form the target has, trying them in table order.
-    let Some(mut index) = forms.iter().position(|f| f.isa & mcu.isa == f.isa) else {
+    let Some(mut index) = forms
+        .iter()
+        .position(|f| cx.state.features & super::option::ALL != 0 || f.isa & mcu.isa == f.isa)
+    else {
         cx.error(
             req.mnemonic_span,
             format!("`{mnemonic}` is not available on {}", mcu.name),
@@ -211,10 +214,11 @@ fn operand(
         }
         b'L' => {
             let x = operand::expr(cx, op)?;
-            let wraps = match cx.constant(x.e) {
-                Some(_) => mcu.isa & ISA_MEGA == 0,
-                None => matches!(mcu.mach, 2 | 25 | 4),
-            };
+            let wraps = cx.state.features & super::option::NO_WRAP == 0
+                && match cx.constant(x.e) {
+                    Some(_) => mcu.isa & ISA_MEGA == 0,
+                    None => matches!(mcu.mach, 2 | 25 | 4),
+                };
             enc.field(0, x, reloc::rel13(wraps));
             Some(0)
         }

@@ -178,7 +178,8 @@ pub fn pointer(cx: &mut AsmCtx<'_>, op: Operand<'_>, mcu: Mcu) -> Option<u16> {
     }
     // avr1 has `ld r, Z` and `st Z, r` and nothing else: no X, no Y, no
     // predecrement and no postincrement.
-    if mask & 0x100f != 0 && mcu.isa & ISA_SRAM == 0 {
+    if mask & 0x100f != 0 && mcu.isa & ISA_SRAM == 0 && cx.state.features & super::option::ALL == 0
+    {
         cx.error(
             op.span,
             format!("this addressing mode is not available on {}", mcu.name),
@@ -211,7 +212,7 @@ pub fn z_pointer(cx: &mut AsmCtx<'_>, op: Operand<'_>, form: &Insn, mcu: Mcu) ->
     let mask = form.postinc_bit();
     // The ATtiny26 has `lpm Rd, Z` but not `lpm Rd, Z+`; GNU as tests the
     // same bit, which only the `lpm` and `elpm` forms set.
-    if mask & 1 != 0 && mcu.isa & ISA_MOVW == 0 {
+    if mask & 1 != 0 && mcu.isa & ISA_MOVW == 0 && cx.state.features & super::option::ALL == 0 {
         cx.error(
             op.span,
             format!(

@@ -47,6 +47,14 @@ options:
   -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
                      addresses (default). -fPIC is also accepted
   -mgcc-isr          AVR: synthesize interrupt prologues and epilogues
+  -mall-opcodes      AVR: accept instructions outside the selected core
+  -mrmw              AVR: enable atomic read-modify-write instructions
+  -mno-skip-bug      AVR: suppress skip-over-two-word warnings
+  -mno-wrap          AVR: reject out-of-range relative jumps and calls
+  -mlink-relax, -mno-link-relax
+                     AVR: prepare objects for linker relaxation (default on)
+  -mno-dollar-line-separator
+                     AVR: allow $ in names instead of separating statements
   -mn / -mN          MSP430: insert NOPs around interrupt changes (default off)
   -my / -mY          MSP430: warn about these NOPs (default on)
   -mu / -mU          MSP430: include uncertain interrupt changes (default on)
@@ -55,7 +63,7 @@ options:
                      CPU13 and CPU19 (comma-separated)
   -mP, -mQ           MSP430: accept polymorphic branches (default) and
                      optionally shorten branches and MOVX.A instructions
-  -mmcu=<device>     MSP430: select the processor by TI device name
+  -mmcu=<device>     AVR or MSP430: select a core by device name
   -ml                MSP430: large code and data models (default small)
   -mdata-region=<r>  MSP430: lower (default), upper, either or none
   -mabi=<abi>        MIPS ABI, 32 (o32), n32 or 64 (n64)

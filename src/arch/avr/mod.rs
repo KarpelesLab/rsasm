@@ -24,7 +24,7 @@
 //! # Linker relaxation
 //!
 //! `avr-elf-as` prepares every object for linker relaxation unless told
-//! `-mno-link-relax`, and so does rsasm, which has no such option:
+//! `-mno-link-relax`. The default matches GNU as.
 //!
 //! * `e_flags` carries `EF_AVR_LINKRELAX_PREPARED` (0x80) next to the machine
 //!   number.
@@ -65,21 +65,13 @@
 //!   practice only in the DWARF it makes, since a difference within a section
 //!   folds there too — rsasm writes the number the linker would start from
 //!   without the relocation.
-//! * `.arch` selects exactly the named core. GNU as adds the new name's
-//!   instructions to those already allowed, and refuses a core with another
-//!   machine number outright.
-//!
-//! # Not implemented
-//!
-//! The warnings GNU as gives for a skip over a two-word instruction and
-//! for operand combinations
-//! with undefined results (`ld r26, X+`).
 
 pub mod encode;
 pub mod insn;
 pub mod isa;
 pub mod isr;
 pub mod operand;
+mod option;
 pub mod prop;
 pub mod reloc;
 
@@ -87,36 +79,12 @@ use crate::arch::{
     ArchState, Architecture, AsmCtx, CommentSyntax, Endian, FlatModifier, InsnRequest, Syntax,
 };
 use crate::dwarf::{CfiTarget, DwarfTarget, Flavor, cfi};
+use crate::section::SectionId;
 use crate::section::Variant;
 use isa::Mcu;
-use std::cell::RefCell;
-
-/// GNU AVR assembler options for [`crate::arch::TargetFlag::Avr`].
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-#[non_exhaustive]
-pub enum AvrFlag {
-    /// Enable GCC's `__gcc_isr` pseudo-instruction.
-    GccIsr,
-}
-
-impl AvrFlag {
-    /// Parse a command-line argument, returning `None` for unrelated options.
-    pub fn parse(arg: &str) -> Option<Self> {
-        match arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'))? {
-            "mgcc-isr" => Some(Self::GccIsr),
-            _ => None,
-        }
-    }
-
-    /// Canonical command-line spelling.
-    pub fn flag(self) -> &'static str {
-        match self {
-            Self::GccIsr => "-mgcc-isr",
-        }
-    }
-}
-
-const GCC_ISR: u64 = 1;
+pub use option::AvrFlag;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 pub const NAMES: &[&str] = isa::FAMILIES;
 
@@ -127,7 +95,10 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
         isa::lookup(name)?
     };
     Some(Box::new(Avr {
-        mcu,
+        mcu: Cell::new(mcu),
+        relax: Cell::new(true),
+        dollar_separator: Cell::new(true),
+        skip: RefCell::default(),
         handler: RefCell::default(),
     }))
 }
@@ -138,13 +109,80 @@ pub const EF_AVR_LINKRELAX_PREPARED: u32 = 0x80;
 
 /// The AVR backend, for one core.
 pub struct Avr {
-    mcu: Mcu,
+    mcu: Cell<Mcu>,
+    relax: Cell<bool>,
+    dollar_separator: Cell<bool>,
+    skip: RefCell<HashMap<SectionId, u32>>,
     handler: RefCell<Option<isr::Block>>,
+}
+
+impl Avr {
+    // An explicit family or device can add instructions to another
+    // selection with the same ELF machine number. The implicit AVR2
+    // default, unlike an explicit `avr2`, imposes no such restriction.
+    fn select_mcu(&self, mut next: Mcu) -> Result<(), String> {
+        let current = self.mcu.get();
+        if current.name != isa::DEFAULT.name {
+            if current.mach != next.mach {
+                return Err(format!(
+                    "cannot redefine AVR MCU `{}` as `{}` (different machine numbers)",
+                    current.name, next.name
+                ));
+            }
+            next.isa |= current.isa;
+        } else if current.mach != next.mach && self.handler.borrow().is_some() {
+            return Err("cannot change AVR core inside an interrupt handler".into());
+        }
+        self.mcu.set(next);
+        Ok(())
+    }
+
+    fn warn_operands(
+        &self,
+        cx: &mut AsmCtx<'_>,
+        req: &InsnRequest<'_>,
+        mnemonic: &str,
+        mcu: Mcu,
+        bytes: &[u8],
+    ) {
+        // AVR_UNDEF_P in binutils. X, Y, Z or either half of the
+        // incrementing LPM/ELPM pointer overlaps the data register.
+        let word = u16::from_le_bytes([bytes[0], bytes[1]]);
+        if cx.state.features & option::ALL == 0
+            && (word & 0xffed == 0x91e5
+                || matches!(
+                    word & 0xfdef,
+                    0x91ad | 0x91ae | 0x91c9 | 0x91ca | 0x91e1 | 0x91e2
+                ))
+        {
+            cx.diags.warning(
+                req.span,
+                "undefined combination of operands: the register overlaps the updated pointer",
+            );
+        }
+        if cx.state.features & option::NO_SKIP_BUG == 0
+            && mcu.isa & (isa::ISA_MUL | isa::ISA_MOVW) == 0
+        {
+            // A directive may have emitted bytes or switched sections
+            // since the last instruction. Only an adjacent skip counts.
+            let at = cx.sections[cx.section.0 as usize].next_frag_index();
+            let mut skip = self.skip.borrow_mut();
+            if bytes.len() == 4 && skip.remove(&cx.section) == Some(at) {
+                cx.diags.warning(
+                    req.span,
+                    "skipping two-word instruction on an affected AVR core",
+                );
+            }
+            if matches!(mnemonic, "cpse" | "sbic" | "sbis" | "sbrc" | "sbrs") {
+                skip.insert(cx.section, at + 1);
+            }
+        }
+    }
 }
 
 impl Architecture for Avr {
     fn name(&self) -> &'static str {
-        self.mcu.name
+        self.mcu.get().name
     }
 
     fn endian(&self) -> Endian {
@@ -173,10 +211,15 @@ impl Architecture for Avr {
         let crate::arch::TargetFlag::Avr(flag) = flag else {
             return false;
         };
-        state.features |= match flag {
-            AvrFlag::GccIsr => GCC_ISR,
+        flag.apply(state, self)
+    }
+
+    fn selects_cpu(&self, _state: &mut ArchState, name: &str, _cpu: bool) -> Result<bool, String> {
+        let Some(next) = isa::lookup(name) else {
+            return Ok(false);
         };
-        true
+        self.select_mcu(next)?;
+        Ok(true)
     }
 
     fn supports_syntax(&self, syntax: Syntax) -> bool {
@@ -194,7 +237,12 @@ impl Architecture for Avr {
     /// flag, as `avr_elf_final_processing` and `bfd_elf_avr_final_write_processing`
     /// write them.
     fn elf_flags(&self, _state: &ArchState) -> u32 {
-        u32::from(self.mcu.mach) | EF_AVR_LINKRELAX_PREPARED
+        u32::from(self.mcu.get().mach)
+            | if self.relax.get() {
+                EF_AVR_LINKRELAX_PREPARED
+            } else {
+                0
+            }
     }
 
     fn data_reloc(&self, size: u8, pcrel: bool) -> Option<u32> {
@@ -234,15 +282,19 @@ impl Architecture for Avr {
     /// name character (`LEX_DOLLAR 0`). `;` is the comment character, so it
     /// cannot separate anything.
     fn tune_lexer(&self, cfg: &mut crate::lexer::LexConfig) {
-        cfg.stmt_sep = vec!['$'];
-        cfg.dollar_in_idents = false;
+        cfg.stmt_sep.clear();
+        if self.dollar_separator.get() {
+            cfg.stmt_sep.push('$');
+        }
+        cfg.dollar_in_idents = !self.dollar_separator.get();
+        cfg.dollar_starts_ident = cfg.dollar_in_idents;
     }
 
     /// `avr_fix_adjustable` keeps the symbol of every relocation against a
     /// label in a section that is not mergeable, which under linker
     /// relaxation is all of them.
     fn relocates_with_label(&self, _reloc: u32) -> bool {
-        true
+        self.relax.get()
     }
 
     /// `.align 3` is eight bytes, as on the other targets GNU as does not
@@ -263,13 +315,13 @@ impl Architecture for Avr {
     /// the return address just above it (`tc_cfi_frame_initial_instructions`);
     /// the stack post-decrements, so the data alignment is -1.
     fn dwarf(&self, _state: &ArchState, _format: crate::output::Format) -> DwarfTarget {
-        let pc_bytes = if matches!(self.mcu.mach, 6 | 106 | 107) {
+        let pc_bytes = if matches!(self.mcu.get().mach, 6 | 106 | 107) {
             3
         } else {
             2
         };
         DwarfTarget {
-            fixed_advance_pc: true,
+            fixed_advance_pc: self.relax.get(),
             cfi: Some(CfiTarget {
                 data_align: -1,
                 ra_column: 36,
@@ -293,6 +345,9 @@ impl Architecture for Avr {
         &self,
         places: &[crate::arch::LayoutPlace],
     ) -> Option<crate::arch::LayoutRecords> {
+        if !self.relax.get() {
+            return None;
+        }
         prop::records(places)
     }
 
@@ -305,10 +360,16 @@ impl Architecture for Avr {
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
         let mnemonic = cx.name(req.mnemonic).to_ascii_lowercase();
         let mut handler = self.handler.borrow_mut();
-        if mnemonic == "__gcc_isr" {
-            return isr::marker(cx, req, self.mcu, &mut handler);
+        let mut mcu = self.mcu.get();
+        if cx.state.features & option::RMW != 0 {
+            mcu.isa |= isa::ISA_RMW;
         }
-        encode::assemble(cx, req, &mnemonic, self.mcu, handler.as_mut())
+        if mnemonic == "__gcc_isr" {
+            return isr::marker(cx, req, mcu, &mut handler);
+        }
+        let variants = encode::assemble(cx, req, &mnemonic, mcu, handler.as_mut())?;
+        self.warn_operands(cx, req, &mnemonic, mcu, &variants[0].bytes);
+        Some(variants)
     }
 
     fn finish_instructions(

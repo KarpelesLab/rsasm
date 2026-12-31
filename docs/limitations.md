@@ -115,10 +115,7 @@ and the relevant format guide before using compiler-generated input.
 - In the Z80 GNU dialect, use `.byte`, `.word` and `.space`. The 8-bit dialect
   also accepts `db`, `dw` and `ds`.
 
-- [AVR](avr.md) lacks Atmel’s own
-  AVRASM2 syntax, for which there is no free assembler to check against;
-  `.arch` selects exactly the named core, where GNU as adds its instructions
-  to those of an earlier one of the same machine
+- [AVR](avr.md) lacks Atmel’s AVRASM2 syntax.
 
 ## Unwind data and linking
 

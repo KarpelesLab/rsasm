@@ -8,6 +8,10 @@ rsasm -a atmega328p -o main.o main.s
 rsasm -a avr5 -mgcc-isr -o handler.o handler.s
 ```
 
+An explicit `-mmcu=atmega328p` or `.arch atmega328p` also selects the
+device. Additional selections with the same ELF machine number combine
+their instruction sets. Mixing incompatible cores is an error.
+
 ## GNU AVR syntax
 
 Registers include `r0` through `r31` and `XL`, `XH`, `YL`, `YH`, `ZL`, `ZH`.
@@ -25,6 +29,23 @@ Objects are ready for linker relaxation. Even a branch to a local label
 carries a relocation. Code alignment and origin changes go in `.avr.prop`.
 On a flat image, linker-only operations such as generating stubs are
 unavailable.
+
+## GNU AVR options
+
+| Option | Effect |
+| --- | --- |
+| `-mrmw` | Enable `xch`, `lac`, `las` and `lat` on cores with these extensions. |
+| `-mall-opcodes` | Allow all instructions and addressing modes. Like GNU as this picks the first matching opcode form, including the reduced-core form of `lds` and `sts`. |
+| `-mno-wrap` | Reject out-of-range `rjmp` and `rcall` displacements on small devices. A relocated branch is still checked by the linker. |
+| `-mno-skip-bug` | Suppress the warning for skipping a two-word instruction on affected cores. |
+| `-mno-dollar-line-separator` | Allow `$` in symbol names, including the first character. |
+| `-mno-link-relax` | Clear the ELF relaxation flag, omit `.avr.prop` and use section-relative relocations for local labels. |
+| `-mlink-relax` | Restore the default relocation and alignment records. |
+| `-mgcc-isr` | Enable GCC interrupt markers. |
+
+An operand such as `ld r26, X+` updates the pointer and writes into the same
+register. The result is undefined. The assembler warns on these combinations
+unless `-mall-opcodes` is active.
 
 ## GCC interrupt handlers
 
