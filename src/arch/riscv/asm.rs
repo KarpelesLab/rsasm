@@ -211,7 +211,7 @@ impl<'c, 'a> Asm<'c, 'a> {
     }
 
     /// Places a 12-bit immediate into an I- or S-type word.
-    fn imm12(&mut self, word: u32, imm: &Imm, store: bool) -> Option<Insn> {
+    pub(super) fn imm12(&mut self, word: u32, imm: &Imm, store: bool) -> Option<Insn> {
         let kind = match imm.modifier {
             Some(Modifier::Lo) => encode::kind_abs_lo12(store),
             Some(Modifier::PcrelLo) => encode::kind_lo12(store),
@@ -278,7 +278,7 @@ impl<'c, 'a> Asm<'c, 'a> {
     }
 
     /// Places a 20-bit immediate into a `lui` or `auipc`.
-    fn imm20(&mut self, word: u32, imm: &Imm) -> Option<Insn> {
+    pub(super) fn imm20(&mut self, word: u32, imm: &Imm) -> Option<Insn> {
         let kind = match imm.modifier {
             Some(Modifier::Hi) => encode::kind_hi20(false),
             Some(Modifier::PcrelHi) => encode::kind_hi20(true),

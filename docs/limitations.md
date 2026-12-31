@@ -25,10 +25,10 @@ and the relevant format guide before using compiler-generated input.
 
 ## RISC-V, TLS and MIPS
 
-- [RISC-V ISA profiles](riscv.md) describe more extensions than rsasm
-  can encode. ISA changes must keep the target width. Vector register
-  groups depend on runtime SEW and LMUL. rsasm checks only constraints
-  implied by the instruction itself.
+- [RISC-V ISA changes](riscv.md) must keep the target width. Custom
+  vendor mnemonics are unsupported. Use [`.insn`](riscv.md#explicit-instruction-encodings)
+  for a known encoding. Vector register groups depend on runtime SEW and
+  LMUL. rsasm checks the constraints implied by the instruction itself.
 - ELF thread-local relocation operators require ELF output.
   [Mach-O](macho.md) uses a descriptor for each thread-local variable.
   [PE/COFF](coff.md#windows-thread-local-storage) uses the image’s TLS index and section-relative offsets.

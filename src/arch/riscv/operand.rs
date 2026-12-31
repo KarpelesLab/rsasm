@@ -218,6 +218,11 @@ impl<'t> Operands<'t> {
 
     /// `off(base)`, `(base)`, or a bare `base` meaning offset zero.
     pub fn mem(&self, cx: &mut AsmCtx<'_>, i: usize) -> Option<Mem> {
+        self.address(cx, i, false)
+    }
+
+    /// Generic CL/CS instruction fields can name either register bank.
+    pub(super) fn address(&self, cx: &mut AsmCtx<'_>, i: usize, any_bank: bool) -> Option<Mem> {
         let Some(p) = self.piece(i) else {
             cx.error(self.span, "expected a memory operand");
             return None;
@@ -235,7 +240,7 @@ impl<'t> Operands<'t> {
                 .and_then(reg::lookup),
             _ => None,
         };
-        let Some(base) = base.filter(|r: &Reg| r.is_x()) else {
+        let Some(base) = base.filter(|r: &Reg| any_bank || r.is_x()) else {
             cx.error(span, "the base of an address must be an integer register");
             return None;
         };

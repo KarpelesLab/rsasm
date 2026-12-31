@@ -591,3 +591,169 @@ fn privileged_and_scalar_operands_follow_the_selected_extension() {
         assert!(assemble(target, arch, op).diags.has_errors(), "{arch} {op}");
     }
 }
+
+#[test]
+fn explicit_instruction_formats_keep_their_width() {
+    // LLVM 22 and GNU as 2.47 agree on these encodings with relaxation off.
+    for (arch, source, expected) in [
+        (
+            "rv32imafdc",
+            "
+        .option norelax
+start:
+        .insn cr  C2, 8, a0, a1
+        .insn ci  C1, 0, a0, 4
+        .insn ciw C0, 0, a1, 1
+        .insn css C2, 6, a0, 1
+        .insn cl  C0, 2, a0, 1(a1)
+        .insn cs  C0, 6, a0, 1(a1)
+        .insn ca  C1, 35, 3, a0, a1
+        .insn cb  C1, 6, a1, start
+        .insn cj  C1, 5, start
+",
+            "2e 85 11 05 2c 00 aa c0 a8 41 a8 c1 6d 8d ed d9 c5 bf",
+        ),
+        (
+            "rv64imafdc",
+            "
+        .option norelax
+start:
+        .insn r  OP, 0, 0, a0, a1, a2
+        .insn r4 MADD, 0, 3, fa0, a1, fa2, a3
+        .insn i  OP_IMM, 0, a0, a0, 1
+        .insn i  LOAD, 2, a0, 4(sp)
+        .insn s  STORE, 2, a1, -4(sp)
+        .insn u  LUI, a0, 0xfff
+        .insn b  BRANCH, 0, a0, zero, start
+        .insn j  JAL, zero, start
+        .insn r  OP_VE, 2, 93, x4, x12, x8
+        .insn 2, 1
+        .insn 4, 0x13
+        .insn 6, 0x1f
+        .insn 8, 0x3f
+",
+            "33 85 c5 00 43 85 c5 6e 13 05 15 00 03 25 41 00 23 2e b1 fe 37 f5 ff 00 e3 04 05 fe 6f f0 5f fe 77 22 86 ba 01 00 13 00 00 00 1f 00 00 00 00 00 3f 00 00 00 00 00 00 00",
+        ),
+    ] {
+        let a = object(arch, source);
+        assert_eq!(hex(&a.section_bytes(SectionId(0))), expected);
+    }
+}
+
+#[test]
+fn raw_instruction_length_is_encoded_in_the_first_parcel() {
+    // The first parcel gives lengths from 16 through 176 bits.
+    for (width, first) in [
+        (2, 1u16),
+        (4, 0x13),
+        (6, 0x1f),
+        (8, 0x3f),
+        (10, 0x7f),
+        (12, 0x107f),
+        (14, 0x207f),
+        (16, 0x307f),
+        (18, 0x407f),
+        (20, 0x507f),
+        (22, 0x607f),
+    ] {
+        let mut expected = vec![0u8; width];
+        expected[..2].copy_from_slice(&first.to_le_bytes());
+        let text = format!(".insn 0x{first:x}\n.insn {width}, 0x{first:x}\n");
+        let a = object("rv64ic", &text);
+        assert_eq!(a.section_bytes(SectionId(0)), expected.repeat(2));
+    }
+    let a = object(
+        "rv64ic",
+        ".insn 10,0x8000000000000000007f\n.insn 0xfedcba98765432100123456789abcdef55aa33cc607f",
+    );
+    assert_eq!(
+        hex(&a.section_bytes(SectionId(0))),
+        "7f 00 00 00 00 00 00 00 00 80 7f 60 cc 33 aa 55 ef cd ab 89 67 45 23 01 10 32 54 76 98 ba dc fe"
+    );
+}
+
+#[test]
+fn instruction_directive_carries_fixups_and_isa_state() {
+    let a = object(
+        "rv64ic",
+        "
+.insn u LUI, a0, %hi(ext)
+.insn i OP_IMM, 0, a0, a0, %lo(ext)
+.insn s STORE, 2, a0, %lo(ext)(a1)
+.insn j JAL, a0, ext
+",
+    );
+    let relocs = a
+        .relocs
+        .iter()
+        .map(|r| (r.offset, r.kind))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        relocs,
+        [
+            (0, 26),
+            (0, 51),
+            (4, 27),
+            (4, 51),
+            (8, 28),
+            (8, 51),
+            (12, 17)
+        ]
+    );
+    let a = object(
+        "rv32ifc",
+        ".insn cl C0,0,fa0,2(fa1)\n.insn ca C1,63,3,x8,x9",
+    );
+    assert_eq!(hex(&a.section_bytes(SectionId(0))), "c8 01 65 fc");
+    let a = object("rv32ic", ".insn cb C1,6,a0,1f\n.space 300\n1:");
+    assert_eq!(a.section_bytes(SectionId(0)).len(), 304);
+}
+
+#[test]
+fn instruction_directive_checks_formats_registers_and_literal_lengths() {
+    for (arch, insn) in [
+        ("rv32i", ""),
+        ("rv64i", "unknown"),
+        ("rv64i", "r, 0x00000013"),
+        ("rv64i", "4, reg"),
+        ("rv64i", "4 5"),
+        ("rv64i", "4, 5, 6"),
+        ("rv64i", "4, 1"),
+        ("rv64i", "2, 0x13"),
+        ("rv64i", "0x100000000001f"),
+        ("rv64i", "8, 0x1000000000000003f"),
+        ("rv64i", "0x10000000000000000007f"),
+        (
+            "rv64i",
+            "22, 0x10000000000000000000000000000000000000000607f",
+        ),
+        ("rv64i", "i OP_IMM,8,a0,a1,1"),
+        ("rv64i", "r OP,0,128,x1,x2,x3"),
+        ("rv64i", "r 1,0,0,x1,x2,x3"),
+        ("rv64i", "r4 MADD,1,4,x1,x2,x3,x4"),
+        ("rv64i", "r OP,0,0,fa0,a1,a2"),
+        ("rv32e", "r OP,0,0,x16,a1,a2"),
+        ("rv64i", "i LOAD,2,x1,2048(x2)"),
+        ("rv64i", "u LUI,a0,-1"),
+        ("rv64i", "cr C2,8,x1,x2"),
+        ("rv32ic", "cr C2,8,fa0,fa1"),
+        ("rv32ic", "ci C1,0,a0,32"),
+        ("rv32ic", "ciw C0,0,t0,3"),
+        ("rv32ic", "css C2,1,a0,64"),
+        ("rv32ic", "ca C1,64,0,s0,s1"),
+        ("rv32ic", "cl C0,2,a0,32(a1)"),
+        ("rv32ic", "cl C0,2,a0,1(t1)"),
+        ("rv32ic", "cj 3,5,target"),
+    ] {
+        let target = if arch.starts_with("rv32") {
+            "riscv32"
+        } else {
+            "riscv64"
+        };
+        let src = format!(".insn {insn}");
+        assert!(
+            assemble(target, arch, &src).diags.has_errors(),
+            "{arch} {src}"
+        );
+    }
+}

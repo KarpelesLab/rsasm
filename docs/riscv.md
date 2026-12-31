@@ -48,6 +48,45 @@ Custom vendor extensions are unsupported. Use lowercase
 letters, underscores between multi-letter extensions and
 `major` or `majorpminor` for an explicit version.
 
+## Explicit instruction encodings
+
+Use `.insn` to write an instruction given its encoding. The assembler
+tracks it as code for source line tables, relocation and alignment.
+
+```asm
+.insn r OP, 0, 0, a0, a1, a2
+.insn i OP_IMM, 0, a0, a0, 1
+.insn s STORE, 2, a0, %lo(value)(a1)
+.insn ci C1, 0, a0, 4
+.insn 4, 0x00000013
+```
+
+| Format | Fields after the name |
+|---|---|
+| `r` | opcode, funct3, funct7, rd, rs1, rs2 |
+| `r4` or `r` with four registers | opcode, funct3, funct2, rd, rs1, rs2, rs3 |
+| `i` | opcode, funct3, rd, rs1, immediate or opcode, funct3, rd, offset(rs1) |
+| `s` | opcode, funct3, rs2, offset(rs1) |
+| `b`, `sb` | opcode, funct3, rs1, rs2, target |
+| `u` | opcode, rd, immediate |
+| `j`, `uj` | opcode, rd, target |
+
+The opcode may be numeric or an uppercase GNU opcode name such as
+`OP_IMM`, `LOAD`, `BRANCH`, `OP_V` or `CUSTOM_0`. These formats use
+32-bit words even when the ordinary mnemonic could compress. As with
+LLVM, use a numeric instruction for an encoding longer than four bytes.
+
+With Zca, the compressed formats are `cr`, `ci`, `ciw`, `css`, `cl`,
+`cs`, `ca`, `cb` and `cj`. Their first operand selects quadrant `C0`,
+`C1` or `C2`. Compact register fields take register numbers 8 through
+15. The `cl` and `cs` offsets are unsigned five-bit fields. Branches
+and jumps to labels use the ordinary relocation and range checks.
+
+For a numeric instruction write `.insn value` or `.insn length, value`.
+The length in bytes must match the low bits of the instruction. Raw
+literals can occupy 2 through 22 bytes, in steps of two. For example,
+`.insn 10, 0x8000000000000000007f` emits an 80-bit instruction.
+
 ## Additional scalar instructions
 
 | Extension | Operations |

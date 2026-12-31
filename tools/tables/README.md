@@ -46,7 +46,7 @@ and checked against it.
   `upstream` additionally compares these forms, alternative extension
   names, aliases and atomic ordering suffixes with the built rsasm.
   Set `BINUTILS` to run the upstream H, Svinval, Smrnmi, Smctr, Ssctr,
-  Zicfilp, Zicfiss, Zimop and scalar Zk assembly tests as well.
+  Zicfilp, Zicfiss, Zimop, scalar Zk and `.insn` assembly tests as well.
 - `riscv-float.py` generates the scalar FP rows in `riscv/insn.rs`.
   It combines the GNU operand patterns for explicit and default rounding
   and supplies LLVM's reversed quiet comparisons. Run `upstream` to

@@ -156,7 +156,7 @@ def suites():
     tests = Path(os.environ["BINUTILS"]) / "gas/testsuite/gas/riscv"
     count = size = 0
     for pattern in ("h-ext-*.d", "smctr-ssctr.d", "smrnmi.d", "svinval.d",
-                    "zicfisslp-*.d", "zimop.d", "zk*.d"):
+                    "zicfisslp-*.d", "zimop.d", "zk*.d", "insn.d"):
         for test in sorted(tests.glob(pattern)):
             options = test.read_text()
             if "#error_output" in options:
@@ -164,13 +164,17 @@ def suites():
             arch = re.search(r"#as:.*-march=(\S+)", options)[1]
             name = re.search(r"^#source:\s*(\S+)", options, re.M)
             source = (tests / name[1] if name else test.with_suffix(".s")).read_text()
+            if test.name == "insn.d":
+                # Compare the resolved local displacements. Under relaxation
+                # LLVM leaves zeros where GNU writes provisional offsets.
+                source = ".option norelax\n" + source
             ref = text_bytes(GAS, arch[2:4], arch, source)
             actual = text_bytes(RSASM, arch[2:4], arch, source)
             if actual != ref:
                 sys.exit(f"{test.name} {arch} differs from GNU as")
             count += 1
             size += len(ref)
-    assert count >= 18
+    assert count >= 19
     print(f"{count} GNU scalar tests, {size} .text bytes")
 
 

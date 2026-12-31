@@ -115,3 +115,20 @@ func:
         add     a0, a0, a1
         .p2align 2
         ret
+
+=== explicit RISC-V instruction encodings
+        .option norelax
+start:
+        .insn r  OP, 0, 0, a0, a1, a2
+        .insn r4 MADD, 0, 3, fa0, a1, fa2, a3
+        .insn i  OP_IMM, 0, a0, a0, 1
+        .insn i  LOAD, 2, a0, 4(sp)
+        .insn s  STORE, 2, a1, -4(sp)
+        .insn u  LUI, a0, 0xfff
+        .insn b  BRANCH, 0, a0, zero, start
+        .insn j  JAL, zero, start
+        .insn r  OP_VE, 2, 93, x4, x12, x8
+        .insn 2, 1
+        .insn 4, 0x13
+        .insn 6, 0x1f
+        .insn 8, 0x3f

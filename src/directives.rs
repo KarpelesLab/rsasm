@@ -326,6 +326,14 @@ impl Assembler {
                 true
             }
             _ if text.starts_with(".cfi_") => self.dir_cfi(&text, &mut cur, span),
+            // RISC-V .insn produces an instruction, including normal
+            // branch relaxation, instruction alignment and DWARF rows.
+            #[cfg(feature = "riscv")]
+            ".insn" if matches!(self.arch.name(), "riscv32" | "riscv64") => {
+                self.instruction_tokens(cur.rest(), name, span, span);
+                return;
+            }
+
             // ---- build attributes -----------------------------------------
             // Every ELF target has this one: the vendor-neutral attributes,
             // which on PowerPC record the floating-point and vector ABIs a

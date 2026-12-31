@@ -1,8 +1,9 @@
 //! RISC-V, RV32 and RV64. `EM_RISCV`.
 //!
-//! The backend assembles RV32I/RV64I with the M, A, F, D and C extensions, in
-//! the GNU as dialect, and expands the pseudo-instructions that most RISC-V
-//! source is actually written in.
+//! The backend selects an ISA from the RV32/RV64 integer bases, profiles
+//! and extensions. Scalar, floating-point, compressed and vector forms
+//! share one operand parser and relocation model. The GNU syntax includes
+//! pseudo-instructions and explicit `.insn` formats.
 //!
 //! Two things shape the code more than anything else.
 //!
@@ -30,6 +31,7 @@ mod isa_data;
 pub mod matint;
 pub mod operand;
 pub mod pseudo;
+mod raw;
 pub mod reg;
 pub mod reloc;
 mod vector;
@@ -394,10 +396,13 @@ impl Architecture for Riscv {
         let mnemonic = cx.name(req.mnemonic).to_ascii_lowercase();
         let rvc = rvc_enabled(cx.state);
         let cur = req.cursor();
-        let ops = Operands::parse(&cur, req.span);
         let relax = relax_enabled(cx.state);
         let mut a = Asm::new(cx, self.initial.bits, rvc, relax, req.span);
 
+        if mnemonic == ".insn" {
+            return raw::assemble(a, cur);
+        }
+        let ops = Operands::parse(&cur, req.span);
         if let Some(short) = mnemonic.strip_prefix("c.") {
             compress::explicit::encode(&mut a, short, &ops)?;
             return Some(a.finish());
