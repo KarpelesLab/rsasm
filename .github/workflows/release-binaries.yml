@@ -95,10 +95,12 @@ jobs:
                 "$guide" > "staging/$guide"
             done
           fi
-          if [[ -d tools/vasm-check ]]; then
-            mkdir -p staging/tools
-            cp -R tools/vasm-check staging/tools/
-          fi
+          for dir in examples/renesas tools/vasm-check tools/omf-check; do
+            if [[ -d "$dir" ]]; then
+              mkdir -p "staging/${dir%/*}"
+              cp -R "$dir" "staging/$dir"
+            fi
+          done
 
       - name: Stage the CLI
         shell: bash

@@ -6,6 +6,11 @@ cd "$root"
 refs=${RSASM_ORACLES:-$root/target/oracles}/bin
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+if [[ ! -f Cargo.toml && -z "${RSASM:-}" ]]; then
+  # Use the packaged CLI when running from a release archive.
+  RSASM="$root/bin/rsasm"
+  if [[ ! -x "$RSASM" && -x "$RSASM.exe" ]]; then RSASM=$RSASM.exe; fi
+fi
 if [ -z "${RSASM:-}" ]; then
   cargo build --quiet --all-features --bin rsasm --message-format=json > "$tmp/build.json"
   RSASM=$(python3 -c 'import json,sys

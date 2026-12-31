@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 rsasm is a Rust assembler with a command-line tool and a library. It reads
-GNU as, NASM, Motorola, Renesas and 8-bit assembly. You can switch CPUs
+GNU as, NASM, Motorola, Renesas, MACRO-11, AVRASM2 and 8-bit assembly. You can switch CPUs
 within one source file and write an object file or a loadable image.
 
 ## Install
@@ -38,8 +38,7 @@ writing a file, use `--hex` with `-f bin`.
 
 ```sh
 rsasm -a x86-64 -o hello.o examples/hello.s
-printf 'bits 64\nmov eax, 42\nret\n' > answer.asm
-rsasm -a x86-64 -d nasm -f bin --hex answer.asm
+printf 'bits 64\nmov eax, 42\nret\n' | rsasm -a x86-64 -d nasm -f bin --hex -
 # b8 2a 00 00 00 c3
 ```
 

@@ -3,9 +3,15 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
-built_root=$root
-. "$root/tools/built.sh"
-rsasm=$(built rsasm)
+if [[ -f "$root/tools/built.sh" ]]; then
+    built_root=$root
+    . "$root/tools/built.sh"
+    rsasm=$(built rsasm)
+else
+    # Prebuilt archives include the CLI and these assembly examples.
+    rsasm=${RSASM:-$root/bin/rsasm}
+    if [[ ! -x "$rsasm" && -x "$rsasm.exe" ]]; then rsasm=$rsasm.exe; fi
+fi
 rsasm=$(realpath "$rsasm")
 if ! jwlink=$(command -v "${JWLINK:-jwlink}") || [[ ! -x "$jwlink" ]]; then
     echo "JWlink executable not found. Set JWLINK to the linker path." >&2
