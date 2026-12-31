@@ -52,6 +52,8 @@ pub struct X86 {
     intel: super::Mnemonics<Option<Dispatch>>,
 }
 
+impl crate::arch::sealed::Sealed for X86 {}
+
 impl Architecture for X86 {
     fn name(&self) -> &'static str {
         match self.bits {

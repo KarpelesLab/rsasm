@@ -111,6 +111,8 @@ fn relax_enabled(state: &ArchState) -> bool {
     state.cpu_features[2] & RELAX != 0
 }
 
+impl crate::arch::sealed::Sealed for Riscv {}
+
 impl Architecture for Riscv {
     fn name(&self) -> &'static str {
         if self.initial.bits == 64 {

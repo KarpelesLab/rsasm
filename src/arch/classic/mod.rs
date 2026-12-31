@@ -127,6 +127,8 @@ pub(super) fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
     Some(Box::new(*t))
 }
 
+impl crate::arch::sealed::Sealed for Target {}
+
 impl Architecture for Target {
     fn name(&self) -> &'static str {
         self.name

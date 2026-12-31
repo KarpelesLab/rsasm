@@ -73,6 +73,8 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
 /// The 78K0 backend.
 pub struct K78;
 
+impl crate::arch::sealed::Sealed for K78 {}
+
 impl Architecture for K78 {
     fn name(&self) -> &'static str {
         "78k0"

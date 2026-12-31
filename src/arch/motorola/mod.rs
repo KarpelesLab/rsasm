@@ -73,6 +73,8 @@ fn is_mnemonic(name: &str) -> bool {
         || konami::is_mnemonic(name)
 }
 
+impl crate::arch::sealed::Sealed for Cpu {}
+
 impl Architecture for Cpu {
     fn name(&self) -> &'static str {
         TARGETS.iter().find(|t| t.0 == *self).unwrap().1

@@ -49,7 +49,7 @@ impl Issue {
 }
 
 /// A GNU MSP430 option for [`crate::arch::TargetFlag::Msp430`].
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum Msp430Flag {
     /// The core selected by `-mmcu=` and the TI device table.
@@ -153,7 +153,7 @@ impl Msp430Flag {
         };
     }
 
-    pub(crate) fn flag(self) -> &'static str {
+    pub(crate) fn flag(&self) -> &'static str {
         match self {
             Self::Mcu(_) => "-mmcu=",
             Self::InterruptNops(true) => "-mn",

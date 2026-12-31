@@ -392,7 +392,7 @@ fn the_location_counter_in_an_operand_is_past_the_instruction() {
     let asm = object("avr", "rjmp .\nrjmp . + 2");
     let value = |i: usize| {
         let sym = asm.symbols.get(asm.relocs[i].symbol.expect("a symbol"));
-        let rsasm::symbol::SymbolValue::Label { section, frag } = sym.value else {
+        let rsasm::symbol::SymbolValue::Label { section, frag, .. } = sym.value else {
             panic!("not a label");
         };
         let s = asm.section(section);

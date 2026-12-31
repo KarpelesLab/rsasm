@@ -10,7 +10,7 @@ pub(super) const NO_SKIP_BUG: u64 = 8;
 pub(super) const NO_WRAP: u64 = 16;
 
 /// GNU AVR assembler options for [`crate::arch::TargetFlag::Avr`].
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum AvrFlag {
     /// AVR family or device name in the MCU table.
@@ -50,7 +50,7 @@ impl AvrFlag {
         )
     }
 
-    pub(crate) fn flag(self) -> &'static str {
+    pub(crate) fn flag(&self) -> &'static str {
         match self {
             Self::Mcu(_) => "-mmcu=",
             Self::GccIsr => "-mgcc-isr",

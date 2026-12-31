@@ -89,7 +89,7 @@ pub mod retro;
 #[cfg(any(feature = "aarch64", feature = "x86"))]
 struct Mnemonics<T>(std::cell::RefCell<Vec<MnemonicSlot<T>>>);
 #[cfg(any(feature = "aarch64", feature = "x86"))]
-type MnemonicSlot<T> = Option<std::rc::Rc<Mnemonic<T>>>;
+type MnemonicSlot<T> = Option<std::sync::Arc<Mnemonic<T>>>;
 
 #[cfg(any(feature = "aarch64", feature = "x86"))]
 struct Mnemonic<T> {
@@ -111,7 +111,7 @@ impl<T> Mnemonics<T> {
         id: Name,
         text: &str,
         decode: impl FnOnce(&str) -> T,
-    ) -> std::rc::Rc<Mnemonic<T>> {
+    ) -> std::sync::Arc<Mnemonic<T>> {
         let mut slots = self.0.borrow_mut();
         if slots.is_empty() {
             slots.resize_with(128, || None);
@@ -120,12 +120,12 @@ impl<T> Mnemonics<T> {
         if let Some(found) = slot
             && (found.text == text || found.text.eq_ignore_ascii_case(text))
         {
-            return std::rc::Rc::clone(found);
+            return std::sync::Arc::clone(found);
         }
         let text = text.to_ascii_lowercase();
         let info = decode(&text);
-        let entry = std::rc::Rc::new(Mnemonic { text, info });
-        *slot = Some(std::rc::Rc::clone(&entry));
+        let entry = std::sync::Arc::new(Mnemonic { text, info });
+        *slot = Some(std::sync::Arc::clone(&entry));
         entry
     }
 }
@@ -215,7 +215,10 @@ pub struct StackRelocs {
 }
 
 /// Initial target settings that source directives can change locally.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+///
+/// Not `Copy`, and neither are the per-architecture flags it carries: a
+/// later option may have to hold a string.
+#[derive(Clone, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum TargetFlag {
     /// Allow linker relaxation on RISC-V.
@@ -240,7 +243,7 @@ pub enum TargetFlag {
 
 impl TargetFlag {
     /// Canonical command-line spelling.
-    pub fn flag(self) -> &'static str {
+    pub fn flag(&self) -> &'static str {
         match self {
             Self::Relax(true) => "-mrelax",
             Self::Relax(false) => "-mno-relax",
@@ -315,6 +318,7 @@ pub enum FlatModifier {
     /// `write` is the field's [`FieldEncoding::Scatter`] function.
     ///
     /// [`FieldEncoding::Scatter`]: crate::section::FieldEncoding::Scatter
+    #[non_exhaustive]
     Field {
         write: fn(u64, i64) -> u64,
         unit: u8,
@@ -390,6 +394,7 @@ pub enum Request {
     /// label on the line before stays on the padding: both references do that
     /// to keep a POWER10 prefixed instruction from straddling a 64-byte
     /// boundary.
+    #[non_exhaustive]
     AlignCode {
         align: u64,
         max_skip: u64,
@@ -404,6 +409,7 @@ pub enum Request {
     AvrIsr(avr::isr::Expansion),
     /// Append a five-word GNU profile record to the MSP430 `.profiler` section.
     #[cfg(feature = "msp430")]
+    #[non_exhaustive]
     Msp430Profile {
         flags: u16,
         fields: [Option<ExprRef>; 3],
@@ -417,6 +423,7 @@ pub enum Request {
     /// thread-local data directives are a word carrying a relocation no
     /// generic data directive can spell. `code` says the bytes are
     /// instructions, so that the section counts as holding some.
+    #[non_exhaustive]
     Emit {
         bytes: Variant,
         code: bool,
@@ -434,6 +441,7 @@ pub enum Request {
     /// before anything that starts another — an alignment, a `.space`, the
     /// end of a relaxable instruction, or the end of the section. Zero asks
     /// for nothing more than something after the mark.
+    #[non_exhaustive]
     Mark {
         expr: ExprRef,
         kind: crate::section::FixupKind,
@@ -446,6 +454,7 @@ pub enum Request {
     /// [`Architecture::elf_attributes`] gave that tag of the section whose
     /// [`AttrBody::Tags`] names this vendor, and is added in tag order if
     /// the backend left it out.
+    #[non_exhaustive]
     Attribute {
         vendor: &'static str,
         tag: u32,
@@ -783,6 +792,7 @@ pub enum Interwork {
     LinkerOnly(&'static str),
     /// Another instruction: the word, read in the target's byte order, put
     /// through `patch`, and the field written as `kind` describes.
+    #[non_exhaustive]
     Becomes {
         patch: fn(u64) -> u64,
         kind: crate::section::FixupKind,
@@ -1261,7 +1271,24 @@ impl LocalCommon {
     };
 }
 
-pub trait Architecture {
+/// Keeps [`Architecture`] implementable only by the backends in this crate.
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// One CPU architecture: everything the core asks a backend.
+///
+/// The trait is sealed: the backends in this crate are its only
+/// implementations, obtained from [`lookup`] or [`default_arch`], so a
+/// release can add methods, with or without a default body. It is `Send` so
+/// that an [`Assembler`](crate::assembler::Assembler) can be moved to a
+/// worker thread.
+///
+/// ```compile_fail,E0603
+/// struct Mine;
+/// impl rsasm::arch::sealed::Sealed for Mine {}
+/// ```
+pub trait Architecture: sealed::Sealed + Send {
     /// Canonical name, as accepted by `--arch` and `.arch`.
     fn name(&self) -> &'static str;
 

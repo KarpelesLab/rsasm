@@ -808,7 +808,7 @@ fn pid_register_follows_the_fast_interrupt_count_and_elf_mode() {
     let build = |flags: &[RxFlag], src: &str| {
         let mut options = Options::new().with_dialect(CcRx);
         for flag in flags {
-            options = options.with_target_flag(TargetFlag::Rx(*flag));
+            options = options.with_target_flag(TargetFlag::Rx(flag.clone()));
         }
         let mut a = Assembler::new(arch::lookup("rx").unwrap(), options);
         a.assemble_str("pid.src", src);

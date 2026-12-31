@@ -88,6 +88,8 @@ impl Dispatch {
 /// executable, and unlike x86 there is only one no-op worth emitting.
 const NOP: u32 = 0xd503_201f;
 
+impl crate::arch::sealed::Sealed for AArch64 {}
+
 impl Architecture for AArch64 {
     fn name(&self) -> &'static str {
         "aarch64"

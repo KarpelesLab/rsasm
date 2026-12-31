@@ -236,7 +236,7 @@ fn assignments_and_common_blocks_respect_prior_definitions() {
             .lookup(asm.interner.lookup("x").unwrap())
             .unwrap();
         assert!(
-            matches!(asm.symbols.get(id).value, SymbolValue::Common {size, align} if (size, align) == (old,old))
+            matches!(asm.symbols.get(id).value, SymbolValue::Common {size, align, ..} if (size, align) == (old,old))
         );
     }
 }

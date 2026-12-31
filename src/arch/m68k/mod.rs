@@ -346,6 +346,8 @@ impl M68k {
     }
 }
 
+impl crate::arch::sealed::Sealed for M68k {}
+
 impl Architecture for M68k {
     fn name(&self) -> &'static str {
         self.cpu.name

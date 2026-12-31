@@ -316,6 +316,8 @@ pub const IW_THUMB_ADR32: u8 = 13;
 pub const IW_ARM_BL_EARLY: u8 = 14;
 pub const IW_THUMB_BL_EARLY: u8 = 15;
 
+impl crate::arch::sealed::Sealed for Arm {}
+
 impl Architecture for Arm {
     fn name(&self) -> &'static str {
         if self.thumb { "thumb" } else { "arm" }

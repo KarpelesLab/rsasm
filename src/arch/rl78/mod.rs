@@ -77,6 +77,8 @@ pub struct Rl78 {
     isa: Isa,
 }
 
+impl crate::arch::sealed::Sealed for Rl78 {}
+
 impl Architecture for Rl78 {
     fn name(&self) -> &'static str {
         "rl78"

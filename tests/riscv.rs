@@ -438,7 +438,7 @@ fn relocs_of(asm: &Assembler) -> Vec<(u64, u32, String, i64)> {
             let target = r.symbol.map_or_else(String::new, |id| {
                 let s = asm.symbols.get(id);
                 match s.value {
-                    SymbolValue::Label { section, frag }
+                    SymbolValue::Label { section, frag, .. }
                         if s.binding == Binding::Local && s.ty != SymType::Section =>
                     {
                         let sec = asm.section(section);

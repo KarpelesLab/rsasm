@@ -20,7 +20,7 @@ fn with_options(arch: &str, flags: &[&str], src: &str) -> Assembler {
     let mut options = Options::new();
     for arg in flags {
         let flag = Msp430Flag::parse(arg).unwrap().unwrap();
-        assert!(arg.starts_with(TargetFlag::Msp430(flag).flag()));
+        assert!(arg.starts_with(TargetFlag::Msp430(flag.clone()).flag()));
         options = options.with_target_flag(TargetFlag::Msp430(flag));
     }
     let mut asm = Assembler::new(rsasm::arch::lookup(arch).unwrap(), options);

@@ -118,6 +118,8 @@ impl PowerPc {
     }
 }
 
+impl crate::arch::sealed::Sealed for PowerPc {}
+
 impl Architecture for PowerPc {
     fn name(&self) -> &'static str {
         match self.target {

@@ -11,6 +11,12 @@ use crate::reloc::RelocClass;
 use crate::source::Span;
 use crate::symbol::SymbolId;
 
+/// A section's index, in the order the sections were created. `.text` is
+/// `SectionId(0)`.
+///
+/// Callers build one from its number to ask for
+/// [`section_bytes`](crate::assembler::Assembler::section_bytes), so it stays
+/// a plain index that can be written as a literal.
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct SectionId(pub u32);
 
@@ -160,6 +166,7 @@ pub enum LinkValue {
     /// stands; the Macro Assembler AS refuses an MCS-51 `AJMP 0` that is not
     /// on the page, which is also what makes the generic `JMP` fall back to
     /// `LJMP` for one.
+    #[non_exhaustive]
     Region { bits: u8, numbers: bool },
     /// The value put through a function before its range check: PowerPC's
     /// `@ha` is `(x + 0x8000) >> 16`, whether `x` is a label or a constant.
@@ -660,6 +667,7 @@ impl Variant {
 /// An uninitialized reservation. Keep both counts independent until
 /// layout settles, even if one of them evaluates to zero.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Reservation {
     pub count: ExprRef,
     pub width: u8,
@@ -672,14 +680,17 @@ pub enum FragKind {
     /// Literal bytes. Instructions that can be encoded several ways list all
     /// candidates smallest-first; layout raises `chosen` until every fixup
     /// fits, and never lowers it, so the loop terminates.
+    #[non_exhaustive]
     Bytes {
         variants: Vec<Variant>,
         chosen: usize,
     },
     /// A fixed number of bytes from a repeating pattern with no fixups.
     /// The writer expands this directly in the output buffer.
+    #[non_exhaustive]
     Fill { pattern: Vec<u8>, size: u64 },
     /// Pad to a multiple of `align`, at most `max_skip` bytes.
+    #[non_exhaustive]
     Align {
         align: u64,
         fill: Vec<u8>,
@@ -694,6 +705,7 @@ pub enum FragKind {
     /// NASM TIMES with a layout-dependent count or symbolic fields.
     /// Each run records the encoding index and number of copies. A
     /// repeated branch can cross the signed displacement limit partway.
+    #[non_exhaustive]
     Repeat {
         count: ExprRef,
         patterns: Vec<Variant>,
@@ -701,23 +713,27 @@ pub enum FragKind {
         resolved: u64,
     },
     /// NASM RESB through RESZ and uninitialized data lists.
+    #[non_exhaustive]
     Reserve {
         reservation: Reservation,
         resolved: u64,
     },
     /// Advance the location counter to an absolute offset within the section.
+    #[non_exhaustive]
     Org {
         target: ExprRef,
         fill: u8,
         size: u64,
     },
     /// `.space` / `.skip`: `size` bytes of `fill`.
+    #[non_exhaustive]
     Space {
         size: ExprRef,
         fill: ExprRef,
         resolved: u64,
     },
     /// A variable-length integer whose width depends on its value.
+    #[non_exhaustive]
     Leb128 {
         value: ExprRef,
         signed: bool,

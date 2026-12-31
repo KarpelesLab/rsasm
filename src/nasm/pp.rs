@@ -13,7 +13,7 @@ use crate::cursor::Cursor;
 use crate::lexer::{Lexer, TokKind, Token};
 use crate::parser::Parser;
 use crate::source::Span;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// How deeply expansions may nest, macro calls, `%rep` blocks and single-line
 /// macros alike, before rsasm calls it runaway recursion.
@@ -1151,7 +1151,7 @@ impl Assembler {
         };
         let insensitive = dir.starts_with('i');
         let captures_label = body.contains("%00");
-        let mac = Rc::new(MMacro {
+        let mac = Arc::new(MMacro {
             name: name.clone(),
             min,
             max: max.max(min),
@@ -1393,14 +1393,14 @@ impl Assembler {
         // A trailing empty argument is dropped where that is what matches,
         // as NASM does for compatibility.
         let lower = name.to_ascii_lowercase();
-        let candidates: Vec<Rc<MMacro>> = self
+        let candidates: Vec<Arc<MMacro>> = self
             .nasm
             .mmacros
             .get(&name)
             .into_iter()
             .flatten()
             .chain(self.nasm.immacros.get(&lower).into_iter().flatten())
-            .filter(|m| m.recursive || !self.nasm.frames.iter().any(|f| Rc::ptr_eq(&f.mac, m)))
+            .filter(|m| m.recursive || !self.nasm.frames.iter().any(|f| Arc::ptr_eq(&f.mac, m)))
             .cloned()
             .collect();
         if candidates.is_empty() {
@@ -1543,7 +1543,7 @@ fn reader_span(asm: &Assembler, reader: &Reader) -> Span {
 
 /// A multi-line macro call.
 pub(crate) struct Call {
-    mac: Rc<MMacro>,
+    mac: Arc<MMacro>,
     invoked: String,
     args: Vec<Vec<Tok>>,
     label: Vec<Tok>,

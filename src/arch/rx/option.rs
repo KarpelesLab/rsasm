@@ -4,7 +4,7 @@
 use crate::arch::ArchState;
 
 /// RX assembler options controlling position-independent data access.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum RxFlag {
     /// Mark the ELF object as using position-independent data.
@@ -41,7 +41,7 @@ impl RxFlag {
         }))
     }
 
-    pub(crate) fn flag(self) -> &'static str {
+    pub(crate) fn flag(&self) -> &'static str {
         match self {
             Self::Pid => "-pid",
             Self::NoUsePidRegister => "-nouse_pid_register",

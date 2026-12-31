@@ -86,6 +86,8 @@ targets! {
     Mcs52 => "8052" | "i8052" | "mcs52" | "mcs-52",
 }
 
+impl crate::arch::sealed::Sealed for Retro {}
+
 impl Architecture for Retro {
     fn name(&self) -> &'static str {
         self.identity().0
