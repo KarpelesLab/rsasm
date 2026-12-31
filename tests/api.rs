@@ -11,7 +11,6 @@ use rsasm::lexer::Dialect;
 use rsasm::output::{Format, OutputError};
 use rsasm::section::SectionId;
 use rsasm::source::{FileId, LineCol, SourceFile, SourceMap, Span};
-use rsasm::symbol::{Binding, SymType, SymbolValue, Visibility};
 use std::fmt::Debug;
 use std::hash::Hash;
 
@@ -39,7 +38,6 @@ const _: () = {
     send_sync::<SubDiag>();
     send_sync::<SourceMap>();
     send_sync::<SourceFile>();
-    send_sync::<SymbolValue>();
 
     error::<OutputError>();
 
@@ -55,8 +53,6 @@ const _: () = {
     default::<ImplicitIt>();
     default::<DebugCompression>();
     default::<Span>();
-    default::<SymType>();
-    default::<Visibility>();
 
     value::<Endian>();
     value::<Syntax>();
@@ -70,9 +66,6 @@ const _: () = {
     value::<FileId>();
     value::<Span>();
     value::<LineCol>();
-    value::<Binding>();
-    value::<SymType>();
-    value::<Visibility>();
 
     hash::<SectionId>();
     hash::<FileId>();

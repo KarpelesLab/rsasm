@@ -65,9 +65,6 @@
 //!   [`source::SourceMap`] and [`source::Span`] as far as rendering needs
 //!   them.
 //! * [`lexer::Dialect`].
-//! * The symbol table as an object writer and a test describe it:
-//!   [`symbol::Binding`], [`symbol::SymType`], [`symbol::Visibility`] and
-//!   [`symbol::SymbolValue`].
 //!
 //! Anything reachable but marked `Not API.`, and anything hidden from these
 //! docs, is not covered: it exists because the crate is split into modules,
@@ -120,4 +117,6 @@ pub(crate) mod parser;
 pub(crate) mod reloc;
 pub mod section;
 pub mod source;
+// Not API: the integration tests read the symbol table through it.
+#[doc(hidden)]
 pub mod symbol;
