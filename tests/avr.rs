@@ -1845,3 +1845,127 @@ fn corpus_avrtiny_load_and_store_through_a_pointer() {
         ],
     );
 }
+
+fn with_options(arch: &str, args: &[&str], src: &str) -> rsasm::assembler::Assembler {
+    use rsasm::arch::{AvrFlag, TargetFlag};
+    use rsasm::assembler::{Assembler, Options};
+    let mut options = Options::new();
+    for arg in args {
+        let flag = TargetFlag::Avr(AvrFlag::parse(arg).unwrap());
+        assert!(arg.starts_with(flag.flag()));
+        options = options.with_target_flag(flag);
+    }
+    let mut asm = Assembler::new(rsasm::arch::lookup(arch).unwrap(), options);
+    asm.assemble_str("test.s", src);
+    asm.finish();
+    asm
+}
+
+#[test]
+fn gcc_isr_saves_only_the_registers_used_by_the_handler() {
+    // avr-elf-as 2.47 -mgcc-isr. A high working register allows LDI + MOV
+    // instead of saving SREG around CLR. The reduced core uses r16/r17.
+    for (core, reg, body, expected) in [
+        ("avr5", "r0", "nop", "00 00 18 95"),
+        ("avr5", "r0", "lpm", "0f 92 c8 95 0f 90 18 95"),
+        (
+            "avr5",
+            "r0",
+            "cpi r16,1",
+            "0f 92 0f b6 0f 92 01 30 0f 90 0f be 0f 90 18 95",
+        ),
+        (
+            "avr5",
+            "r24",
+            "mul r16,r17",
+            "0f 92 0f b6 0f 92 1f 92 11 24 8f 93 01 9f 8f 91 1f 90 0f 90 0f be 0f 90 18 95",
+        ),
+        (
+            "avr5",
+            "r17",
+            "mov r20,r1",
+            "1f 93 1f 92 10 e0 11 2e 41 2d 1f 90 1f 91 18 95",
+        ),
+        (
+            "avr5",
+            "r0",
+            "mov r20,r1",
+            "1f 92 1f b6 1f 92 11 24 41 2d 1f 90 1f be 1f 90 18 95",
+        ),
+        (
+            "avr5",
+            "r23",
+            "movw r2,r0",
+            "7f 93 1f 92 70 e0 17 2e 0f 92 10 01 0f 90 1f 90 7f 91 18 95",
+        ),
+        (
+            "avrtiny",
+            "r16",
+            "mov r25,r17",
+            "1f 93 10 e0 91 2f 1f 91 18 95",
+        ),
+        (
+            "avrtiny",
+            "r21",
+            "add r16,r17",
+            "0f 93 0f b7 0f 93 1f 93 10 e0 5f 93 01 0f 5f 91 1f 91 0f 91 0f bf 0f 91 18 95",
+        ),
+    ] {
+        let src = format!("__gcc_isr 1\n{body}\n__gcc_isr 2\nreti\n__gcc_isr 0, {reg}\n");
+        let asm = with_options(core, &["-mgcc-isr"], &src);
+        assert!(asm.diags.is_empty(), "{}", asm.diags.render(&asm.sm, false));
+        assert_eq!(hex(&section(&asm, ".text")), expected, "{src}");
+    }
+}
+
+#[test]
+fn gcc_isr_scans_past_all_exits_and_counts_pushes_per_handler() {
+    let src = "
+start:
+    __gcc_isr 1
+    saved = __gcc_isr.n_pushed
+    __gcc_isr 2
+    reti
+    __gcc_isr 2
+    reti
+    lpm
+    __gcc_isr 0,r0
+end:
+    .word saved, (end - start) / 2
+    __gcc_isr 1
+    saved = __gcc_isr.n_pushed
+    ldi r16, __gcc_isr.n_pushed + 1
+    cli
+    sei
+    __gcc_isr 0,r0
+    .word saved
+";
+    let asm = with_options("avr5", &["-mgcc-isr"], src);
+    assert!(asm.diags.is_empty(), "{}", asm.diags.render(&asm.sm, false));
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        "0f 92 0f 90 18 95 0f 90 18 95 c8 95 01 00 06 00 01 e0 f8 94 78 94 00 00"
+    );
+    assert!(asm.relocs.is_empty());
+}
+
+#[test]
+fn gcc_isr_requires_the_option_and_well_formed_markers() {
+    assert!(errors_for("avr", "__gcc_isr 1").contains("-mgcc-isr"));
+    for src in [
+        "__gcc_isr",
+        "__gcc_isr 1",
+        "__gcc_isr 2",
+        "__gcc_isr 3",
+        "__gcc_isr 0,r16",
+        "__gcc_isr 1\n__gcc_isr 1\n__gcc_isr 0,r16",
+        "__gcc_isr 1\n__gcc_isr 0",
+        "__gcc_isr 1,r16\n__gcc_isr 0,r16",
+        "__gcc_isr 1\n__gcc_isr 2,r16\n__gcc_isr 0,r16",
+        "__gcc_isr 1\n__gcc_isr 0,r15",
+        "__gcc_isr 1\n.data\n__gcc_isr 0,r16",
+    ] {
+        let asm = with_options("avrtiny", &["-mgcc-isr"], src);
+        assert!(asm.diags.has_errors(), "{src}");
+    }
+}

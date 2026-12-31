@@ -46,6 +46,7 @@ options:
                      RISC-V: warn about unavailable or read-only CSRs (off by default)
   -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
                      addresses (default). -fPIC is also accepted
+  -mgcc-isr          AVR: synthesize interrupt prologues and epilogues
   -mn / -mN          MSP430: insert NOPs around interrupt changes (default off)
   -my / -mY          MSP430: warn about these NOPs (default on)
   -mu / -mU          MSP430: include uncertain interrupt changes (default on)
@@ -204,6 +205,14 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
         // written against `arm-none-eabi-as` or `aarch64-elf-as` passes.
         if let Some((opt, name)) = cpu_option(arg) {
             edit(&mut a.options, |o| o.with_cpu_option(opt, name));
+            i += 1;
+            continue;
+        }
+        #[cfg(feature = "avr")]
+        if let Some(flag) = arch::AvrFlag::parse(arg) {
+            edit(&mut a.options, |o| {
+                o.with_target_flag(TargetFlag::Avr(flag))
+            });
             i += 1;
             continue;
         }

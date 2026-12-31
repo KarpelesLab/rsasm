@@ -32,6 +32,8 @@ pub(crate) mod arm;
 pub(crate) mod arm_alias;
 #[cfg(feature = "avr")]
 pub(crate) mod avr;
+#[cfg(feature = "avr")]
+pub use avr::AvrFlag;
 #[cfg(feature = "retro")]
 mod classic;
 #[cfg(feature = "m68k")]
@@ -153,6 +155,9 @@ pub enum TargetFlag {
     Relax(bool),
     /// Select position-independent addressing for RISC-V or MIPS.
     Pic(bool),
+    /// Microchip AVR assembler options.
+    #[cfg(feature = "avr")]
+    Avr(AvrFlag),
     /// MSP430 memory model and device options.
     #[cfg(feature = "msp430")]
     Msp430(Msp430Flag),
@@ -168,6 +173,8 @@ impl TargetFlag {
             Self::Relax(false) => "-mno-relax",
             Self::Pic(true) => "-fpic",
             Self::Pic(false) => "-fno-pic",
+            #[cfg(feature = "avr")]
+            Self::Avr(flag) => flag.flag(),
             #[cfg(feature = "msp430")]
             Self::Msp430(flag) => flag.flag(),
             Self::CsrCheck(true) => "-mcsr-check",
@@ -312,6 +319,9 @@ pub enum Request {
     Literal(LiteralRequest),
     /// Writes out the section's literal pool here: `.ltorg`.
     FlushLiterals,
+    /// Fill the saved AVR interrupt handler's entry and exit fragments.
+    #[cfg(feature = "avr")]
+    AvrIsr(avr::isr::Expansion),
     /// Append a five-word GNU profile record to the MSP430 `.profiler` section.
     #[cfg(feature = "msp430")]
     Msp430Profile {

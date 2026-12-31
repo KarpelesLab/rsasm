@@ -71,13 +71,14 @@
 //!
 //! # Not implemented
 //!
-//! The `__gcc_isr` pseudo-instruction (`-mgcc-isr`), and the warnings GNU as
-//! gives for a skip over a two-word instruction and for operand combinations
+//! The warnings GNU as gives for a skip over a two-word instruction and
+//! for operand combinations
 //! with undefined results (`ld r26, X+`).
 
 pub mod encode;
 pub mod insn;
 pub mod isa;
+pub mod isr;
 pub mod operand;
 pub mod prop;
 pub mod reloc;
@@ -88,6 +89,34 @@ use crate::arch::{
 use crate::dwarf::{CfiTarget, DwarfTarget, Flavor, cfi};
 use crate::section::Variant;
 use isa::Mcu;
+use std::cell::RefCell;
+
+/// GNU AVR assembler options for [`crate::arch::TargetFlag::Avr`].
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[non_exhaustive]
+pub enum AvrFlag {
+    /// Enable GCC's `__gcc_isr` pseudo-instruction.
+    GccIsr,
+}
+
+impl AvrFlag {
+    /// Parse a command-line argument, returning `None` for unrelated options.
+    pub fn parse(arg: &str) -> Option<Self> {
+        match arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'))? {
+            "mgcc-isr" => Some(Self::GccIsr),
+            _ => None,
+        }
+    }
+
+    /// Canonical command-line spelling.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::GccIsr => "-mgcc-isr",
+        }
+    }
+}
+
+const GCC_ISR: u64 = 1;
 
 pub const NAMES: &[&str] = isa::FAMILIES;
 
@@ -97,7 +126,10 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
     } else {
         isa::lookup(name)?
     };
-    Some(Box::new(Avr { mcu }))
+    Some(Box::new(Avr {
+        mcu,
+        handler: RefCell::default(),
+    }))
 }
 
 /// `EF_AVR_LINKRELAX_PREPARED`: the object refers to local symbols rather
@@ -107,6 +139,7 @@ pub const EF_AVR_LINKRELAX_PREPARED: u32 = 0x80;
 /// The AVR backend, for one core.
 pub struct Avr {
     mcu: Mcu,
+    handler: RefCell<Option<isr::Block>>,
 }
 
 impl Architecture for Avr {
@@ -134,6 +167,16 @@ impl Architecture for Avr {
             used: 0,
             private: 0,
         }
+    }
+
+    fn select_flag(&self, state: &mut ArchState, flag: crate::arch::TargetFlag) -> bool {
+        let crate::arch::TargetFlag::Avr(flag) = flag else {
+            return false;
+        };
+        state.features |= match flag {
+            AvrFlag::GccIsr => GCC_ISR,
+        };
+        true
     }
 
     fn supports_syntax(&self, syntax: Syntax) -> bool {
@@ -243,7 +286,7 @@ impl Architecture for Avr {
     }
 
     fn is_mnemonic(&self, name: &str) -> bool {
-        insn::is_mnemonic(&name.to_ascii_lowercase())
+        name.eq_ignore_ascii_case("__gcc_isr") || insn::is_mnemonic(&name.to_ascii_lowercase())
     }
 
     fn layout_records(
@@ -261,6 +304,24 @@ impl Architecture for Avr {
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
         let mnemonic = cx.name(req.mnemonic).to_ascii_lowercase();
-        encode::assemble(cx, req, &mnemonic, self.mcu)
+        let mut handler = self.handler.borrow_mut();
+        if mnemonic == "__gcc_isr" {
+            return isr::marker(cx, req, self.mcu, &mut handler);
+        }
+        encode::assemble(cx, req, &mnemonic, self.mcu, handler.as_mut())
+    }
+
+    fn finish_instructions(
+        &self,
+        _state: &ArchState,
+        diags: &mut crate::diag::DiagBag,
+    ) -> Vec<(crate::section::SectionId, crate::source::Span, Vec<u8>)> {
+        if let Some(block) = self.handler.take() {
+            diags.error(
+                block.start,
+                "missing `__gcc_isr 0, reg` at the end of the interrupt handler",
+            );
+        }
+        Vec::new()
     }
 }

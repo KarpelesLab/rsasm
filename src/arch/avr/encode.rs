@@ -12,7 +12,7 @@
 use super::insn::{self, Insn};
 use super::isa::{ISA_MEGA, Mcu};
 use super::operand::{self, Expr, Operand};
-use super::reloc;
+use super::{isr, reloc};
 use crate::arch::{AsmCtx, InsnRequest};
 use crate::cursor::Cursor;
 use crate::section::{Fixup, FixupKind, Variant};
@@ -21,6 +21,7 @@ use crate::section::{Fixup, FixupKind, Variant};
 struct Enc {
     word: u32,
     words: u8,
+    registers: u32,
     fixups: Vec<Fixup>,
 }
 
@@ -56,21 +57,19 @@ fn is_register(c: u8) -> bool {
     matches!(c, b'r' | b'd' | b'w' | b'a' | b'v')
 }
 
-pub fn assemble(
+pub(super) fn assemble(
     cx: &mut AsmCtx<'_>,
     req: &InsnRequest<'_>,
     mnemonic: &str,
     mcu: Mcu,
+    handler: Option<&mut isr::Block>,
 ) -> Option<Vec<Variant>> {
     let forms = insn::forms(mnemonic);
     if forms.is_empty() {
-        let msg = if mnemonic == "__gcc_isr" {
-            // Only with `-mgcc-isr`, which rsasm does not model.
-            "the `__gcc_isr` pseudo-instruction is not supported".to_string()
-        } else {
-            format!("unknown instruction `{mnemonic}`")
-        };
-        cx.error(req.mnemonic_span, msg);
+        cx.error(
+            req.mnemonic_span,
+            format!("unknown instruction `{mnemonic}`"),
+        );
         return None;
     }
     // The first form the target has, trying them in table order.
@@ -93,6 +92,9 @@ pub fn assemble(
     let form = &forms[index];
     let mark = cx.exprs.len();
     let enc = encode(cx, req, form, &ops, mcu)?;
+    if let Some(handler) = handler {
+        handler.observe(form, enc.registers);
+    }
     dot_after(cx, mark, u64::from(form.words) * 2);
     Some(vec![enc.variant()])
 }
@@ -129,6 +131,7 @@ fn encode(
     let mut enc = Enc {
         word: form.base as u32,
         words: form.words,
+        registers: 0,
         fixups: Vec::new(),
     };
     // `r=r`: one operand, which is both.
@@ -190,7 +193,11 @@ fn operand(
     mcu: Mcu,
 ) -> Option<u16> {
     match c {
-        b'r' | b'd' | b'w' | b'a' | b'v' => operand::register(cx, op, c, mcu),
+        b'r' | b'd' | b'w' | b'a' | b'v' => {
+            let (number, field) = operand::register(cx, op, c, mcu)?;
+            enc.registers |= 1 << number;
+            Some(field)
+        }
         b'e' => operand::pointer(cx, op, mcu),
         b'z' => operand::z_pointer(cx, op, form, mcu),
         b'b' => {

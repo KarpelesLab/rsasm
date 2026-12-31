@@ -162,6 +162,8 @@ impl Architecture for Riscv {
         let (mask, enabled) = match flag {
             TargetFlag::Relax(enabled) => (RELAX, enabled),
             TargetFlag::Pic(enabled) => (PIC, enabled),
+            #[cfg(feature = "avr")]
+            TargetFlag::Avr(_) => return false,
             #[cfg(feature = "msp430")]
             TargetFlag::Msp430(_) => return false,
             TargetFlag::CsrCheck(enabled) => (isa::CSR_CHECK, enabled),

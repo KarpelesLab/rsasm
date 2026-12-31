@@ -68,12 +68,12 @@ fn register_name(name: &str, wide: bool) -> Option<u16> {
     }
 }
 
-/// A register operand for constraint `c`, returned as the field value that
-/// constraint encodes.
+/// A register operand for constraint `c`, returned as (register number, encoded
+/// field). The interrupt handler scan needs the original register number.
 ///
 /// A name that is not a register is read as a constant expression instead, as
 /// `avr_operand` does, so `add 1, 2` and `.set n, 5` / `mov r0, n` work.
-pub fn register(cx: &mut AsmCtx<'_>, op: Operand<'_>, c: u8, mcu: Mcu) -> Option<u16> {
+pub fn register(cx: &mut AsmCtx<'_>, op: Operand<'_>, c: u8, mcu: Mcu) -> Option<(u16, u16)> {
     let wide = c == b'v' || c == b'w';
     let named = op.word(cx).and_then(|n| register_name(&n, wide));
     let mut r = match named {
@@ -99,6 +99,7 @@ pub fn register(cx: &mut AsmCtx<'_>, op: Operand<'_>, c: u8, mcu: Mcu) -> Option
         );
         return None;
     }
+    let number = r;
     match c {
         b'a' => {
             if !(16..=23).contains(&r) {
@@ -138,7 +139,7 @@ pub fn register(cx: &mut AsmCtx<'_>, op: Operand<'_>, c: u8, mcu: Mcu) -> Option
         }
         _ => {}
     }
-    Some(r)
+    Some((number, r))
 }
 
 /// The `e` constraint: `X`, `Y` or `Z`, optionally with a `-` before it or a
