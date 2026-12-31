@@ -31,6 +31,7 @@ pub mod operand;
 pub mod pseudo;
 pub mod reg;
 pub mod reloc;
+mod vector;
 
 use crate::arch::{
     ArchState, Architecture, AsmCtx, CpuOption, Endian, FlatModifier, InsnRequest, Request, Syntax,
@@ -371,6 +372,7 @@ impl Architecture for Riscv {
         }
         numbered_register(name, "x", 31)
             .or_else(|| numbered_register(name, "f", 31).map(|n| 32 + n))
+            .or_else(|| numbered_register(name, "v", 31).map(|n| 96 + n))
     }
 
     fn nop_fill(&self, _state: &ArchState, len: u64) -> Vec<u8> {
@@ -395,6 +397,10 @@ impl Architecture for Riscv {
         }
         if let Some(short) = mnemonic.strip_prefix("cm.") {
             compress::macros::encode(&mut a, short, &ops)?;
+            return Some(a.finish());
+        }
+        if mnemonic.starts_with('v') {
+            vector::encode(&mut a, &mnemonic, &ops)?;
             return Some(a.finish());
         }
         match pseudo::expand(&mut a, &mnemonic, &ops) {

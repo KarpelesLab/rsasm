@@ -618,3 +618,50 @@ tv:     .dword  0
         cm.jalt 32
         cm.jalt 255
         .option pop
+
+=== Masked vector arithmetic and integer register operands
+        .option push
+        .option arch, rv64i_zve32x
+        vadd.vv v31,v3,v7
+        vadd.vx v4,v7,a0,v0.t
+        vadd.vi v4,v7,-16
+        vmerge.vim v12,v1,15,v0
+        vadc.vxm v12,v1,a3,v0
+        vmadc.vvm v0,v4,v8,v0
+        vwmacc.vv v8,v4,v2
+        vnsrl.wi v1,v1,31,v0.t
+        vredsum.vs v0,v8,v4,v0.t
+        .option pop
+
+=== Segment, fault-only-first, whole, indexed and strided transfers
+        .option push
+        .option arch, rv64gcv
+        vlseg4e32ff.v v28,(a1),v0.t
+        vsoxseg2ei16.v v0,(a0),v5,v0.t
+        vluxei64.v v5,0(a1),v8
+        vssseg3e8.v v3,(a2),a3
+        vl4re16.v v12,(a0)
+        vs8r.v v16,(a1)
+        vmv4r.v v20,v4
+        vlm.v v0,(a0)
+        .option pop
+
+=== Multi-instruction comparisons preserve inactive mask bits
+        .option push
+        .option arch, rv64gcv
+        vmsge.vx v4,v8,a1
+        vmsge.vx v8,v12,a2,v0.t
+        vmsgeu.vx v0,v8,a1,v0.t,v12
+        vmsgeu.vx v4,v8,a1,v0.t,v12
+        .option pop
+
+=== Additional vector extension words
+        .option push
+        .option arch, rv64gcv_zvbb_zvbc_zvfbfwma_zvfbfmin
+        vbrev8.v v3,v4,v0.t
+        vror.vi v3,v4,63
+        vwsll.vi v4,v1,31,v0.t
+        vclmulh.vx v3,v4,a1
+        vfncvtbf16.f.f.w v3,v4
+        vfwmaccbf16.vf v3,fa0,v8
+        .option pop

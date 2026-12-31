@@ -45,6 +45,10 @@ and checked against it.
   extension form with GNU as and checks the register and immediate fields.
   `upstream` additionally compares these forms, alternative extension
   names, aliases and atomic ordering suffixes with the built rsasm.
+- `riscv-vector.py` reads the fixed vector encodings, operand fields and
+  extension classes from binutils 2.47. Use `upstream` with a RISC-V
+  build to compare the GNU vector and Zv tests on both widths. The
+  tests with 64-bit vector indices apply to RV64 only, as V 1.0 requires.
 - `riscv-csr.py` extracts control and status register names, numbers,
   aliases and availability rules from binutils' `include/opcode/riscv-opc.h`.
   Use `upstream` to compare every named register with GNU as on both widths.

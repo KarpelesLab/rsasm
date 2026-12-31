@@ -33,6 +33,7 @@ The versions and profiles follow binutils 2.47's default ISA specification.
 | M, Zmmul | Zmmul enables multiplication. M also enables division and remainder. |
 | A, Zaamo, Zalrsc | A includes atomic memory operations and load-reserved/store-conditional. The two subsets work independently. |
 | F, D | D implies F. F implies Zicsr. |
+| V | Vector extension 1.0, including Zve64d and Zvl128b. |
 | C, Zca | Zca enables integer compression. C additionally enables Zcd with D and Zcf with F on RV32. |
 | Zcd, Zcf | Compressed floating-point loads and stores. Zcf requires RV32. |
 | Zicsr, Zifencei | CSR instructions and `fence.i` respectively. I before 2.1 includes both. |
@@ -41,9 +42,9 @@ The versions and profiles follow binutils 2.47's default ISA specification.
 The ISA parser also recognizes standard extension names and the RVI20,
 RVA20, RVA22, RVA23 and RVB23 profiles listed in
 [the generated table](../src/arch/riscv/isa_data.rs). For example,
-`rva23u64` enables the scalar subsets required by its vector extension.
-Some instruction families in the profiles, including V and Q operations,
-still lack encoders. Custom vendor extensions are unsupported. Use
+`rva23u64` enables V and its scalar dependencies.
+Some instruction families, including Q, still lack encoders.
+Custom vendor extensions are unsupported. Use
 lowercase letters, underscores between multi-letter extensions and
 `major` or `majorpminor` for an explicit version.
 
@@ -68,6 +69,43 @@ use a single instruction when available. Otherwise they expand to shifts.
 Zilsd register pairs, RV32 `amocas.d` and RV64 `amocas.q` require even
 register numbers. The byte and halfword forms of compare-and-swap require
 both Zabha and Zacas.
+
+## Vector instructions
+
+Use `rv64gcv` or `rv32gcv` for V 1.0. The embedded subsets also work on
+their own. Zve32x provides integer vector instructions, Zve32f adds vector
+floating point and Zve64x adds 64-bit element transfers. Zve64f and
+Zve64d combine these capabilities. Both RV32 and RV64 accept 64-bit
+data transfers with Zve64x. A 64-bit index requires RV64.
+
+```asm
+.option push
+.option arch, +v
+vsetvli t0, a2, e32, m1, ta, ma
+vle32.v v4, (a0)
+vmslt.vi v0, v4, 0
+vneg.v v4, v4, v0.t
+vse32.v v4, (a1)
+.option pop
+```
+
+- `vsetvli` and `vsetivli` accept a numeric vtype or symbolic fields in
+  SEW, LMUL, tail policy, mask policy order. Omitted fields use the GNU
+  defaults `e8,m1,tu,mu`. The immediate AVL in `vsetivli` is 0 through 31.
+- Use `v0` through `v31` for vector operands. The final `v0.t` enables
+  masking. Carry and merge instructions take a bare `v0` instead.
+  A masked `vmsge.vx` or `vmsgeu.vx` can take a temporary register after
+  `v0.t`. It must differ from both the destination and v0, and is required
+  if the destination is v0.
+- Unit-stride, strided, indexed, segment, fault-only-first and whole-register
+  memory operations use `(reg)` or `0(reg)`. The assembler checks whole-group
+  alignment, segment bounds and overlaps that can be determined without
+  executing the program. It cannot infer the current SEW, LMUL or VLEN
+  from surrounding instructions.
+- Additional extensions include Zvbb, Zvbc, Zvkb, the Zvkn and Zvks
+  families, Zvkg, Zvfbfmin and Zvfbfwma. The
+  [encoding table](../src/arch/riscv/vector/table.rs) lists the extension
+  choices for each mnemonic, including GNU 2.47 dot-product forms.
 
 ## Control and status registers
 

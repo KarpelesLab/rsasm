@@ -28,8 +28,9 @@ and the relevant format guide before using compiler-generated input.
 ## RISC-V, TLS and MIPS
 
 - [RISC-V ISA profiles](riscv.md) describe more extensions than rsasm
-  can encode. For instance, V enables its scalar dependencies but vector
-  mnemonics are still unsupported. ISA changes must keep the target width.
+  can encode. ISA changes must keep the target width. Vector register
+  groups depend on runtime SEW and LMUL. rsasm checks only constraints
+  implied by the instruction itself.
 - thread-local storage on the other targets: the symbols and sections are
   right everywhere, and every target with a thread-local model reads the
   access-model operands. SPARC's data operators — `%r_disp32()`, `%r_plt32()`
