@@ -146,3 +146,68 @@ fn riscv_csr_checks_are_opt_in_warnings() {
     assert!(!check(&["--mcsr-check", "-mno-csr-check"]));
     std::fs::remove_file(src).unwrap();
 }
+
+#[cfg(any(feature = "x86", feature = "sparc", feature = "avr"))]
+fn pipe(args: &[&str], source: &[u8]) -> std::process::Output {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rsasm"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(source).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn standard_streams_preserve_binary_bytes_and_separate_errors() {
+    let o = pipe(
+        &["-a", "x86-64", "-f", "bin", "-o", "-", "--", "-"],
+        b"mov $42,%eax\nret\n",
+    );
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(o.stdout, [0xb8, 42, 0, 0, 0, 0xc3]);
+    assert!(o.stderr.is_empty());
+    let o = pipe(&["-a", "x86-64", "-f", "bin", "--hex", "-"], b".byte 0,255");
+    assert_eq!(o.stdout, b"00 ff\n");
+    let o = pipe(&["-a", "x86-64", "-o", "-", "-"], b"invalid_instruction");
+    assert!(!o.status.success());
+    assert!(o.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("<stdin>"));
+    let o = pipe(&["-a", "x86-64", "-", "-"], b"");
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("only be read once"));
+}
+
+#[cfg(feature = "sparc")]
+#[test]
+fn sparc_memory_models_set_the_elf_header_through_the_driver() {
+    for (arg, flags) in [("-TSO", 0), ("--PSO", 1), ("-RMO", 2)] {
+        let o = pipe(&["-a", "sparcv9", "--RMO", arg, "-o", "-", "-"], b"nop");
+        assert!(o.status.success(), "{o:?}");
+        assert_eq!(&o.stdout[48..52], &[0, 0, 0, flags]);
+    }
+    assert!(
+        !pipe(&["-a", "sparc", "-PSO", "-o", "-", "-"], b"nop")
+            .status
+            .success()
+    );
+}
+
+#[cfg(feature = "avr")]
+#[test]
+fn avrasm_command_line_defines_substitute_tokens() {
+    let o = pipe(
+        &[
+            "-a", "avr", "-d", "avrasm2", "-D", "dest=r16", "-D", "n=42", "-f", "bin", "-o", "-",
+            "-",
+        ],
+        b"ldi dest,n",
+    );
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(o.stdout, [0x0a, 0xe2]);
+}

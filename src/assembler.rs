@@ -1148,6 +1148,18 @@ impl Assembler {
         Ok(())
     }
 
+    /// Reads UTF-8 source from a stream, retaining `name` for diagnostics,
+    /// debug information and relative include paths.
+    pub fn assemble_reader(
+        &mut self,
+        name: &str,
+        reader: impl std::io::Read,
+    ) -> std::io::Result<()> {
+        let file = self.sm.add(name, std::io::read_to_string(reader)?);
+        self.assemble_source(file);
+        Ok(())
+    }
+
     /// Assembles `src` as a source file called `name`; the first file
     /// assembled is the one `-g` describes.
     pub fn assemble_str(&mut self, name: &str, src: &str) {

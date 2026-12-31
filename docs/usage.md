@@ -27,6 +27,20 @@ Override the ABI with `-mabi=32`, `-mabi=n32` or `-mabi=64` (also `-32`,
 `-f elf32` is the matching format. See [MIPS](mips.md) for ISA options,
 register names and floating-point modes.
 
+## Shell pipelines
+
+Use `-` for one input and `-o -` for binary output on standard output.
+Inputs share symbols and are assembled in command-line order. Diagnostics
+go to standard error. Add `--hex` for a printable byte dump. Put `--` before
+paths that start with a dash.
+
+```sh
+printf 'mov $42, %%eax\nret\n' | rsasm -a x86-64 -f bin -o - - | od -An -tx1
+```
+
+This prints `b8 2a 00 00 00 c3`. In Rust, pass a reader to
+`Assembler::assemble_reader` with a source name for diagnostics and includes.
+
 ## Output
 
 | Format | Result | Guide |
@@ -65,7 +79,9 @@ an initial `ORG` set that address separately for each section.
 rsasm [options] <input.s>...
 
 options:
-  -o <file>          write output to <file> (default: a.out)
+  -                  read one source file from standard input
+  --                 treat all following arguments as input paths
+  -o <file>          write output to <file> (default: a.out), or - for stdout
   -a, --arch <name>  target architecture (default: the host, if supported),
                      or a target triple: `x86_64-apple-macos` also picks
                      Mach-O output, `x86_64-pc-windows-msvc` PE/COFF.

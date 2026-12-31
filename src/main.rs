@@ -5,7 +5,7 @@ use rsasm::assembler::{Assembler, DebugCompression, ImplicitIt, Options};
 use rsasm::lexer::Dialect;
 use rsasm::output::{self, Format};
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
@@ -14,7 +14,9 @@ rsasm - a multi-syntax, multi-architecture assembler
 usage: rsasm [options] <input.s>...
 
 options:
-  -o <file>          write output to <file> (default: a.out)
+  -                  read one source file from standard input
+  --                 treat all following arguments as input paths
+  -o <file>          write output to <file> (default: a.out), or - for stdout
   -a, --arch <name>  target architecture (default: the host, if supported),
                      or a target triple: `x86_64-apple-macos` also picks
                      Mach-O output, `x86_64-pc-windows-msvc` PE/COFF.
@@ -236,6 +238,10 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
     };
     while i < args.len() {
         let arg = args[i].as_str();
+        if arg == "--" {
+            a.inputs.extend(args[i + 1..].iter().map(PathBuf::from));
+            break;
+        }
         // GNU as's spellings for what the target is: what a build system
         // written against `arm-none-eabi-as` or `aarch64-elf-as` passes.
         if let Some((opt, name)) = cpu_option(arg) {
@@ -433,6 +439,14 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
     if a.inputs.is_empty() {
         return Err("no input files".into());
     }
+    if a.inputs
+        .iter()
+        .filter(|p| p.as_path() == Path::new("-"))
+        .nth(1)
+        .is_some()
+    {
+        return Err("standard input can only be read once".into());
+    }
     // A target triple names the architecture first and the object format
     // with the rest of it: `arm64-apple-macos` is arm64 in a Mach-O object,
     // `x86_64-pc-windows-msvc` x86-64 in a COFF one.
@@ -615,7 +629,10 @@ fn run(args: Args) -> Result<ExitCode, String> {
     }
 
     for input in &args.inputs {
-        if let Err(e) = asm.assemble_path(input) {
+        if input == Path::new("-") {
+            asm.assemble_reader("<stdin>", io::stdin().lock())
+                .map_err(|e| format!("cannot read standard input: {e}"))?;
+        } else if let Err(e) = asm.assemble_path(input) {
             return Err(format!("cannot read `{}`: {e}", input.display()));
         }
     }
@@ -658,9 +675,9 @@ fn run(args: Args) -> Result<ExitCode, String> {
         bytes = link_image(&args, &asm, bytes)?;
     }
 
-    if args.hex {
+    if args.hex || args.output == Path::new("-") {
         let mut out = io::BufWriter::new(io::stdout().lock());
-        let result = if args.format == Format::IntelHex {
+        let result = if !args.hex || args.format == Format::IntelHex {
             out.write_all(&bytes)
         } else {
             hex_dump(&mut out, &bytes)
