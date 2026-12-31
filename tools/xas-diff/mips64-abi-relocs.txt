@@ -1,0 +1,15 @@
+=== default floating-point ABI
+        .abicalls
+
+=== soft float
+        .module softfloat
+        .abicalls
+
+=== single precision
+        .module singlefloat
+        .abicalls
+
+=== user supplied ABI and a second tag
+        .gnu_attribute 4, 3
+        .gnu_attribute 8, 1
+        .abicalls

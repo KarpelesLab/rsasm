@@ -123,6 +123,8 @@ m68k-54455|54455|gas|m68k-elf-as -mcpu=54455|elf:.text
 m68k-54455-mot|54455|motorola|m68k-elf-as --mri -mcpu=54455|elf:.text
 m68k-5208|5208|gas|m68k-elf-as -mcpu=5208|elf:.text
 m68k-5208-mot|5208|motorola|m68k-elf-as --mri -mcpu=5208|elf:.text
+mips-abi|mips|gas|mips64-elf-as -32 -march=mips32|elf:.text
+mips64-abi|mips64el|gas|mips64-elf-as -64 -EL -march=mips64|elf:.text
 v850|v850|gas|v850-elf-as|elf:.text
 rh850|rh850|gas|v850-elf-as -mv850e3v5|elf:.text
 rl78|rl78|gas|rl78-elf-as|elf:.text
@@ -308,6 +310,10 @@ compare_object() { # key arch dialect cmd name source
   # from the relocations, so they are blanked before the comparison.
   case "$1" in
     arm | thumb | aarch64) full=--full ;;
+    # mc-diff checks the register masks against LLVM, which marks
+    # these sections allocated. Check the ABI tags against GNU as.
+    mips-abi) full="--ignore .reginfo" ;;
+    mips64-abi) full="--ignore .MIPS.options" ;;
     avr*) full="--zero-relocated .avr.prop=4" ;;
   esac
   d=$(mktemp -d) || exit 1

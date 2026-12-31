@@ -1947,7 +1947,7 @@ impl Assembler {
     /// `.gnu_attribute <tag>, <value>`: one of the object's vendor-neutral
     /// build attributes, which on PowerPC is where the floating-point and
     /// vector ABIs a linker refuses to mix are recorded. Every ELF target
-    /// has the directive and none writes these tags of its own accord.
+    /// has the directive. MIPS also derives tag 4 from the selected ABI.
     ///
     /// They land beside the processor's where the target has a
     /// build-attributes section of its own, as they do in GNU as for ARM and
@@ -1991,6 +1991,20 @@ impl Assembler {
             }
         };
         cur.advance();
+        // MIPS repeats its floating-point ABI tag in .MIPS.abiflags.
+        #[cfg(feature = "mips")]
+        if self.arch.elf_machine() == 8 && tag == 4 {
+            match value {
+                crate::arch::AttrValue::Int(n) if n <= u64::from(u8::MAX) => {
+                    crate::arch::mips::abi::set_fp_abi(&mut self.arch_state, n as u8);
+                }
+                _ => self.diags.error(
+                    tok.span,
+                    "MIPS floating-point ABI tag 4 requires a byte value",
+                ),
+            }
+            return true;
+        }
         self.attr_overrides
             .retain(|&(v, t, _)| (v, t) != ("gnu", tag as u32));
         self.attr_overrides.push(("gnu", tag as u32, value));

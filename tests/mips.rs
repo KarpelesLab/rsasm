@@ -1136,8 +1136,45 @@ fn module_changes_the_abi_flags() {
     }
 }
 
-/// `.set noreorder` is the only thing in a source that changes the header:
-/// both references record it as `EF_MIPS_NOREORDER`.
+#[test]
+fn gnu_fp_abi_tracks_the_module_and_user_overrides() {
+    for (arch, src, fp) in [
+        ("mips", "nop", 1),
+        ("mips64el", ".module singlefloat", 2),
+        ("mipsn32", ".module softfloat", 3),
+        ("mips", ".module fp=xx", 5),
+        ("mips", ".module fp=64", 6),
+        ("mipsel", ".module fp=64\n.module nooddspreg", 7),
+        ("mips64", ".gnu_attribute 4, 3", 3),
+        ("mipsn32el", ".gnu_attribute 4, 3\n.gnu_attribute 4, 2", 2),
+    ] {
+        let asm = assemble_for(arch, src);
+        assert!(!asm.diags().has_errors(), "{arch} {src}");
+        assert_eq!(section(&asm, ".MIPS.abiflags")[7], fp);
+        let tags = section(&asm, ".gnu.attributes");
+        assert_eq!(&tags[5..10], b"gnu\0\x01");
+        assert_eq!(&tags[14..], &[4, fp]);
+    }
+    let asm = assemble_for("mipsel", ".gnu_attribute 8, 1\n.gnu_attribute 4, 3");
+    assert_eq!(
+        hex(&section(&asm, ".gnu.attributes")),
+        "41 11 00 00 00 67 6e 75 00 01 09 00 00 00 04 03 08 01"
+    );
+    let asm = assemble_for("mips", ".gnu_attribute 4, 0");
+    assert_eq!(section(&asm, ".MIPS.abiflags")[7], 0);
+    assert!(
+        !asm.attribute_sections()
+            .iter()
+            .any(|s| s.name == ".gnu.attributes")
+    );
+    for source in [".gnu_attribute 4, 256", ".gnu_attribute 4, \"soft\""] {
+        assert!(errors_for("mips", source).contains("byte value"));
+    }
+    assert!(errors_for("mips64", ".module fp=xx").contains("o32"));
+    assert!(try_text_for("mips", ".module fp=xx garbage").is_err());
+}
+
+/// Both references record `.set noreorder` as `EF_MIPS_NOREORDER`.
 #[test]
 fn noreorder_is_recorded_in_the_header() {
     for (src, want) in [

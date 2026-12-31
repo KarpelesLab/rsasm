@@ -40,8 +40,7 @@ and the relevant format guide before using compiler-generated input.
   refused as llvm-mc refuses it; Mach-O has a descriptor for each variable
   instead (see [Mach-O objects](macho.md)), and PE/COFF's own idea of
   the same thing is not there
-- MIPS: the `.gnu.attributes` recording the floating-point ABI that GNU as
-  writes and llvm-mc, the reference here, does not; the `.module` options
+- MIPS: the `.module` options
   that would change which instructions are accepted (the ISA names, the
   application-specific extensions), where the ones that only describe the
   floating-point unit are there. Five spellings GNU as takes are refused with

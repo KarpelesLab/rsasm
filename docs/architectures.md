@@ -41,7 +41,7 @@ for the ISA and ABI checks and [limitations](limitations.md) for known gaps.
 | ARM A32 / Thumb, with VFPv4, NEON and [ARMv8 extensions](#armv8-extensions) | `arm` `thumb` | llvm-mc, GNU as | 3252 |
 | [RISC-V RV32/RV64 I/E, M, A, F, D, C, B and scalar extensions](riscv.md) | `riscv32` `riscv64` | llvm-mc | 596 |
 | PowerPC 32-bit big-endian and 64-bit in both byte orders, with AltiVec, VSX, decimal floating point, [POWER8–10 system instructions, MMA and VSX AES](verification.md#powerpc) | `powerpc` `powerpc64` `powerpc64le` | llvm-mc, GNU as | 13008 |
-| MIPS 32/64, both endians | `mips` `mipsel` `mipsn32` `mipsn32el` `mips64` `mips64el` | llvm-mc | 897 |
+| MIPS 32/64, both endians | `mips` `mipsel` `mipsn32` `mipsn32el` `mips64` `mips64el` | llvm-mc, GNU as | 908 |
 | SPARC V8 / V9 | `sparc` `sparcv9` | llvm-mc | 344 |
 | m68k: 68000–68060, CPU32, 68881/68882, 68851, ColdFire, GNU and Motorola syntax | `m68k` `68000` … `68060` `cpu32` `5475` … | GNU as, vasm | 3791 |
 | SuperH SH-1 to SH-4A, both endians | `sh` `shl` | GNU as | 1285 |
@@ -322,6 +322,11 @@ form by form and in random whole programs as well.
 
 ## Target metadata and relaxation
 
+- MIPS writes the floating-point ABI to `.MIPS.abiflags` and GNU
+  attribute 4. The `.module` options include `fp=32`, `fp=64`, `fp=xx`,
+  `softfloat`, `hardfloat`, `singlefloat`, `doublefloat`, `oddspreg` and
+  `nooddspreg`. An explicit `.gnu_attribute 4, value` overrides the ABI
+  byte in both places. A zero value suppresses the GNU tag.
 - the sections a reference writes into every object of its own accord, which
   say what a linker and a loader may do with it: ARM's `.ARM.attributes`,
   RISC-V's `.riscv.attributes` (the ISA string, and `.attribute` to change
@@ -398,8 +403,9 @@ The following conventions matter when comparing object files.
   `.ARM.attributes` is GNU as's, which llvm-mc does not write at all unless
   the source asks for one, and MIPS's `.reginfo` and `.MIPS.abiflags` are
   llvm-mc's: GNU as writes the same `.MIPS.abiflags`, a `.reginfo` without
-  `SHF_ALLOC`, and beside them a `.pdr` and a `.gnu.attributes` that rsasm
-  writes neither of. The two also work the register masks out differently
+  `SHF_ALLOC` and an extra floating-point tag in `.gnu.attributes`.
+  The MIPS tests in `tools/xas-diff` check that tag against GNU as.
+  The two assemblers also work the register masks out differently
   where the floating-point file is 32 bits wide and a double therefore fills
   a register pair: llvm-mc counts the pair for each operand that holds a
   double, and GNU as counts it for every floating-point operand of any

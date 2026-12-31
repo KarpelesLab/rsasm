@@ -1,0 +1,28 @@
+=== default floating-point ABI
+        .abicalls
+
+=== soft float
+        .module softfloat
+        .abicalls
+
+=== single precision
+        .module singlefloat
+        .abicalls
+
+=== the FPXX calling convention
+        .module fp=xx
+        .abicalls
+
+=== odd registers under FPXX
+        .module fp=xx
+        .module oddspreg
+        .abicalls
+
+=== user supplied ABI and a second tag
+        .gnu_attribute 4, 3
+        .gnu_attribute 8, 1
+        .abicalls
+
+=== explicitly neutral floating-point ABI
+        .gnu_attribute 4, 0
+        .abicalls

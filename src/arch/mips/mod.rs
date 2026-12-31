@@ -55,6 +55,9 @@ pub(crate) const FEATURE_NO_ODD_SPREG: u64 = 8;
 /// directives on; see [`gp`].
 pub(crate) const FEATURE_PIC: u64 = 16;
 const FEATURE_NOAT: u64 = 32;
+const FEATURE_FPXX: u64 = 64;
+const FEATURE_SINGLE_FLOAT: u64 = 128;
+// Bits 8..16 store an explicit Tag_GNU_MIPS_ABI_FP, see `abi`.
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Abi {
@@ -411,10 +414,17 @@ impl Mips {
         // `fp=32` lexes as `fp`, `=`, `32`.
         if word == "fp" && cur.peek().is_punct(crate::lexer::Punct::Eq) {
             cur.advance();
-            if let crate::lexer::TokKind::Int(v) = cur.peek().kind {
-                cur.advance();
-                word = format!("fp={v}");
+            match cur.peek().kind {
+                crate::lexer::TokKind::Int(v) => word = format!("fp={v}"),
+                crate::lexer::TokKind::Ident(id) => {
+                    word = format!("fp={}", cx.name(id).to_ascii_lowercase())
+                }
+                _ => {
+                    cx.error(cur.peek().span, "expected fp=32, fp=64 or fp=xx");
+                    return;
+                }
             }
+            cur.advance();
         }
         let wide = self.abi != Abi::O32;
         match word.as_str() {
@@ -425,8 +435,18 @@ impl Mips {
                 tok.span,
                 "`.module fp=32` is not allowed on a 64-bit MIPS target",
             ),
-            "fp=32" => cx.state.features &= !FEATURE_FP64,
-            "fp=64" => cx.state.features |= FEATURE_FP64,
+            "fp=32" => cx.state.features &= !(FEATURE_FP64 | FEATURE_FPXX),
+            "fp=64" => {
+                cx.state.features &= !FEATURE_FPXX;
+                cx.state.features |= FEATURE_FP64;
+            }
+            "fp=xx" if wide => cx.error(tok.span, "`.module fp=xx` requires the o32 ABI"),
+            "fp=xx" => {
+                cx.state.features &= !FEATURE_FP64;
+                cx.state.features |= FEATURE_FPXX | FEATURE_NO_ODD_SPREG;
+            }
+            "singlefloat" => cx.state.features |= FEATURE_SINGLE_FLOAT,
+            "doublefloat" => cx.state.features &= !FEATURE_SINGLE_FLOAT,
             "softfloat" => cx.state.features |= FEATURE_SOFTFLOAT,
             "hardfloat" => cx.state.features &= !FEATURE_SOFTFLOAT,
             "oddspreg" if wide => {}
@@ -436,15 +456,7 @@ impl Mips {
             ),
             "oddspreg" => cx.state.features &= !FEATURE_NO_ODD_SPREG,
             "nooddspreg" => cx.state.features |= FEATURE_NO_ODD_SPREG,
-            _ => cx.error(
-                tok.span,
-                format!(
-                    "`.module {word}` is not an option rsasm understands: it takes \
-                     `fp=32`, `fp=64`, `softfloat`, `hardfloat`, `oddspreg` and \
-                     `nooddspreg`, which are what `.MIPS.abiflags` records"
-                ),
-            ),
+            _ => cx.error(tok.span, format!("unknown MIPS module option `{word}`")),
         }
-        cur.set_pos(cur.all().len());
     }
 }

@@ -1990,8 +1990,9 @@ impl Assembler {
         if !self.attr_overrides.iter().any(|&(v, _, _)| v == "gnu") {
             return sections;
         }
-        // Apart from large-model MSP430, the directive introduces the
-        // vendor-neutral tags. GNU as puts them beside the processor's
+        // A backend can supply its own GNU tags, as MIPS does. Otherwise
+        // `.gnu_attribute` creates the vendor subsection on demand.
+        // GNU as puts them beside the processor's
         // where the target has a build-attributes section — ARM's and
         // RISC-V's hold an `aeabi` or `riscv` vendor section and then a
         // `gnu` one — and in a `.gnu.attributes` of its own where it has

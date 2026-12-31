@@ -155,6 +155,8 @@ compare_object() { # arch, rsasm_arch, triple, flags, header, name, source
   r=$?
   case "$arch" in
     arm | thumb) set -- --ignore .ARM.attributes ;;
+    # llvm-mc omits GNU floating-point attributes. xas-diff checks them.
+    mips*) set -- --ignore .gnu.attributes ;;
     riscv32 | riscv64) set -- --ignore-reloc R_RISCV_RELAX ;;
     *) set -- ;;
   esac

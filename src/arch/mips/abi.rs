@@ -6,8 +6,8 @@
 //! along with the rest of the object (see docs/verification.md). GNU as writes `.MIPS.abiflags` identically, and a
 //! `.reginfo` whose `sh_flags` leave out `SHF_ALLOC` and whose masks it
 //! works out almost the same way; the one place the two differ is below. It
-//! also writes an empty `.pdr` and a `.gnu.attributes` recording the
-//! floating-point ABI, neither of which llvm-mc nor rsasm writes.
+//! also records the floating-point ABI in `.gnu.attributes`. rsasm writes
+//! that tag too and checks it against GNU as in `tools/xas-diff`.
 //!
 //! # The register masks
 //!
@@ -62,7 +62,14 @@
 
 use super::Abi;
 use super::reg::{Reg, RegClass};
-use crate::arch::{ArchState, AttrBody, AttrSection, Endian};
+use crate::arch::{ArchState, AttrBody, AttrSection, AttrValue, Endian};
+
+/// Tag_GNU_MIPS_ABI_FP also goes in Elf_MIPS_ABIFlags_v0.fp_abi. Store
+/// one plus the tag value, reserving zero for the module default.
+const FP_OVERRIDE: u64 = 0x1ff << 8;
+pub(crate) fn set_fp_abi(state: &mut ArchState, value: u8) {
+    state.features = (state.features & !FP_OVERRIDE) | ((u64::from(value) + 1) << 8);
+}
 
 /// `SHT_MIPS_REGINFO`.
 const SHT_MIPS_REGINFO: u32 = 0x7000_0006;
@@ -153,7 +160,7 @@ impl Buf {
     }
 }
 
-/// The two sections, in the order llvm-mc writes them.
+/// The register masks and ABI flags, then GNU floating-point attributes.
 pub(super) fn sections(abi: Abi, endian: Endian, state: &ArchState) -> Vec<AttrSection> {
     let mut b = Buf {
         bytes: Vec::new(),
@@ -213,14 +220,19 @@ pub(super) fn sections(abi: Abi, endian: Endian, state: &ArchState) -> Vec<AttrS
         (false, false) => 1,
         (false, true) => 2,
     };
-    // `fp_abi` is what the file's calling convention needs of it:
-    // `SOFT` (3), `64` (6) or `64A` (7) where it gave up the odd
-    // single-precision registers, and `DOUBLE` (1) otherwise.
-    let fp_abi = match (soft, fp64 && !wide, odd_spreg) {
-        (true, _, _) => 3,
-        (false, true, true) => 6,
-        (false, true, false) => 7,
-        _ => 1,
+    let explicit = (state.features & FP_OVERRIDE) >> 8;
+    let fp_abi = if explicit != 0 {
+        (explicit - 1) as u8
+    } else if soft {
+        3 // SOFT
+    } else if state.features & super::FEATURE_SINGLE_FLOAT != 0 {
+        2 // SINGLE
+    } else if state.features & super::FEATURE_FPXX != 0 {
+        5 // FPXX
+    } else if fp64 && !wide {
+        if odd_spreg { 6 } else { 7 } // FP64 or FP64A
+    } else {
+        1 // DOUBLE
     };
     b.u16(0); // version
     b.u8(if wide { 64 } else { 32 }); // isa_level
@@ -241,5 +253,13 @@ pub(super) fn sections(abi: Abi, endian: Endian, state: &ArchState) -> Vec<AttrS
         entsize: 24,
         body: AttrBody::Bytes(b.bytes),
     };
-    vec![reginfo, abiflags]
+    let mut sections = vec![reginfo, abiflags];
+    if fp_abi != 0 {
+        sections.push(AttrSection::attributes(
+            ".gnu.attributes",
+            "gnu",
+            vec![(4, AttrValue::Int(u64::from(fp_abi)))],
+        ));
+    }
+    sections
 }
