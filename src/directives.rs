@@ -523,7 +523,19 @@ impl Assembler {
         if aligned && self.arch.aligns_data() {
             self.align_data(size as u64, span);
         }
+        // Literal lists are common in compiler output and generated tables.
+        // An expression that mentions the location counter needs a label at
+        // each value. Pending line rows and NOBITS also need the full path.
+        let plain = self.here_sym.is_none()
+            && !self.dwarf.line.pending
+            && self.section(self.cur).kind != SectionKind::Nobits;
         loop {
+            if plain
+                && matches!(cur.peek().kind, TokKind::Int(_))
+                && self.data_literals(cur, size, span)
+            {
+                return true;
+            }
             let mark = self.exprs.len();
             let Some(e) = self.parse_data_expr(cur, directive) else {
                 return true;
@@ -544,6 +556,58 @@ impl Assembler {
             }
         }
         true
+    }
+
+    /// Consume a run of single-token integers. On any other expression
+    /// or a range error, let the usual parser resume at that item. A final
+    /// comma needs another value, even if the cursor is now at end of line.
+    fn data_literals(&mut self, cur: &mut Cursor<'_>, size: u8, span: Span) -> bool {
+        let kind = self.data_field(size);
+        let endian = self.arch.endian();
+        let width = usize::from(size);
+        let take = |cur: &mut Cursor<'_>| {
+            let [t, rest @ ..] = cur.rest() else {
+                return None;
+            };
+            let TokKind::Int(v) = t.kind else { return None };
+            if rest.first().is_some_and(|t| !t.is_punct(Punct::Comma))
+                || !kind.fits(i128::from(v as i64))
+            {
+                return None;
+            }
+            cur.advance();
+            Some(v)
+        };
+        let Some(mut value) = take(cur) else {
+            return false;
+        };
+        let bytes = &mut self.cur_section().data_run(span).bytes;
+        loop {
+            match endian {
+                crate::arch::Endian::Little => {
+                    bytes.extend_from_slice(&value.to_le_bytes()[..width])
+                }
+                crate::arch::Endian::Big => {
+                    bytes.extend_from_slice(&value.to_be_bytes()[8 - width..])
+                }
+            }
+            if cur.eat_punct(Punct::Comma).is_none() {
+                return true;
+            }
+            let Some(next) = take(cur) else { return false };
+            value = next;
+        }
+    }
+
+    fn data_field(&self, size: u8) -> crate::section::FixupKind {
+        if size == 1
+            && self.options.dialect == Dialect::EightBit
+            && self.arch.intel_word_operators()
+        {
+            crate::section::FixupKind::intel_byte()
+        } else {
+            crate::section::FixupKind::data(size)
+        }
     }
 
     /// One value of a data directive. On a target whose relocation modifiers
@@ -674,14 +738,7 @@ impl Assembler {
         self.bind_here_to_item(e);
         let mut reloc = self.arch.data_reloc(size, false).unwrap_or(0);
         let mut field_offset = 0;
-        let mut kind = if size == 1
-            && self.options.dialect == Dialect::EightBit
-            && self.arch.intel_word_operators()
-        {
-            crate::section::FixupKind::intel_byte()
-        } else {
-            crate::section::FixupKind::data(size)
-        };
+        let mut kind = self.data_field(size);
         // A modifier the target does not recognise used to fall back to the
         // plain data relocation, so `.long foo@got` quietly became an
         // absolute reference to `foo`. That is a different program, so it is
@@ -808,11 +865,12 @@ impl Assembler {
                 self.diags.error(espan, msg);
                 return;
             }
-            let mut bytes = vec![0; size as usize];
-            let offset = usize::from(field_offset);
+            let endian = self.arch.endian();
+            let bytes = &mut self.cur_section().data_run(span).bytes;
+            let offset = bytes.len() + usize::from(field_offset);
+            bytes.resize(bytes.len() + usize::from(size), 0);
             let field = &mut bytes[offset..offset + usize::from(kind.size)];
-            kind.write(self.arch.endian(), field, v);
-            self.cur_section().emit_bytes(&bytes, span);
+            kind.write(endian, field, v);
             return;
         }
         let kind = kind.with_reloc(reloc);
