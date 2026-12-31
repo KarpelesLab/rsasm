@@ -82,6 +82,7 @@ impl Assembler {
         }
         self.report_undefined_locals();
         self.check_cc_bare_labels();
+        self.check_cc_vectors();
         // The CodeView string table is placed where `.cv_stringtable` asked
         // for it and filled in here, since a `.cv_string` after that
         // directive still enters it.

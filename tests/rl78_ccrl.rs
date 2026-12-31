@@ -365,7 +365,6 @@ fn what_elf_cannot_carry_is_refused_with_a_reason() {
     fails(" .BSEG\n", "bit symbols");
     fails("F .DBIT\n", "bit symbols");
     fails(" .EXTBIT F\n", "bit symbols");
-    fails("_f .VECTOR 8\n", "vector table");
     fails(" .BZ !L\n", "compiler output");
     fails(" $MIRROR X\n", "mirror area");
     fails(" .EXITMA\n", "`.EXITMA` is not supported");
@@ -523,4 +522,38 @@ fn malformed_lines_never_panic() {
     for src in BAD {
         let _ = ccrl(src);
     }
+}
+
+#[test]
+fn vector_registers_even_addresses_and_keeps_the_handler_label_free() {
+    // CC-RL §5.2.6. With .text at 0x8000, rl78-elf-ld produces 01 80
+    // in each section, including the pointer's top bit.
+    let src = "
+ADDR .SET 0x00020
+ .REPT 5
+_intfunc .VECTOR ADDR
+ADDR .SET ADDR + 2
+ .ENDM
+ .SECTION .text, TEXT
+ NOP
+_intfunc:
+ RETI
+";
+    assert_eq!(ccrl(src).unwrap(), "00 61 fc");
+    let a = assemble_dialect("rl78", CcRl, src);
+    assert_eq!(a.relocs.len(), 5);
+    for (r, n) in a.relocs.iter().zip((0x20..=0x28).step_by(2)) {
+        let s = a.section(r.section);
+        assert_eq!(a.interner.get(s.name), format!(".vect{n:X}"));
+        assert_eq!((s.size, s.align), (2, 2));
+        assert!(s.flags.alloc && !s.flags.write && !s.flags.exec);
+        assert_eq!((r.offset, r.kind, r.addend), (0, 4, 1));
+    }
+    assert!(ccrl("_f .VECTOR 0\n_f .VECTOR 0x7e\n_f: RETI").is_ok());
+    fails("_f .VECTOR 7", "must be even");
+    fails("_f .VECTOR 0x80", "must be even");
+    fails("_f .VECTOR -2", "must be even");
+    fails(" .VECTOR 6", "handler name");
+    fails("_f .VECTOR 8\n_g .VECTOR 8", "already exists");
+    fails(".vect14 .CSEG\n_f .VECTOR 0x14", "already exists");
 }

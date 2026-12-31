@@ -232,6 +232,28 @@ _start: MOV.L   #0FFH:8, R1
 $ rsasm -a rx -d ccrx -o reset.o reset.src
 ```
 
+### Interrupt vectors
+
+ELF uses Renesas's `-split_vect` convention. Each declared interrupt
+vector gets a read-only section. A CC-RL `handler .VECTOR 0x14` creates
+`.vect14` with a two-byte code address. The address must be even and
+between 0 and 0x7E. A CC-RX `.RVECTOR 50,handler` creates `C$VECT50`
+with a four-byte address. The number is 0 through 255 and the handler
+must be defined in the same source module. Unused entries have no
+section. Place the entries in a linker script and keep them when using
+`--gc-sections`. For example, use the appropriate rule for your target
+inside `SECTIONS`.
+
+```ld
+.vect14 0x14 : { KEEP(*(.vect14)) }
+C$VECT50 (vector_base + 4 * 50) : { KEEP(*(C$VECT50)) }
+```
+
+For a flat binary, write the complete vector table at the desired
+location with `.DB2` or `.LWORD`.
+
+### CC-RX register and data options
+
 For position-independent data in CC-RX, `-pid` sets the RX ELF PID flag
 and makes `__PID_REG` refer to R13. Each fast-interrupt register selected
 with `-fint_register=0` through `-fint_register=4` moves the PID register

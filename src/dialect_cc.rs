@@ -17,7 +17,7 @@
 //! what rsasm chose.
 //!
 //! What cannot be expressed in an ELF object from rsasm is refused with the
-//! reason: bit symbols, interrupt vector generation, the linker-evaluated
+//! reason: bit symbols and the linker-evaluated
 //! section operators. A directive is accepted and ignored only when it cannot
 //! change a byte: debugging information, warning control, the size an
 //! `.extern` declares. Absolute placement (`.ORG`, `AT` attributes) is the
@@ -26,6 +26,7 @@
 //! already does for `CSEG AT`.
 
 mod strings;
+mod vectors;
 
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
@@ -57,6 +58,8 @@ pub(crate) enum CcDirective {
     Public,
     /// `.EXTERN name` (CC-RH: `name[, size]`).
     Extern,
+    /// CC-RL `handler .VECTOR address` and CC-RX `.RVECTOR number,handler`.
+    Vector,
     /// CC-RL `.ALIAS alias, symbol`.
     AliasOf,
     /// `$ELSEIFN expression`.
@@ -157,10 +160,7 @@ pub(crate) fn lookup(dialect: Dialect, word: &str) -> Option<Alias> {
         "type" if rl => Ignore,
         "file" | "dbl_size" if !rl => Ignore,
         "alias" if rl => Cc(AliasOf),
-        "vector" if rl => Cc(Unsupported(
-            "`.VECTOR` builds the interrupt vector table in the Renesas linker; \
-             write the table with `.DB2` in a section of its own",
-        )),
+        "vector" if rl => Cc(Vector),
 
         // ---- macros: CC-RL §5.2.7, pages 526-533; CC-RH §5.2.7, pages
         // 459-467. `.MACRO`, `.REPT`, `.IRP`, `.EXITM` and `.ENDM` are block
@@ -218,10 +218,7 @@ fn rx_lookup(word: &str) -> Option<Alias> {
         "section" => Cc(RxSection),
         "glb" => Gas(".globl"),
         "weak" => Gas(".weak"),
-        "rvector" => Cc(Unsupported(
-            "`.RVECTOR` registers a vector for the Renesas linker's `C$VECT` table, \
-             which an ELF object cannot ask for; write the table with `.LWORD`",
-        )),
+        "rvector" => Cc(Vector),
 
         // ---- assembler directives: §5.2.3, pages 475-476. `.EQU` is an
         // equate the parser knows.
@@ -431,6 +428,7 @@ impl Assembler {
             CcDirective::Float(width) => self.cc_float(&mut cur, width, span),
             CcDirective::Public => self.cc_declare(&mut cur, Some(Binding::Global)),
             CcDirective::Extern => self.cc_declare(&mut cur, None),
+            CcDirective::Vector => self.cc_vector(stmt, &mut cur),
             CcDirective::AliasOf => self.cc_alias(&mut cur),
             CcDirective::ElseIfN => {
                 self.dir_elseif_kind(&mut cur, span, ".ifeq");
@@ -700,6 +698,13 @@ impl Assembler {
         let n = self.interner.intern(name);
         let existed = self.sections.iter().any(|s| s.name == n);
         let id = self.get_or_create_section(n, kind, flags, align);
+        if self.cc_vectors.iter().any(|&(sec, _, _)| sec == id) {
+            self.diags.error(
+                span,
+                format!("interrupt vector section `{name}` already exists"),
+            );
+            return;
+        }
         let s = self.section(id);
         // Sections of one name must share one relocation attribute (CC-RL
         // page 485, CC-RH page 425). The initial `.text` counts as `TEXT`.

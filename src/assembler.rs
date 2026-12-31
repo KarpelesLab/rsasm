@@ -572,6 +572,8 @@ pub struct Assembler {
     /// read, to be refused at the end if they are labels; see
     /// `Assembler::cc_data`.
     pub(crate) cc_bare_labels: Vec<ExprRef>,
+    /// Generated vector sections and the handlers they reference.
+    pub(crate) cc_vectors: Vec<(SectionId, SymbolId, Span)>,
     /// Numbers the symbols a CC-RL/CC-RH `.LOCAL` renames, across the module.
     cc_local_counter: u64,
     /// CC-RX `.DEFINE` strings, by name; see `Assembler::ccrx_apply_defines`.
@@ -718,6 +720,7 @@ impl Assembler {
             mark_tests: Vec::new(),
             attr_overrides: Vec::new(),
             cc_bare_labels: Vec::new(),
+            cc_vectors: Vec::new(),
             cc_local_counter: 0,
             ccrx_defines: Vec::new(),
             ccrx_sections: HashMap::new(),

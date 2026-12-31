@@ -504,7 +504,6 @@ fn macpara_and_macrep_are_zero_outside_macros() {
 fn what_elf_cannot_carry_is_refused_with_a_reason() {
     fails(" .LWORD SIZEOF P\n", "optimizing linker");
     fails(" .LWORD TOPOF P\n", "optimizing linker");
-    fails(" .RVECTOR 50,_f\n", "`C$VECT`");
     fails(" .FLOAT 5E2\n", "floating-point");
     fails(" .DOUBLE 5E2\n", "floating-point");
     fails(" .SWITCH\n", "compiler output");
@@ -863,4 +862,48 @@ fn pid_register_follows_the_fast_interrupt_count_and_elf_mode() {
     for arg in ["-pid=8", "-pid=", "-fint_register=5", "-fint_register=-1"] {
         assert!(RxFlag::parse(arg).is_err());
     }
+}
+
+#[test]
+fn rvector_emits_one_split_entry_and_preserves_the_code_section() {
+    let src = "
+ .SECTION P,CODE
+ NOP
+ .RVECTOR 50,_rvfunc
+ .RVECTOR 255,_rvfunc
+_rvfunc:
+ MOV.L #0,R1
+ RTE
+";
+    // rx-elf-ld with P at 0x100 produces 01 01 00 00 in both entries.
+    assert_eq!(section(src, "P").unwrap(), "03 66 01 7f 95");
+    let a = asm(src);
+    assert_eq!(a.relocs.len(), 2);
+    for (r, name) in a.relocs.iter().zip(["C$VECT50", "C$VECT255"]) {
+        let s = a.section(r.section);
+        assert_eq!(a.interner.get(s.name), name);
+        assert_eq!((s.size, s.align), (4, 4));
+        assert!(s.flags.alloc && !s.flags.write && !s.flags.exec);
+        assert_eq!((r.offset, r.kind, r.addend), (0, 1, 1));
+    }
+    assert_eq!(
+        section("addr .EQU 12345678H\n .RVECTOR 0,addr", "C$VECT0").unwrap(),
+        "78 56 34 12"
+    );
+    fails(" .RVECTOR 50,_f\n", "must be defined in this file");
+    fails(" .RVECTOR 256,_f\n_f: RTS", "in 0 to 255");
+    fails(" .RVECTOR -1,_f\n_f: RTS", "in 0 to 255");
+    fails(" .RVECTOR 1,3", "handler name");
+    fails(" .RVECTOR 1", "expected `,`");
+    fails(" .RVECTOR 2,_f\n .RVECTOR 2,_f\n_f: NOP", "already exists");
+    fails(
+        " .RVECTOR 3,_f\n .SECTION C$VECT3,ROMDATA\n_f: NOP",
+        "already exists",
+    );
+    let flat = assemble_flat_dialect("rx", CcRx, src, 0);
+    assert!(
+        flat.diags
+            .render(&flat.sm, false)
+            .contains("linker placement")
+    );
 }
