@@ -9,6 +9,8 @@
 //! `sym@modifier` form the generic expression parser already understands, so
 //! it is recognised here.
 
+use super::isa;
+use super::isa_data::Ext;
 use super::reg::{self, Reg, RegClass};
 use crate::arch::AsmCtx;
 use crate::cursor::Cursor;
@@ -167,7 +169,7 @@ impl<'t> Operands<'t> {
             _ => None,
         };
         match name.as_deref().and_then(reg::lookup) {
-            Some(r) if r.class == class => Some(r),
+            Some(r) if r.class == class => check_register(cx, r, span_of(p, self.span)),
             _ => {
                 cx.error(span_of(p, self.span), format!("expected {want}"));
                 None
@@ -237,6 +239,7 @@ impl<'t> Operands<'t> {
             cx.error(span, "the base of an address must be an integer register");
             return None;
         };
+        let base = check_register(cx, base, span)?;
         let off = if off.is_empty() {
             None
         } else {
@@ -272,6 +275,18 @@ impl<'t> Operands<'t> {
             _ => false,
         }
     }
+}
+
+/// RV32E and RV64E retain the full floating-point register bank.
+fn check_register(cx: &mut AsmCtx<'_>, r: Reg, span: Span) -> Option<Reg> {
+    if r.is_x() && r.num >= 16 && isa::has(cx.state, Ext::E) {
+        cx.error(
+            span,
+            "the RISC-V E base has only integer registers x0 through x15",
+        );
+        return None;
+    }
+    Some(r)
 }
 
 /// Splits `prefix(inner)` at the parenthesis that closes the whole piece.

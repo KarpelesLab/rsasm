@@ -204,6 +204,12 @@ pub fn expand(a: &mut Asm<'_, '_>, name: &str, ops: &Operands<'_>) -> Handled {
 }
 
 fn emit(a: &mut Asm<'_, '_>, p: P, name: &str, ops: &Operands<'_>) -> Option<()> {
+    use super::isa_data::Ext;
+    match p {
+        P::FloatSign(_) => a.require(if name.ends_with(".d") { Ext::D } else { Ext::F }, name)?,
+        P::CsrRead | P::CsrWrite(..) | P::CsrWriteImm(_) => a.require(Ext::Zicsr, name)?,
+        _ => {}
+    }
     match p {
         P::Rv64(inner) => {
             if !a.rv64() {

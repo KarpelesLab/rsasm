@@ -391,3 +391,30 @@ tv:     .word   0
 === refused: a modifier the backend does not know, in data
         .data
         .word   x@foobar
+
+=== File ISA with a locally widened instruction set
+        .attribute arch, "rv32id"
+        nop
+        .option push
+        .option arch, +c, +m
+        nop
+        mul a0,a1,a2
+        .option push
+        .option arch, rv32i
+        nop
+        .option pop
+        nop
+        .option pop
+        nop
+=== Split subsets and compressed floating-point transfers
+        .option arch, rv32id_zca
+        fld fa0,0(a0)
+        fsd fa0,8(a0)
+        .option arch, +zcd
+        fld fa0,0(a0)
+        fsd fa0,8(a0)
+        .option arch, +v, -v
+        fadd.d fa0,fa1,fa2
+=== Removing M keeps the Zmmul subset
+        .option arch, -m
+        mul a0,a1,a2

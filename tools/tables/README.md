@@ -35,6 +35,12 @@ and checked against it.
   unit, and a CPU with one extension, are reproduced exactly, and the script
   assembles all 6,800 of the first and 1,600 of the second to prove it
   before it writes anything.
+- `riscv-isa.py` reads extension versions, implications, canonical order
+  and profile strings from binutils' `bfd/elfxx-riscv.c`. Run
+  `tools/tables/riscv-isa.py check` to check `src/arch/riscv/isa_data.rs`
+  or use `table` to regenerate it. Set `BINUTILS` to the unpacked sources.
+  With a RISC-V build, `upstream` compares all standard extensions and
+  profiles with GNU as, including the ELF flags and attributes.
 - `powerpc.py` reads binutils' `opcodes/ppc-opc.c` and writes
   `src/arch/powerpc/vector.rs` and the generated blocks of the PowerPC
   corpora; see its own `--help`.

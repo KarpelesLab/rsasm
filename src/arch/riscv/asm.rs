@@ -4,6 +4,8 @@ use super::compress;
 use super::encode::{self, Buf, Fix, Insn};
 use super::insn;
 use super::insn::{Def, Kind, RM, RV64};
+use super::isa;
+use super::isa_data::Ext;
 use super::operand::{Imm, Mem, Modifier, Operands};
 use super::pseudo::AUIPC;
 use super::reg::{self, Reg};
@@ -77,9 +79,24 @@ impl<'c, 'a> Asm<'c, 'a> {
         }
     }
 
+    pub(super) fn require(&mut self, ext: Ext, mnemonic: &str) -> Option<()> {
+        if isa::has(self.cx.state, ext) {
+            Some(())
+        } else {
+            self.error(
+                self.span,
+                format!(
+                    "`{mnemonic}` requires RISC-V extension `{}`",
+                    isa::name(ext)
+                ),
+            );
+            None
+        }
+    }
+
     /// Emits a 32-bit word, shortening it where the C extension allows.
     pub fn emit(&mut self, word: u32) {
-        let insn = match self.rvc.then(|| compress::compress(word, self.xlen)) {
+        let insn = match self.rvc.then(|| compress::compress(word, self.cx.state)) {
             Some(Some(short)) => Insn::short(short),
             _ => Insn::full(word),
         };
@@ -473,6 +490,9 @@ impl<'c, 'a> Asm<'c, 'a> {
                 format!("`{name}` is an RV64 instruction, but the target is RV32"),
             );
             return None;
+        }
+        if let Some(extension) = def.extension {
+            self.require(extension, name)?;
         }
         // A rounding mode is an optional extra operand, so it is taken off the
         // end before the fixed operands are counted.

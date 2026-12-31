@@ -21,6 +21,8 @@ pub mod asm;
 pub mod compress;
 pub mod encode;
 pub mod insn;
+mod isa;
+mod isa_data;
 pub mod matint;
 pub mod operand;
 pub mod pseudo;
@@ -28,7 +30,8 @@ pub mod reg;
 pub mod reloc;
 
 use crate::arch::{
-    ArchState, Architecture, AsmCtx, Endian, FlatModifier, InsnRequest, Syntax, TargetFlag,
+    ArchState, Architecture, AsmCtx, CpuOption, Endian, FlatModifier, InsnRequest, Request, Syntax,
+    TargetFlag,
 };
 use crate::cursor::Cursor;
 use crate::dwarf::{CfiTarget, DwarfTarget, Flavor, cfi, numbered_register};
@@ -36,6 +39,8 @@ use crate::lexer::TokKind;
 use crate::section::Variant;
 use asm::Asm;
 use insn::Kind;
+use isa::{Isa, PIC, RELAX};
+use isa_data::Ext;
 use operand::Operands;
 use pseudo::Handled;
 
@@ -47,47 +52,33 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
         "riscv64" | "rv64" | "rv64gc" | "riscv" => 64,
         _ => return None,
     };
-    Some(Box::new(Riscv { xlen }))
+    Some(Box::new(Riscv {
+        xlen,
+        tags: Default::default(),
+    }))
 }
 
 pub struct Riscv {
     xlen: u8,
-}
-
-/// `ArchState::features` bit 0 says whether the C extension may shorten what
-/// is emitted, bit 1 whether `la` goes through the GOT, and bit 2 whether the
-/// linker may relax what follows.
-///
-/// `.option push` / `.option pop` need a stack, and `ArchState` has no field
-/// for one, so the word doubles as it: each push shifts everything left by a
-/// level and copies the current settings into the bottom one, each pop shifts
-/// right. A single set bit above the deepest level marks the bottom, which is
-/// how an unmatched pop is noticed.
-const RVC: u64 = 1;
-const PIC: u64 = 2;
-const RELAX: u64 = 4;
-const LEVEL: u64 = RVC | PIC | RELAX;
-const LEVEL_BITS: u32 = 3;
-const STACK_BOTTOM: u64 = 1 << LEVEL_BITS;
-
-/// How many `.option push` levels are open.
-fn option_depth(features: u64) -> u32 {
-    ((63 - features.leading_zeros()) / LEVEL_BITS).saturating_sub(1)
+    // Command-line ISA tags can contain arbitrary extension versions.
+    // Keep these immutable strings local to the backend, indexed by the
+    // selecting ArchState. Instruction assembly only reads its bit set.
+    tags: std::sync::Mutex<Vec<String>>,
 }
 
 fn rvc_enabled(state: &ArchState) -> bool {
-    state.features & RVC != 0
+    isa::has(state, Ext::Zca)
 }
 
 /// Whether `.option pic` is in effect.
 pub(super) fn pic_enabled(state: &ArchState) -> bool {
-    state.features & PIC != 0
+    state.cpu_features[2] & PIC != 0
 }
 
 /// Whether the linker may relax what is assembled here: `.option relax`,
 /// which GNU as starts a file with.
 fn relax_enabled(state: &ArchState) -> bool {
-    state.features & RELAX != 0
+    state.cpu_features[2] & RELAX != 0
 }
 
 impl Architecture for Riscv {
@@ -115,16 +106,33 @@ impl Architecture for Riscv {
         ArchState {
             bits: self.xlen,
             syntax: Syntax::Att,
-            // `rv32gc` / `rv64gc` is what toolchains default to, so compressed
-            // instructions are on unless `.option norvc` turns them off, and
-            // linker relaxation is on as GNU as has it unless `.option
-            // norelax` turns it off.
-            features: STACK_BOTTOM | RVC | RELAX,
-            cpu_features: [0; 3],
+            features: 0,
+            cpu_features: isa::default_set(self.xlen),
             intel_register_prefix: false,
-            used: 0,
+            used: 1, // EF_RISCV_RVC
             private: 0,
         }
+    }
+
+    fn select_option(
+        &self,
+        state: &mut ArchState,
+        opt: CpuOption,
+        name: &str,
+    ) -> Result<(), String> {
+        if opt != CpuOption::Arch {
+            return Err(format!(
+                "`{}` is not an option of the {} backend",
+                opt.flag(),
+                self.name()
+            ));
+        }
+        let isa = Isa::parse(name, self.xlen)?;
+        let mut tags = self.tags.lock().unwrap();
+        tags.push(isa.canonical(self.xlen));
+        state.private = tags.len() as u64;
+        isa.select(state, true);
+        Ok(())
     }
 
     fn select_flag(&self, state: &mut ArchState, flag: TargetFlag) -> bool {
@@ -135,9 +143,9 @@ impl Architecture for Riscv {
             TargetFlag::Msp430(_) => return false,
         };
         if enabled {
-            state.features |= mask;
+            state.cpu_features[2] |= mask;
         } else {
-            state.features &= !mask;
+            state.cpu_features[2] &= !mask;
         }
         true
     }
@@ -152,34 +160,30 @@ impl Architecture for Riscv {
         243 // EM_RISCV
     }
 
-    /// `.riscv.attributes`, whose `Tag_RISCV_arch` is the ISA string a
-    /// linker checks one object against another by. Both references write
-    /// the same one for this instruction set — `riscv64-elf-as
-    /// -march=rv64imafdc`, and `llvm-mc -mattr=+m,+a,+f,+d,+c
-    /// -riscv-add-build-attributes` — down to the extensions each implies
-    /// (`zicsr`, `zmmul`, the `a` and `c` halves, and `zcf` on RV32, whose
-    /// compressed set has the single-precision loads).
-    fn elf_attributes(&self, _state: &ArchState) -> Vec<crate::arch::AttrSection> {
-        let arch = if self.xlen == 32 {
-            "rv32i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0\
-             _zcd1p0_zcf1p0"
-        } else {
-            "rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0\
-             _zcd1p0"
-        };
+    /// The ISA tag describes the file-wide architecture. Local
+    /// `.option arch` settings never overwrite it, even without a pop.
+    fn elf_attributes(&self, state: &ArchState) -> Vec<crate::arch::AttrSection> {
+        let selected = state
+            .private
+            .checked_sub(1)
+            .and_then(|n| self.tags.lock().unwrap().get(n as usize).cloned());
+        let arch = selected.unwrap_or_else(|| {
+            let default = if self.xlen == 32 {
+                "rv32imafdc"
+            } else {
+                "rv64imafdc"
+            };
+            Isa::parse(default, self.xlen).unwrap().canonical(self.xlen)
+        });
         vec![crate::arch::AttrSection::attributes(
             ".riscv.attributes",
             "riscv",
-            vec![(TAG_ARCH, crate::arch::AttrValue::Str(arch.to_string()))],
+            vec![(TAG_ARCH, crate::arch::AttrValue::Str(arch))],
         )]
     }
 
-    /// `EF_RISCV_RVC | EF_RISCV_FLOAT_ABI_DOUBLE`: the `rv32gc`/`rv64gc`
-    /// defaults with their `ilp32d`/`lp64d` ABIs. GNU ld refuses to link
-    /// objects whose float ABIs differ, and the flag records the ISA the file
-    /// started with, so `.option norvc` leaves it set, as in GNU as.
-    fn elf_flags(&self, _state: &ArchState) -> u32 {
-        0x5
+    fn elf_flags(&self, state: &ArchState) -> u32 {
+        isa::elf_flags(state)
     }
 
     fn align_is_log2(&self) -> bool {
@@ -349,6 +353,7 @@ impl Architecture for Riscv {
     }
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
+        isa::start(cx.state);
         let mnemonic = cx.name(req.mnemonic).to_ascii_lowercase();
         let rvc = rvc_enabled(cx.state);
         let cur = req.cursor();
@@ -396,7 +401,14 @@ impl Architecture for Riscv {
             return true;
         };
         let word = cx.name(n).to_ascii_lowercase();
-        if !cur.at_end() && word != "arch" {
+        if word == "arch" {
+            if let Err(msg) = isa::option(cx, cur) {
+                cx.error(tok.span, msg);
+                cur.set_pos(cur.all().len());
+            }
+            return true;
+        }
+        if !cur.at_end() {
             cx.error(
                 cur.remaining_span(),
                 format!("unexpected operand after `.option {word}`"),
@@ -404,28 +416,31 @@ impl Architecture for Riscv {
             cur.set_pos(cur.all().len());
             return true;
         }
-        cur.set_pos(cur.all().len());
-        let features = cx.state.features;
         match word.as_str() {
-            "rvc" => cx.state.features |= RVC,
-            "norvc" => cx.state.features &= !RVC,
+            "rvc" | "norvc" => {
+                if let Err(msg) = isa::rvc(cx.state, word == "rvc") {
+                    cx.error(tok.span, msg);
+                }
+            }
             "pic" | "nopic" => {
                 self.select_flag(cx.state, TargetFlag::Pic(word == "pic"));
             }
             "relax" | "norelax" => {
                 self.select_flag(cx.state, TargetFlag::Relax(word == "relax"));
             }
-            "push" if option_depth(features) >= 20 => {
-                cx.error(tok.span, "`.option push` nested more than 20 deep");
+            // The shared processor stack owns the option words. Track
+            // depth for the RISC-V diagnostic on an unmatched pop.
+            "push" => {
+                cx.state.features += 1;
+                cx.requests.push(Request::PushCpu(usize::MAX));
             }
-            "push" => cx.state.features = (features << LEVEL_BITS) | (features & LEVEL),
-            "pop" if option_depth(features) == 0 => {
+            "pop" if cx.state.features == 0 => {
                 cx.error(tok.span, "`.option pop` with no `.option push`");
             }
-            "pop" => cx.state.features = features >> LEVEL_BITS,
-            // `.option arch` carries an extension list this backend does not
-            // track.
-            "arch" => {}
+            "pop" => {
+                cx.state.features -= 1;
+                cx.requests.push(Request::PopCpu);
+            }
             _ => cx.error(tok.span, format!("unknown `.option {word}`")),
         }
         true
@@ -450,12 +465,6 @@ const TAG_NAMES: &[(&str, u32)] = &[
 
 /// `.attribute <tag>, <value>`: the tag is a number or one of the names
 /// above, and the value a number or, for `arch`, a string.
-///
-/// The ISA string is written as the source gave it. GNU as reads it and
-/// writes back what it makes of it, which for a string that is already
-/// canonical — every extension with a version, and every implied extension
-/// spelled out, as both references write one — is the same thing; a string
-/// that leaves something out is not expanded here.
 fn attribute(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>) {
     let tok = cur.peek();
     let tag = match tok.kind {
@@ -500,7 +509,31 @@ fn attribute(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>) {
         }
         TokKind::Str(i) if wants_string => {
             cur.advance();
-            crate::arch::AttrValue::Str(String::from_utf8_lossy(cx.pool.get(i)).into_owned())
+            if !cur.at_end() {
+                cx.error(
+                    cur.remaining_span(),
+                    "unexpected operand after RISC-V ISA string",
+                );
+                cur.set_pos(cur.all().len());
+                return;
+            }
+            if cx.state.used & isa::STARTED != 0 {
+                cx.error(
+                    span,
+                    "the RISC-V ISA attribute must precede all instructions",
+                );
+                return;
+            }
+            let text = String::from_utf8_lossy(cx.pool.get(i));
+            let isa = match Isa::parse(&text, cx.state.bits) {
+                Ok(isa) => isa,
+                Err(msg) => {
+                    cx.error(span, msg);
+                    return;
+                }
+            };
+            isa.select(cx.state, false);
+            crate::arch::AttrValue::Str(isa.canonical(cx.state.bits))
         }
         _ if wants_string => {
             cx.error(span, format!("`.attribute` tag {tag} takes a string"));

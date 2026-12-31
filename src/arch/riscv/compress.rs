@@ -210,7 +210,10 @@ fn uimm(v: i64, max: i64, align: i64) -> bool {
 }
 
 /// The two-byte form of `word`, if the C extension has one.
-pub fn compress(word: u32, xlen: u8) -> Option<u16> {
+pub fn compress(word: u32, state: &crate::arch::ArchState) -> Option<u16> {
+    use super::isa::has;
+    use super::isa_data::Ext;
+    let xlen = state.bits;
     let f = decode(word);
     let rv64 = xlen == 64;
     match (f.opcode, f.funct3) {
@@ -299,25 +302,25 @@ pub fn compress(word: u32, xlen: u8) -> Option<u16> {
         }
         // `fld`/`fsd` compress on both widths; `flw`/`fsw` only on RV32,
         // where the slots RV64 uses for `ld`/`sd` are free.
-        (0x07, 0b011) => {
+        (0x07, 0b011) if has(state, Ext::Zcd) => {
             if popular(f.rd) && popular(f.rs1) && uimm(f.imm_i, 248, 8) {
                 return Some(cl_double(0b001, f.rd, f.rs1, f.imm_i, 0b00));
             }
             (f.rs1 == 2 && uimm(f.imm_i, 504, 8)).then(|| c_ldsp(0b001, f.rd, f.imm_i))
         }
-        (0x27, 0b011) => {
+        (0x27, 0b011) if has(state, Ext::Zcd) => {
             if popular(f.rs2) && popular(f.rs1) && uimm(f.imm_s, 248, 8) {
                 return Some(cl_double(0b101, f.rs2, f.rs1, f.imm_s, 0b00));
             }
             (f.rs1 == 2 && uimm(f.imm_s, 504, 8)).then(|| c_sdsp(0b101, f.rs2, f.imm_s))
         }
-        (0x07, 0b010) if !rv64 => {
+        (0x07, 0b010) if !rv64 && has(state, Ext::Zcf) => {
             if popular(f.rd) && popular(f.rs1) && uimm(f.imm_i, 124, 4) {
                 return Some(cl_word(0b011, f.rd, f.rs1, f.imm_i, 0b00));
             }
             (f.rs1 == 2 && uimm(f.imm_i, 252, 4)).then(|| c_lwsp(0b011, f.rd, f.imm_i))
         }
-        (0x27, 0b010) if !rv64 => {
+        (0x27, 0b010) if !rv64 && has(state, Ext::Zcf) => {
             if popular(f.rs2) && popular(f.rs1) && uimm(f.imm_s, 124, 4) {
                 return Some(cl_word(0b111, f.rs2, f.rs1, f.imm_s, 0b00));
             }

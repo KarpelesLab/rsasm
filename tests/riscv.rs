@@ -979,14 +979,12 @@ fn operand_shape_errors() {
         ".option push\n.option pop\n.option pop",
         "no `.option push`",
     );
-    // GNU as nests without limit; the stack here lives in the three bits a
-    // level takes of one word, so it runs out at twenty.
-    rejects(
-        "riscv64",
-        &".option push\n".repeat(21),
-        "nested more than 20 deep",
+    let nested = format!(
+        "{}{}",
+        ".option push\n".repeat(128),
+        ".option pop\n".repeat(128)
     );
-    assert!(try_text_for("riscv64", &".option push\n".repeat(20)).is_ok());
+    assert!(try_text_for("riscv64", &nested).is_ok());
 }
 
 /// Every one of these is wrong in some way. The only requirement is that the

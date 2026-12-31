@@ -13,7 +13,8 @@ selects COFF. An explicit `-f` overrides that format.
 With no `-a`, the `elf32` and `win32` formats select i386, while `elf64` and
 `win64` select x86-64 in builds with x86 support. With an explicit target,
 the requested width must match the target. NASM flat images default to
-16-bit mode. The RISC-V backends implement IMAFDC with a double-float ABI.
+16-bit mode. The [RISC-V backends](riscv.md) default to IMAFDC with a
+double-float ABI. Select an ISA with `-march=rv32imac` or `-march=rv64gc`.
 Use `riscv32` or `riscv64` (also `rv32gc` or `rv64gc`). The narrower
 `rv32i`, `rv64i`, `rv32g` and `rv64g` profiles are unsupported.
 
