@@ -138,6 +138,7 @@ def build_forms():
 
 
 FORMS = build_forms()
+INSN_SIZE = {mn: size for mn, _, size in FORMS}
 
 # --- numbers -----------------------------------------------------------------
 
@@ -431,7 +432,18 @@ def apply_mutation(rng, items):
         items[i] = ("insn", rng.choice(NO_FORM))
     elif kind == "range":
         case = rng.choice(RANGE_CASES)
-        items[i] = ("insn", *case) if isinstance(case, tuple) else ("insn", case)
+        if isinstance(case, tuple):
+            # This mutation is valid and still compares the complete image.
+            # Keep every later ORG gap intact if the opcode changes size.
+            old = items[i][1].split()[0].upper()
+            new = case[0].split()[0].upper()
+            delta = INSN_SIZE[new] - INSN_SIZE[old]
+            for j in range(i + 1, len(items)):
+                if items[j][0] == "org":
+                    items[j] = ("org", items[j][1] + delta)
+            items[i] = ("insn", *case)
+        else:
+            items[i] = ("insn", case)
     elif kind == "stax-hl":
         items[i] = ("insn", rng.choice(STAX_HL))
         return items, "stax-hl"
