@@ -50,6 +50,7 @@ enum Task {
         target: ExprRef,
         span: Span,
     },
+    Reserve(crate::section::Reservation),
     Space {
         size: ExprRef,
         span: Span,
@@ -674,7 +675,9 @@ impl Assembler {
             FragKind::Align { pad, .. } => *pad = size,
             FragKind::Repeat { .. } => unreachable!(),
             FragKind::Org { size: slot, .. } => *slot = size,
-            FragKind::Space { resolved, .. } => *resolved = size,
+            FragKind::Reserve { resolved, .. } | FragKind::Space { resolved, .. } => {
+                *resolved = size
+            }
             FragKind::Leb128 { encoded: slot, .. } => {
                 if let Some(e) = encoded {
                     *slot = e;
@@ -700,6 +703,7 @@ impl Assembler {
                 target: *target,
                 span: f.span,
             },
+            FragKind::Reserve { reservation, .. } => Task::Reserve(*reservation),
             FragKind::Space { size, .. } => Task::Space {
                 size: *size,
                 span: f.span,
@@ -744,6 +748,12 @@ impl Assembler {
                     return (0, None);
                 }
                 ((t as u64) - off, None)
+            }
+            Task::Reserve(reservation) => {
+                // A count can be temporarily negative while branches grow.
+                // Diagnose errors once, with the final label positions.
+                let bytes = reservation.bytes(|e| self.eval_absolute_quiet(e));
+                (bytes.unwrap_or(0) as u64, None)
             }
             Task::Space { size, span } => {
                 let Some(n) = self.eval_absolute_quiet(size) else {
@@ -800,10 +810,14 @@ impl Assembler {
             // unnecessarily widen another just before the same padding.
             if in_order
                 || nasm
-                    && self.sections[si]
-                        .frags
-                        .iter()
-                        .any(|f| matches!(f.kind, FragKind::Repeat { .. } | FragKind::Space { .. }))
+                    && self.sections[si].frags.iter().any(|f| {
+                        matches!(
+                            f.kind,
+                            FragKind::Repeat { .. }
+                                | FragKind::Reserve { .. }
+                                | FragKind::Space { .. }
+                        )
+                    })
             {
                 changed |= self.grow_in_order(si, nasm);
                 continue;
@@ -1042,7 +1056,11 @@ impl Assembler {
         let mut changed = false;
         let padding = |kind: &FragKind| {
             matches!(kind, FragKind::Align { .. })
-                || nasm && matches!(kind, FragKind::Repeat { .. } | FragKind::Space { .. })
+                || nasm
+                    && matches!(
+                        kind,
+                        FragKind::Repeat { .. } | FragKind::Reserve { .. } | FragKind::Space { .. }
+                    )
         };
         // Any fragment that could absorb preceding growth ends a region.
         let mut regions = Vec::with_capacity(self.sections[si].frags.len() + 1);
@@ -2107,6 +2125,17 @@ impl Assembler {
                 let frag_off = self.sections[si].frags[fi].offset;
                 // A zero size during layout can also mean the count was
                 // invalid. Report it once, with the final label positions.
+                if let FragKind::Reserve {
+                    reservation,
+                    resolved: 0,
+                } = self.sections[si].frags[fi].kind
+                {
+                    let span = self.sections[si].frags[fi].span;
+                    if let Err(msg) = reservation.bytes(|e| self.eval_absolute_quiet(e)) {
+                        self.diags.error(span, msg);
+                    }
+                    continue;
+                }
                 if let FragKind::Repeat {
                     count,
                     patterns,
@@ -3571,7 +3600,7 @@ impl Assembler {
                 }
             }
             FragKind::Org { fill, size, .. } => out.resize(out.len() + *size as usize, *fill),
-            FragKind::Space { .. } | FragKind::Leb128 { .. } => {
+            FragKind::Reserve { .. } | FragKind::Space { .. } | FragKind::Leb128 { .. } => {
                 out.resize(out.len() + f.size() as usize, 0)
             }
         }

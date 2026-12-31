@@ -240,6 +240,10 @@ fn absolute_frames_and_overlay_names_survive_reopening() {
 #[test]
 fn exactly_four_gib_uses_the_big_bit_and_no_initialized_data() {
     let bytes = assemble("segment huge use32\nresb 0x100000000");
+    assert_eq!(
+        bytes,
+        assemble("segment huge use32\ntimes n resw 8\nn equ 1<<28")
+    );
     let r = records(&bytes);
     assert_eq!(r[2], (0x99, &[0x2b, 0, 0, 0, 0, 2, 1, 1][..]));
     assert_eq!(r.len(), 4);

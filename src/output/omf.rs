@@ -624,13 +624,18 @@ impl<'a> Module<'a> {
                 if d.section.kind == SectionKind::Nobits {
                     break;
                 }
-                if matches!(first.kind, FragKind::Space { .. }) {
+                if matches!(
+                    first.kind,
+                    FragKind::Space { .. } | FragKind::Reserve { .. }
+                ) {
                     frags.next();
                     continue;
                 }
                 let mut at = first.offset;
                 data.clear();
-                while let Some(f) = frags.next_if(|f| !matches!(f.kind, FragKind::Space { .. })) {
+                while let Some(f) = frags.next_if(|f| {
+                    !matches!(f.kind, FragKind::Space { .. } | FragKind::Reserve { .. })
+                }) {
                     Assembler::append_fragment(f, &mut data);
                 }
                 let mut remaining = data.as_slice();

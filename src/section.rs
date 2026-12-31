@@ -657,6 +657,15 @@ impl Variant {
     }
 }
 
+/// An uninitialized reservation. Keep both counts independent until
+/// layout settles, even if one of them evaluates to zero.
+#[derive(Clone, Copy, Debug)]
+pub struct Reservation {
+    pub count: ExprRef,
+    pub width: u8,
+    pub times: Option<ExprRef>,
+}
+
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum FragKind {
@@ -689,6 +698,11 @@ pub enum FragKind {
         count: ExprRef,
         patterns: Vec<Variant>,
         runs: Vec<(usize, u32)>,
+        resolved: u64,
+    },
+    /// NASM RESB through RESZ and uninitialized data lists.
+    Reserve {
+        reservation: Reservation,
         resolved: u64,
     },
     /// Advance the location counter to an absolute offset within the section.
@@ -754,7 +768,7 @@ impl Fragment {
             FragKind::Align { pad, .. } => *pad,
             FragKind::Repeat { resolved, .. } => *resolved,
             FragKind::Org { size, .. } => *size,
-            FragKind::Space { resolved, .. } => *resolved,
+            FragKind::Reserve { resolved, .. } | FragKind::Space { resolved, .. } => *resolved,
             FragKind::Leb128 { encoded, .. } => encoded.len() as u64,
         }
     }

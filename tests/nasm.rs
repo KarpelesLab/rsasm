@@ -543,6 +543,41 @@ mod nasm {
     }
 
     #[test]
+    fn reservations_check_each_count_after_layout() {
+        for (src, reason) in [
+            ("times n resw 0\nn equ -5", "`times` count -5 is negative"),
+            ("times n resw -1\nn equ -5", "`times` count -5 is negative"),
+            ("times n resb 0\nn equ 268435457", "too large"),
+            ("times n resq -1\nn equ 0", "`res` count -1 is negative"),
+            ("times n resb 0\nextern n", "must be an absolute value"),
+            ("absolute 4\nresw -1", "negative"),
+            ("resw 1<<63", "negative"),
+            ("resd 1<<62", "exceeds the address range"),
+            ("times n resw 1<<61\nn equ 4", "exceeds the address range"),
+            ("section .bss\ntimes n dw ?\nn equ -1", "negative"),
+        ] {
+            let err = errors_dialect("x86-64", Nasm, src);
+            assert_eq!(err.matches(reason).count(), 1, "{src}: {err}");
+        }
+        // A short jump would make the count negative. It settles at one
+        // when the branch grows to five bytes.
+        for reserve in ["times ($-$$)-4 resw 1", "resw ($-$$)-4"] {
+            let bytes = text_dialect(
+                "x86-64",
+                Nasm,
+                &format!("jmp done\n{reserve}\ntimes 200 db 0\ndone: ret"),
+            );
+            assert_eq!(bytes.len(), 208);
+            assert_eq!(&bytes[..7], &[0xe9, 202, 0, 0, 0, 0, 0]);
+        }
+        assert_eq!(
+            flat("start: resw 2\ntimes $-start db 1"),
+            "00 00 00 00 01 01 01 01"
+        );
+        assert_eq!(flat("resb (1<<62)*4\nret"), "c3");
+    }
+
+    #[test]
     fn times_can_defer_immediate_widths_and_reservations() {
         assert_eq!(
             flat("jmp done\ntimes 4-($-$$) add eax,n\ndone: ret\nn equ 127"),

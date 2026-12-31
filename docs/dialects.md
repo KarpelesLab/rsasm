@@ -441,6 +441,11 @@ produces 64 short jumps back to the start of the statement and two near
 jumps. Forward constants can still select shorter immediates. An address
 that needs a relocation keeps a field wide enough for the linker.
 
+In `times n resw m`, both counts must be nonnegative and the reservation
+occupies `2 * m * n` bytes. The `times` count is limited to 268,435,456.
+The size of a reservation must fit in a signed 64-bit integer. A sparse
+[OMF segment](omf.md) can reserve up to 4 GiB with `use32`.
+
 `db 3 dup(0)` emits three zero bytes. The [NASM data declaration
 grammar](https://www.nasm.us/doc/nasm03.html) permits nested and typed
 lists. For example, `db 2 dup(1, 2 dup(3))` emits `01 03 03 01 03 03`.

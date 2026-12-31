@@ -13,11 +13,11 @@
 use super::{Absolute, Unwind};
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
-use crate::expr::{BinOp, ExprKind, Value};
+use crate::expr::{ExprKind, ExprRef, Value};
 use crate::intern::Name;
 use crate::lexer::{Punct, TokKind, Token};
 use crate::parser::{LabelDef, Statement};
-use crate::section::{FragKind, Fragment, SectionFlags, SectionKind, Variant};
+use crate::section::{FragKind, Fragment, Reservation, SectionFlags, SectionKind, Variant};
 use crate::source::Span;
 use crate::symbol::{Binding, SymType, SymbolValue, Visibility};
 
@@ -36,7 +36,34 @@ const PSEUDO: &[&str] = &[
     "resy", "resz", "incbin", "equ", "times",
 ];
 
-fn reserve_width(name: &str) -> Option<u64> {
+impl Reservation {
+    pub(crate) fn bytes(self, mut eval: impl FnMut(ExprRef) -> Option<i64>) -> Result<i64, String> {
+        let times = match self.times {
+            Some(e) => {
+                let n =
+                    eval(e).ok_or_else(|| "`times` count must be an absolute value".to_string())?;
+                Assembler::nasm_repeat_size(n, 1)?;
+                n
+            }
+            None => 1,
+        };
+        let count =
+            eval(self.count).ok_or_else(|| "`res` count must be an absolute value".to_string())?;
+        reservation_bytes(count, self.width, times)
+    }
+}
+
+fn reservation_bytes(count: i64, width: u8, times: i64) -> Result<i64, String> {
+    if count < 0 {
+        return Err(format!("`res` count {count} is negative"));
+    }
+    count
+        .checked_mul(i64::from(width))
+        .and_then(|n| n.checked_mul(times))
+        .ok_or_else(|| "reservation exceeds the address range".to_string())
+}
+
+fn reserve_width(name: &str) -> Option<u8> {
     Some(match name {
         "resb" => 1,
         "resw" => 2,
@@ -319,18 +346,18 @@ impl Assembler {
             if f.relaxable {
                 return None;
             }
-            total += match &f.kind {
+            total = total.checked_add(match &f.kind {
                 FragKind::Bytes { variants, .. } if variants.len() == 1 => {
                     variants[0].bytes.len() as i64
                 }
                 FragKind::Fill { size, .. } => *size as i64,
-                FragKind::Space { size, .. } => {
-                    self.eval_ref(*size).ok()?.as_abs().filter(|n| *n >= 0)?
-                }
+                FragKind::Reserve { reservation, .. } => reservation
+                    .bytes(|e| self.eval_ref(e).ok()?.as_abs())
+                    .ok()?,
                 _ => return None,
-            };
+            })?;
         }
-        Some(sign * total + v.addend)
+        (sign * total).checked_add(v.addend)
     }
 
     // ---- the statement after its label ---------------------------------
@@ -467,14 +494,13 @@ impl Assembler {
                 let frag = section.frags.pop().unwrap();
                 match frag.kind {
                     FragKind::Bytes { variants, .. } => variants,
-                    FragKind::Space { size, fill, .. } => {
-                        let size = self
-                            .exprs
-                            .alloc(ExprKind::Binary(BinOp::Mul, count, size), span);
+                    FragKind::Reserve {
+                        mut reservation, ..
+                    } => {
+                        reservation.times = Some(count);
                         self.cur_section().push(Fragment::new(
-                            FragKind::Space {
-                                size,
-                                fill,
+                            FragKind::Reserve {
+                                reservation,
                                 resolved: 0,
                             },
                             span,
@@ -569,12 +595,14 @@ impl Assembler {
         if let Some(reserved) = self.nasm_data_list(width, &toks, span, here, 0)
             && reserved != 0
         {
-            let size = self.exprs.int(reserved, span);
-            let fill = self.exprs.int(0, span);
+            let count = self.exprs.int(reserved, span);
             self.cur_section().push(Fragment::new(
-                FragKind::Space {
-                    size,
-                    fill,
+                FragKind::Reserve {
+                    reservation: Reservation {
+                        count,
+                        width: 1,
+                        times: None,
+                    },
                     resolved: 0,
                 },
                 span,
@@ -823,7 +851,7 @@ impl Assembler {
         })
     }
 
-    fn nasm_reserve(&mut self, width: u64, toks: &[Token], span: Span, times: Option<i64>) {
+    fn nasm_reserve(&mut self, width: u8, toks: &[Token], span: Span, times: Option<i64>) {
         let toks = self.nasm_rewrite_locals(toks);
         let here = self.nasm_here_for(&toks, span);
         let mut cur = Cursor::new(&toks);
@@ -833,37 +861,28 @@ impl Assembler {
         };
         self.expect_end(&mut cur);
         self.nasm_bind_positional(mark, here);
-        if let Some(abs) = self.nasm.absolute.as_mut() {
-            let _ = abs;
+        if let Some(abs) = self.nasm.absolute {
             let Some(n) = self.eval_absolute(count, "`res` count in `absolute` space") else {
                 return;
             };
-            if let Some(abs) = self.nasm.absolute.as_mut() {
-                if let Some(next) = n
-                    .checked_mul(width as i64)
-                    .and_then(|size| size.checked_mul(times.unwrap_or(1)))
-                    .and_then(|size| abs.here.checked_add(size))
-                {
-                    abs.here = next;
-                } else {
-                    self.diags
-                        .error(span, "absolute reservation exceeds the address range");
-                }
+            match reservation_bytes(n, width, times.unwrap_or(1)) {
+                Ok(size) => match abs.here.checked_add(size) {
+                    Some(here) => self.nasm.absolute = Some(Absolute { here, ..abs }),
+                    None => self
+                        .diags
+                        .error(span, "absolute reservation exceeds the address range"),
+                },
+                Err(msg) => self.diags.error(span, msg),
             }
             return;
         }
-        let size = if width == 1 {
-            count
-        } else {
-            let w = self.exprs.int(width, span);
-            self.exprs
-                .alloc(ExprKind::Binary(BinOp::Mul, count, w), span)
-        };
-        let fill = self.exprs.int(0, span);
         self.cur_section().push(Fragment::new(
-            FragKind::Space {
-                size,
-                fill,
+            FragKind::Reserve {
+                reservation: Reservation {
+                    count,
+                    width,
+                    times: None,
+                },
                 resolved: 0,
             },
             span,

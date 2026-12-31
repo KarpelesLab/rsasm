@@ -1152,6 +1152,7 @@ pub(crate) fn fixed_distance(
                 variants[0].bytes.len() as i64
             }
             FragKind::Fill { size, .. } => *size as i64,
+            FragKind::Reserve { reservation, .. } => reservation.bytes(constant).ok()?,
             FragKind::Space { size, .. } => constant(*size).filter(|n| *n >= 0)?,
             FragKind::Leb128 { value, signed, .. } => {
                 let v = constant(*value)?;
