@@ -18,6 +18,10 @@
 //!   a shorter form for small unsigned values (`mov #uimm4, r1`, `cmp #uimm8,
 //!   r1`), picked before the general one.
 //!
+//! A CC-RX bit length specifier restricts selection to encodings with
+//! that field width. Both the length bits and the number of bytes in a
+//! deferred fixup are fixed at assembly time.
+//!
 //! GNU as decides all of this while it parses, from whether the operand is a
 //! constant *at that moment*. That is not the same thing as whether it is a
 //! constant eventually, and matching the reference means following it:
@@ -40,6 +44,7 @@
 //! value — every one whose grammar rule reads a displacement, even an absent
 //! one; the backend reports them through [`AsmCtx::relaxable`].
 
+use super::operand::Operand;
 use super::reg::Size;
 use super::reloc;
 use crate::arch::AsmCtx;
@@ -179,19 +184,61 @@ pub fn disp(
     pos: u32,
     disp: Option<ExprRef>,
     size: Size,
-    span: Span,
+    arg: &Operand,
 ) -> Option<()> {
-    cx.relaxable = true;
+    let span = arg.span;
+    let forced = match arg.width {
+        Some((w @ (8 | 16), _)) => Some(w / 8),
+        Some((width, at)) => {
+            cx.error(
+                at,
+                format!("a `:{width}` displacement cannot use this addressing mode"),
+            );
+            return None;
+        }
+        None => None,
+    };
+    cx.relaxable |= forced.is_none();
     let Some(e) = disp else {
         return Some(());
     };
-    let v = match classify(cx, e) {
-        Val::Const(v) => v,
-        Val::Relax(e) => {
+    let v = match (classify(cx, e), forced) {
+        (Val::Const(v), _) => v,
+        (Val::Relax(e) | Val::Sym(e), Some(n)) => {
+            let scale = size.scale();
+            let kind = FixupKind::data(n)
+                .with_field(n * 8 + size as u8, scale as u8)
+                .with_limits(0, ((1_i64 << (n * 8)) - 1) * scale);
+            // GNU ld recognises DIR8UL etc. for relaxation but cannot
+            // apply them. Its stack forms take the symbol and addend,
+            // then shift by one or two before checking the field.
+            let kind = match size {
+                Size::B => kind.with_reloc(if n == 1 { reloc::DIR8U } else { reloc::DIR16U }),
+                Size::W => kind
+                    .scatter(|_, v| (v as u64) >> 1)
+                    .with_reloc(reloc::SYM)
+                    .marked_by(if n == 1 {
+                        reloc::ABS8UW
+                    } else {
+                        reloc::ABS16UW
+                    }),
+                Size::L => kind
+                    .scatter(|_, v| (v as u64) >> 2)
+                    .with_reloc(reloc::SYM)
+                    .marked_by(if n == 1 {
+                        reloc::ABS8UL
+                    } else {
+                        reloc::ABS16UL
+                    }),
+            };
+            enc.field(n.into(), pos, 2).fixup(e, kind, span);
+            return Some(());
+        }
+        (Val::Relax(e), None) => {
             enc.field(2, pos, 2).fixup(e, gnu_field(2), span);
             return Some(());
         }
-        Val::Sym(_) => {
+        (Val::Sym(_), None) => {
             cx.error(
                 span,
                 "displacements must be constants or differences of labels; GNU as reads \
@@ -200,7 +247,7 @@ pub fn disp(
             return None;
         }
     };
-    if v == 0 {
+    if v == 0 && forced.is_none() {
         return Some(());
     }
     if v < 0 {
@@ -222,16 +269,20 @@ pub fn disp(
         return None;
     }
     let units = v / scale;
-    if units <= 0xff {
+    if units <= 0xff && forced != Some(2) {
         enc.field(1, pos, 2).push(units, 1);
-    } else if units <= 0xffff {
+    } else if units <= 0xffff && forced != Some(1) {
         enc.field(2, pos, 2).push(units, 2);
     } else {
         cx.error(
             span,
             format!(
                 "displacement {v} is too large (the limit for this operand size is {})",
-                0xffff * scale
+                if forced == Some(1) {
+                    0xff * scale
+                } else {
+                    0xffff * scale
+                }
             ),
         );
         return None;
@@ -243,7 +294,10 @@ pub fn disp(
 /// has one: a written constant from 0 up to 31 units, aligned to the operand
 /// size. A missing displacement does not count, because GNU as's grammar
 /// sends `[reg]` to the long form.
-pub fn disp5(cx: &AsmCtx<'_>, disp: Option<ExprRef>, size: Size) -> Option<u32> {
+pub fn disp5(cx: &AsmCtx<'_>, disp: Option<ExprRef>, size: Size, arg: &Operand) -> Option<u32> {
+    if arg.bits().is_some_and(|n| n != 5) {
+        return None;
+    }
     let v = known(cx, disp?)?;
     let scale = size.scale();
     (v >= 0 && v % scale == 0 && v / scale <= 31).then_some((v / scale) as u32)
@@ -530,22 +584,66 @@ pub fn immediate(
     cx: &mut AsmCtx<'_>,
     rungs: Vec<Rung>,
     e: ExprRef,
-    span: Span,
+    arg: &Operand,
 ) -> Option<Vec<Variant>> {
     match classify(cx, e) {
-        Val::Const(c) => const_immediate(cx, rungs, c, span).map(|v| vec![v]),
-        Val::Relax(e) => symbolic(cx, rungs, e, span, true),
-        Val::Sym(e) => symbolic(cx, rungs, e, span, false),
+        Val::Const(c) => const_immediate(cx, rungs, c, arg).map(|v| vec![v]),
+        Val::Relax(e) | Val::Sym(e) if arg.width.is_some() => fixed_symbolic(cx, rungs, e, arg),
+        Val::Relax(e) => symbolic(cx, rungs, e, arg.span, true),
+        Val::Sym(e) => symbolic(cx, rungs, e, arg.span, false),
     }
 }
 
-/// Picks the first rung a constant fits, or explains the widest one's limit.
+/// A CC-RX specifier fixes the field width even when an expression is
+/// resolved later. The length bits must agree with the relocation width.
+fn fixed_symbolic(
+    cx: &mut AsmCtx<'_>,
+    rungs: Vec<Rung>,
+    e: ExprRef,
+    arg: &Operand,
+) -> Option<Vec<Variant>> {
+    let (width, span) = arg.width?;
+    for mut rung in rungs.into_iter().filter(|r| r.symbolic) {
+        let kind = match rung.place {
+            Place::Imm { li, bits } if width >= 8 && u32::from(width) <= bits => {
+                let n = width / 8;
+                rung.enc.field(li_code(n), li, 2);
+                let kind = FixupKind::data(n);
+                if rung.negate {
+                    let half = 1_i64 << (width - 1);
+                    kind.with_limits(1 - half, half).scatter(negate4)
+                } else if u32::from(width) < bits {
+                    kind.signed()
+                        .with_reloc(if n == 2 { reloc::DIR16S } else { imm_reloc(n) })
+                } else {
+                    kind.with_reloc(imm_reloc(n))
+                }
+            }
+            Place::Bytes { n, range, reloc } if width == n * 8 => {
+                let (lo, hi) = range.bounds(width.into());
+                FixupKind::data(n).with_limits(lo, hi).with_reloc(reloc)
+            }
+            _ => continue,
+        };
+        rung.enc.fixup(e, kind, arg.span);
+        return rung.enc.one();
+    }
+    cx.error(
+        span,
+        format!("a symbolic immediate cannot use `:{width}` in this instruction"),
+    );
+    None
+}
+
+/// Picks the first compatible rung that can represent the value.
 pub fn const_immediate(
     cx: &mut AsmCtx<'_>,
     rungs: Vec<Rung>,
     c: i64,
-    span: Span,
+    arg: &Operand,
 ) -> Option<Variant> {
+    let span = arg.span;
+    let width = arg.bits();
     let mut limit = (0, 0);
     for Rung {
         mut enc,
@@ -557,6 +655,9 @@ pub fn const_immediate(
         let v = if negate { c.wrapping_neg() } else { c };
         match place {
             Place::Nibble(pos) => {
+                if width.is_some_and(|w| w != 4) {
+                    continue;
+                }
                 if (0..=15).contains(&v) {
                     enc.field(v as u32, pos, 4);
                     return Some(enc.variant());
@@ -564,6 +665,9 @@ pub fn const_immediate(
                 limit = (0, 15);
             }
             Place::Bytes { n, range, .. } => {
+                if width.is_some_and(|w| w != n * 8) {
+                    continue;
+                }
                 let (lo, hi) = range.bounds(8 * n as u32);
                 if (lo..=hi).contains(&v) {
                     enc.push(v, n as usize);
@@ -572,7 +676,12 @@ pub fn const_immediate(
                 limit = (lo, hi);
             }
             Place::Imm { li, bits } => {
-                if let Some(n) = imm_len(v, bits) {
+                if let Some(minimum) = imm_len(v, bits) {
+                    let n = match width {
+                        Some(w) if w >= minimum * 8 && u32::from(w) <= bits => w / 8,
+                        Some(_) => continue,
+                        None => minimum,
+                    };
                     enc.field(li_code(n), li, 2).push(v, n as usize);
                     return Some(enc.variant());
                 }
@@ -582,6 +691,13 @@ pub fn const_immediate(
                 }
             }
         }
+    }
+    if let Some((width, at)) = arg.width {
+        cx.error(
+            at,
+            format!("immediate {c} cannot be encoded as `:{width}` in this instruction"),
+        );
+        return None;
     }
     cx.error(
         span,

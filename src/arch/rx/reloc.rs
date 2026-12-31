@@ -11,12 +11,19 @@
 pub const DIR32: u32 = 0x01;
 pub const DIR24S: u32 = 0x02;
 pub const DIR16: u32 = 0x03;
+pub const DIR16U: u32 = 0x04;
 pub const DIR16S: u32 = 0x05;
 pub const DIR8U: u32 = 0x07;
 pub const DIR8S: u32 = 0x08;
 pub const DIR24S_PCREL: u32 = 0x09;
 pub const DIR16S_PCREL: u32 = 0x0a;
 pub const DIR8S_PCREL: u32 = 0x0b;
+/// Push a symbol plus addend, then write a scaled displacement.
+pub const SYM: u32 = 0x80;
+pub const ABS16UL: u32 = 0x4c;
+pub const ABS16UW: u32 = 0x4d;
+pub const ABS8UL: u32 = 0x4e;
+pub const ABS8UW: u32 = 0x4f;
 /// Data stored in the opposite byte order from the ELF target.
 pub const DIR32_REV: u32 = 0x10;
 pub const DIR16_REV: u32 = 0x11;

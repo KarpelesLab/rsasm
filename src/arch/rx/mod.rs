@@ -32,10 +32,9 @@
 //!   rsasm takes the 6-byte `bra.a` pair there, which reaches. (Its other
 //!   relaxation rules, shrinking included, are followed; see
 //!   [`Relaxation::Shrinking`](crate::arch::Relaxation::Shrinking).)
-//! - A displacement must be a constant or a difference of labels, as in GNU
-//!   as, but its `%gp()` exception is not supported.
-//! - What needs one of GNU as's relocation expressions, a stack of `R_RX_SYM`
-//!   and `R_RX_OP*` entries, is refused: a difference of symbols that are not
+//! - A displacement in GNU syntax must be a constant or a difference of labels.
+//!   The `%gp()` exception is not supported.
+//! - Some GNU as relocation expressions are refused: differences of symbols not
 //!   in one section, such as `.long ext - .`, and `sub #sym`, which stores the
 //!   symbol negated. RX has no single relocation for either; even `.long ext
 //!   - .` has no 32-bit PC-relative one to stand in for the stack.
@@ -49,10 +48,9 @@
 //! With `-d ccrx` the operands take the two things Renesas CC-RX adds
 //! (R20UT3248EJ0115 chapter 5): bit length specifiers, `#imm:8` and
 //! `dsp:16[r1]`, and the substitute register names `__PID_R0`-`__PID_R15`.
-//! CC-RX uses the width a specifier names even where a shorter form fits,
-//! while this backend always assembles the shortest, as GNU as does; so a
-//! specifier is accepted only where it names the width of that form, and
-//! refused otherwise. See `insn::check_bit_lengths`. For a branch to a
+//! Explicit field widths also apply to forward references. A scaled
+//! displacement uses a pair of ELF relocations, `R_RX_SYM` followed by
+//! the corresponding `R_RX_ABS*`. For a branch to a
 //! target that is not resolved in the file, CC-RX keeps a conditional branch
 //! at 8 or 16 bits as GNU as does, where this backend gives the synthetic
 //! long form noted above.

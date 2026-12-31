@@ -54,160 +54,7 @@ pub fn assemble(cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Out {
         ops,
         span: req.span,
     };
-    let out = dispatch(cx, &s)?;
-    if s.ops.iter().any(|o| o.width.is_some()) {
-        check_bit_lengths(cx, &s, &out)?;
-    }
-    Some(out)
-}
-
-/// Checks CC-RX's bit length specifiers, `#imm:8` and `dsp:16[r1]`.
-///
-/// CC-RX uses a field of the width a specifier names even where a shorter
-/// form fits (R20UT3248EJ0115 §5.1.5 (3), page 460). rsasm always takes the
-/// shortest form, as GNU as does, so a specifier is accepted where it names
-/// the width that form has anyway, and refused where CC-RX would assemble
-/// something else.
-///
-/// Which field an operand went into is not something the encoders report, so
-/// it is found by probing: the instruction is assembled again with the value
-/// replaced by one that needs exactly the named width, and by one that needs
-/// the next width up. The specifier is the shortest form's when the real
-/// value gives the same length as the first and the second is longer or does
-/// not assemble at all. The fixed fields of 1 to 5 bits (bit numbers, shift
-/// counts, `#uimm:4`) have no shorter alternative, so there the value only
-/// has to fit.
-fn check_bit_lengths(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, out: &[Variant]) -> Option<()> {
-    for (i, op) in s.ops.iter().enumerate() {
-        let Some((width, wspan)) = op.width else {
-            continue;
-        };
-        let (e, disp) = match op.kind {
-            OpKind::Imm(e) => (e, false),
-            OpKind::Mem { disp: Some(e), .. } => (e, true),
-            _ => {
-                cx.error(
-                    wspan,
-                    "a bit length specifier goes on an immediate or a displacement",
-                );
-                return None;
-            }
-        };
-        let refuse = |cx: &mut AsmCtx<'_>, why: String| {
-            cx.error(
-                wspan,
-                format!(
-                    "`:{width}` {why}; rsasm assembles the shortest form, as GNU as does, \
-                     so it only accepts the specifier that form has"
-                ),
-            );
-            None
-        };
-        let Some(v) = encode::known(cx, e) else {
-            // A symbol is a 32-bit immediate with a relocation: the widest
-            // candidate, which is the one layout takes for it. A difference
-            // of labels is sized by its value, which is not known yet.
-            let symbol = matches!(encode::classify(cx, e), encode::Val::Sym(_));
-            let len = match out.last() {
-                Some(widest) if symbol && !disp && width == 32 => Some(widest.bytes.len()),
-                _ => None,
-            };
-            if len.is_some() && len == probe_len(cx, s, i, 0x1000_0000) {
-                continue;
-            }
-            return refuse(
-                cx,
-                "cannot be checked on a value that is not a constant".into(),
-            );
-        };
-        if !disp && width <= 5 {
-            let (lo, hi) = if width == 1 {
-                (1, 2)
-            } else {
-                (0, (1 << width) - 1)
-            };
-            if !(lo..=hi).contains(&v) {
-                cx.error(
-                    wspan,
-                    format!("{v} does not fit a `:{width}` immediate ({lo} to {hi})"),
-                );
-                return None;
-            }
-            if width != 4 {
-                continue;
-            }
-        }
-        // Values that need exactly each width, of the sign of `v`. `#uimm:4`
-        // is probed too, since most instructions have no such form and take
-        // a small value as `#simm:8`.
-        let ladder: &[(u8, i64)] = match (disp, v < 0) {
-            (true, _) => &[(5, 4), (8, 128), (16, 1024)],
-            (false, false) => &[
-                (4, 10),
-                (8, 100),
-                (16, 1000),
-                (24, 100_000),
-                (32, 0x1000_0000),
-            ],
-            (false, true) => &[(8, -100), (16, -1000), (24, -100_000), (32, -0x1000_0000)],
-        };
-        let Some(at) = ladder.iter().position(|&(w, _)| w == width) else {
-            let what = if disp {
-                "is not a displacement width (`:5`, `:8` or `:16`)"
-            } else {
-                "is not a width for this value"
-            };
-            return refuse(cx, what.into());
-        };
-        let len = match out {
-            [one] => Some(one.bytes.len()),
-            _ => None,
-        };
-        let named = probe_len(cx, s, i, ladder[at].1);
-        let next = match ladder.get(at + 1) {
-            Some(&(_, rep)) => probe_len(cx, s, i, rep),
-            None => None,
-        };
-        let shortest = len.is_some() && len == named && next.is_none_or(|n| Some(n) > named);
-        if !shortest {
-            return refuse(cx, format!("is not the width of the shortest form for {v}"));
-        }
-    }
-    Some(())
-}
-
-/// The length of `s` assembled with the value of operand `i` replaced by
-/// `value`, or `None` if that does not assemble to one fixed encoding. The
-/// probe's diagnostics are discarded.
-fn probe_len(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, i: usize, value: i64) -> Option<usize> {
-    let e = cx.exprs.int(value as u64, s.span);
-    let mut ops = s.ops.clone();
-    ops[i].kind = match ops[i].kind {
-        OpKind::Mem { base, ext, .. } => OpKind::Mem {
-            disp: Some(e),
-            base,
-            ext,
-        },
-        _ => OpKind::Imm(e),
-    };
-    let probe = Stmt {
-        m: s.m,
-        suffix: s.suffix,
-        ops,
-        span: s.span,
-    };
-    let saved = cx.diags.take();
-    let relaxable = cx.relaxable;
-    let out = dispatch(cx, &probe);
-    cx.relaxable = relaxable;
-    cx.diags.take();
-    for d in saved {
-        cx.diags.emit(d);
-    }
-    match out.as_deref() {
-        Some([one]) => Some(one.bytes.len()),
-        _ => None,
-    }
+    dispatch(cx, &s)
 }
 
 fn dispatch(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
@@ -449,8 +296,18 @@ fn string_op(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, op: u8) -> Out {
 }
 
 /// A bit-field value that must be a constant in `0..2^bits`.
-fn uconst(cx: &mut AsmCtx<'_>, e: ExprRef, span: Span, what: &str, bits: u32) -> Option<u32> {
-    encode::constant_in(cx, e, span, what, 0, (1 << bits) - 1).map(|v| v as u32)
+fn uconst(cx: &mut AsmCtx<'_>, e: ExprRef, arg: &Operand, what: &str, bits: u8) -> Option<u32> {
+    arg.fixed(cx, bits)?;
+    encode::constant_in(cx, e, arg.span, what, 0, (1 << bits) - 1).map(|v| v as u32)
+}
+
+/// CC-RX allows a three-bit bit number even on a register (page 457).
+fn register_bit(cx: &mut AsmCtx<'_>, e: ExprRef, arg: &Operand) -> Option<u32> {
+    if arg.bits() == Some(3) {
+        uconst(cx, e, arg, "bit number", 3)
+    } else {
+        uconst(cx, e, arg, "bit number", 5)
+    }
 }
 
 // ---- transfer -----------------------------------------------------------------
@@ -478,7 +335,7 @@ fn mov(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
                 uimm8_rung(Enc::new(&[0x75, 0x40 | r])).const_only(),
                 Rung::new(Enc::new(&[0xfb, r << 4 | 0x02]), imm(12)),
             ];
-            encode::immediate(cx, rungs, e, s.span_of(0))
+            encode::immediate(cx, rungs, e, &s.ops[0])
         }
         [Imm(e), Mem { .. }] => {
             if s.suffix.is_none() {
@@ -495,7 +352,7 @@ fn mov(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
             // byte even for `.w` and `.l`, zero-extended.
             if base <= 7
                 && disp.is_some()
-                && let Some(d) = encode::disp5(cx, disp, sz)
+                && let Some(d) = encode::disp5(cx, disp, sz, &s.ops[1])
             {
                 // `0011 11ss dbbb dddd`: the displacement's top bit sits
                 // above the register.
@@ -503,6 +360,11 @@ fn mov(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
                 enc.field(d >> 4, 8, 1)
                     .field(base as u32, 9, 3)
                     .field(d, 12, 4);
+                // A forced five-bit displacement leaves only the
+                // short encoding, with its unsigned eight-bit immediate.
+                if s.ops[1].bits() == Some(5) {
+                    return encode::immediate(cx, vec![uimm8_rung(enc)], e, &s.ops[0]);
+                }
                 rungs.push(uimm8_rung(enc).const_only());
             }
             // For `.b` the length-code bits are preset to 1, a byte, which
@@ -518,7 +380,7 @@ fn mov(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
             // below.
             let short_available = !rungs.is_empty();
             if disp.is_some() {
-                encode::disp(cx, &mut enc, 6, disp, sz, s.span_of(1))?;
+                encode::disp(cx, &mut enc, 6, disp, sz, &s.ops[1])?;
                 cx.relaxable = false;
             }
             rungs.push(match sz {
@@ -544,9 +406,9 @@ fn mov(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
                 let last = rungs.pop().expect("a long form was pushed");
                 rungs.push(last.after_displacement());
             }
-            let out = encode::immediate(cx, rungs, e, s.span_of(0))?;
+            let out = encode::immediate(cx, rungs, e, &s.ops[0])?;
             let short = short_available && out.len() == 1 && out[0].bytes[0] & 0xfc == 0x3c;
-            cx.relaxable |= disp.is_some() && !short;
+            cx.relaxable |= disp.is_some() && s.ops[1].bits().is_none() && !short;
             Some(out)
         }
         [Reg(a), Reg(b)] => Enc::new(&[0xcf | z << 4, a << 4 | b]).one(),
@@ -555,7 +417,7 @@ fn mov(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
             if disp.is_some()
                 && src <= 7
                 && base <= 7
-                && let Some(d) = encode::disp5(cx, disp, sz)
+                && let Some(d) = encode::disp5(cx, disp, sz, &s.ops[1])
             {
                 return short_mov(0x80 | z << 4, base, src, d);
             }
@@ -563,7 +425,7 @@ fn mov(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
             // `[reg]` has a grammar rule of its own, which reads no
             // displacement.
             if disp.is_some() {
-                encode::disp(cx, &mut enc, 4, disp, sz, s.span_of(1))?;
+                encode::disp(cx, &mut enc, 4, disp, sz, &s.ops[1])?;
             }
             enc.one()
         }
@@ -572,13 +434,13 @@ fn mov(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
             if disp.is_some()
                 && dst <= 7
                 && base <= 7
-                && let Some(d) = encode::disp5(cx, disp, sz)
+                && let Some(d) = encode::disp5(cx, disp, sz, &s.ops[0])
             {
                 return short_mov(0x88 | z << 4, base, dst, d);
             }
             let mut enc = Enc::new(&[0xcc | z << 4, base << 4 | dst]);
             if disp.is_some() {
-                encode::disp(cx, &mut enc, 6, disp, sz, s.span_of(0))?;
+                encode::disp(cx, &mut enc, 6, disp, sz, &s.ops[0])?;
             }
             enc.one()
         }
@@ -586,8 +448,8 @@ fn mov(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
             let (sd, sb) = plain_mem(cx, &s.ops[0])?;
             let (dd, db) = plain_mem(cx, &s.ops[1])?;
             let mut enc = Enc::new(&[0xc0 | z << 4, sb << 4 | db]);
-            encode::disp(cx, &mut enc, 6, sd, sz, s.span_of(0))?;
-            encode::disp(cx, &mut enc, 4, dd, sz, s.span_of(1))?;
+            encode::disp(cx, &mut enc, 6, sd, sz, &s.ops[0])?;
+            encode::disp(cx, &mut enc, 4, dd, sz, &s.ops[1])?;
             enc.one()
         }
         [Reg(src), PostInc(b)] => Enc::new(&[0xfd, 0x20 | z, b << 4 | src]).one(),
@@ -651,7 +513,7 @@ fn movu(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
             if disp.is_some()
                 && dst <= 7
                 && base <= 7
-                && let Some(d) = encode::disp5(cx, disp, sz)
+                && let Some(d) = encode::disp5(cx, disp, sz, &s.ops[0])
             {
                 let mut enc = Enc::new(&[0xb0 | z << 3, 0]);
                 enc.field(d >> 2, 5, 3)
@@ -663,7 +525,7 @@ fn movu(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
             }
             let mut enc = Enc::new(&[0x58 | z << 2, base << 4 | dst]);
             if disp.is_some() {
-                encode::disp(cx, &mut enc, 6, disp, sz, s.span_of(0))?;
+                encode::disp(cx, &mut enc, 6, disp, sz, &s.ops[0])?;
             }
             enc.one()
         }
@@ -684,7 +546,7 @@ fn push(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
         [OpKind::Mem { .. }] => {
             let (disp, base) = plain_mem(cx, &s.ops[0])?;
             let mut enc = Enc::new(&[0xf4, base << 4 | 0x08 | z]);
-            encode::disp(cx, &mut enc, 6, disp, sz, s.span_of(0))?;
+            encode::disp(cx, &mut enc, 6, disp, sz, &s.ops[0])?;
             enc.one()
         }
         _ => bad_operands(cx, s),
@@ -763,6 +625,7 @@ fn rtsd(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
         _ => return bad_operands(cx, s),
     };
     let span = s.span_of(0);
+    s.ops[0].fixed(cx, 8)?;
     let v = encode::constant_in(cx, e, span, "`rtsd` stack adjustment", 0, 1020)?;
     if v % 4 != 0 {
         cx.error(
@@ -811,7 +674,7 @@ fn mem_source(
     } else {
         long(base, dst, ext.code())
     };
-    encode::disp(cx, &mut enc, pos, disp, ext.size(), s.span_of(0))?;
+    encode::disp(cx, &mut enc, pos, disp, ext.size(), &s.ops[0])?;
     enc.one()
 }
 
@@ -844,11 +707,11 @@ fn subadd(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, sub: u8) -> Out {
                     Rung::new(Enc::new(&[0x74, (sub - 2) << 4 | r]), imm(6)),
                 ],
             };
-            encode::immediate(cx, rungs, e, s.span_of(0))
+            encode::immediate(cx, rungs, e, &s.ops[0])
         }
         [Imm(e), Reg(a), Reg(b)] if sub == 2 => {
             let rungs = vec![Rung::new(Enc::new(&[0x70, a << 4 | b]), imm(6))];
-            encode::immediate(cx, rungs, e, s.span_of(0))
+            encode::immediate(cx, rungs, e, &s.ops[0])
         }
         _ => bad_operands(cx, s),
     }
@@ -871,7 +734,7 @@ fn cmp(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
                 uimm8_rung(Enc::new(&[0x75, 0x50 | r])).const_only(),
                 Rung::new(Enc::new(&[0x74, r]), imm(6)),
             ];
-            encode::immediate(cx, rungs, e, s.span_of(0))
+            encode::immediate(cx, rungs, e, &s.ops[0])
         }
         _ => bad_operands(cx, s),
     }
@@ -880,9 +743,9 @@ fn cmp(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
 /// `fd 70 op<<4|reg` followed by a length-coded immediate: the immediate form
 /// of `adc`, `max`, `min`, `emul`, `emulu`, `div`, `divu`, `tst`, `xor`, `stz`
 /// and `stnz`.
-fn dp20_imm(cx: &mut AsmCtx<'_>, e: ExprRef, r: u8, op: u8, span: Span) -> Out {
+fn dp20_imm(cx: &mut AsmCtx<'_>, e: ExprRef, r: u8, op: u8, arg: &Operand) -> Out {
     let rungs = vec![Rung::new(Enc::new(&[0xfd, 0x70, op << 4 | r]), imm(12))];
-    encode::immediate(cx, rungs, e, span)
+    encode::immediate(cx, rungs, e, arg)
 }
 
 /// The `fc`/`06` register and memory forms of the "dp20" group. `op` is the
@@ -904,7 +767,7 @@ fn dp20_rm(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, op: u8) -> Out {
 fn dp20(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, op: u8) -> Out {
     no_suffix(cx, s)?;
     match s.kinds()[..] {
-        [OpKind::Imm(e), OpKind::Reg(r)] => dp20_imm(cx, e, r, op, s.span_of(0)),
+        [OpKind::Imm(e), OpKind::Reg(r)] => dp20_imm(cx, e, r, op, &s.ops[0]),
         [OpKind::Reg(_), OpKind::Reg(_), OpKind::Reg(_)] if s.m == "xor" => {
             cx.error(
                 s.span,
@@ -939,10 +802,10 @@ fn adc_sbb(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, op: u8) -> Out {
                 return None;
             }
             let mut enc = Enc::new(&[0x06, 0xa0, op, base << 4 | dst]);
-            encode::disp(cx, &mut enc, 14, disp, Size::L, s.span_of(0))?;
+            encode::disp(cx, &mut enc, 14, disp, Size::L, &s.ops[0])?;
             enc.one()
         }
-        [Imm(e), Reg(r)] if op == 2 => dp20_imm(cx, e, r, 2, s.span_of(0)),
+        [Imm(e), Reg(r)] if op == 2 => dp20_imm(cx, e, r, 2, &s.ops[0]),
         [Imm(e), Reg(r)] => {
             // There is no `sbb #imm`: GNU as assembles `adc #~imm`, which
             // subtracts `imm` plus the borrow. That needs the value now.
@@ -952,7 +815,7 @@ fn adc_sbb(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, op: u8) -> Out {
                 return None;
             };
             let rungs = vec![Rung::new(Enc::new(&[0xfd, 0x70, 0x20 | r]), imm(12))];
-            encode::const_immediate(cx, rungs, v.wrapping_neg().wrapping_sub(1), span)
+            encode::const_immediate(cx, rungs, v.wrapping_neg().wrapping_sub(1), &s.ops[0])
                 .map(|v| vec![v])
         }
         _ => bad_operands(cx, s),
@@ -972,7 +835,7 @@ fn unary(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, op: u8, op2: u8) -> Out {
 fn store_cond(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, op: u8) -> Out {
     no_suffix(cx, s)?;
     match s.kinds()[..] {
-        [OpKind::Imm(e), OpKind::Reg(r)] => dp20_imm(cx, e, r, op, s.span_of(0)),
+        [OpKind::Imm(e), OpKind::Reg(r)] => dp20_imm(cx, e, r, op, &s.ops[0]),
         [OpKind::Reg(_), OpKind::Reg(_)] => {
             cx.error(
                 s.span,
@@ -994,13 +857,13 @@ fn shift(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, op: u8) -> Out {
     no_suffix(cx, s)?;
     match s.kinds()[..] {
         [Imm(e), Reg(r)] => {
-            let n = uconst(cx, e, s.span_of(0), "shift count", 5)?;
+            let n = uconst(cx, e, &s.ops[0], "shift count", 5)?;
             let mut enc = Enc::new(&[0x68 + (op << 1), r]);
             enc.field(n, 7, 5);
             enc.one()
         }
         [Imm(e), Reg(a), Reg(b)] => {
-            let n = uconst(cx, e, s.span_of(0), "shift count", 5)?;
+            let n = uconst(cx, e, &s.ops[0], "shift count", 5)?;
             Enc::new(&[0xfd, 0x80 | op << 5 | n as u8, a << 4 | b]).one()
         }
         [Reg(a), Reg(b)] => Enc::new(&[0xfd, 0x60 + op, a << 4 | b]).one(),
@@ -1013,7 +876,7 @@ fn rotate(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, op: u8) -> Out {
     no_suffix(cx, s)?;
     match s.kinds()[..] {
         [Imm(e), Reg(r)] => {
-            let n = uconst(cx, e, s.span_of(0), "rotation count", 5)?;
+            let n = uconst(cx, e, &s.ops[0], "rotation count", 5)?;
             let mut enc = Enc::new(&[0xfd, 0x68 + op, r]);
             enc.field(n, 15, 5);
             enc.one()
@@ -1031,7 +894,7 @@ fn bit_op(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, op: u8) -> Out {
     no_suffix(cx, s)?;
     match s.kinds()[..] {
         [Imm(e), Reg(r)] => {
-            let n = uconst(cx, e, s.span_of(0), "bit number", 5)?;
+            let n = register_bit(cx, e, &s.ops[0])?;
             if op == 3 {
                 let mut enc = Enc::new(&[0xfd, 0xe0, 0xf0 | r]);
                 enc.field(n, 11, 5);
@@ -1043,7 +906,7 @@ fn bit_op(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, op: u8) -> Out {
         }
         [Imm(e), Mem { disp, base, ext }] => {
             byte_mem_suffix(cx, s, 1, ext)?;
-            let n = uconst(cx, e, s.span_of(0), "bit number in a byte", 3)?;
+            let n = uconst(cx, e, &s.ops[0], "bit number in a byte", 3)?;
             let mut enc = if op == 3 {
                 let mut enc = Enc::new(&[0xfc, 0xe0, base << 4 | 0x0f]);
                 enc.field(n, 11, 3);
@@ -1054,14 +917,14 @@ fn bit_op(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, op: u8) -> Out {
                 Enc::new(&[b0, base << 4 | b1 | n as u8])
             };
             let pos = if op == 3 { 14 } else { 6 };
-            encode::disp(cx, &mut enc, pos, disp, Size::B, s.span_of(1))?;
+            encode::disp(cx, &mut enc, pos, disp, Size::B, &s.ops[1])?;
             enc.one()
         }
         [Reg(bit), Reg(r)] => Enc::new(&[0xfc, 0x63 + (op << 2), r << 4 | bit]).one(),
         [Reg(bit), Mem { disp, base, ext }] => {
             byte_mem_suffix(cx, s, 1, ext)?;
             let mut enc = Enc::new(&[0xfc, 0x60 + (op << 2), base << 4 | bit]);
-            encode::disp(cx, &mut enc, 14, disp, Size::B, s.span_of(1))?;
+            encode::disp(cx, &mut enc, 14, disp, Size::B, &s.ops[1])?;
             enc.one()
         }
         _ => bad_operands(cx, s),
@@ -1087,17 +950,17 @@ fn bmcnd(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, c: u8) -> Out {
     no_suffix(cx, s)?;
     match s.kinds()[..] {
         [Imm(e), Reg(r)] => {
-            let n = uconst(cx, e, s.span_of(0), "bit number", 5)?;
+            let n = register_bit(cx, e, &s.ops[0])?;
             let mut enc = Enc::new(&[0xfd, 0xe0, c << 4 | r]);
             enc.field(n, 11, 5);
             enc.one()
         }
         [Imm(e), Mem { disp, base, ext }] => {
             byte_mem_suffix(cx, s, 1, ext)?;
-            let n = uconst(cx, e, s.span_of(0), "bit number in a byte", 3)?;
+            let n = uconst(cx, e, &s.ops[0], "bit number in a byte", 3)?;
             let mut enc = Enc::new(&[0xfc, 0xe0, base << 4 | c]);
             enc.field(n, 11, 3);
-            encode::disp(cx, &mut enc, 14, disp, Size::B, s.span_of(1))?;
+            encode::disp(cx, &mut enc, 14, disp, Size::B, &s.ops[1])?;
             enc.one()
         }
         _ => bad_operands(cx, s),
@@ -1122,7 +985,7 @@ fn sccnd(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, c: u8) -> Out {
         [Mem { .. }] => {
             let (disp, base) = plain_mem(cx, &s.ops[0])?;
             let mut enc = Enc::new(&[0xfc, 0xd0 | (sz.code() as u8) << 2, base << 4 | c]);
-            encode::disp(cx, &mut enc, 14, disp, sz, s.span_of(0))?;
+            encode::disp(cx, &mut enc, 14, disp, sz, &s.ops[0])?;
             enc.one()
         }
         _ => bad_operands(cx, s),
@@ -1175,7 +1038,7 @@ fn int(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
     match s.kinds()[..] {
         [OpKind::Imm(e)] => {
             let rungs = vec![uimm8_rung(Enc::new(&[0x75, 0x60]))];
-            encode::immediate(cx, rungs, e, s.span_of(0))
+            encode::immediate(cx, rungs, e, &s.ops[0])
         }
         _ => bad_operands(cx, s),
     }
@@ -1185,7 +1048,7 @@ fn mvtipl(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
     no_suffix(cx, s)?;
     match s.kinds()[..] {
         [OpKind::Imm(e)] => {
-            let n = uconst(cx, e, s.span_of(0), "interrupt priority level", 4)?;
+            let n = uconst(cx, e, &s.ops[0], "interrupt priority level", 4)?;
             Enc::new(&[0x75, 0x70, n as u8]).one()
         }
         _ => bad_operands(cx, s),
@@ -1231,7 +1094,7 @@ fn mvtc(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
         [OpKind::Imm(e), OpKind::Creg(c)] => {
             creg_ok(cx, s.span_of(1), c)?;
             let rungs = vec![Rung::new(Enc::new(&[0xfd, 0x73, c.num]), imm(12))];
-            encode::immediate(cx, rungs, e, s.span_of(0))
+            encode::immediate(cx, rungs, e, &s.ops[0])
         }
         _ => bad_operands(cx, s),
     }
@@ -1265,7 +1128,7 @@ fn float(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, op: u8, with_imm: bool) -> Out {
                     reloc: reloc::DIR32,
                 },
             )];
-            encode::immediate(cx, rungs, e, s.span_of(0))
+            encode::immediate(cx, rungs, e, &s.ops[0])
         }
         [Reg(a), Reg(b)] => Enc::new(&[0xfc, 0x83 + (op << 2), a << 4 | b]).one(),
         [Mem { disp, base, ext }, Reg(dst)] => {
@@ -1277,7 +1140,7 @@ fn float(cx: &mut AsmCtx<'_>, s: &Stmt<'_>, op: u8, with_imm: bool) -> Out {
                 return None;
             }
             let mut enc = Enc::new(&[0xfc, 0x80 + (op << 2), base << 4 | dst]);
-            encode::disp(cx, &mut enc, 14, disp, Size::L, s.span_of(0))?;
+            encode::disp(cx, &mut enc, 14, disp, Size::L, &s.ops[0])?;
             enc.one()
         }
         _ => bad_operands(cx, s),
@@ -1297,6 +1160,7 @@ fn racw(cx: &mut AsmCtx<'_>, s: &Stmt<'_>) -> Out {
     no_suffix(cx, s)?;
     match s.kinds()[..] {
         [OpKind::Imm(e)] => {
+            s.ops[0].fixed(cx, 1)?;
             let n = encode::constant_in(cx, e, s.span_of(0), "`racw` shift", 1, 2)?;
             Enc::new(&[0xfd, 0x18, if n == 2 { 0x10 } else { 0x00 }]).one()
         }

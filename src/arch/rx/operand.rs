@@ -61,6 +61,24 @@ pub struct Operand {
 }
 
 impl Operand {
+    pub(super) fn bits(&self) -> Option<u8> {
+        self.width.map(|(w, _)| w)
+    }
+
+    /// Fixed-width fields accept only their architectural width.
+    pub(super) fn fixed(&self, cx: &mut AsmCtx<'_>, expected: u8) -> Option<()> {
+        if let Some((width, span)) = self.width
+            && width != expected
+        {
+            cx.error(
+                span,
+                format!("this operand requires `:{expected}`, got `:{width}`"),
+            );
+            return None;
+        }
+        Some(())
+    }
+
     pub fn describe(&self) -> &'static str {
         match self.kind {
             OpKind::Reg(_) => "a register",

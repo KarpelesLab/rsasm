@@ -258,10 +258,13 @@ emit    .MACRO value
         emit ABCD
 ```
 
-CC-RX honours a bit length specifier such as `#1:8` even where a shorter form
-fits; GNU as ignores it and rsasm, like GNU as, assembles the shortest form.
-So a specifier is accepted where it names the width of that form, and refused
-where CC-RX would have produced something else.
+A CC-RX bit length specifier fixes the field width. For example,
+`MOV.L #5:16,R1` uses two immediate bytes, and `MOV.L 4:8[R1],R2`
+uses one displacement byte containing 1 because the load is in longwords.
+`:5` displacements require a short `MOV` or `MOVU` and a known value.
+For a symbol resolved at link time the linker checks the range. Make
+sure the symbol is aligned to the operand size, as GNU ld can discard
+low bits when scaling a word or longword displacement.
 
 No Renesas assembler can be run here, so rsasm's reading of the manuals is
 checked the only way it can be: each case in `tools/xas-diff/rl78-ccrl-pairs.txt`,

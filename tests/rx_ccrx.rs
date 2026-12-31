@@ -513,37 +513,111 @@ fn what_elf_cannot_carry_is_refused_with_a_reason() {
 }
 
 #[test]
-fn bit_length_specifiers_that_would_change_the_code_are_refused() {
-    // Each of these is shorter without the specifier, which CC-RX would
-    // honour and GNU as ignores (page 460).
-    fails(
-        " MOV.L #5:8, R1\n",
-        "not the width of the shortest form for 5",
+fn bit_length_specifiers_force_the_requested_encoding() {
+    // GNU as ignores these specifiers. Checked the decoded operands and
+    // the field widths independently with rx-elf-objdump -dr (2.47).
+    let src = "
+ MOV.L #5:8,R1
+ MOV.L #5:16,R2
+ MOV.L #5:24,R3
+ MOV.L #5:32,R4
+ MOV.L 4:8[R1],R2
+ MOV.L 4:16[R1],R2
+ ADD 0:8[R1],R2
+ MOV.W #0FFFFH:16,[R1]
+ MOV.L #5:8,4:5[R1]
+ MOV.L #5:16,4:8[R1]
+ MOV.L #5:24,4:16[R1]
+ MOV.L #5:32,4:16[R1]
+ MOV.L R3,124:5[R1]
+ MOV.L 12:16[R1],4:8[R2]
+ MOV.L #0FFFFFFFFH:8,R1
+ ADD #-1:16,R1
+ SUB #5:16,R2
+ CMP #5:8,R2
+ MUL #5:8,R2
+ BSET #7:3,R10
+ BSET #31:5,R10
+ SHLL #31:5,R1
+ MVTIPL #15:4
+ RTSD #1020:8
+";
+    assert_eq!(
+        ccrx(src).unwrap(),
+        "75 41 05 fb 2a 05 00 fb 3e 05 00 00 fb 42 05 00 00 00 ed 12 01 ee 12 01 00 \
+         06 89 12 00 f8 19 ff ff 3e 11 05 f9 1a 01 05 00 fa 1e 01 00 05 00 00 \
+         fa 12 01 00 05 00 00 00 a7 9b e6 12 03 00 01 fb 16 ff 72 11 ff ff 72 22 fb ff \
+         75 52 05 75 12 05 78 7a 79 fa 6d f1 75 70 0f 67 ff"
     );
-    fails(
-        " MOV.L 4:8[R1], R2\n",
-        "not the width of the shortest form for 4",
+}
+
+#[test]
+fn specified_symbol_widths_survive_layout_and_relocation() {
+    // Link with rx-elf-ld --defsym=sym=64. All six displacements
+    // must decode as 64, including the word and longword loads.
+    let src = "
+ .GLB sym
+ MOV.L #sym:8,R1
+ MOV.L #sym:16,R2
+ MOV.L #sym:24,R3
+ MOV.L #sym:32,R4
+ MOV.L sym:8[R1],R2
+ MOV.W sym:8[R1],R2
+ MOV.B sym:8[R1],R2
+ MOV.L sym:16[R1],R2
+ MOV.W sym:16[R1],R2
+ MOV.B sym:16[R1],R2
+";
+    let asm = asm(src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
     );
-    fails(
-        " ADD 0:8[R1], R2\n",
-        "not the width of the shortest form for 0",
+    let fields: Vec<_> = asm.relocs.iter().map(|r| (r.offset, r.kind)).collect();
+    assert_eq!(
+        fields,
+        [
+            (2, 0x08),
+            (5, 0x05),
+            (9, 0x02),
+            (14, 0x01),
+            (20, 0x80),
+            (20, 0x4e),
+            (23, 0x80),
+            (23, 0x4f),
+            (26, 0x07),
+            (29, 0x80),
+            (29, 0x4c),
+            (33, 0x80),
+            (33, 0x4d),
+            (37, 0x04)
+        ]
     );
-    fails(
-        " ADD #200:8, R1\n",
-        "not the width of the shortest form for 200",
+    assert_eq!(
+        ccrx("S: MOV.L (E-S):16[R1], R2\nE: ADD #F-E:16,R3\nF: NOP\n").unwrap(),
+        "ee 12 01 00 72 33 04 00 03"
     );
-    fails(
-        " DIV #5:4, R1\n",
-        "not the width of the shortest form for 5",
-    );
-    fails(
-        " MOV.W #0FFFFH:16, [R1]\n",
-        "not the width of the shortest form",
-    );
-    fails(" .GLB S\n MOV.L #S:16, R1\n", "not a constant");
+}
+
+#[test]
+fn incompatible_bit_length_specifiers_are_refused() {
+    fails(" ADD #200:8, R1\n", "cannot be encoded as `:8`");
+    fails(" DIV #5:4, R1\n", "cannot be encoded as `:4`");
+    fails(" MOV.W #1:24,[R1]\n", "cannot be encoded as `:24`");
+    fails(" MOV.L #1:16,4:5[R1]\n", "cannot be encoded as `:16`");
     fails(" MOV.L #1:7, R1\n", "expected a bit length specifier");
-    fails(" BSET #8:3, R1\n", "does not fit a `:3` immediate");
+    fails(" MOV.L #ext:4, R1\n", "symbolic immediate");
+    fails(" ADD 4:5[R1],R2\n", "displacement cannot");
+    fails(" MOV.L 4:5[R8],R2\n", "displacement cannot");
+    fails(" MOV.L 128:5[R1],R2\n", "displacement cannot");
+    fails(" MOV.L 1024:8[R1],R2\n", "too large");
+    fails(" MOV.L 3:16[R1],R2\n", "multiple of 4");
+    fails(" BSET #8:3, R1\n", "out of range");
+    fails(" BSET #7:5, [R1].B\n", "requires `:3`");
+    fails(" SHLL #3:4,R1\n", "requires `:5`");
     fails(" RACW #3:1\n", "out of range");
+    fails(" RTSD #16:16\n", "requires `:8`");
 }
 
 /// Malformed CC-RX lines must produce diagnostics, never a panic.
