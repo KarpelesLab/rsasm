@@ -221,6 +221,10 @@ impl Assembler {
                 }
                 Request::Literal(lit) => self.literal_pools.entry(self.cur).or_default().push(lit),
                 Request::FlushLiterals => self.flush_literals(span),
+                #[cfg(feature = "msp430")]
+                Request::Msp430Profile { flags, fields } => {
+                    self.msp430_profile(flags, fields, span)
+                }
                 #[cfg(feature = "arm")]
                 Request::ArmUnwind(op) => self.arm_unwind(op, span),
                 // The words a directive expands to are code like any other,

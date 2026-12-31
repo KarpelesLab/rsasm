@@ -301,6 +301,12 @@ pub enum Request {
     Literal(LiteralRequest),
     /// Writes out the section's literal pool here: `.ltorg`.
     FlushLiterals,
+    /// Append a five-word GNU profile record to the MSP430 `.profiler` section.
+    #[cfg(feature = "msp430")]
+    Msp430Profile {
+        flags: u16,
+        fields: [Option<ExprRef>; 3],
+    },
     /// An ARM EHABI unwind annotation for the current function.
     #[cfg(feature = "arm")]
     ArmUnwind(arm::ehabi::Directive),

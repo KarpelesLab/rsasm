@@ -192,6 +192,103 @@ fn refsym_preserves_an_undefined_reference_without_a_relocation() {
     errors_for("msp430", &format!(".refsym {}\n", "x".repeat(1024)));
 }
 
+#[test]
+fn profiler_appends_nonallocated_five_word_records_and_preserves_the_section() {
+    let src = ".data\n.word 1\n.text\nf: nop\n\
+        .profiler \"scdP\", f\n\
+        push r8\n\
+        .profiler cdpt,f,0,8\n\
+        .profiler xcde,ext+4,-2,other\n\
+        ret\n.previous\n.word 2\n";
+    let asm = assemble_for("msp430x", src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(hex(&section(&asm, ".text")), "03 43 08 12 30 41");
+    assert_eq!(hex(&section(&asm, ".data")), "01 00 02 00");
+    assert_eq!(
+        hex(&section(&asm, ".profiler")),
+        concat!(
+            "61 01 00 00 00 00 00 00 00 00 ",
+            "60 42 00 00 00 00 00 00 08 00 ",
+            "62 08 00 00 00 00 fe ff 00 00"
+        )
+    );
+    let records = asm
+        .sections
+        .iter()
+        .find(|s| asm.interner.get(s.name) == ".profiler")
+        .unwrap();
+    assert!(!records.flags.alloc);
+    assert_eq!(
+        asm.relocs.iter().map(|r| r.offset).collect::<Vec<_>>(),
+        [2, 4, 12, 14, 22, 24, 28]
+    );
+    assert!(
+        asm.relocs
+            .iter()
+            .all(|r| r.section == records.id && r.kind == 2)
+    );
+    for (i, offset) in [(0, 2), (2, 4), (4, 4)] {
+        let sym = asm.relocs[i].symbol.unwrap();
+        assert_eq!(asm.symbol_target_section(sym).unwrap().1, offset);
+    }
+    assert_eq!(asm.relocs[5].addend, 4);
+    let src = "f: nop\n.profiler s,f\nret\n";
+    let flat = assemble_flat_for("msp430", src, 0);
+    assert_eq!(
+        hex(&rsasm::output::raw::build(&flat).unwrap()),
+        "03 43 30 41"
+    );
+}
+
+#[test]
+fn profiler_flags_and_field_rules() {
+    for (bit, flag) in "sxiflcdIPpEejat".chars().enumerate() {
+        let asm = assemble_for("msp430", &format!(".profiler {flag},f\n"));
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(
+            &section(&asm, ".profiler")[..2],
+            (1u16 << bit).to_le_bytes()
+        );
+        assert!(asm.relocs.iter().all(|r| r.kind == 5));
+    }
+    let src = "nop\n.profiler s, ., ., .\n";
+    let asm = assemble_for("msp430", src);
+    assert_eq!(
+        asm.relocs.iter().map(|r| r.addend).collect::<Vec<_>>(),
+        [0, 4, 6, 8]
+    );
+    let asm = assemble_for("msp430", ".profiler \"sz\",f\n");
+    assert!(
+        asm.diags
+            .render(&asm.sm, false)
+            .contains("unknown profiling flag")
+    );
+    assert_eq!(section(&asm, ".profiler")[0], 1);
+    for src in [
+        ".profiler",
+        ".profiler s",
+        ".profiler s,",
+        ".profiler sx,f",
+        ".profiler if,f",
+        ".profiler Pe,f",
+        ".profiler ep,f",
+        ".profiler s,f,1,2,3",
+        ".profiler s,f,,1",
+        ".profiler s,f,1,",
+        ".section .profiler,\"a\"\n.text\n.profiler s,f",
+    ] {
+        errors_for("msp430", &format!("{src}\n"));
+    }
+}
+
 /// Checks a whole table, reporting every mismatch rather than the first.
 #[track_caller]
 fn check(arch: &str, cases: &[(&str, &str)]) {

@@ -77,13 +77,14 @@
 //! # Not implemented
 //!
 //! The interrupt-state `NOP` warnings and insertion (`-mn`, `-my`), the silicon
-//! errata options, `-mQ` assembly-time relaxation and `.profiler`.
+//! errata options and `-mQ` assembly-time relaxation.
 
 pub(crate) mod encode;
 pub(crate) mod insn;
 mod mcu;
 pub(crate) mod operand;
 pub(crate) mod option;
+mod profiler;
 pub(crate) mod reg;
 pub(crate) mod reloc;
 
@@ -453,6 +454,7 @@ impl Architecture for Msp430 {
     /// its output. The assembler checks them against its selected options.
     fn directive(&self, cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -> bool {
         match name {
+            ".profiler" => profiler::parse(cx, cur),
             ".refsym" => {
                 let tok = cur.advance();
                 match tok.ident() {
