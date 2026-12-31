@@ -803,3 +803,64 @@ fn linker_differences_and_negation_preserve_operand_order() {
         ]
     );
 }
+
+#[test]
+fn pid_register_follows_the_fast_interrupt_count_and_elf_mode() {
+    use rsasm::arch::{self, RxFlag, TargetFlag};
+    use rsasm::assembler::Options;
+    let build = |flags: &[RxFlag], src: &str| {
+        let mut options = Options::new().with_dialect(CcRx);
+        for flag in flags {
+            options = options.with_target_flag(TargetFlag::Rx(*flag));
+        }
+        let mut a = Assembler::new(arch::lookup("rx").unwrap(), options);
+        a.assemble_str("pid.src", src);
+        a.finish();
+        a
+    };
+    let src = "
+ MOV.L __PID_REG,R1
+ MOV.L 4[__pid_reg],R2
+ MOV.L [R1,__PID_REG],R3
+ PUSHM __PID_R9-__PID_REG
+";
+    for n in 0..=4 {
+        let r = 13 - n;
+        let expected = ccrx(
+            &src.replace("__PID_REG", &format!("R{r}"))
+                .replace("__pid_reg", &format!("R{r}")),
+        )
+        .unwrap();
+        for (mode, flags) in [(RxFlag::Pid, 0xc), (RxFlag::NoUsePidRegister, 0x8)] {
+            let a = build(&[mode, RxFlag::FintRegister(n)], src);
+            assert!(!a.diags.has_errors(), "{}", a.diags.render(&a.sm, false));
+            assert_eq!(
+                hex(&a.section_bytes(rsasm::section::SectionId(0))),
+                expected
+            );
+            let (target, state) = a.target_state();
+            assert_eq!(target.elf_flags(state), flags);
+        }
+    }
+    let reserved = [RxFlag::NoUsePidRegister];
+    let a = build(&reserved, " MOV.L 4[R13],R1");
+    assert!(a.diags.render(&a.sm, false).contains("reserved by"));
+    let a = build(&reserved, " MOV.L 4[__PID_R13],R1");
+    assert!(!a.diags.has_errors());
+    let a = build(&[RxFlag::Pid, RxFlag::NoUsePidRegister], " NOP");
+    assert!(
+        a.diags
+            .render(&a.sm, false)
+            .contains("cannot be used together")
+    );
+    for arg in ["-pid", "-pid=16", "-pid=32", "--mpid"] {
+        assert_eq!(RxFlag::parse(arg).unwrap(), Some(RxFlag::Pid));
+    }
+    assert_eq!(
+        RxFlag::parse("-fint_register=3").unwrap(),
+        Some(RxFlag::FintRegister(3))
+    );
+    for arg in ["-pid=8", "-pid=", "-fint_register=5", "-fint_register=-1"] {
+        assert!(RxFlag::parse(arg).is_err());
+    }
+}

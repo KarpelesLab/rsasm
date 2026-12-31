@@ -232,6 +232,17 @@ _start: MOV.L   #0FFH:8, R1
 $ rsasm -a rx -d ccrx -o reset.o reset.src
 ```
 
+For position-independent data in CC-RX, `-pid` sets the RX ELF PID flag
+and makes `__PID_REG` refer to R13. Each fast-interrupt register selected
+with `-fint_register=0` through `-fint_register=4` moves the PID register
+down one, ending at R9. The compiler chooses different access sequences
+for `-pid=16` and `-pid=32`. Both assembler options preserve the sequence
+written in the source, such as `MOV.L item-__PID_TOP:16[__PID_REG],R5`.
+Use the same fast-interrupt count in every module. GNU ELF records only
+the PID flag. To reserve the register without setting that flag, use
+`-nouse_pid_register`. This rejects direct use of its name and allows the
+substitute names.
+
 CC-RH supports lists of floating-point literals and absolute integer
 expressions with `.float` and `.double`. In CC-RX, use one decimal floating-point
 literal per directive in a `ROMDATA` section. Set its byte order by placing

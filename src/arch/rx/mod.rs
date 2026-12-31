@@ -43,7 +43,7 @@
 //!
 //! With `-d ccrx` the operands take the two things Renesas CC-RX adds
 //! (R20UT3248EJ0115 chapter 5): bit length specifiers, `#imm:8` and
-//! `dsp:16[r1]`, and the substitute register names `__PID_R0`-`__PID_R15`.
+//! `dsp:16[r1]`, and substitute names `__PID_R0`-`__PID_R15` and `__PID_REG`.
 //! Explicit field widths also apply to forward references. A scaled
 //! displacement uses a pair of ELF relocations, `R_RX_SYM` followed by
 //! the corresponding `R_RX_ABS*`. For a branch to a
@@ -60,6 +60,7 @@ pub mod branch;
 pub mod encode;
 pub mod insn;
 pub mod operand;
+pub mod option;
 pub mod reg;
 pub mod reloc;
 
@@ -128,9 +129,34 @@ impl Architecture for Rx {
         true
     }
 
-    /// `E_FLAG_RX_ABI`, which GNU as sets unless told to use the old ABI.
-    fn elf_flags(&self, _state: &ArchState) -> u32 {
-        0x8
+    /// E_FLAG_RX_ABI and, for position-independent data, E_FLAG_RX_PID.
+    fn elf_flags(&self, state: &ArchState) -> u32 {
+        if state.features & option::PID != 0 {
+            0x0c
+        } else {
+            0x08
+        }
+    }
+
+    fn select_flag(&self, state: &mut ArchState, flag: crate::arch::TargetFlag) -> bool {
+        let crate::arch::TargetFlag::Rx(f) = flag else {
+            return false;
+        };
+        f.apply(state)
+    }
+
+    fn finish_instructions(
+        &self,
+        state: &ArchState,
+        diags: &mut crate::diag::DiagBag,
+    ) -> Vec<(crate::section::SectionId, crate::source::Span, Vec<u8>)> {
+        if option::reserved(state) && state.features & option::PID != 0 {
+            diags.error(
+                crate::source::Span::DUMMY,
+                "`-pid` and `-nouse_pid_register` cannot be used together",
+            );
+        }
+        Vec::new()
     }
 
     fn pads_section_tail(&self, _flags: &crate::section::SectionFlags) -> bool {

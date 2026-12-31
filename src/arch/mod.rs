@@ -57,6 +57,8 @@ pub(crate) mod riscv;
 pub(crate) mod rl78;
 #[cfg(feature = "rx")]
 pub(crate) mod rx;
+#[cfg(feature = "rx")]
+pub use rx::option::RxFlag;
 #[cfg(feature = "sparc")]
 pub(crate) mod sparc;
 #[cfg(feature = "superh")]
@@ -222,6 +224,9 @@ pub enum TargetFlag {
     /// MSP430 memory model and device options.
     #[cfg(feature = "msp430")]
     Msp430(Msp430Flag),
+    /// Renesas RX position-independent data options.
+    #[cfg(feature = "rx")]
+    Rx(RxFlag),
     /// Warn about RISC-V CSR availability and writes to read-only CSRs.
     CsrCheck(bool),
 }
@@ -238,6 +243,8 @@ impl TargetFlag {
             Self::Avr(flag) => flag.flag(),
             #[cfg(feature = "msp430")]
             Self::Msp430(flag) => flag.flag(),
+            #[cfg(feature = "rx")]
+            Self::Rx(flag) => flag.flag(),
             Self::CsrCheck(true) => "-mcsr-check",
             Self::CsrCheck(false) => "-mno-csr-check",
         }

@@ -17,6 +17,7 @@
 //! (`mov.w 4[r1], r2`), which is why the suffix is kept on the operand here
 //! and each instruction decides whether it may have one.
 
+use super::option;
 use super::reg::{self, Creg, MemEx};
 use crate::arch::AsmCtx;
 use crate::cursor::Cursor;
@@ -117,7 +118,9 @@ fn gpr_tok(cx: &AsmCtx<'_>, t: &Token) -> Option<u8> {
         && prefix.eq_ignore_ascii_case("__pid_")
     {
         let rest = &name[6..];
-        return if rest.eq_ignore_ascii_case("sp") {
+        return if rest.eq_ignore_ascii_case("reg") {
+            option::pid_register(cx.state)
+        } else if rest.eq_ignore_ascii_case("sp") {
             None
         } else {
             reg::gpr(rest)
@@ -158,17 +161,24 @@ fn parse_one(cx: &mut AsmCtx<'_>, toks: &[Token], stmt: Span) -> Option<Operand>
             width: None,
         })
     };
-    if cx.dialect == Dialect::CcRx
-        && let Some(t) = toks
-            .iter()
-            .find(|t| ident(cx, t).is_some_and(|w| w.eq_ignore_ascii_case("__PID_REG")))
-    {
-        cx.error(
-            t.span,
-            "`__PID_REG` names the register the Renesas `-pid` option selects, \
-             which rsasm has no option for; write the register",
-        );
-        return None;
+    if cx.dialect == Dialect::CcRx {
+        let pid = option::pid_register(cx.state);
+        for t in toks {
+            let Some(name) = ident(cx, t) else {
+                continue;
+            };
+            if pid.is_none() && name.eq_ignore_ascii_case("__PID_REG") {
+                cx.error(
+                    t.span,
+                    "`__PID_REG` needs the `-pid` option or `-nouse_pid_register`",
+                );
+                return None;
+            }
+            if option::reserved(cx.state) && reg::gpr(name) == pid {
+                cx.error(t.span, format!("`{name}` is reserved by `-nouse_pid_register`; use a substitute register name"));
+                return None;
+            }
+        }
     }
 
     if first.is_punct(Punct::Hash) {

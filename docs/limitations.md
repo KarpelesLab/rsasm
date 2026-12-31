@@ -12,7 +12,7 @@ and the relevant format guide before using compiler-generated input.
   inside that pattern keep their full width when their value is still unknown.
 - in CC-RL and CC-RH source: bit symbols, `$label`/`%label` gp- and
   ep-relative references, and `STARTOF`/`SIZEOF`
-- in CC-RX source: `.RVECTOR`, `SIZEOF`/`TOPOF`, and `__PID_REG`
+- in CC-RX source: `.RVECTOR` and `SIZEOF`/`TOPOF`
 
 ## ISA extensions and debugging
 
