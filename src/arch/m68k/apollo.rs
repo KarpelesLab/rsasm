@@ -170,7 +170,9 @@ fn scalar(
             ))
         }
         ("addiw" | "cmpiw" | "moviw", [imm, dst])
-            if long && encode::class(dst) & encode::ALTERABLE != 0 =>
+            if long
+                && encode::class(dst) & encode::ALTERABLE != 0
+                && !(op == "moviw" && matches!(dst.mode, Mode::AReg(_))) =>
         {
             let (bytes, fixups) = encode::immediate(cx, immediate(imm)?, Sz::W, imm.span)?;
             let (base, place) = match op {
@@ -554,7 +556,8 @@ pub(super) fn assemble(
         } else {
             use insn::Kind::*;
             // Resolve GNU compact size spellings (e.g. addil) too.
-            let kind = insn::resolve(name).ok().map(|(d, _, _)| d.kind);
+            let resolved = insn::resolve(name).ok().map(|(d, sz, _)| (d.kind, sz));
+            let kind = resolved.map(|(kind, _)| kind);
             let operands = if matches!(kind, Some(DBcc(_))) {
                 &parts[..parts.len().min(1)]
             } else {
@@ -584,7 +587,12 @@ pub(super) fn assemble(
                         | Bf(_, insn::BfShape::Ea)
                 )
             );
-            if (scalar_op || ordinary) && has_reg(operands, 'e') {
+            if let Some((kind @ (MulDiv(..) | DivL(_)), Some('l'))) = resolved {
+                extended::mul_div(cx, cpu, kind, &parts)
+            } else if matches!(kind, Some(MulDiv(..))) && has_reg(operands, 'e') {
+                // The word forms have no extension word for an E register.
+                None
+            } else if (scalar_op || ordinary) && has_reg(operands, 'e') {
                 banked(arch, cx, req, operands)
             } else if (scalar_op || ordinary) && has_reg(operands, 'b') {
                 breg(cx, cpu, op, size, &parts)

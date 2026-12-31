@@ -641,3 +641,47 @@ fn apollo_block_operations_and_masks() {
     }
     errors_dialect("68060", Motorola, " move8 (a1),(a2)");
 }
+
+#[test]
+fn apollo_long_products_quotients_and_remainders() {
+    // Apollo PRM pp. 22 and 45. A, Q/L and Dr/Dh each reach all 32 registers.
+    for (src, expected) in [
+        (" mulu.l e1,e2", "4c 01 21 40"),
+        (" muls.l e9,e18:e3", "4c 01 3e 5a"),
+        (" muls.l a1,d3:d2", "4c 09 2c 03"),
+        (" divs.l e1,d2", "4c 41 29 02"),
+        (" divs.l d1,e2", "4c 41 28 4a"),
+        (" divs.l e1,d2:e3", "4c 41 3d 42"),
+        (" divu.l d1,d2:e3", "4c 41 34 42"),
+        (" divul.l d1,e10:e3", "4c 41 30 52"),
+        (" divsl.l e10,e9:e19", "4c 42 3a d1"),
+        (" divu.l d1,d2", "4c 41 20 02"),
+        (" mulu.l 8(a3),e23:e8", "4c 2b 04 9f 00 08"),
+    ] {
+        assert_eq!(
+            hex(&text_dialect("68080", Motorola, src)),
+            expected,
+            "{src}"
+        );
+    }
+    assert_eq!(
+        hex(&text_dialect("68080", Gas, "mulsl %e9,%e18,%e3")),
+        "4c 01 3e 5a"
+    );
+    let a = assemble_dialect("68080", Motorola, " muls.l #coef,e1:e2");
+    assert!(!a.diags.has_errors(), "{}", a.diags.render(&a.sm, false));
+    assert_eq!(a.relocs.iter().map(|r| r.offset).collect::<Vec<_>>(), [4]);
+    for src in [
+        " mulu.l e24,d2",
+        " muls.w e0,d0",
+        " divs.w d0,e4",
+        " divs.l (b3),d0",
+        " divu.l (a1),e24:d2",
+        " divu.l (a1),d1:e24",
+        " divsl.l d1,(a0)",
+        " moviw.l #7,a0",
+    ] {
+        errors_dialect("68080", Motorola, src);
+    }
+    errors_dialect("68060", Motorola, " muls.l d1,e0");
+}

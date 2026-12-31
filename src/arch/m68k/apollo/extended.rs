@@ -103,6 +103,41 @@ fn pair(cx: &AsmCtx<'_>, p: &[Token]) -> Option<(u16, u16)> {
     Some((vector_reg(cx, &p[..i])?, vector_reg(cx, &p[i + 1..])?))
 }
 
+// AC68080 PRM pp. 22 and 45. The high product or remainder has a
+// contiguous five-bit field. The low product or quotient uses bits
+// 14..12 and 7..6, just as the MAC multiplier does.
+pub(super) fn mul_div(
+    cx: &mut AsmCtx<'_>,
+    cpu: Cpu,
+    kind: super::insn::Kind,
+    parts: &[&[Token]],
+) -> Option<Vec<Variant>> {
+    use super::insn::Kind::{DivL, MulDiv};
+    let (div, signed, wide) = match kind {
+        MulDiv(_, div, signed) => (div, signed, true),
+        DivL(signed) => (true, signed, false),
+        _ => return None,
+    };
+    let (src, high, low) = match parts {
+        [src, dst] => match pair(cx, dst) {
+            Some((h, l)) => (src, Some(h), l),
+            None => (src, None, vector_reg(cx, dst)?),
+        },
+        // GNU syntax also accepts a comma between the two results.
+        [src, h, l] => (src, Some(vector_reg(cx, h)?), vector_reg(cx, l)?),
+        _ => return None,
+    };
+    // With a single-result division, matching quotient and remainder
+    // registers discard the remainder. MUL ignores Dh in this case.
+    let size = u16::from(wide && high.is_some()) << 10;
+    let high = high.unwrap_or(if div { low } else { 0 });
+    let (bank, ea) = address(cx, cpu, Sz::L, src, encode::ALL)?;
+    let ext = data_reg(low) | u16::from(signed) << 11 | size | bank | high;
+    // Page 45 repeats the DIV opcode in its MUL diagram. The stated
+    // 68020 compatibility requires 4c00 for multiply and 4c40 for divide.
+    Some(words(if div { 0x4c40 } else { 0x4c00 }, ext, ea))
+}
+
 // The pair operations transfer two elements to or from memory, without
 // requiring adjacent registers. MOVE2 uses the p. 30 layout (core 12898).
 fn pair_move(

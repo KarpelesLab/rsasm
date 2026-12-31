@@ -173,6 +173,25 @@ copy:   move.l  (a0)+,(a1)+
 done:   rts
 ```
 
+## Long multiply and divide
+
+On core 12898, `MULS.L`, `MULU.L`, `DIVS.L`, `DIVU.L`, `DIVSL.L` and
+`DIVUL.L` use extension-word fields to reach E registers directly.
+A multiply can write a 64-bit product to a high and low pair. A divide
+can keep the remainder in the first register and write the quotient to
+the second. With a pair, `DIVS.L` and `DIVU.L` take a 64-bit dividend,
+while `DIVSL.L` and `DIVUL.L` take a 32-bit dividend.
+
+```asm
+        muls.l  e9,e18:e3
+        divu.l  d1,d2:e3
+        divsl.l e10,e9:e19
+```
+
+The diagram on page 45 repeats the divide opcode from page 22. rsasm
+uses `$4C00` for multiply and `$4C40` for divide, following the stated
+68020 compatibility when the extra register fields are zero.
+
 ## Multiply and accumulate
 
 On core 12898 and newer, `MAAC` and `MSAC` add or subtract a signed
