@@ -117,7 +117,14 @@ reference() { # as asflags linkers ldflags base
         { echo "REF-ERROR: $(head -3 "$d/log" | tr '\n' ' ')"; return 1; } ;;
     *)
       asm=$(tool "$as") || { echo "REF-MISSING: $as"; return 1; }
-      "$asm" $asflags -o "$d/ref.o" "$d/in.s" > "$d/log" 2>&1 ||
+      local source="$d/in.s"
+      if [ "$as" = msp430-elf-as ] && [[ $asflags == *-mcpu=430x* ]]; then
+        # Binutils 2.47 transposes JN and BRA for a long MSP430X BLTN.
+        # Compare the pseudo-op against the documented expansion.
+        source="$d/ref.s"
+        sed -E 's/(^|[[:space:]])bltn[[:space:]]+/\1jn $+4 { jmp $+6 { bra /g' "$d/in.s" > "$source"
+      fi
+      "$asm" $asflags -o "$d/ref.o" "$source" > "$d/log" 2>&1 ||
         { echo "REF-ERROR: $(head -3 "$d/log" | tr '\n' ' ')"; return 1; } ;;
   esac
   local link=""

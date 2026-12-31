@@ -57,6 +57,9 @@
 //! * a polymorphic branch to anything but a label, whose addend it drops
 //!   (`beq lab+2` branches to `lab`).
 //!
+//! The long MSP430X `bltn` uses `jn`, `jmp` and `bra` in that order.
+//! Binutils 2.47 interchanges the opcodes of the first and last instructions.
+//!
 //! And where the object differs without the linked program differing:
 //!
 //! * The polymorphic branches (`jump`, `beq`, `bgt`, …) need GNU as's `-mP`,

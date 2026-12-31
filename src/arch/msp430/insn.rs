@@ -212,9 +212,8 @@ const RCODES: [[u16; 3]; 8] = [
 
 /// `msp430x_rcodes`: the same, with the 430X's `bra` (`mova x(pc), pc`).
 ///
-/// The reference's table puts the three words of the 430X `bltn` in an order
-/// that is not the 430's, and not a branch; it is reproduced because it is
-/// what `msp430-elf-as` emits.
+/// TI SLAU208Q §§6.5.1.3, 6.6.4.8. Keep JN and JMP in front of BRA
+/// for `bltn`. GNU as 2.47 transposes JN and the address instruction.
 const RCODES_X: [[u16; 3]; 8] = [
     [0x2002, 0x0030, 0],
     [0x2402, 0x0030, 0],
@@ -222,7 +221,7 @@ const RCODES_X: [[u16; 3]; 8] = [
     [0x2c02, 0x0030, 0],
     [0x3802, 0x0030, 0],
     [0x2802, 0x0030, 0],
-    [0x0031, 0x3c02, 0x3000],
+    [0x3001, 0x3c02, 0x0030],
     [0x0030, 0, 0],
 ];
 

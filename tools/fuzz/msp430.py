@@ -341,6 +341,11 @@ def run(cases, isa):
             for _ in range(8):
                 text, where = build([(i, cases[i]) for i in live])
                 if tool == "gas":
+                    # MSP430X GNU as 2.47 transposes JN and BRA for long
+                    # BLTN. Ask it for the documented expansion instead.
+                    if isa != "430":
+                        text = re.sub(r"(?m)^\tbltn [#$]?(L\d+|ext)$",
+                                      r"\tjn $+4 { jmp $+6 { bra \1", text)
                     # GNU as sees the initial 0..15 in 5*2 as a register
                     # and drops the multiplication. Force it to parse the
                     # complete symbolic operand, preserving the same value.

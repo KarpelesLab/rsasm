@@ -289,6 +289,22 @@ fn profiler_flags_and_field_rules() {
     }
 }
 
+#[test]
+fn long_bltn_preserves_the_negative_flag_branch_on_msp430x() {
+    // SLAU208Q §§6.5.1.3, 6.6.4.8 and the GNU manual's BLTN expansion.
+    // JN with offset 1 lands on BRA. JMP with offset 2 skips its two words.
+    // The GNU 2.47 pseudo-op transposes JN and BRA on the X cores.
+    for arch in ["msp430x", "msp430xv2"] {
+        let asm = assemble_for(arch, "bltn ext\n");
+        assert_eq!(hex(&section(&asm, ".text")), "01 30 02 3c 30 00 00 00");
+        assert_eq!(relocs(arch, "bltn ext\n"), rows(&[(6, 13, "ext", 0)]));
+        assert_eq!(
+            text_for(arch, "bltn end\nnop\nend: reta\n"),
+            text_for(arch, "jn $+4 { jmp $+6 { bra end\nnop\nend: reta\n")
+        );
+    }
+}
+
 /// Checks a whole table, reporting every mismatch rather than the first.
 #[track_caller]
 fn check(arch: &str, cases: &[(&str, &str)]) {
