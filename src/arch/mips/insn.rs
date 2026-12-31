@@ -19,6 +19,30 @@
 pub enum Form {
     /// `op rd, rs, rt` — the R-format arithmetic order, destination first.
     RdRsRt,
+    /// Pre-MIPS32 `mul`, expanded to `multu` followed by `mflo`.
+    ClassicMul,
+    /// Release 6 arithmetic writes a GPR instead of HI/LO.
+    R6MulDiv,
+    /// Release 6 LL/SC has a signed nine-bit displacement.
+    R6Atomic,
+    /// Count leading zeros or ones. Pre-r6 repeats rd in the rt field.
+    Count,
+    /// Byte or bit permutations and shadow-register moves.
+    RdRt,
+    /// Bitfield extraction or insertion.
+    BitField,
+    /// Signed displacement and base with no value register.
+    Mem,
+    /// Interrupt enable/disable with an optional destination.
+    Interrupt,
+    /// Release 6 load-scaled-address add with shift 1..4.
+    Scaled,
+    /// Release 6 add-high immediate, both register operands identical.
+    AddHigh,
+    /// CRC accumulator, input register, repeated accumulator.
+    Crc,
+    /// Global TLB invalidation: register and two-bit type.
+    Ginvt,
     /// `op rd, rt, sa` — constant shifts. The value shifted is `rt`, not `rs`.
     RdRtSa,
     /// `op rd, rt, rs` — variable shifts. The shift *count* is `rs`, and it is
@@ -420,6 +444,131 @@ pub fn lookup(name: &str) -> Option<Def> {
     fpu(name)
 }
 
+#[rustfmt::skip]
+static R2: &[Def] = &[
+    d("seb", Form::RdRt, SPECIAL3 | 0x420),
+    d("seh", Form::RdRt, SPECIAL3 | 0x620),
+    d("wsbh", Form::RdRt, SPECIAL3 | 0xa0),
+    d64("dsbh", Form::RdRt, SPECIAL3 | 0xa4),
+    d64("dshd", Form::RdRt, SPECIAL3 | 0x164),
+    d("rotr", Form::RdRtSa, (1 << 21) | 2),
+    d("rotrv", Form::RdRtRs, 0x46),
+    d64("drotr", Form::RdRtSa, (1 << 21) | 0x3a),
+    d64("drotr32", Form::RdRtSa, (1 << 21) | 0x3e),
+    d64("drotrv", Form::RdRtRs, 0x56),
+    d("ext", Form::BitField, SPECIAL3),
+    d("ins", Form::BitField, SPECIAL3 | 4),
+    d64("dext", Form::BitField, SPECIAL3 | 3),
+    d64("dextm", Form::BitField, SPECIAL3 | 1),
+    d64("dextu", Form::BitField, SPECIAL3 | 2),
+    d64("dins", Form::BitField, SPECIAL3 | 7),
+    d64("dinsm", Form::BitField, SPECIAL3 | 5),
+    d64("dinsu", Form::BitField, SPECIAL3 | 6),
+    d("pause", Form::Nullary, 0x140),
+    d("synci", Form::Mem, REGIMM | (31 << 16)),
+    d("di", Form::Interrupt, 0x4160_6000),
+    d("ei", Form::Interrupt, 0x4160_6020),
+    d("mfhc1", Form::RtFs, 0x4460_0000),
+    d("mthc1", Form::RtFs, 0x44e0_0000),
+    d("rdpgpr", Form::RdRt, 0x4140_0000),
+    d("wrpgpr", Form::RdRt, 0x41c0_0000),
+];
+
+#[rustfmt::skip]
+static R6: &[Def] = &[
+    d("jr", Form::Rs, 9),
+    d("ll", Form::R6Atomic, SPECIAL3 | 0x36),
+    d("sc", Form::R6Atomic, SPECIAL3 | 0x26),
+    d64("lld", Form::R6Atomic, SPECIAL3 | 0x37),
+    d64("scd", Form::R6Atomic, SPECIAL3 | 0x27),
+    d("sdbbp", Form::Code20, 0xe),
+    d("bitswap", Form::RdRt, SPECIAL3 | 0x20),
+    d64("dbitswap", Form::RdRt, SPECIAL3 | 0x24),
+    d("seleqz", Form::RdRsRt, 0x35),
+    d("selnez", Form::RdRsRt, 0x37),
+    d("lsa", Form::Scaled, 5),
+    d64("dlsa", Form::Scaled, 0x15),
+    d("aui", Form::RtRsImm, op(0xf)),
+    d64("daui", Form::RtRsImm, op(0x1d)),
+    d64("dahi", Form::AddHigh, REGIMM | (6 << 16)),
+    d64("dati", Form::AddHigh, REGIMM | (30 << 16)),
+];
+
+#[rustfmt::skip]
+static ASE: &[Def] = &[
+    d("crc32b", Form::Crc, SPECIAL3 | 0x00f),
+    d("crc32h", Form::Crc, SPECIAL3 | 0x04f),
+    d("crc32w", Form::Crc, SPECIAL3 | 0x08f),
+    d64("crc32d", Form::Crc, SPECIAL3 | 0x0cf),
+    d("crc32cb", Form::Crc, SPECIAL3 | 0x10f),
+    d("crc32ch", Form::Crc, SPECIAL3 | 0x14f),
+    d("crc32cw", Form::Crc, SPECIAL3 | 0x18f),
+    d64("crc32cd", Form::Crc, SPECIAL3 | 0x1cf),
+    d("ginvi", Form::Rs, SPECIAL3 | 0x3d),
+    d("ginvt", Form::Ginvt, SPECIAL3 | 0xbd),
+];
+
+/// Release 6 reuses old mnemonic spellings for new encodings. Select
+/// these before looking up the common definitions.
+pub(super) fn selected(name: &str, isa: super::isa::Isa) -> Option<Def> {
+    if isa.rev == 6 {
+        let function = match name {
+            "mul" => 0x98,
+            "mulu" => 0x99,
+            "muh" => 0xd8,
+            "muhu" => 0xd9,
+            "div" => 0x9a,
+            "divu" => 0x9b,
+            "mod" => 0xda,
+            "modu" => 0xdb,
+            "dmul" => 0x9c,
+            "dmulu" => 0x9d,
+            "dmuh" => 0xdc,
+            "dmuhu" => 0xdd,
+            "ddiv" => 0x9e,
+            "ddivu" => 0x9f,
+            "dmod" => 0xde,
+            "dmodu" => 0xdf,
+            _ => 0,
+        };
+        if function != 0 {
+            let mut def = d("mul/div", Form::R6MulDiv, function);
+            def.is64 = function & 4 != 0;
+            return Some(def);
+        }
+        if let Some(def) = R6.iter().find(|def| def.name == name) {
+            return Some(*def);
+        }
+    }
+    if isa.rev >= 2
+        && let Some(def) = R2.iter().find(|def| def.name == name)
+    {
+        return Some(*def);
+    }
+    if let Some(def) = ASE.iter().find(|def| def.name == name) {
+        return Some(*def);
+    }
+    if isa.rev != 0 && matches!(name, "clz" | "clo" | "dclz" | "dclo") {
+        let wide_bit = if isa.rev == 6 { 2 } else { 4 };
+        let function =
+            u32::from(name.ends_with('o')) | if name.starts_with('d') { wide_bit } else { 0 };
+        let base = if isa.rev == 6 { 0x50 } else { SPECIAL2 | 0x20 };
+        let mut def = d("count", Form::Count, base | function);
+        def.is64 = name.starts_with('d');
+        return Some(def);
+    }
+    match name {
+        "mul" if isa.rev == 0 => Some(d("mul", Form::ClassicMul, 0x19)),
+        "sdbbp" if isa.rev != 0 => Some(d("sdbbp", Form::Code20, SPECIAL2 | 0x3f)),
+        "ehb" => Some(d("ehb", Form::Nullary, 0xc0)),
+        "dmfc0" => Some(d64("dmfc0", Form::RtRdSel, 0x4020_0000)),
+        "dmtc0" => Some(d64("dmtc0", Form::RtRdSel, 0x40a0_0000)),
+        "lld" => Some(d64("lld", Form::RtMem, op(0x34))),
+        "scd" => Some(d64("scd", Form::RtMem, op(0x3c))),
+        _ => lookup(name),
+    }
+}
+
 /// True for the formats a single register cannot hold on a 32-bit
 /// floating-point file: double precision and the 64-bit integer.
 fn fmt_is_wide(fmt: u32) -> bool {
@@ -451,11 +600,14 @@ fn fpu(name: &str) -> Option<Def> {
         && let Some((_, funct)) = FP_CVT.iter().find(|(n, _)| *n == to)
     {
         let to_fmt = fmt_code(to)?;
+        if fmt == to_fmt || (fmt >= FMT_W && to_fmt >= FMT_W) {
+            return None; // No identity or integer-to-integer conversions.
+        }
         return Some(Def {
             name: "cvt.fmt.fmt",
             form: Form::FdFs,
-            // A `.l` operand on either side needs a 64-bit FPU, which both
-            // references have only on a 64-bit target.
+            // A `.l` operand on either side needs a 64-bit FPU. MIPS32r2
+            // also provides these conversions.
             is64: fmt == FMT_L || to_fmt == FMT_L,
             word: cop1(fmt, *funct),
             wide_fprs: u8::from(fmt_is_wide(to_fmt)) | u8::from(fmt_is_wide(fmt)) << 1,
@@ -523,7 +675,20 @@ mod tests {
     /// puts fixed bits where an operand will land.
     fn operand_mask(form: Form) -> u32 {
         match form {
-            Form::RdRsRt | Form::RdRtRs | Form::Jalr => 0x03ff_f800,
+            Form::RdRsRt
+            | Form::RdRtRs
+            | Form::Jalr
+            | Form::R6MulDiv
+            | Form::Count
+            | Form::ClassicMul => 0x03ff_f800,
+            Form::R6Atomic => 0x03ff_ff80,
+            Form::RdRt => 0x001f_f800,
+            Form::BitField => 0x03ff_ffc0,
+            Form::AddHigh | Form::Mem => 0x03e0_ffff,
+            Form::Interrupt => 0x001f_0000,
+            Form::Scaled => 0x03ff_f8c0,
+            Form::Crc => 0x03ff_0000,
+            Form::Ginvt => 0x03e0_0300,
             Form::RdRtSa | Form::FdFsFt => 0x001f_ffc0,
             Form::RsRt | Form::Div => 0x03ff_0000,
             Form::Trap => 0x03ff_ffc0,
@@ -548,7 +713,7 @@ mod tests {
 
     #[test]
     fn fixed_bits_never_land_in_an_operand_field() {
-        for def in TABLE {
+        for def in TABLE.iter().chain(R2).chain(R6).chain(ASE) {
             assert_eq!(
                 def.word & operand_mask(def.form),
                 0,

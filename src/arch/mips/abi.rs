@@ -58,10 +58,10 @@
 //! # The ABI flags
 //!
 //! `.MIPS.abiflags` is what the default CPU needs, changed only by
-//! `.module`; see `Mips::module`.
+//! `.module` or an explicit processor selection. See `super::isa`.
 
-use super::Abi;
 use super::reg::{Reg, RegClass};
+use super::{Abi, isa};
 use crate::arch::{ArchState, AttrBody, AttrSection, AttrValue, Endian};
 
 /// Tag_GNU_MIPS_ABI_FP also goes in Elf_MIPS_ABIFlags_v0.fp_abi. Store
@@ -102,15 +102,9 @@ pub(crate) fn mark(state: &mut ArchState, r: Reg) {
 /// the other half of its pair; see the module note.
 pub(crate) fn mark_fpr(state: &mut ArchState, r: Reg, wide: bool) {
     mark(state, r);
-    if wide && !fp64(state) {
+    if wide && !isa::wide_fprs(state) {
         mark(state, Reg::fpr(r.num ^ 1));
     }
-}
-
-/// True where one floating-point register holds a double: on a 64-bit target
-/// always, and on a 32-bit one once the source has said `.module fp=64`.
-fn fp64(state: &ArchState) -> bool {
-    state.bits == 64 || state.features & super::FEATURE_FP64 != 0
 }
 
 /// Records `$zero`, which the aliases that encode one put in a register
@@ -212,11 +206,15 @@ pub(super) fn sections(abi: Abi, endian: Endian, state: &ArchState) -> Vec<AttrS
     // what a source changes it with.
     let wide = abi != Abi::O32;
     let soft = state.features & super::FEATURE_SOFTFLOAT != 0;
-    let fp64 = fp64(state);
-    let odd_spreg = state.features & super::FEATURE_NO_ODD_SPREG == 0;
+    let isa = isa::Isa::file(state);
+    let fp64 = wide || isa.fp64(state.features);
+    let odd_spreg =
+        state.features & super::FEATURE_NO_ODD_SPREG == 0 && (wide || isa.rev != 0 || fp64);
+    let ases = isa::ases(state.features);
     // `cpr1_size` is the floating-point file: none, 32 bits or 64.
     let cpr1 = match (soft, fp64) {
         (true, _) => 0,
+        (false, _) if ases & isa::MSA != 0 => 3,
         (false, false) => 1,
         (false, true) => 2,
     };
@@ -235,14 +233,14 @@ pub(super) fn sections(abi: Abi, endian: Endian, state: &ArchState) -> Vec<AttrS
         1 // DOUBLE
     };
     b.u16(0); // version
-    b.u8(if wide { 64 } else { 32 }); // isa_level
-    b.u8(1); // isa_rev: MIPS32r1 / MIPS64r1
+    b.u8(isa.level);
+    b.u8(isa.rev);
     b.u8(if wide { 2 } else { 1 }); // gpr_size: AFL_REG_32 / _64
     b.u8(cpr1);
     b.u8(0); // cpr2_size: no second coprocessor
     b.u8(fp_abi);
     b.u32(0); // isa_ext
-    b.u32(0); // ases
+    b.u32(ases);
     b.u32(u32::from(odd_spreg)); // flags1: ODDSPREG
     b.u32(0); // flags2
     let abiflags = AttrSection {

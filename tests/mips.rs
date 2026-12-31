@@ -1565,3 +1565,143 @@ fn a_relocation_operator_needs_a_16_bit_field() {
         assert!(e.contains("nowhere to go"), "{src}: {e}");
     }
 }
+
+#[test]
+fn isa_selection_separates_the_module_from_local_settings() {
+    let asm = assemble_for(
+        "mips",
+        ".module arch=mips32r2\n.set push\n.set mips1\nmul $2,$3,$4\n.set pop\nrdhwr $2,$29",
+    );
+    assert!(!asm.diags().has_errors());
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        "00 64 00 19 00 00 10 12 7c 02 e8 3b"
+    );
+    assert_eq!(&section(&asm, ".MIPS.abiflags")[2..4], &[32, 2]);
+    let elf = rsasm::output::elf::build(&asm).unwrap();
+    assert_eq!(&elf[36..40], &0x7000_1004u32.to_be_bytes());
+    enc(".set arch=mips64r2\ndaddu $2,$3,$4", "00 64 10 2d");
+    enc(".set mips64\ndla $2,ext", "3c 02 00 00 24 42 00 00");
+    enc64(".set gp=32\nla $2,ext", "3c 02 00 00 24 42 00 00");
+
+    for (src, error) in [
+        (".set pop", "without a matching push"),
+        (".module mips32\nrdhwr $2,$29", "unavailable"),
+        (".module mips32r2\n.set mips1\nsync", "unavailable"),
+        (
+            ".module mips32r2\n.set mips64\n.set mips0\ndaddu $2,$3,$4",
+            "64-bit",
+        ),
+        (".set noat\nblt $2,$3,ext", "requires $at"),
+        (".set noat\n.abicalls\n.cprestore 65536", "requires $at"),
+        ("nop\n.module mips32r2", "must precede"),
+        (".set noat\n.module mips32r2", "must precede"),
+        (".module mips32r6\n.nan legacy", "NaN2008"),
+        (".module mips32r6\n.module fp=32", "fp=32"),
+        (".module mips1\n.module fp=xx", "requires ldc1"),
+        (".module mips32r4", "not an option"),
+        (".module gp=64", "conflicts"),
+        (".module softfloat\nadd.s $f2,$f4,$f6", "soft-float"),
+        (".set singlefloat\nadd.d $f2,$f4,$f6", "single-precision"),
+        (".set mips32r6\nmult $2,$3", "unavailable"),
+        (".set mips32r6\nbeqzl $2,ext", "likely"),
+        (".set mips32r6\nll $2,256($3)", "9-bit"),
+        ("cvt.d.d $f2,$f4", "unknown"),
+        ("cvt.l.w $f2,$f4", "unknown"),
+    ] {
+        let e = errors_for("mips", src);
+        assert!(e.contains(error), "{src}: {e}");
+    }
+    assert!(errors_for("mipsn32", ".module mips32r2").contains("64-bit"));
+    assert!(errors_for("mips64", ".set mips32\ndla $2,ext").contains("64-bit"));
+}
+
+#[test]
+fn cpu_stack_restores_the_fpu_scratch_register_and_ase_options() {
+    let src = ".set push\n.set softfloat\n.set noat\n.set push\n.set hardfloat\n.set crc\ncrc32w $2,$3,$2\n.set pop\n.set pop\nadd.s $f0,$f2,$f4\nblt $2,$3,target\ntarget: nop";
+    assert!(try_text_for("mips", src).is_ok());
+    assert!(errors_for("mips", &format!("{src}\ncrc32b $2,$3,$2")).contains("crc extension"));
+    let src = ".module mips32r5\n.module msa\n.module dspr2\n.module virt\n.module xpa\n.nan 2008";
+    let asm = assemble_for("mips", src);
+    assert_eq!(
+        hex(&section(&asm, ".MIPS.abiflags")),
+        "00 00 20 05 01 03 00 06 00 00 00 00 00 00 13 03 00 00 00 01 00 00 00 00"
+    );
+    let asm = assemble_for(
+        "mips",
+        ".module dspr3\n.module nodsp\n.module loongson-ext2",
+    );
+    assert_eq!(&section(&asm, ".MIPS.abiflags")[12..16], &[0, 0x30, 0, 0]);
+    let asm = assemble_for("mips", ".set noreorder\n.set nomacro\nli $2,0x12345678");
+    assert!(
+        asm.diags
+            .render(&asm.sm, false)
+            .contains("multiple instructions")
+    );
+}
+
+#[test]
+fn mips_release_six_replaces_the_legacy_arithmetic_encodings() {
+    enc(
+        ".module mips32r6\nmul $2,$3,$4\ndiv $2,$3,$4\nll $2,12($3)\nsc $2,-8($3)\njr $4",
+        "00 64 10 98 00 64 10 9a 7c 62 06 36 7c 62 fc 26 00 80 00 09",
+    );
+    enc64(
+        ".set mips64r2\ndclz $2,$3\n.set mips64r6\ndclz $2,$3",
+        "70 62 10 24 00 60 10 52",
+    );
+    enc(
+        ".set mips32r2\nins $2,$3,5,11\next $2,$3,5,11",
+        "7c 62 79 44 7c 62 51 40",
+    );
+    enc64(
+        ".set mips64r2\ndext $2,$3,5,36\ndins $2,$3,36,10",
+        "7c 62 19 41 7c 62 69 06",
+    );
+    enc(".set ginv\nginvt $4,2", "7c 80 02 bd");
+    for source in [
+        "ext $2,$3,31,2",
+        "ins $2,$3,0,0",
+        "dextm $2,$3,5,32",
+        "dinsu $2,$3,7,30",
+        "rdhwr $2,$3,8",
+        "lsa $2,$3,$4,0",
+        "dahi $2,$3,12",
+        "crc32b $2,$3,$4",
+        "ginvt $2,4",
+    ] {
+        assert!(
+            try_text_for(
+                "mips64",
+                &format!(".module mips64r6\n.module crc\n.module ginv\n{source}")
+            )
+            .is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn cli_processor_options_select_the_same_module_isa() {
+    use rsasm::arch::CpuOption;
+    let target = rsasm::arch::lookup("mipsn32").unwrap();
+    let mut state = target.initial_state();
+    target
+        .select_option(&mut state, CpuOption::Arch, "mips64r6")
+        .unwrap();
+    assert_eq!(target.elf_flags(&state), 0xa000_0424);
+    assert!(
+        target
+            .select_option(&mut state, CpuOption::Arch, "mips32r2")
+            .is_err()
+    );
+    assert!(
+        target
+            .select_option(&mut state, CpuOption::Cpu, "mips64r4")
+            .is_err()
+    );
+    target
+        .select_option(&mut state, CpuOption::Cpu, "mips3")
+        .unwrap();
+    assert_eq!(target.elf_flags(&state), 0x2000_0024);
+}

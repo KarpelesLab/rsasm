@@ -19,6 +19,7 @@ availability and processor-specific differences.
 | Virtual processors | `sweet16`, `tr3200` | [SWEET16](classic.md#apple-ii-sweet16) and [TR3200](classic.md#trillek-tr3200) |
 | IA-32 and early Arm | `ia32`, `8086`, `80386`, `armv1` through `armv4`, `armv4t`, `thumbv4t` | [Processor profiles](classic-variants.md) |
 | Motorola 68k and ColdFire | `68000` through `68060`, `68020,68881,68851`, `cpu32`, `68080`, `cfv2`, `cfv3`, `cfv4`, `cfv4e`, `mcf5475` | [Processor profiles](classic-variants.md) and [ColdFire models](../tools/vasm-check/coldfire.txt) |
+| MIPS | `mips`, `mipsn32`, `mips64` and their little-endian variants | [MIPS ISA and ABI selection](mips.md) |
 | IBM POWER and PowerPC | `power`, `ppc403`, `ppc405`, `ppc440`, `ppc460`, `ppc601`, `ppc750`, `ppc7400`, `ppc860`, `booke`, `e300`, `e500`, `ppcvle` | [Processor profiles](classic-variants.md) and [VLE](powerpc-vle.md) |
 
 The first seven rows use the `retro` Cargo feature and produce
@@ -41,7 +42,7 @@ for the ISA and ABI checks and [limitations](limitations.md) for known gaps.
 | ARM A32 / Thumb, with VFPv4, NEON and [ARMv8 extensions](#armv8-extensions) | `arm` `thumb` | llvm-mc, GNU as | 3252 |
 | [RISC-V RV32/RV64 I/E, M, A, F, D, C, B, V and scalar extensions](riscv.md) | `riscv32` `riscv64` | llvm-mc | 603 |
 | PowerPC 32-bit big-endian and 64-bit in both byte orders, with AltiVec, VSX, decimal floating point, [POWER8–10 system instructions, MMA and VSX AES](verification.md#powerpc) | `powerpc` `powerpc64` `powerpc64le` | llvm-mc, GNU as | 13008 |
-| MIPS 32/64, both endians | `mips` `mipsel` `mipsn32` `mipsn32el` `mips64` `mips64el` | llvm-mc, GNU as | 908 |
+| MIPS 32/64, both endians | `mips` `mipsel` `mipsn32` `mipsn32el` `mips64` `mips64el` | llvm-mc, GNU as | 921 |
 | [SPARC V8 / V9](#sparc-data-relocations) | `sparc` `sparcv9` | llvm-mc, GNU as | 354 |
 | m68k: 68000–68060, CPU32, 68881/68882, 68851, ColdFire, GNU and Motorola syntax | `m68k` `68000` … `68060` `cpu32` `5475` … | GNU as, vasm | 3791 |
 | SuperH SH-1 to SH-4A, both endians | `sh` `shl` | GNU as | 1285 |

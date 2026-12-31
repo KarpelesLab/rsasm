@@ -26,3 +26,109 @@
 === explicitly neutral floating-point ABI
         .gnu_attribute 4, 0
         .abicalls
+
+=== MIPS I multiply expands through HI and LO
+        .module mips1
+        .abicalls
+        .set noreorder
+        mul $2, $3, $4
+        .p2align 4
+
+=== MIPS III under o32
+        .module mips3
+        .abicalls
+        .set noreorder
+        daddu $2, $3, $4
+        dsll $2, $3, 36
+        lld $2, 16($3)
+        scd $2, -16($3)
+        .p2align 4
+
+=== MIPS32r2 control and bit fields
+        .module arch=mips32r2
+        .module fp=64
+        .abicalls
+        .set noreorder
+        rdhwr $2, $29
+        seb $2, $3
+        seh $2, $3
+        wsbh $2, $3
+        rotr $2, $3, 7
+        rotrv $2, $3, $4
+        ext $2, $3, 5, 11
+        ins $2, $3, 5, 11
+        sdbbp 2
+        pause
+        ehb
+        synci 12($3)
+        di $2
+        ei $2
+        mfhc1 $2, $f4
+        mthc1 $2, $f4
+        rdpgpr $2, $3
+        wrpgpr $2, $3
+        .p2align 4
+
+=== build attributes for MIPS32r5 and extensions
+        .module mips32r5
+        .module dspr2
+        .module msa
+        .module virt
+        .module xpa
+        .abicalls
+        .nan 2008
+
+=== MIPS32r6 instruction encodings and NaN mode
+        .module mips32r6
+        .module crc
+        .module ginv
+        .abicalls
+        .set noreorder
+        mul $2, $3, $4
+        muh $2, $3, $4
+        div $2, $3, $4
+        mod $2, $3, $4
+        clz $2, $3
+        clo $2, $3
+        ll $2, 12($3)
+        sc $2, -8($3)
+        rdhwr $2, $29, 3
+        bitswap $2, $3
+        seleqz $2, $3, $4
+        selnez $2, $3, $4
+        lsa $2, $3, $4, 3
+        aui $2, $3, 7
+        crc32b $2, $3, $2
+        crc32cw $2, $3, $2
+        ginvi $4
+        ginvt $4, 2
+        jr $31
+        nop
+        .p2align 4
+
+=== local ISA selection leaves the module ISA unchanged
+        .module mips32r2
+        .abicalls
+        .set noreorder
+        .set push
+        .set mips1
+        mul $2, $3, $4
+        .set pop
+        mul $2, $3, $4
+        rdhwr $2, $29
+        .p2align 4
+
+=== refused: MIPS I has no sync
+        .module mips1
+        sync
+
+=== refused: release 6 has no HI and LO
+        .module mips32r6
+        mfhi $2
+
+=== refused: MIPS32r1 lacks rdhwr
+        .module mips32
+        rdhwr $2, $29
+
+=== refused: reserved extension
+        .module mips32r4

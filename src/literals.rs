@@ -190,6 +190,9 @@ impl Assembler {
                 }
                 Request::PopCpu => match self.cpu_stack.pop() {
                     Some(features) => self.arch_state.cpu_features = features,
+                    None if self.arch.elf_machine() == 8 => {
+                        self.diags.error(span, "`.set pop` without a matching push")
+                    }
                     None => self
                         .diags
                         .error(span, "`.machine pop` without a matching push"),

@@ -13,3 +13,49 @@
         .gnu_attribute 4, 3
         .gnu_attribute 8, 1
         .abicalls
+
+=== MIPS64r2 bit-field and control encodings
+        .module mips64r2
+        .abicalls
+        .set noreorder
+        dsbh $2, $3
+        dshd $2, $3
+        dclz $2, $3
+        dclo $2, $3
+        dext $2, $3, 5, 11
+        dext $2, $3, 5, 36
+        dext $2, $3, 36, 10
+        dins $2, $3, 5, 11
+        dins $2, $3, 5, 36
+        dins $2, $3, 36, 10
+        drotr $2, $3, 7
+        drotr32 $2, $3, 7
+        drotrv $2, $3, $4
+        dmfc0 $2, $4, 1
+        dmtc0 $2, $4, 1
+        .p2align 4
+
+=== MIPS64r6 and its CRC extension
+        .module mips64r6
+        .module crc
+        .abicalls
+        .set noreorder
+        dmul $2, $3, $4
+        dmuhu $2, $3, $4
+        ddivu $2, $3, $4
+        dmod $2, $3, $4
+        dclz $2, $3
+        dclo $2, $3
+        lld $2, 12($3)
+        scd $2, -8($3)
+        dbitswap $2, $3
+        dlsa $2, $3, $4, 3
+        daui $2, $3, 7
+        dahi $2, $2, 7
+        dati $2, $2, 7
+        crc32d $2, $3, $2
+        crc32cd $2, $3, $2
+        .p2align 4
+
+=== refused: n64 requires a 64-bit ISA
+        .module mips32r2

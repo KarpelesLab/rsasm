@@ -8,7 +8,7 @@
 # makes the two agree (see the note there).
 #
 # Macro mode: both assemblers expand `li`, `la`, `move` and the ordered
-# branches. rsasm has no `.set nomacro`; llvm-mc only warns under it.
+# branches. Both assemblers warn about multiple instructions under `.set nomacro`.
 #
 # Deliberate divergence: the immediate traps take either spelling of a 16-bit
 # pattern in GNU as, as every other 16-bit field does, and llvm-mc insists on

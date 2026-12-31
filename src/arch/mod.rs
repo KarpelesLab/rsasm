@@ -300,7 +300,7 @@ pub enum Request {
     /// Mark an instruction set that needs a section attribute in ELF.
     ElfProcessorFlags(u64),
     /// Save or restore the selected processor within the active backend.
-    /// PowerPC uses these for `.machine push` and `.machine pop`.
+    /// PowerPC uses `.machine push/pop`, MIPS uses `.set push/pop`.
     PushCpu(usize),
     PopCpu,
     /// Pads with no-ops to a multiple of `align` bytes, but only where that

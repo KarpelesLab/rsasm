@@ -154,6 +154,12 @@ pub fn expand(
             a.arity(cx, 3)?;
             let (x, y) = (a.gpr_unused(cx, 0)?, a.gpr_unused(cx, 1)?);
             let target = a.target(cx, 2)?;
+            if cx.state.cpu_features[0] & super::FEATURE_NOAT != 0
+                && (name.ends_with('u') || y != reg::ZERO)
+            {
+                cx.error(a.span, "ordered branch requires $at after .set noat");
+                return None;
+            }
             ordered_branch(cx, &mut w, name, x, y, target);
         }
 
@@ -185,7 +191,7 @@ pub(super) fn absolute_address(
         return Some(());
     }
     place_imm16(cx, w, load, part(RelocMod::Highest), "address")?;
-    if cx.state.features & super::FEATURE_NOAT == 0 && dest != reg::AT && base != reg::AT {
+    if cx.state.cpu_features[0] & super::FEATURE_NOAT == 0 && dest != reg::AT && base != reg::AT {
         super::abi::mark(cx.state, reg::AT);
         place_imm16(cx, w, LUI | rt(1), part(RelocMod::Hi), "address")?;
         place_imm16(cx, w, add, part(RelocMod::Higher), "address")?;

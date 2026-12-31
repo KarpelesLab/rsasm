@@ -644,11 +644,157 @@ pub fn encode(
             let (d, s, t) = (a.gpr(cx, 0)?, a.gpr(cx, 1)?, a.gpr(cx, 2)?);
             w.push(base | rd(d.num) | rs(s.num) | rt(t.num));
         }
+        Form::ClassicMul => {
+            a.arity(cx, 3)?;
+            let (d, s, t) = (a.gpr(cx, 0)?, a.gpr(cx, 1)?, a.gpr(cx, 2)?);
+            w.push(base | rs(s.num) | rt(t.num));
+            w.push(rd(d.num) | 0x12);
+        }
+        Form::R6MulDiv => {
+            a.arity_between(cx, 2, 3)?;
+            let d = a.gpr(cx, 0)?;
+            let s = a.gpr(cx, a.ops.len() - 2)?;
+            let t = a.gpr(cx, a.ops.len() - 1)?;
+            w.push(base | rd(d.num) | rs(s.num) | rt(t.num));
+        }
+        Form::Count => {
+            a.arity(cx, 2)?;
+            let d = a.gpr(cx, 0)?;
+            let s = a.gpr(cx, 1)?;
+            let copy = if base >> 26 == 0 { 0 } else { rt(d.num) };
+            w.push(base | rs(s.num) | rd(d.num) | copy);
+        }
+        Form::R6Atomic => {
+            a.arity(cx, 2)?;
+            let t = a.gpr(cx, 0)?;
+            let m = a.mem(cx, 1)?;
+            let mut offset = 0;
+            if let Some(v) = m.disp {
+                let n = cx
+                    .constant(v.expr)
+                    .filter(|n| v.mods.is_empty() && (-256..256).contains(n));
+                let Some(n) = n else {
+                    cx.error(v.span, "release 6 LL/SC needs a signed 9-bit displacement");
+                    return None;
+                };
+                offset = (n as u32 & 0x1ff) << 7;
+            }
+            w.push(base | rs(m.base.num) | rt(t.num) | offset);
+        }
+        Form::RdRt => {
+            a.arity(cx, 2)?;
+            let (d, t) = (a.gpr(cx, 0)?, a.gpr(cx, 1)?);
+            w.push(base | rd(d.num) | rt(t.num));
+        }
+        Form::BitField => {
+            a.arity(cx, 4)?;
+            let (t, s) = (a.gpr(cx, 0)?, a.gpr(cx, 1)?);
+            let width = if def.is64 { 64 } else { 32 };
+            let pos = a.small_const(cx, 2, width - 1, "bit position")?;
+            let size = a.small_const(cx, 3, width, "bit field width")?;
+            if size == 0 || pos + size > width {
+                cx.error(
+                    a.ops[3].span,
+                    format!(
+                        "bit field needs 1 to {} bits at position {pos}",
+                        width - pos
+                    ),
+                );
+                return None;
+            }
+            // INS encodes the last bit, EXT the width minus one. The
+            // two high bits of those fields select the M/U forms.
+            let last = if base & 4 != 0 {
+                pos + size - 1
+            } else {
+                size - 1
+            };
+            let mut word = base;
+            if def.is64 {
+                let variant = if pos >= 32 {
+                    2
+                } else if last >= 32 {
+                    1
+                } else {
+                    3
+                };
+                if base & 3 != 3 && base & 3 != variant {
+                    cx.error(
+                        a.span,
+                        format!("position and size cannot be encoded by `{}`", a.mnemonic),
+                    );
+                    return None;
+                }
+                word = (word & !3) | variant;
+            }
+            w.push(word | rt(t.num) | rs(s.num) | ((last & 31) << 11) | sa(pos & 31));
+        }
+        Form::Mem => {
+            a.arity(cx, 1)?;
+            let m = a.mem(cx, 0)?;
+            place_disp(cx, &mut w, base | rs(m.base.num), m.disp)?;
+        }
+        Form::Interrupt => {
+            a.arity_between(cx, 0, 1)?;
+            let t = if a.ops.is_empty() {
+                reg::ZERO
+            } else {
+                a.gpr(cx, 0)?
+            };
+            w.push(base | rt(t.num));
+        }
+        Form::Scaled => {
+            a.arity(cx, 4)?;
+            let (d, s, t) = (a.gpr(cx, 0)?, a.gpr(cx, 1)?, a.gpr(cx, 2)?);
+            let amount = a.small_const(cx, 3, 4, "scale")?;
+            if amount == 0 {
+                cx.error(a.ops[3].span, "scale must be in the range 1..4");
+                return None;
+            }
+            w.push(base | rd(d.num) | rs(s.num) | rt(t.num) | sa(amount - 1));
+        }
+        Form::AddHigh => {
+            a.arity(cx, 3)?;
+            let (d, s) = (a.gpr(cx, 0)?, a.gpr(cx, 1)?);
+            if d != s {
+                cx.error(
+                    a.span,
+                    "the source and destination must be the same register",
+                );
+                return None;
+            }
+            let v = a.imm(cx, 2)?;
+            place_imm16(cx, &mut w, base | rs(s.num), v, "immediate")?;
+        }
+        Form::Crc => {
+            a.arity(cx, 3)?;
+            let (t, s, acc) = (a.gpr(cx, 0)?, a.gpr(cx, 1)?, a.gpr(cx, 2)?);
+            if t != acc {
+                cx.error(
+                    a.span,
+                    "CRC requires the same accumulator in the first and last operands",
+                );
+                return None;
+            }
+            w.push(base | rt(t.num) | rs(s.num));
+        }
+        Form::Ginvt => {
+            a.arity(cx, 2)?;
+            let s = a.gpr(cx, 0)?;
+            let kind = a.small_const(cx, 1, 3, "invalidation type")?;
+            w.push(base | rs(s.num) | (kind << 8));
+        }
         Form::RdRtSa => {
             a.arity(cx, 3)?;
             let (d, t) = (a.gpr(cx, 0)?, a.gpr(cx, 1)?);
-            let n = a.small_const(cx, 2, 31, "shift amount")?;
-            w.push(base | rd(d.num) | rt(t.num) | sa(n));
+            let limit = if matches!(a.mnemonic, "dsll" | "dsrl" | "dsra" | "drotr") {
+                63
+            } else {
+                31
+            };
+            let n = a.small_const(cx, 2, limit, "shift amount")?;
+            let extended = if n >= 32 { 4 } else { 0 };
+            w.push(base | extended | rd(d.num) | rt(t.num) | sa(n));
         }
         Form::RdRtRs => {
             a.arity(cx, 3)?;
@@ -891,13 +1037,23 @@ pub fn encode(
             w.push(base | rt(t.num) | rd(d.num) | sel);
         }
         Form::RtHwr => {
-            a.arity(cx, 2)?;
+            let maximum = if super::isa::Isa::active(cx.state).rev == 6 {
+                3
+            } else {
+                2
+            };
+            a.arity_between(cx, 2, maximum)?;
             let t = a.gpr(cx, 0)?;
             // The second operand numbers a hardware register, not one of the
             // integer file, so `.reginfo` does not count it: llvm-mc's mask
             // for `rdhwr $3, $29` names $3 alone.
             let h = a.gpr_unused(cx, 1)?;
-            w.push(base | rt(t.num) | rd(h.num));
+            let select = if a.ops.len() == 3 {
+                a.small_const(cx, 2, 7, "hardware register select")?
+            } else {
+                0
+            };
+            w.push(base | rt(t.num) | rd(h.num) | sa(select));
         }
     }
     Some(w.finish())

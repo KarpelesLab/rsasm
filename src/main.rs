@@ -67,6 +67,9 @@ options:
   -ml                MSP430: large code and data models (default small)
   -mdata-region=<r>  MSP430: lower (default), upper, either or none
   -mabi=<abi>        MIPS ABI, 32 (o32), n32 or 64 (n64)
+  -mips<isa>         MIPS ISA, e.g. -mips32r2 or -mips64r6
+  -msoft-float       MIPS floating-point ABI, also -mhard-float,
+                     -msingle-float, -mdouble-float, -mfp32, -mfp64, -mfpxx
   -KPIC              MIPS: use GOT loads and indirect calls
   -I <dir>           add <dir> to the .include search path
   -D <sym>[=<val>]   define <sym> before assembling (default value 1)
@@ -141,6 +144,23 @@ struct Args {
 /// Spelled as GNU as spells them, with the long form the options written out
 /// in `USAGE` also have.
 fn cpu_option(arg: &str) -> Option<(CpuOption, &str)> {
+    if arg.starts_with("-mips") {
+        return Some((CpuOption::Arch, &arg[1..]));
+    }
+    if let Some(option) = match arg {
+        "-msoft-float" => Some("softfloat"),
+        "-mhard-float" => Some("hardfloat"),
+        "-msingle-float" => Some("singlefloat"),
+        "-mdouble-float" => Some("doublefloat"),
+        "-mfp32" => Some("fp=32"),
+        "-mfp64" => Some("fp=64"),
+        "-mfpxx" => Some("fp=xx"),
+        "-modd-spreg" => Some("oddspreg"),
+        "-mno-odd-spreg" => Some("nooddspreg"),
+        _ => None,
+    } {
+        return Some((CpuOption::Fpu, option));
+    }
     for (flag, opt) in [
         ("march=", CpuOption::Arch),
         ("mcpu=", CpuOption::Cpu),

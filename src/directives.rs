@@ -220,6 +220,17 @@ impl Assembler {
             // has that second meaning, so the other spellings go straight
             // to the assignment.
             ".set" if Self::is_set_option(&cur) => false,
+            // MIPS also accepts `.set arch=...`, `.set fp=...` and
+            // extension names containing dashes. Assignments need a comma.
+            ".set"
+                if self.arch.elf_machine() == 8
+                    && cur
+                        .rest()
+                        .get(1)
+                        .is_some_and(|t| t.is_punct(Punct::Eq) || t.is_punct(Punct::Minus)) =>
+            {
+                false
+            }
             ".set" | ".equ" | ".equiv" => self.dir_set(&mut cur, span, text == ".equiv", 0),
             ".size" => self.dir_size(&mut cur, span),
             ".type" => self.dir_type(&mut cur, span),

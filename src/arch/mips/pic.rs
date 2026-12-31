@@ -76,7 +76,7 @@ fn alternatives(local: Variant, global: Variant) -> Vec<Variant> {
 }
 
 fn scratch(cx: &mut AsmCtx<'_>, a: &Args<'_>) -> Option<()> {
-    if cx.state.features & FEATURE_NOAT != 0 {
+    if cx.state.cpu_features[0] & FEATURE_NOAT != 0 {
         cx.error(a.span, "macro requires $at after .set noat");
         return None;
     }
@@ -89,8 +89,8 @@ impl Mips {
         a.arity(cx, 2)?;
         let dest = a.gpr(cx, 0)?;
         let new_abi = self.abi != super::Abi::O32;
-        let wide = self.abi == super::Abi::N64;
-        if !new_abi && a.mnemonic == "dla" {
+        let wide = self.abi == super::Abi::N64 && super::isa::wide_addresses(cx.state);
+        if a.mnemonic == "dla" && !super::isa::Isa::active(cx.state).wide() {
             cx.error(a.span, "`dla` needs a 64-bit MIPS target");
             return None;
         }
@@ -282,7 +282,7 @@ impl Mips {
         abi::mark(cx.state, Reg::gpr(25));
         abi::mark(cx.state, reg::RA);
         let new_abi = self.abi != super::Abi::O32;
-        let wide = self.abi == super::Abi::N64;
+        let wide = self.abi == super::Abi::N64 && super::isa::wide_addresses(cx.state);
         let mut expand = |local: bool| {
             let mut w = Words::new(self.endian);
             let relocation = if !local {
@@ -331,7 +331,12 @@ impl Mips {
         let mut w = Words::new(self.endian);
         if a.mnemonic == "j" {
             a.arity(cx, 1)?;
-            w.push(JR | rs(a.gpr(cx, 0)?.num));
+            let jr = if super::isa::Isa::active(cx.state).rev == 6 {
+                JALR
+            } else {
+                JR
+            };
+            w.push(jr | rs(a.gpr(cx, 0)?.num));
         } else {
             a.arity_between(cx, 1, 2)?;
             let dest = if a.ops.len() == 1 {

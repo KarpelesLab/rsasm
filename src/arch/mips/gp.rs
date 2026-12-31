@@ -25,8 +25,7 @@
 //! always, as the note on [`super`] says, so the warning has nothing to say
 //! here. `.set nomacro` makes GNU as warn "macro instruction
 //! expanded into multiple instructions" about each of these and about `li`
-//! and `la`, and emit the same bytes either way, which is why rsasm accepts
-//! the option and goes on expanding.
+//! and `la`. rsasm warns on multi-instruction mnemonic expansions.
 
 use super::encode::{Words, field_hi16, field_imm16, imm, rd, rs, rt};
 use super::operand::OperandParser;
@@ -114,6 +113,7 @@ fn pic(cx: &AsmCtx<'_>) -> bool {
 
 /// Queues the words a directive stands for.
 fn emit(cx: &mut AsmCtx<'_>, w: Words) {
+    cx.state.features |= super::isa::MODULE_CLOSED;
     cx.requests.push(Request::Emit {
         bytes: w.finish(),
         code: true,
@@ -225,6 +225,10 @@ impl Mips {
         if (-0x8000..0x8000).contains(&off) {
             w.push(SW | rt(gp.num) | rs(reg::SP.num) | imm(off));
         } else {
+            if cx.state.cpu_features[0] & super::FEATURE_NOAT != 0 {
+                cx.error(span, "large .cprestore offset requires $at after .set noat");
+                return;
+            }
             // GNU as's `macro_build_ldst_constoffset`, which warns rather
             // than refuse where the offset does not reach 32 bits either.
             if off.wrapping_add(0x8000) as i32 as i64 != off.wrapping_add(0x8000) {
@@ -331,7 +335,7 @@ impl Mips {
             neg_gp_rel(false),
             span,
         );
-        let add = if self.abi == super::Abi::N64 {
+        let add = if self.abi == super::Abi::N64 && super::isa::wide_addresses(cx.state) {
             DADDU
         } else {
             ADDU

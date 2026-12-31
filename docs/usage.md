@@ -24,7 +24,8 @@ selects little endian. Use `mips` for o32, `mipsn32` for n32, or `mips64`
 for n64. A triple such as `mips64el-unknown-linux-gnuabin32` selects n32.
 Override the ABI with `-mabi=32`, `-mabi=n32` or `-mabi=64` (also `-32`,
 `-n32` or `-64`). n32 uses 64-bit registers and 32-bit pointers, so
-`-f elf32` is the matching format.
+`-f elf32` is the matching format. See [MIPS](mips.md) for ISA options,
+register names and floating-point modes.
 
 ## Output
 
@@ -96,6 +97,9 @@ options:
   -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
                      addresses (default). -fPIC is also accepted
   -mabi=<abi>        MIPS ABI, 32 (o32), n32 or 64 (n64)
+  -mips<isa>         MIPS ISA, e.g. -mips32r2 or -mips64r6
+  -msoft-float       MIPS floating-point ABI, also -mhard-float,
+                     -msingle-float, -mdouble-float, -mfp32, -mfp64, -mfpxx
   -KPIC              MIPS: use GOT loads and indirect calls
   -I <dir>           add <dir> to the .include search path
   -D <sym>[=<val>]   define <sym> before assembling (default value 1)

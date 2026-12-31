@@ -34,10 +34,11 @@ and the relevant format guide before using compiler-generated input.
 - ELF thread-local relocation operators require ELF output.
   [Mach-O](macho.md) uses a descriptor for each thread-local variable.
   PE/COFF lacks dedicated thread-local storage syntax.
-- MIPS: the `.module` options
-  that would change which instructions are accepted (the ISA names, the
-  application-specific extensions), where the ones that only describe the
-  floating-point unit are there. Five spellings GNU as takes are refused with
+- [MIPS](mips.md) supports standard 32-bit instruction words. MIPS16 and
+  microMIPS are unsupported. ISA selection covers the implemented
+  instructions. Several extension declarations, including MSA and DSP,
+  currently record the object's ABI requirements only.
+  Five spellings GNU as takes are refused with
   the reason: `%neg` written as the outermost operator, which GNU as stops
   on with an internal error; a number under a composite operator, which it
   relocates against nothing; `%half` of a number, for which it writes the

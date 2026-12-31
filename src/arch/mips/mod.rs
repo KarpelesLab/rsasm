@@ -15,6 +15,7 @@ pub(crate) mod abi;
 pub mod encode;
 pub(crate) mod gp;
 pub mod insn;
+mod isa;
 pub mod operand;
 mod pic;
 pub mod pseudo;
@@ -127,6 +128,39 @@ impl Architecture for Mips {
         }
     }
 
+    fn select_option(
+        &self,
+        state: &mut ArchState,
+        option: crate::arch::CpuOption,
+        name: &str,
+    ) -> Result<(), String> {
+        let name = name.to_ascii_lowercase();
+        match option {
+            crate::arch::CpuOption::Arch | crate::arch::CpuOption::Cpu
+                if isa::Isa::parse(&name).is_some() =>
+            {
+                isa::option(state, &name, true)
+            }
+            crate::arch::CpuOption::Fpu
+                if matches!(
+                    name.as_str(),
+                    "softfloat"
+                        | "hardfloat"
+                        | "singlefloat"
+                        | "doublefloat"
+                        | "fp=32"
+                        | "fp=64"
+                        | "fp=xx"
+                        | "oddspreg"
+                        | "nooddspreg"
+                ) =>
+            {
+                isa::option(state, &name, true)
+            }
+            _ => Err(format!("unknown MIPS option `{}{name}`", option.flag())),
+        }
+    }
+
     fn select_flag(&self, state: &mut ArchState, flag: crate::arch::TargetFlag) -> bool {
         let crate::arch::TargetFlag::Pic(enabled) = flag else {
             return false;
@@ -163,13 +197,13 @@ impl Architecture for Mips {
     /// `EF_MIPS_CPIC` alone.
     fn elf_flags(&self, state: &ArchState) -> u32 {
         let base = match self.abi {
-            Abi::O32 => 0x5000_1004,
-            Abi::N32 => 0x6000_0024, // EF_MIPS_ABI2
-            Abi::N64 => 0x6000_0004,
+            Abi::O32 => 0x1004,
+            Abi::N32 => 0x24, // EF_MIPS_ABI2
+            Abi::N64 => 0x4,
         };
         let noreorder = u32::from(state.features & FEATURE_NOREORDER != 0);
         let pic = 2 * u32::from(state.features & FEATURE_PIC != 0);
-        base | noreorder | pic
+        base | noreorder | pic | isa::Isa::file(state).elf_flags(state)
     }
 
     fn align_is_log2(&self) -> bool {
@@ -280,66 +314,30 @@ impl Architecture for Mips {
     /// delay slot and runs on both paths. Accepting `reorder` while behaving
     /// as `noreorder` would assemble a different program without a word.
     fn directive(&self, cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -> bool {
-        if name == ".module" {
-            self.module(cx, cur);
-            return true;
-        }
-        // `.abicalls`, the `$gp` setup directives and the data directives
-        // that need a relocation of their own; see [`gp`].
-        if self.pic_directive(cx, name, cur, cur.peek().span) {
-            return true;
-        }
-        if name != ".set" {
-            return false;
-        }
-        let tok = cur.peek();
-        let Some(n) = tok.ident() else {
-            return false;
-        };
-        let opt = cx.name(n).to_ascii_lowercase();
-        match opt.as_str() {
-            "reorder" => {
-                cur.advance();
-                cx.error(
-                    tok.span,
-                    "`.set reorder` is not supported: rsasm never fills delay slots, so \
-                     code written for it would run the instruction after each branch on \
-                     both paths; fill the slots by hand and use `.set noreorder`",
-                );
-                true
-            }
-            // Options whose effect rsasm already has, or that only make an
-            // assembler stricter about what it accepts and never change an
-            // encoding, so accepting them silently is safe.
-            // The object records that the file said it, and keeps the
-            // record even if a `.set reorder` followed, as both references
-            // do; rsasm refuses that one anyway.
-            "noreorder" => {
-                cur.advance();
-                cx.state.features |= FEATURE_NOREORDER;
-                true
-            }
-            "noat" | "at" => {
-                cur.advance();
-                if opt == "noat" {
-                    cx.state.features |= FEATURE_NOAT;
-                } else {
-                    cx.state.features &= !FEATURE_NOAT;
-                }
-                true
-            }
-            "nomacro" | "macro" | "push" | "pop" | "nomips16" | "nomicromips" | "mips1"
-            | "mips2" | "mips3" | "mips4" | "mips5" | "mips32" | "mips32r2" | "mips32r6"
-            | "mips64" | "mips64r2" | "mips64r6" | "hardfloat" | "softfloat" | "nodsp"
-            | "oddspreg" | "nooddspreg" => {
-                cur.advance();
-                true
-            }
-            _ => false,
+        match name {
+            ".set" | ".module" | ".nan" => isa::directive(cx, name, cur),
+            _ => self.pic_directive(cx, name, cur, cur.peek().span),
         }
     }
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
+        let variants = self.instruction(cx, req)?;
+        cx.state.features |= isa::MODULE_CLOSED;
+        if cx.state.cpu_features[0] & isa::NOMACRO != 0
+            && variants.iter().all(|v| v.bytes.len() > 4)
+        {
+            cx.diags.warning(
+                req.span,
+                "macro instruction expanded into multiple instructions",
+            );
+        }
+        Some(variants)
+    }
+}
+
+impl Mips {
+    fn instruction(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
+        let isa = isa::Isa::active(cx.state);
         let mnemonic = cx.name(req.mnemonic).to_ascii_lowercase();
 
         let cur = req.cursor();
@@ -375,88 +373,27 @@ impl Architecture for Mips {
         // Macros are tried first: `b` and `move` are not real opcodes, so
         // there is nothing in the table for them to shadow.
         if pseudo::is_pseudo(&mnemonic) {
-            return pseudo::expand(cx, &mnemonic, &args, self.endian, self.abi != Abi::O32)
-                .map(|v| vec![v]);
+            if matches!(mnemonic.as_str(), "beqzl" | "bnezl") && (isa.level == 1 || isa.rev == 6) {
+                cx.error(
+                    req.mnemonic_span,
+                    "the selected MIPS ISA has no likely branches",
+                );
+                return None;
+            }
+            return pseudo::expand(cx, &mnemonic, &args, self.endian, isa.wide()).map(|v| vec![v]);
         }
 
-        let Some(def) = insn::lookup(&mnemonic) else {
+        let Some(def) = insn::selected(&mnemonic, isa) else {
             cx.error(
                 req.mnemonic_span,
                 format!("unknown instruction `{mnemonic}`"),
             );
             return None;
         };
-        encode::encode(cx, &def, &args, self.endian, self.abi != Abi::O32).map(|v| vec![v])
-    }
-}
-
-impl Mips {
-    /// `.module <option>`, which says what the *file* needs of a processor
-    /// rather than what one instruction does, and so lands in
-    /// `.MIPS.abiflags`; see [`abi`].
-    ///
-    /// The options both references take to the same effect are here:
-    /// `fp=32` and `fp=64` for the width of the floating-point file,
-    /// `softfloat` and `hardfloat`, and `oddspreg` and `nooddspreg` for the
-    /// odd single-precision registers. The rest — the ISA names, the
-    /// application-specific extensions — would change which instructions are
-    /// accepted, which this backend does not vary, and are refused rather
-    /// than ignored.
-    fn module(&self, cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>) {
-        let tok = cur.peek();
-        let Some(n) = tok.ident() else {
-            cx.error(tok.span, "`.module` needs an option");
-            cur.set_pos(cur.all().len());
-            return;
-        };
-        let mut word = cx.name(n).to_ascii_lowercase();
-        cur.advance();
-        // `fp=32` lexes as `fp`, `=`, `32`.
-        if word == "fp" && cur.peek().is_punct(crate::lexer::Punct::Eq) {
-            cur.advance();
-            match cur.peek().kind {
-                crate::lexer::TokKind::Int(v) => word = format!("fp={v}"),
-                crate::lexer::TokKind::Ident(id) => {
-                    word = format!("fp={}", cx.name(id).to_ascii_lowercase())
-                }
-                _ => {
-                    cx.error(cur.peek().span, "expected fp=32, fp=64 or fp=xx");
-                    return;
-                }
-            }
-            cur.advance();
-        }
-        let wide = self.abi != Abi::O32;
-        match word.as_str() {
-            // A 64-bit target's floating-point file is 64 bits already, and
-            // neither reference lets it be anything else.
-            "fp=64" if wide => {}
-            "fp=32" if wide => cx.error(
-                tok.span,
-                "`.module fp=32` is not allowed on a 64-bit MIPS target",
-            ),
-            "fp=32" => cx.state.features &= !(FEATURE_FP64 | FEATURE_FPXX),
-            "fp=64" => {
-                cx.state.features &= !FEATURE_FPXX;
-                cx.state.features |= FEATURE_FP64;
-            }
-            "fp=xx" if wide => cx.error(tok.span, "`.module fp=xx` requires the o32 ABI"),
-            "fp=xx" => {
-                cx.state.features &= !FEATURE_FP64;
-                cx.state.features |= FEATURE_FPXX | FEATURE_NO_ODD_SPREG;
-            }
-            "singlefloat" => cx.state.features |= FEATURE_SINGLE_FLOAT,
-            "doublefloat" => cx.state.features &= !FEATURE_SINGLE_FLOAT,
-            "softfloat" => cx.state.features |= FEATURE_SOFTFLOAT,
-            "hardfloat" => cx.state.features &= !FEATURE_SOFTFLOAT,
-            "oddspreg" if wide => {}
-            "nooddspreg" if wide => cx.error(
-                tok.span,
-                "`.module nooddspreg` is not allowed on a 64-bit MIPS target",
-            ),
-            "oddspreg" => cx.state.features &= !FEATURE_NO_ODD_SPREG,
-            "nooddspreg" => cx.state.features |= FEATURE_NO_ODD_SPREG,
-            _ => cx.error(tok.span, format!("unknown MIPS module option `{word}`")),
-        }
+        isa.supports(cx, &args, &def)?;
+        // MIPS32r2 added floating-point conversions to and from long
+        // integers. They do not require a 64-bit general register.
+        let wide = isa.wide() || (def.form == insn::Form::FdFs && isa.rev >= 2);
+        encode::encode(cx, &def, &args, self.endian, wide).map(|v| vec![v])
     }
 }
