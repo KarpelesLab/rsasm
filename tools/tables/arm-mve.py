@@ -11,9 +11,12 @@ on register shifts. No assembler is needed at build time.
     tools/tables/arm-mve.py table    # write src/arch/arm/mve/table.rs
     tools/tables/arm-mve.py check    # fail if the table is stale
     tools/tables/arm-mve.py corpus   # print both examples of every form
+    tools/tables/arm-mve.py upstream # compare positive GNU tests with rsasm
 
 RSASM_ORACLES selects the binutils build as in tools/xas-diff. GAS and
-OBJCOPY can also specify the individual tools.
+OBJCOPY can also specify the individual tools. For upstream, first build
+the rsasm binary with ARM enabled. RSASM and BINUTILS can specify the
+executable and unpacked source directory explicitly.
 """
 
 import os
@@ -206,7 +209,44 @@ def render(forms, rows):
     return "\n".join(lines + ["];", ""])
 
 
+def upstream():
+    """Run the GNU tests directly from their source tree without copying fixtures."""
+    tree = Path(os.environ.get("BINUTILS", BIN.parent / "src/binutils-2.47"))
+    tests = tree / "gas/testsuite/gas/arm"
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+    rsasm = os.environ.get("RSASM", target / "debug/rsasm")
+    cases = [p for p in sorted(tests.glob("mve-*.s"))
+             if "-bad" not in p.stem and "-err" not in p.stem]
+    if not cases:
+        sys.exit(f"no MVE cases in {tests}, set BINUTILS to the binutils source tree")
+    total = 0
+    with tempfile.TemporaryDirectory() as d:
+        src, obj, raw = [Path(d) / name for name in ("in.s", "out.o", "out.bin")]
+
+        def text(args):
+            subprocess.run([*args, "-o", obj, src], check=True)
+            subprocess.run([OBJCOPY, "-O", "binary", "-j", ".text", obj, raw], check=True)
+            return raw.read_bytes()
+
+        for case in cases:
+            # A few tests mix scalar .f64 instructions with vector operations.
+            src.write_text(HEADER + ".arch_extension fp.dp\n" + case.read_text())
+            try:
+                expected = text([GAS])
+                actual = text([rsasm, "-a", "thumb"])
+            except subprocess.CalledProcessError:
+                sys.exit(f"assembly failed for {case.name}")
+            if actual != expected:
+                at = next((i for i, (x, y) in enumerate(zip(actual, expected)) if x != y),
+                          min(len(actual), len(expected)))
+                sys.exit(f"{case.name} differs at .text+0x{at:x}")
+            total += len(expected)
+    print(f"{len(cases)} MVE tests, {total:,} bytes match GNU as")
+
+
 def main(cmd):
+    if cmd == "upstream":
+        return upstream()
     forms = sorted(entries())
     rows = list(examples(forms))
     if cmd == "corpus":
@@ -222,6 +262,6 @@ def main(cmd):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in ("table", "check", "corpus"):
+    if len(sys.argv) != 2 or sys.argv[1] not in ("table", "check", "corpus", "upstream"):
         sys.exit(__doc__)
     main(sys.argv[1])

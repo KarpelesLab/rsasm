@@ -22,7 +22,11 @@ and checked against it.
 - `arm-mve.py` obtains the encodings of MVE vector operations from GNU as.
   Each typed operand pattern has two examples. Both must encode with the
   same fixed bits and the register fields from the architectural diagrams.
-  Use `corpus` to print the Thumb source for these examples.
+  Use `corpus` to print the Thumb source for these examples. After building
+  `rsasm` with ARM enabled, use `upstream` to compare the `.text` bytes of
+  the positive binutils MVE tests. Set `BINUTILS` to the unpacked source
+  tree and `RSASM` to the binary path if they are outside the usual build
+  directories.
 - `arm-attrs.py` measures what `.arch`, `.cpu`, `.fpu`, `.arch_extension`,
   `.object_arch` and `.eabi_attribute` put in `.ARM.attributes`, by
   assembling the directive with `arm-none-eabi-as` under the command line
@@ -78,6 +82,7 @@ $ tools/tables/aarch64-sys.py table             # a few seconds
 $ tools/tables/aarch64-sys.py check
 $ tools/tables/arm-mve.py table                 # arm/mve/table.rs
 $ tools/tables/arm-mve.py check                 # check every MVE form
+$ tools/tables/arm-mve.py upstream              # compare with GNU MVE cases
 $ tools/tables/arm-attrs.py table               # about five minutes
 $ tools/tables/arm-attrs.py check --quick       # a sample of the units
 ```
