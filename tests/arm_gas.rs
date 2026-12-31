@@ -470,8 +470,8 @@ fn conditional_branches_into_thumb_are_relocated() {
     assert_eq!(kinds, [29, 29, 29]);
 }
 
-/// A 16-bit branch has no relocation, so one to an ARM function or to a
-/// global symbol is 32 bits.
+/// When both encodings are available, an unresolved target promotes
+/// an unsuffixed branch to 32 bits. An explicit `.n` keeps it narrow.
 #[test]
 fn thumb_branches_that_the_linker_must_resolve_are_32_bits() {
     let asm = assemble_for(

@@ -21,6 +21,23 @@ replaces the current scalar unit. Like the command-line option,
 `.cpu cortex-m55` followed by `.arch_extension nofp` disables floating
 point here. GNU as 2.47 can ignore this particular directive sequence.
 
+## Thumb widths
+
+ARMv8-M Baseline includes the wide unconditional branch and `movw`.
+`mov r0, #1`, `mov.w r9, #0xff00` and `ldr r2, =65535` use `movw`
+on this profile. `movs r0, #1` still uses the narrow encoding and sets
+the flags. On Thumb-1 targets, a negative immediate in `adds` or `subs`
+may use the opposite operation when the positive magnitude fits.
+
+An unresolved branch uses the widest available encoding. An explicit
+`.n` requests the 16-bit form, with `R_ARM_THM_JUMP11` or
+`R_ARM_THM_JUMP8` for an external target. Conditional branches on
+ARMv8-M Baseline are limited to a displacement of −256 through 254
+bytes from the PC.
+
+The M-profile `cpsie` and `cpsid` instructions take the `i` and `f`
+masks. The A-profile abort mask and mode argument are unavailable.
+
 ## Low-overhead loops
 
 ARMv8.1-M Mainline supports `dls`, `wls` and both forms of `le`. The count

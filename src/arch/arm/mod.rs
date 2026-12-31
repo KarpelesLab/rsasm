@@ -1022,7 +1022,8 @@ impl Architecture for Arm {
             // layout can select one to reach a distant label or literal.
             let always_wide = matches!(r.mnem, Mnem::Bl | Mnem::Blx);
             if !cpu::wide_ok(cx.state, cpu::mnemonic_feats(r.stem, true), always_wide) {
-                out.retain(|v| v.bytes.len() <= 2);
+                let v8m = cpu::has(cx.state, cpu_data::V8M);
+                out.retain(|v| v.bytes.len() <= 2 || (v8m && thumb::baseline_wide(&ins, v)));
             }
             if out.is_empty() {
                 let what = cpu::selected_name(cx.state);

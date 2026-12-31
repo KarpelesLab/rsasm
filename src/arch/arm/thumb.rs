@@ -277,6 +277,22 @@ fn want_wide(ins: &Insn<'_>) -> bool {
     ins.width != Width::Narrow
 }
 
+/// ARMv8-M Baseline adds B T4 and MOV T3 (MOVW) without the
+/// other Thumb-2 variants of the B and MOV mnemonics. A literal
+/// load may already have been rewritten to a MOVW as well.
+pub(super) fn baseline_wide(ins: &Insn<'_>, variant: &Variant) -> bool {
+    if ins.mnem == Mnem::B {
+        return ins.cond == AL;
+    }
+    // MOVW uses 11110 i 100100 imm4 in its first halfword.
+    (ins.mnem == Mnem::Mov || (ins.mnem.transfer().is_some() && ins.width != Width::Wide))
+        && matches!(variant.bytes.as_slice(), [0x40..=0x4f, 0xf2 | 0xf6, _, _])
+}
+
+fn v8m_baseline(state: &ArchState) -> bool {
+    cpu::has(state, cpu_data::V8M) && !cpu::has(state, cpu_data::V6T2)
+}
+
 /// Refuses a `.n` on an instruction that has only a 32-bit encoding.
 fn wide_only(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<()> {
     if want_wide(ins) {
@@ -749,7 +765,7 @@ fn branch(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
             if want_narrow(ins) {
                 // Thumb-1 cannot escalate an unresolved target to B.W.
                 let kind = FixupKind::pcrel(2, 4)
-                    .with_reloc(if super::cpu::has(cx.state, super::cpu_data::V6T2) {
+                    .with_reloc(if want_wide(ins) && cpu::has(cx.state, cpu_data::V6T2) {
                         0
                     } else {
                         reloc::THM_JUMP8
@@ -790,11 +806,16 @@ fn branch(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
             let mut out = Vec::new();
             if want_narrow(ins) {
                 let kind = FixupKind::pcrel(2, 4)
-                    .with_reloc(if super::cpu::has(cx.state, super::cpu_data::V6T2) {
-                        0
-                    } else {
-                        reloc::THM_JUMP11
-                    })
+                    .with_reloc(
+                        if want_wide(ins)
+                            && (cpu::has(cx.state, cpu_data::V6T2)
+                                || cpu::has(cx.state, cpu_data::V8M))
+                        {
+                            0
+                        } else {
+                            reloc::THM_JUMP11
+                        },
+                    )
                     .with_field(12, 2)
                     .link(LinkValue::Interwork(super::IW_THUMB_JUMP16))
                     .scatter(scatter_b16);
@@ -1025,6 +1046,9 @@ fn mov(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
     if !want_wide(ins) {
         return no_encoding(cx, ins);
     }
+    if !mvn && !ins.set_flags && v <= 0xffff && v8m_baseline(cx.state) {
+        return Some(move_wide_bits(rd, v, false));
+    }
     let (base, other) = if mvn {
         (0xf06fu16, 0xf04fu16)
     } else {
@@ -1224,6 +1248,7 @@ fn add_sub(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
     // below can use the word-aligned PC as their base.
     if written < 0
         && rn != reg::PC
+        && cpu::has(cx.state, cpu_data::V6T2)
         && want_wide(ins)
         && let Some(imm12) = imm::thumb_expand(written as u32)
     {
@@ -2234,6 +2259,13 @@ fn literal_load(
         bad_reg(cx, ins.ops[0].span, rt)?;
     }
     let constant = encode::literal_constant(cx, op, e)?;
+    if v8m_baseline(cx.state)
+        && rt != reg::SP
+        && rt != reg::PC
+        && let Some(v) = constant.filter(|v| *v <= 0xffff)
+    {
+        return Some(move_wide_bits(rt, v, false));
+    }
     let moved = constant
         .filter(|_| {
             rt != reg::SP && rt != reg::PC && super::cpu::has(cx.state, super::cpu_data::V6T2)
@@ -2672,7 +2704,7 @@ fn multiply(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
 
 /// Every M-profile core includes ARMv6-M. The "all" selection also
 /// includes that bit and uses the A-profile banked register grammar.
-fn m_profile(state: &ArchState) -> bool {
+pub(super) fn m_profile(state: &ArchState) -> bool {
     cpu::has(state, cpu_data::V6M) && !cpu::is_any(state)
 }
 

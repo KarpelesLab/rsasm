@@ -479,3 +479,105 @@ fn explicit_cpu_options_use_cpu_float_features_and_merge_mfpu() {
         assert!(tags.ends_with(suffix), "{cpu}: {tags}");
     }
 }
+
+#[test]
+fn thumb1_uses_narrow_rewrites_for_negative_add_and_sub() {
+    for arch in ["armv4t", "armv5t", "armv6", "armv6-m", "armv8-m.base"] {
+        let src =
+            format!(".arch {arch}\nadds r6,#-1\nsubs r7,#-1\nadds r2,r0,#-4\nsubs.n r1,r2,#-3");
+        assert_eq!(hex(&text_for("thumb", &src)), "01 3e 01 37 02 1f d1 1c");
+        for src in ["adds.w r0,r1,#-1", "adds r2,r1,#-8", "subs r7,#-256"] {
+            errors_for("thumb", &format!(".arch {arch}\n{src}"));
+        }
+    }
+}
+
+#[test]
+fn armv8_m_baseline_has_movw_and_unconditional_wide_branch() {
+    for profile in [".arch armv8-m.base", ".cpu cortex-m23"] {
+        for (src, want) in [
+            (
+                "mov r0,#1\nmov.w r9,#0xff00\nmov r8,#0xffff",
+                "40 f2 01 00 4f f6 00 79 4f f6 ff 78",
+            ),
+            ("movw r9,#0x30\nmovt r9,#0xfff", "40 f2 30 09 c0 f6 ff 79"),
+            ("movs r2,#255", "ff 22"),
+            ("ldr r9,=3\nldr r2,=65535", "40 f2 03 09 4f f6 ff 72"),
+            ("ldr r2,=0x10000", "00 4a 00 00 00 00 01 00"),
+            ("b.w .+8\nb .+4096", "00 f0 02 b8 00 f0 fe bf"),
+        ] {
+            assert_eq!(
+                hex(&text_for("thumb", &format!("{profile}\n{src}"))),
+                want,
+                "{profile} {src}"
+            );
+        }
+        for src in [
+            "mov.w r9,r0",
+            "movs.w r0,#1",
+            "mov r0,#-1",
+            "mov r0,#0x10000",
+            "mov.n r1,#1",
+            "ldr.w r2,=1",
+            "ldr r2,[r9]",
+            "bne .+1024",
+            "beq.w .+8",
+            "cmp.w r1,#1",
+        ] {
+            errors_for("thumb", &format!("{profile}\n{src}"));
+        }
+    }
+    for src in ["mov.w r1,#0x1234", "b.w .+8", "b .+4096"] {
+        errors_for("thumb", &format!(".arch armv6-m\n{src}"));
+    }
+}
+
+#[test]
+fn branch_relocations_follow_available_widths_and_explicit_suffixes() {
+    for (arch, expected) in [
+        ("armv6-m", [102, 103, 102, 103]),
+        ("armv8-m.base", [30, 103, 102, 103]),
+        ("armv7-m", [30, 51, 102, 103]),
+    ] {
+        let src = format!(".arch {arch}\nb ext\nbeq ext\nb.n ext\nbne.n ext");
+        let asm = assemble_for("thumb", &src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let kinds: Vec<_> = asm.relocs.iter().map(|r| r.kind).collect();
+        assert_eq!(kinds, expected, "{arch}");
+    }
+}
+
+#[test]
+fn thumb_nop_hints_and_m_profile_interrupt_masks() {
+    for (src, want) in [
+        (".arch armv4t\nnop {0}\nnop.n {12}", "c0 46 c0 46"),
+        (
+            ".arch armv7-m\nnop {0}\nnop.n {12}\nnop {16}\nnop.w {7}\nnop {255}",
+            "00 bf c0 bf af f3 10 80 af f3 07 80 af f3 ff 80",
+        ),
+        (
+            ".arch armv6-m\ncpsie i\ncpsid f\ncpsid if",
+            "62 b6 71 b6 73 b6",
+        ),
+        (".arch armv7-a\ncpsie a\ncpsid.w i", "64 b6 af f3 40 86"),
+    ] {
+        assert_eq!(hex(&text_for("thumb", src)), want, "{src}");
+    }
+    for src in [
+        ".arch armv4t\nnop {16}",
+        ".arch armv6-m\ncpsid a",
+        ".arch armv7-m\ncpsie aif",
+        ".arch armv8-m.main\ncpsid.w i",
+        ".arch armv7-m\ncpsie i,#17",
+        "nop #2",
+        "nop {256}",
+        "nop.n {16}",
+        "nop {-1}",
+    ] {
+        errors_for("thumb", src);
+    }
+}

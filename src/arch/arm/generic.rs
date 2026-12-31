@@ -143,6 +143,24 @@ pub fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<Vec<Vari
             );
             return None;
         }
+        "cpsie" | "cpsid" if thumb && super::thumb::m_profile(cx.state) => {
+            if ins.width == Width::Wide
+                || ins.ops.len() != 1
+                || ins.ops[0]
+                    .word
+                    .as_ref()
+                    .is_some_and(|flags| flags.contains('a'))
+            {
+                cx.error(
+                    ins.span,
+                    "M-profile CPS uses only the 16-bit form and the i and f masks",
+                );
+                return None;
+            }
+        }
+        "nop" if thumb && !ins.ops.is_empty() && has_nop(cx, true) => {
+            return thumb_hint(cx, ins);
+        }
         // The hint encoding of `nop` is ARMv6K's. Before it `do_nop`
         // assembles `mov r0, r0`, and `do_t_nop` the 16-bit `mov r8, r8`
         // before Thumb-2; a hint number written out leaves only the hint.
@@ -236,6 +254,43 @@ pub fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<Vec<Vari
         }
     }
     None
+}
+
+/// The optional hint on Thumb NOP has four bits in the narrow
+/// encoding and eight in the wide one. On Thumb-1 GNU as substitutes
+/// MOV R8, R8 for every narrow hint.
+fn thumb_hint(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
+    let [op] = ins.ops else {
+        cx.error(ins.span, "NOP takes at most one hint number");
+        return None;
+    };
+    let OperandKind::Braced(expr) = op.kind else {
+        cx.error(op.span, "a hint number is written in braces");
+        return None;
+    };
+    let Some(hint) = cx.constant(expr).filter(|n| (0..=255).contains(n)) else {
+        cx.error(
+            op.span,
+            "expected a constant hint number in the range 0 to 255",
+        );
+        return None;
+    };
+    let t2 = super::cpu::has(cx.state, super::cpu_data::V6T2);
+    if hint <= 15 && ins.width != Width::Wide {
+        let word = if t2 {
+            0xbf00 | ((hint as u16) << 4)
+        } else {
+            0x46c0
+        };
+        return Some(vec![Variant::new(word.to_le_bytes().to_vec())]);
+    }
+    if ins.width == Width::Narrow || !t2 {
+        cx.error(op.span, "this NOP hint needs a 32-bit Thumb-2 encoding");
+        return None;
+    }
+    Some(vec![super::mprofile::instruction(
+        0xf3af_8000 | hint as u32,
+    )])
 }
 
 /// Whether the target has `nop` at all in this instruction set, which it

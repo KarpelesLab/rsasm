@@ -111,21 +111,17 @@ and the relevant format guide before using compiler-generated input.
   to 16 bits. GNU as 2.47 can accept larger widths and emit invalid words.
 - [M-profile system registers](architectures.md#thumb-m-profile-registers)
   are checked against their architecture level. GNU as 2.47 accepts
-  some later register selectors even on ARMv6-M. Some M-profile
-  instructions still share the A-profile immediate and width rules.
-- ARM before Thumb-2: a 32-bit Thumb encoding is refused with the
-  architecture that would take it named, where GNU as instead asks its
-  encoder for a 16-bit one and refuses only what comes back wide anyway
-  ("cannot honor width suffix"). The two differ over the few statements GNU
-  as can rewrite to reach a narrow form, `adds r6, -1` becoming `subs r6, #1`
-  on an ARMv4T, which rsasm refuses; `subs r6, 1` assembles. ARMv8-M
-  Baseline's own rule, that a `mov` may take its 32-bit encoding although the
-  architecture has no Thumb-2, is not modelled either, so a wide `mov` under
-  `armv8-m.base` is refused where GNU as takes it
+  some later register selectors even on ARMv6-M.
+- On [ARMv8-M Baseline](armv8-m.md#thumb-widths), conditional branches
+  stay narrow even when their target is external. GNU as 2.47 can relax a
+  conditional branch to a Thumb-2 instruction unavailable on this profile.
+  It can also emit a wide register-to-register `mov`. rsasm restricts the
+  wide form to `movw` immediates.
 - AArch64 checks the shared requirements of a mnemonic for some
   handwritten encodings. Generated encodings and matrix instructions
   check the specific form. System register names and PSTATE fields do
   not yet have individual extension checks.
+
 
 ## 8-bit targets, m68k and AVR
 

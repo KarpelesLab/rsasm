@@ -256,3 +256,32 @@ vld43.32 {q4,q5,q6,q7},[lr]!
 ite eq
 .inst.n 0xbf00
 movne r0,r1
+=== Thumb-1 negative additions and subtractions
+.arch armv4t
+adds r6,#-1
+subs r7,#-1
+adds r2,r0,#-4
+subs.n r1,r2,#-3
+nop {7}
+=== ARMv8-M Baseline moves and branches
+.arch armv8-m.base
+mov r0,#1
+mov.w r9,#0xff00
+mov r8,#0xffff
+movs r2,#255
+ldr r9,=3
+ldr r2,=65535
+b.w .+8
+b .+4096
+b external
+=== Thumb hints and interrupt masks
+.arch armv7-m
+nop {0}
+nop.n {12}
+nop {16}
+nop.w {7}
+nop {255}
+cpsie i
+cpsid if
+b.n external
+bne.n external
