@@ -91,6 +91,11 @@ form by form and in random whole programs as well.
 
 ## Addressing, relocation and storage
 
+- MIPS n64 uses `$a4` through `$a7` for registers 8 through 11 and `$t0`
+  through `$t3` for 12 through 15. Use `dli` for a 64-bit constant.
+  In absolute code `la` and `dla` build full-width addresses with
+  `%highest`, `%higher`, `%hi` and `%lo`. Under `.set noat`, they use
+  the destination alone where possible.
 - MIPS position-independent code, which reaches everything outside the object
   through a global offset table `$gp` points into: the operators `%got`,
   `%call16`, `%got_disp`, `%got_page`, `%got_ofst`, `%got_hi`, `%got_lo`,

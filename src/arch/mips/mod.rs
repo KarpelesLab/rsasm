@@ -226,22 +226,9 @@ impl Architecture for Mips {
         if let Some(n) = numbered_register(name, "", 31) {
             return Some(n);
         }
-        if self.bits == 64 {
-            if let Some(n) = numbered_register(name, "a", 7).filter(|n| *n >= 4) {
-                return Some(4 + n);
-            }
-            if let Some(n) = numbered_register(name, "t", 3) {
-                return Some(12 + n);
-            }
-        }
-        match name {
-            "kt0" => Some(26),
-            "kt1" => Some(27),
-            _ => match reg::lookup(name) {
-                Some(r) if r.is_gpr() => Some(r.num as u32),
-                _ => None,
-            },
-        }
+        reg::abi_name(name, self.bits == 64)
+            .filter(|r| r.is_gpr())
+            .map(|r| u32::from(r.num))
     }
 
     /// MIPS `nop` is `sll $zero, $zero, 0`, whose encoding is the all-zero
@@ -347,9 +334,11 @@ impl Architecture for Mips {
         {
             return self.jump_register(cx, &args);
         }
+        if matches!(mnemonic.as_str(), "la" | "dla") {
+            return self.load_address(cx, &args);
+        }
         if cx.state.features & FEATURE_PIC != 0 {
             match mnemonic.as_str() {
-                "la" | "dla" => return self.pic_address(cx, &args),
                 "jal" => return self.pic_call(cx, &args),
                 "j" => return self.pic_jump(cx, &args),
                 _ => {}

@@ -134,6 +134,23 @@ pub fn lookup(name: &str) -> Option<Reg> {
     index().get(name).copied()
 }
 
+/// n32 and n64 pass eight integer arguments. The first four temporary
+/// names move to $12-$15, with $t4-$t7 accepted as aliases as in llvm-mc.
+pub(super) fn abi_name(name: &str, new_abi: bool) -> Option<Reg> {
+    if new_abi {
+        match name.as_bytes() {
+            [b'a', n @ b'4'..=b'7'] => return Some(Reg::gpr(4 + (n - b'0'))),
+            [b't', n @ b'0'..=b'3'] => return Some(Reg::gpr(12 + (n - b'0'))),
+            _ => {}
+        }
+    }
+    match name {
+        "kt0" => Some(Reg::gpr(26)),
+        "kt1" => Some(Reg::gpr(27)),
+        _ => lookup(name),
+    }
+}
+
 /// The canonical name of a register, for diagnostics. Numbers above 31 cannot
 /// be produced by the parser, so they are reported as-is rather than panicking.
 pub fn name_of(r: Reg) -> String {

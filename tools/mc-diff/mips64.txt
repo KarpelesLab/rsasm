@@ -6,15 +6,16 @@
 # encodings must be unchanged on a 64-bit target, and then adds the doubleword
 # instructions that only exist here.
 #
-# Deliberate divergence: `$t0`-`$t7` name different registers under the N64 ABI
-# ($12-$15 for t0-t3) than under O32 ($8-$15), and llvm-mc's mips64 triple
-# defaults to N64. rsasm has no ABI switch and uses the O32 names everywhere,
-# so the few lines that used `$t0`-`$t7` are spelled numerically here. `$t8`,
-# `$t9` and every other ABI name mean the same register under both.
-#
-# Deliberate divergence: `la` of a *symbol* builds a 32-bit address here (one
-# `lui` plus one `daddiu`), where N64 llvm-mc builds a full 64-bit one out of
-# six instructions. Only the constant forms of `la` are compared below.
+# ---- n64 argument and temporary registers and 64-bit loads ----
+daddu $a4, $a5, $a6
+daddu $a7, $t0, $t3
+daddu $t9, $t1, $t2
+dli $2, 0x123456789abcdef0
+dli $2, 0xffffffff
+dli $2, 0x80000000
+dli $2, 0xdeadbeef
+dli $2, -1
+dla $2, 32($4)
 
 # ---- doubleword arithmetic ----
 dadd $4, $5, $6

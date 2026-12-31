@@ -302,3 +302,13 @@ d:
         .globl  tv
 tv:     .word   0x11223344
 tv2:    .word   0x55667788
+
+=== full-width absolute addresses with and without a scratch register
+        .set noreorder
+        .text
+        la $2, ext+12
+        dla $a4, ext-12($t1)
+        dla $2, ext($2)
+        .set noat
+        dla $4, ext
+        .p2align 6

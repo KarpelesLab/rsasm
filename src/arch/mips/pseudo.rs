@@ -53,7 +53,7 @@ pub fn is_pseudo(name: &str) -> bool {
             | "dneg"
             | "dnegu"
             | "li"
-            | "la"
+            | "dli"
             | "b"
             | "bal"
             | "beqz"
@@ -107,44 +107,18 @@ pub fn expand(
             });
         }
 
-        "li" => {
+        "li" | "dli" => {
             a.arity(cx, 2)?;
             let d = a.gpr(cx, 0)?;
             let v = a.imm(cx, 1)?;
-            // `li` loads a word even on a 64-bit target, so its narrow form
-            // stays `addiu`; `la` below is the one that widens.
-            load_constant(cx, &mut w, d, v, ADDIU)?;
-        }
-
-        "la" => {
-            a.arity(cx, 2)?;
-            let d = a.gpr(cx, 0)?;
-            let v = a.imm(cx, 1)?;
-            // On a 64-bit target an address fills the whole register, so the
-            // narrow form has to sign-extend through all 64 bits: `daddiu`,
-            // not `addiu`.
-            let narrow = if is64 { DADDIU } else { ADDIU };
-            if cx.constant(v.expr).is_some() {
-                // An address that is already a number is just a constant.
-                load_constant(cx, &mut w, d, v, narrow)?;
-            } else {
-                if !v.mods.is_empty() {
-                    cx.error(
-                        v.span,
-                        "`la` already splits its operand into %hi and %lo halves",
-                    );
+            if name == "dli" {
+                if !is64 {
+                    cx.error(a.span, "`dli` needs a 64-bit MIPS target");
                     return None;
                 }
-                let hi = Imm {
-                    mods: RelocMods::one(RelocMod::Hi),
-                    ..v
-                };
-                let lo = Imm {
-                    mods: RelocMods::one(RelocMod::Lo),
-                    ..v
-                };
-                place_imm16(cx, &mut w, LUI | rt(d.num), hi, "address")?;
-                place_imm16(cx, &mut w, narrow | rt(d.num) | rs(d.num), lo, "address")?;
+                load_doubleword(cx, &mut w, d, v, ADDIU)?;
+            } else {
+                load_constant(cx, &mut w, d, v, ADDIU)?;
             }
         }
 
@@ -186,6 +160,102 @@ pub fn expand(
         _ => return None,
     }
     Some(w.finish())
+}
+
+/// Build an absolute address. The two halves of an n64 address can be
+/// prepared in parallel unless $at is occupied or reserved by the source.
+pub(super) fn absolute_address(
+    cx: &mut AsmCtx<'_>,
+    w: &mut Words,
+    dest: Reg,
+    base: Reg,
+    v: Imm,
+    wide: bool,
+) -> Option<()> {
+    let part = |m| Imm {
+        mods: RelocMods::one(m),
+        ..v
+    };
+    let d = dest.num;
+    let load = LUI | rt(d);
+    let add = DADDIU | rt(d) | rs(d);
+    if !wide {
+        place_imm16(cx, w, load, part(RelocMod::Hi), "address")?;
+        place_imm16(cx, w, ADDIU | rt(d) | rs(d), part(RelocMod::Lo), "address")?;
+        return Some(());
+    }
+    place_imm16(cx, w, load, part(RelocMod::Highest), "address")?;
+    if cx.state.features & super::FEATURE_NOAT == 0 && dest != reg::AT && base != reg::AT {
+        super::abi::mark(cx.state, reg::AT);
+        place_imm16(cx, w, LUI | rt(1), part(RelocMod::Hi), "address")?;
+        place_imm16(cx, w, add, part(RelocMod::Higher), "address")?;
+        place_imm16(cx, w, DADDIU | rt(1) | rs(1), part(RelocMod::Lo), "address")?;
+        w.push(shift_left(d, 32));
+        w.push(rd(d) | rs(d) | rt(1) | 0x2d); // daddu
+    } else {
+        place_imm16(cx, w, add, part(RelocMod::Higher), "address")?;
+        for m in [RelocMod::Hi, RelocMod::Lo] {
+            w.push(shift_left(d, 16));
+            place_imm16(cx, w, add, part(m), "address")?;
+        }
+    }
+    Some(())
+}
+
+fn shift_left(d: u8, amount: u32) -> u32 {
+    let op = if amount >= 32 { 0x3c } else { 0x38 }; // dsll32 or dsll
+    rd(d) | rt(d) | ((amount & 31) << 6) | op
+}
+
+/// Build the upper word, then shift in any remaining halfwords. An
+/// unsigned 32-bit value with bit 31 set must not be sign-extended by LUI.
+pub(super) fn load_doubleword(
+    cx: &mut AsmCtx<'_>,
+    w: &mut Words,
+    dest: Reg,
+    v: Imm,
+    narrow: u32,
+) -> Option<()> {
+    let Some(n) = cx.constant(v.expr) else {
+        cx.error(v.span, "`dli` needs an absolute value");
+        return None;
+    };
+    if !v.mods.is_empty() || i32::try_from(n).is_ok() {
+        return load_constant(cx, w, dest, v, narrow);
+    }
+    let d = dest.num;
+    let bits = n as u64;
+    let shift = 48 - bits.leading_zeros();
+    if bits.trailing_zeros() >= shift && n > 0 {
+        super::abi::mark_zero(cx.state);
+        w.push(ORI | rt(d) | imm(n >> shift));
+        w.push(shift_left(d, shift));
+        return Some(());
+    }
+    if bits == u64::from(u32::MAX) {
+        w.push(LUI | rt(d) | 0xffff);
+        w.push(rd(d) | rt(d) | 0x3e); // dsrl32
+        return Some(());
+    }
+    let high_bits: u32 = if bits > u64::from(u32::MAX) { 32 } else { 16 };
+    let high = Imm {
+        expr: cx.exprs.int(bits >> high_bits, v.span),
+        ..v
+    };
+    load_constant(cx, w, dest, high, ADDIU)?;
+    let mut pending = 0;
+    for off in (0..high_bits).step_by(16).rev() {
+        let chunk = imm(n >> off);
+        pending += 16;
+        if chunk != 0 || off == 0 {
+            w.push(shift_left(d, pending));
+            pending = 0;
+            if chunk != 0 {
+                w.push(ORI | rt(d) | rs(d) | chunk);
+            }
+        }
+    }
+    Some(())
 }
 
 /// `li` / `la` of a value that is already known.

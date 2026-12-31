@@ -1,9 +1,11 @@
 # MIPS64 big endian: the same snippets as mips-programs.txt, plus a few
 # doubleword ones. See that file for why every snippet ends with `.p2align 6`.
-#
-# `$t0`-`$t7` are spelled numerically here for the ABI reason explained at the
-# top of mips64.txt, and `la` of a symbol is left out because N64 llvm-mc
-# expands it into a six-instruction 64-bit address.
+
+=== full-width addresses of local symbols
+base:
+la $t0, base+8
+dla $a4, base($a5)
+.p2align 6
 
 === ddiv loop
 loop:

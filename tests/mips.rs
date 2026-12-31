@@ -567,6 +567,42 @@ fn la_widens_on_a_64_bit_target() {
 }
 
 #[test]
+fn n64_addresses_use_all_four_relocations_and_respect_noat() {
+    enc64(
+        "la $2, ext+12",
+        "3c 02 00 00 3c 01 00 00 64 42 00 00 64 21 00 00 00 02 10 3c 00 41 10 2d",
+    );
+    assert_eq!(relocs("mips64", "la $2, ext+12"), [29, 5, 28, 6]);
+    let single = ".set noat\ndla $4, ext";
+    enc64(
+        single,
+        "3c 04 00 00 64 84 00 00 00 04 24 38 64 84 00 00 00 04 24 38 64 84 00 00",
+    );
+    assert_eq!(relocs("mips64", single), [29, 28, 5, 6]);
+    // The destination is also the base. Preserve it until the final addition.
+    enc64(
+        "dla $2, ext($2)",
+        "3c 01 00 00 64 21 00 00 00 01 0c 38 64 21 00 00 00 01 0c 38 64 21 00 00 00 22 10 2d",
+    );
+    assert!(errors_for("mips64", ".set noat\ndla $2, ext($2)").contains("$at"));
+}
+
+#[test]
+fn n64_argument_registers_and_constant_loads() {
+    enc64("daddu $a7, $t0, $t3", "01 8f 58 2d");
+    enc64(
+        "dli $2, 0x123456789abcdef0",
+        "3c 02 12 34 34 42 56 78 00 02 14 38 34 42 9a bc 00 02 14 38 34 42 de f0",
+    );
+    enc64("dli $2, 0x80000000", "34 02 80 00 00 02 14 38");
+    enc64("dla $2, 0xffffffff", "3c 02 ff ff 00 02 10 3e");
+    enc64("dli $2, -1", "24 02 ff ff");
+    assert!(errors_for("mips", "dli $2, -1").contains("64-bit"));
+    assert!(errors_for("mips", "dla $2, ext").contains("64-bit"));
+    assert!(errors_for("mips64", "dli $2, ext").contains("absolute"));
+}
+
+#[test]
 fn doubleword_instructions_are_rejected_on_a_32_bit_target() {
     for src in ["ld $4, 0($5)", "dadd $4, $5, $6", "dsll $4, $5, 1"] {
         let e = errors_for("mips", src);

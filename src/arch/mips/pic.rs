@@ -85,7 +85,7 @@ fn scratch(cx: &mut AsmCtx<'_>, a: &Args<'_>) -> Option<()> {
 }
 
 impl Mips {
-    pub(super) fn pic_address(&self, cx: &mut AsmCtx<'_>, a: &Args<'_>) -> Option<Vec<Variant>> {
+    pub(super) fn load_address(&self, cx: &mut AsmCtx<'_>, a: &Args<'_>) -> Option<Vec<Variant>> {
         a.arity(cx, 2)?;
         let dest = a.gpr(cx, 0)?;
         let wide = self.bits == 64;
@@ -109,7 +109,10 @@ impl Mips {
             (reg::ZERO, a.imm(cx, 1)?)
         };
         if !v.mods.is_empty() {
-            cx.error(v.span, "a PIC address macro selects its own GOT relocation");
+            cx.error(
+                v.span,
+                "an address macro selects its own relocation operators",
+            );
             return None;
         }
         let mut w = Words::new(self.endian);
@@ -131,8 +134,16 @@ impl Mips {
             dest
         };
         let add_base = rd(dest.num) | rs(temp.num) | rt(base.num) | addu;
-        if cx.constant(v.expr).is_some() {
-            pseudo::load_constant(cx, &mut w, temp, v, addiu)?;
+        if cx.constant(v.expr).is_some() || cx.state.features & super::FEATURE_PIC == 0 {
+            if cx.constant(v.expr).is_some() {
+                if wide {
+                    pseudo::load_doubleword(cx, &mut w, temp, v, addiu)?;
+                } else {
+                    pseudo::load_constant(cx, &mut w, temp, v, addiu)?;
+                }
+            } else {
+                pseudo::absolute_address(cx, &mut w, temp, base, v, wide)?;
+            }
             if base != reg::ZERO {
                 w.push(add_base);
             }

@@ -394,7 +394,7 @@ impl OperandParser<'_, '_> {
             TokKind::Ident(n) => {
                 cur.advance();
                 let name = self.cx.name(n).to_ascii_lowercase();
-                match reg::lookup(&name) {
+                match reg::abi_name(&name, self.cx.state.bits == 64) {
                     Some(r) => Some(r),
                     None => {
                         self.cx.error(span, format!("unknown register `${name}`"));
