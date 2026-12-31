@@ -517,6 +517,39 @@ fn aarch64_thread_local_operators_are_elf_relocations() {
 }
 
 #[test]
+fn coff_relocation_modifiers_match_their_fields_before_local_folding() {
+    for src in [
+        ".byte symbol@IMGREL\n.byte 1,2,3",
+        ".short symbol@SECREL32",
+        ".quad symbol@IMGREL",
+        ".long symbol@SECIDX",
+        ".secidx symbol+4",
+        ".rva symbol@SECREL32",
+        ".secrel32 symbol@IMGREL",
+        ".secidx symbol@IMGREL",
+        ".long symbol@SECREL32-.",
+        "symbol: nop\n.long symbol@SECREL32-.",
+        ".set symbol, 1\n.byte symbol@IMGREL",
+        ".set symbol, 1\n.long symbol@IMGREL",
+        "leaq symbol@IMGREL(%rip),%rax",
+        "symbol: nop\nleaq symbol@SECREL32(%rip),%rax",
+        "movabsq $symbol@SECREL32,%rax",
+    ] {
+        let message = errors("x86-64", Format::Coff, src);
+        assert!(message.contains("COFF"), "{src}\n{message}");
+    }
+    // These correctly sized declarations can refer to private labels.
+    // A label's section offset must not be added to the section index.
+    let b = coff(
+        "x86-64",
+        ".secidx .Ldata\n.secrel32 .Ldata\n.data\n.long 0\n.Ldata: .byte 1\n",
+    );
+    assert_eq!(named_section(&b, ".text").1, [0, 0, 4, 0, 0, 0]);
+    #[cfg(feature = "aarch64")]
+    assert!(errors("aarch64", Format::Coff, "add x0,x1,:lo12:var@IMGREL").contains("COFF"));
+}
+
+#[test]
 fn a_field_coff_has_no_relocation_for_is_refused() {
     // A one-byte PC-relative field, which llvm-mc refuses too.
     let e = errors("x86-64", Format::Coff, "jecxz foo\n");

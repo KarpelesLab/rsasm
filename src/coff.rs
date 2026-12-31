@@ -482,6 +482,53 @@ impl Assembler {
         }
     }
 
+    /// A format-specific relocation fixes the field's width and addressing
+    /// mode. Check these before a local target can fold to a number. A
+    /// four-byte SECREL on a two-byte field would also overwrite the next
+    /// two bytes when linked.
+    pub(crate) fn check_coff_field(
+        &mut self,
+        e: ExprRef,
+        kind: &FixupKind,
+    ) -> Result<(), &'static str> {
+        let suffix = self
+            .find_modifier(e)
+            .and_then(|name| modifier_class(self.interner.get(name)));
+        let class = match kind.class {
+            RelocClass::ImageRelative | RelocClass::SectionRelative | RelocClass::SectionIndex => {
+                if suffix.is_some_and(|s| s != kind.class) {
+                    return Err("conflicting COFF relocation directive and modifier");
+                }
+                kind.class
+            }
+            _ => match suffix {
+                Some(s) => s,
+                None => return Ok(()),
+            },
+        };
+        if kind.pcrel || !matches!(kind.encoding, crate::section::FieldEncoding::Whole) {
+            return Err("this COFF relocation needs a whole, non-PC-relative field");
+        }
+        let index = class == RelocClass::SectionIndex;
+        if index && kind.size != 2 {
+            return Err("a COFF section index requires a two-byte field");
+        }
+        if !index && kind.size != 4 {
+            return Err("a COFF image or section offset requires a four-byte field");
+        }
+        if let Ok(value) = self.eval(e) {
+            if value.plus.is_none() || value.minus.is_some() {
+                return Err(
+                    "this COFF relocation requires a symbol with an optional constant offset",
+                );
+            }
+            if index && value.addend != 0 {
+                return Err("a COFF section index cannot have an offset");
+            }
+        }
+        Ok(())
+    }
+
     /// Translates one relocation from the backend's ELF numbering into
     /// COFF's, and moves its addend into the field it relocates, which is
     /// where COFF keeps one. Returns false after reporting that COFF has no

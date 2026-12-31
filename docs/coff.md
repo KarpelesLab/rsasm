@@ -40,7 +40,11 @@ What the source can say:
   `PAGEOFFSET_12L`, `ADDR64`, `ADDR32`, `ADDR32NB`, `REL32`, `SECTION` and
   `SECREL`, `SECREL_HIGH12A`, `SECREL_LOW12A` and `SECREL_LOW12L`.
   Use `.rva`, `@IMGREL` and NASM's `wrt ..imagebase` for image-relative
-  addresses, `.secrel32` and `@SECREL32`, and `.secidx`
+  addresses and `.secrel32` or `@SECREL32` for section offsets. Both
+  require a whole four-byte field and a symbol with an optional constant
+  offset. For a two-byte section index use `.secidx` or `@SECIDX` with a
+  symbol alone. These relocations cannot be combined with PC-relative
+  addressing.
 - [Windows thread-local storage](#windows-thread-local-storage) with
   `.tls$`, x86 `@SECREL32` and ARM64 `:secrel_hi12:` and `:secrel_lo12:`
 - [i386 SafeSEH](#i386-safeseh) registrations with `.safeseh` and

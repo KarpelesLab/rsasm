@@ -2229,6 +2229,12 @@ impl Assembler {
                         );
                         continue;
                     }
+                    if coff.is_some()
+                        && let Err(msg) = self.check_coff_field(e, &kind)
+                    {
+                        self.diags.error(span, msg);
+                        continue;
+                    }
                     let omf = self.options.format == crate::output::Format::Omf;
                     let mut value = if omf && self.find_modifier(e).is_some() {
                         None
