@@ -21,6 +21,8 @@ pub(crate) struct State {
 #[derive(Copy, Clone)]
 pub(crate) struct Segment {
     pub class: Option<Name>,
+    pub overlay: Option<Name>,
+    pub absolute: Option<u16>,
     pub combine: u8,
     pub wide: bool,
 }
@@ -58,6 +60,8 @@ impl Assembler {
         let mut wide = None;
         let mut align = None;
         let mut class = None;
+        let mut overlay = None;
+        let mut absolute = None;
         while let Some((t, tail)) = args.split_first() {
             args = tail;
             let Some(n) = t.ident() else {
@@ -76,47 +80,58 @@ impl Assembler {
                         _ => 6,
                     });
                 }
-                "class" | "align" if args.len() >= 2 && args[0].is_punct(Punct::Eq) => {
-                    args = &args[1..];
-                    if attr == "class" && class.is_none() {
-                        class = match args[0].kind {
-                            TokKind::Str(i) => Some(
-                                self.interner
-                                    .intern(&String::from_utf8_lossy(self.pool.get(i))),
-                            ),
-                            _ => args[0].ident(),
-                        };
-                        if class.is_none() {
-                            self.diags.error(t.span, "expected an OMF class name");
-                            return;
-                        }
-                        args = &args[1..];
-                    } else if attr == "align" && align.is_none() {
-                        let end = args
-                            .iter()
-                            .enumerate()
-                            .skip(1)
-                            .find(|(_, t)| t.preceded_by_space)
-                            .map_or(args.len(), |(i, _)| i);
-                        let mut cur = Cursor::new(&args[..end]);
-                        let Some(e) = self.parse_expr(&mut cur) else {
-                            return;
-                        };
-                        self.expect_end(&mut cur);
-                        let Some(value) = self.eval_absolute(e, "OMF segment alignment") else {
-                            return;
-                        };
-                        if !matches!(value, 1 | 2 | 4 | 16 | 256) {
-                            self.diags
-                                .error(t.span, "OMF alignment must be 1, 2, 4, 16 or 256");
-                            return;
-                        }
-                        align = Some(value as u64);
-                        args = &args[end..];
+                "class" | "overlay" if args.len() >= 2 && args[0].is_punct(Punct::Eq) => {
+                    let slot = if attr == "class" {
+                        &mut class
                     } else {
-                        self.diags.error(t.span, "duplicate OMF segment attribute");
+                        &mut overlay
+                    };
+                    if slot.is_some() {
+                        self.diags.error(t.span, format!("duplicate OMF {attr}"));
                         return;
                     }
+                    *slot = match args[1].kind {
+                        TokKind::Str(i) => Some(
+                            self.interner
+                                .intern(&String::from_utf8_lossy(self.pool.get(i))),
+                        ),
+                        _ => args[1].ident(),
+                    };
+                    if slot.is_none() {
+                        self.diags
+                            .error(t.span, format!("expected an OMF {attr} name"));
+                        return;
+                    }
+                    args = &args[2..];
+                }
+                "align" | "absolute" if args.len() >= 2 && args[0].is_punct(Punct::Eq) => {
+                    if align.is_some() || absolute.is_some() {
+                        self.diags
+                            .error(t.span, "only one of OMF ALIGN and ABSOLUTE is permitted");
+                        return;
+                    }
+                    let mut cur = Cursor::new(&args[1..]);
+                    let Some(e) = self.parse_expr(&mut cur) else {
+                        return;
+                    };
+                    let Some(value) = self.eval_absolute(e, "OMF segment attribute") else {
+                        return;
+                    };
+                    if attr == "absolute" {
+                        let Ok(frame) = u16::try_from(value) else {
+                            self.diags
+                                .error(t.span, "OMF absolute frame must be in 0..65535");
+                            return;
+                        };
+                        absolute = Some(frame);
+                    } else if matches!(value, 1 | 2 | 4 | 16 | 256) {
+                        align = Some(value as u64);
+                    } else {
+                        self.diags
+                            .error(t.span, "OMF alignment must be 1, 2, 4, 16 or 256");
+                        return;
+                    }
+                    args = cur.rest();
                 }
                 _ => {
                     self.diags.error(
@@ -131,6 +146,9 @@ impl Assembler {
         let omf = &mut self.nasm.omf;
         let segment = if let Some(&seg) = omf.segments.get(&id) {
             if class.is_some() && class != seg.class
+                || overlay.is_some() && overlay != seg.overlay
+                || absolute.is_some() && absolute != seg.absolute
+                || align.is_some() && seg.absolute.is_some()
                 || combine.is_some_and(|c| c != seg.combine)
                 || wide.is_some_and(|w| w != seg.wide)
             {
@@ -149,6 +167,8 @@ impl Assembler {
             }
             let seg = Segment {
                 class,
+                overlay,
+                absolute,
                 combine: combine.unwrap_or(2),
                 wide: wide.unwrap_or(self.arch.name() == "i386"),
             };

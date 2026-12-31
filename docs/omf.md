@@ -45,6 +45,12 @@ resb 1024
   alignment of 1, 2, 4, 16 or 256 bytes. Reopening a segment restores
   its declared instruction width. `bits` changes the instruction width
   within the segment.
+- `absolute=0xb800` places a segment at the specified 16-bit paragraph.
+  Use this to describe a fixed area such as a text-mode video buffer.
+  Both the segment name and `seg` of a label in it give the fixed selector.
+  Omit `align` when using `absolute`.
+- `overlay=name` sets the SEGDEF overlay name index. Many linkers ignore
+  this metadata. The linker and run-time environment manage overlay loading.
 - `group` lists the segments sharing a frame. In the example,
   `seg message` and `DGROUP` both refer to the group selector.
   `message` is an offset from that frame. To address it through the
@@ -56,19 +62,21 @@ resb 1024
   fixups. Use a far return for a procedure entered by a far call.
   The special label `..start` supplies the initial CS and IP or EIP.
 - NASM storage reservations leave holes in the object. A 16-bit
-  segment may span exactly 65536 bytes. A larger segment needs `use32`.
+  segment may span exactly 65536 bytes. A larger segment needs `use32`, which allows
+  up to 4 GiB including uninitialized storage.
 
 ## Interoperability
 
 The writer follows the [TIS Portable Formats Specification 1.1](https://refspecs.linuxfoundation.org/elf/TIS1.1.pdf),
 Relocatable Object Module Format. It uses Microsoft 32-bit fixup
 locations, explicit frames or the target's frame, and addends in data.
-The output omits debugger records. Absolute segments, overlays, DLL
-imports and exports and COMDAT selection are outside this subset.
+The output omits debugger records, DLL imports and exports, and COMDAT
+selection.
 Use an OMF linker to combine modules. The built-in `--link` handles
 [other formats](linking.md).
 
 Run `cargo test --test omf` for record-level checks. With JWlink 2.1
 installed, run `cargo build` and `tools/omf-check/run.sh`. Set `JWLINK`
 to the linker path if needed. The test checks the linked DOS load
-image, MZ relocation sites, and PE32 code and data addresses.
+image, MZ relocation sites, fixed selectors for video memory, and PE32
+code and data addresses.

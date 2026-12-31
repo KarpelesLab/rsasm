@@ -7,16 +7,21 @@ built_root=$root
 . "$root/tools/built.sh"
 rsasm=$(built rsasm)
 rsasm=$(realpath "$rsasm")
-jwlink=$(realpath "$(command -v "${JWLINK:-jwlink}")")
+if ! jwlink=$(command -v "${JWLINK:-jwlink}") || [[ ! -x "$jwlink" ]]; then
+    echo "JWlink executable not found. Set JWLINK to the linker path." >&2
+    exit 1
+fi
+jwlink=$(realpath "$jwlink")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for f in entry respond test32 more32; do
+for f in entry respond absolute test32 more32; do
     fmt=obj
     if [[ $f == *32 ]]; then fmt=omf32; fi
     "$rsasm" -d nasm -f "$fmt" "tools/omf-check/$f.asm" -o "$tmp/$f.obj"
 done
 cd "$tmp"
 "$jwlink" format dos name dos.exe file entry.obj,respond.obj
+"$jwlink" format dos name absolute.exe file absolute.obj
 "$jwlink" format windows pe name win.exe file test32.obj,more32.obj
 python3 - <<'PY'
 from pathlib import Path
@@ -34,6 +39,11 @@ assert image[:14] == bytes.fromhex("b80200 8ed8 ba1000 bb0200 b90300")
 assert image[14:22] == bytes.fromhex("e80f00 9a24000000")
 assert image[32:37] == bytes.fromhex("b81600 c3 cb")
 assert image[48:] == b"Hello$" + bytes.fromhex("1000 0000 0000")
+
+absolute = Path("absolute.exe").read_bytes()
+count, paragraphs = unpack_from("<HH", absolute, 6)
+assert count == 0  # Both selectors are fixed, even under relocation.
+assert absolute[16*paragraphs:] == bytes.fromhex("b800b8 bb00b8 b91000 ba0000 b8004c cd21")
 
 pe = Path("win.exe").read_bytes()
 header, = unpack_from("<I", pe, 60)

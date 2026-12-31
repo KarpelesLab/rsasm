@@ -186,6 +186,16 @@ fn reject_unrepresentable_objects() {
         "segment text use64",
         "bits 64",
         "segment text align=8",
+        "segment text absolute=-1",
+        "segment text absolute=65536",
+        "segment text absolute=0 align=1",
+        "segment text align=16 absolute=256",
+        "segment text absolute=0\nsegment text align=1",
+        "segment text absolute=1\nsegment text absolute=2",
+        "segment text overlay=a\nsegment text overlay=b",
+        "segment text overlay=a overlay=b",
+        "segment text absolute=0xffff\ndw text+1",
+        "segment huge use32\nresb 0x100000001",
         "segment text use32\nsegment text use16",
         "group g missing",
         "segment x\ngroup g x x",
@@ -208,4 +218,29 @@ fn reject_unrepresentable_objects() {
         );
     }
     assert!(object("x86-64", Dialect::Gas, "ret").is_err());
+}
+
+#[test]
+fn absolute_frames_and_overlay_names_survive_reopening() {
+    let bytes = assemble(
+        "segment code\ndw video,seg label,label\nsegment video absolute=(0xb000 + 0x800) class=DATA overlay='VRAM'\nresb 16\nsegment video\nlabel resw 1\n",
+    );
+    let r = records(&bytes);
+    assert_eq!(r[1], (0x96, &b"\0\x04code\x05video\x04DATA\x04VRAM"[..]));
+    assert_eq!(r[3], (0x98, &[8, 0, 0xb8, 0, 18, 0, 3, 4, 5][..]));
+    assert_eq!(r[4], (0xa0, &[1, 0, 0, 0, 0xb8, 0, 0xb8, 16, 0][..]));
+    assert_eq!(r[5], (0x9c, &[0xc4, 4, 0x54, 2][..]));
+    let wide = assemble("segment table use32 absolute=0 private overlay=table\nresw 5");
+    assert_eq!(
+        records(&wide)[2],
+        (0x99, &[1, 0, 0, 0, 10, 0, 0, 0, 2, 1, 2][..])
+    );
+}
+
+#[test]
+fn exactly_four_gib_uses_the_big_bit_and_no_initialized_data() {
+    let bytes = assemble("segment huge use32\nresb 0x100000000");
+    let r = records(&bytes);
+    assert_eq!(r[2], (0x99, &[0x2b, 0, 0, 0, 0, 2, 1, 1][..]));
+    assert_eq!(r.len(), 4);
 }

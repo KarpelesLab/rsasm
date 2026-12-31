@@ -273,11 +273,16 @@ impl<'a> Module<'a> {
             let attributes = meta.segments.get(&s.id).copied().unwrap_or(Segment {
                 wide: asm.target().name() == "i386",
                 class: None,
+                overlay: None,
+                absolute: None,
                 combine: 2,
             });
             intern(s.name)?;
             if let Some(c) = attributes.class {
                 intern(c)?;
+            }
+            if let Some(o) = attributes.overlay {
+                intern(o)?;
             }
             let id = next(self.defs.len())?;
             self.selectors.insert(s.name, Target { method: 0, id });
@@ -296,6 +301,7 @@ impl<'a> Module<'a> {
         for d in &self.defs {
             let s = d.section;
             let align = match s.align {
+                _ if d.attributes.absolute.is_some() => 0,
                 1 => 1,
                 2 => 2,
                 16 => 3,
@@ -308,19 +314,26 @@ impl<'a> Module<'a> {
                 }
             };
             let wide = d.attributes.wide;
-            if s.size > if wide { 0xffff_ffff } else { 65536 } {
+            let limit = if wide { 1u64 << 32 } else { 1u64 << 16 };
+            if s.size > limit {
                 return Err(error(format!(
                     "OMF segment `{}` exceeds its address space",
                     asm.interner.get(s.name)
                 )));
             }
-            let big = !wide && s.size == 65536;
+            // TIS OMF 1.1, pp. 37–39. B extends a zero length to the
+            // entire address space for both SEGDEF and SEGDEF32.
+            let big = s.size == limit;
             body.clear();
             body.push(align << 5 | d.attributes.combine << 2 | u8::from(big) << 1 | u8::from(wide));
+            if let Some(frame) = d.attributes.absolute {
+                body.extend_from_slice(&frame.to_le_bytes());
+                body.push(0); // ABSOLUTE specifies a paragraph, no byte offset.
+            }
             number(&mut body, s.size as u32, wide);
             index(&mut body, names[&s.name]);
             index(&mut body, d.attributes.class.map_or(1, |c| names[&c]));
-            index(&mut body, 1);
+            index(&mut body, d.attributes.overlay.map_or(1, |o| names[&o]));
             record(&mut self.bytes, 0x98 + u8::from(wide), &body)?;
         }
         for (i, (n, members)) in meta.groups.iter().enumerate() {
@@ -480,6 +493,19 @@ impl<'a> Module<'a> {
         } else {
             target
         };
+        // The frame of an absolute SEGDEF is already known. A selector
+        // fixup here would let the DOS loader add the image base again.
+        if selector
+            && target.method == 0
+            && let Some(base) = self.defs[target.id as usize - 1].attributes.absolute
+        {
+            let value = value
+                .checked_add(i64::from(base))
+                .and_then(|v| u16::try_from(v).ok())
+                .ok_or_else(|| error("OMF absolute selector exceeds 16 bits"))?;
+            field.copy_from_slice(&value.to_le_bytes());
+            return Ok(());
+        }
         let loc = match (field.len(), selector) {
             (1, false) => 0,
             (2, false) => 1,
