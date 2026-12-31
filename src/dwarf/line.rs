@@ -545,7 +545,7 @@ impl Assembler {
     pub(crate) fn dwarf_line_version(&self) -> u16 {
         let flavor = self.dwarf_target().flavor;
         let requested = self.options.dwarf_version;
-        if self.dwarf.line.version5 {
+        if self.dwarf.line.version5 || (self.options.debug_names && requested.is_none()) {
             return 5;
         }
         match (flavor, requested) {

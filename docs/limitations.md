@@ -20,7 +20,7 @@ and the relevant format guide before using compiler-generated input.
 
 ## ISA extensions and debugging
 
-- DWARF lacks `.debug_macro` and `.debug_names` generation.
+- DWARF lacks `.debug_macro` generation.
 - In [ARMv8.1-M vector code](armv8-m.md#mve-vectors-and-predication),
   use `.i16` or `.i32` on `vshrnb` and `vshrnt`. On unsigned suffixes rsasm
   and LLVM encode a plain narrowing shift, while GNU as 2.47 can emit a

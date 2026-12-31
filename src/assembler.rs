@@ -166,6 +166,7 @@ pub struct Options {
     /// Describe the assembly source itself in a line table and a
     /// compilation unit, as `-g` asks GNU as and llvm-mc to.
     pub(crate) debug_source: bool,
+    pub(crate) debug_names: bool,
     /// The object format being written, which the source can see: Mach-O
     /// names its sections differently, counts `.align` in bits rather than
     /// bytes, and decides what a linker is told by rules of its own. COFF
@@ -200,6 +201,7 @@ impl Default for Options {
             dwarf64: false,
             debug_compression: DebugCompression::None,
             debug_source: false,
+            debug_names: false,
             format: crate::output::Format::Elf,
             implicit_it: ImplicitIt::Arm,
             cpu_options: Vec::new(),
@@ -288,6 +290,13 @@ impl Options {
     /// Describe the assembly source itself in DWARF, as `-g` asks GNU as to.
     pub fn with_debug_source(mut self, yes: bool) -> Options {
         self.debug_source = yes;
+        self
+    }
+
+    /// Generate DWARF 5 source information and index the unit's labels
+    /// and subprograms in `.debug_names`.
+    pub fn with_debug_names(mut self, yes: bool) -> Options {
+        self.debug_names = yes;
         self
     }
 
@@ -380,7 +389,12 @@ impl Options {
 
     /// Whether the assembly source itself is described in DWARF.
     pub fn debug_source(&self) -> bool {
-        self.debug_source
+        self.debug_source || self.debug_names
+    }
+
+    /// Whether generated compilation units get a DWARF 5 name index.
+    pub fn debug_names(&self) -> bool {
+        self.debug_names
     }
 
     /// The object format being written.
@@ -1759,7 +1773,7 @@ impl Assembler {
         }
         let name = format!("<{what}>");
         let file = self.sm.add(name, text);
-        if self.options.debug_source {
+        if self.options.debug_source() {
             self.dwarf_expansion(file, span, copy_lines);
         }
         self.macro_depth += 1;

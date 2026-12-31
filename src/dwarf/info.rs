@@ -8,6 +8,7 @@
 //! `DEBUG_PRODUCER` environment variable says, which llvm-mc also reads.
 
 use super::emit::Blob;
+use super::names::NameEntry;
 use super::{Flavor, Pos};
 use crate::assembler::Assembler;
 use crate::expr::{BinOp, ExprKind};
@@ -224,6 +225,18 @@ impl Assembler {
                 size: size as u64,
             });
         }
+        // GNU as normally emits only sized subprograms. The optional name
+        // index also describes plain code labels, each with its own DIE.
+        let mut labels = Vec::new();
+        if self.options.debug_names {
+            let funcs: std::collections::HashSet<_> =
+                functions.iter().map(|f| f.name.as_str()).collect();
+            for (name, _, pos) in &self.dwarf.line.source.labels {
+                if !funcs.contains(name.as_str()) && segs.contains(&pos.0) {
+                    labels.push((name.clone(), *pos));
+                }
+            }
+        }
         let have_efunc = functions.iter().any(|f| f.external);
         let have_lfunc = functions.iter().any(|f| !f.external);
 
@@ -232,7 +245,7 @@ impl Assembler {
         let secoff = self.section_offset_form(version);
         a.uleb(1);
         a.uleb(DW_TAG_COMPILE_UNIT);
-        a.u8(!functions.is_empty() as u8);
+        a.u8((!functions.is_empty() || !labels.is_empty()) as u8);
         let attr = |a: &mut Blob, at: u64, form: u64| {
             a.uleb(at);
             a.uleb(form);
@@ -294,6 +307,14 @@ impl Assembler {
                 attr(&mut a, 0, 0);
             }
         }
+        if !labels.is_empty() {
+            a.uleb(4);
+            a.uleb(DW_TAG_LABEL);
+            a.u8(0);
+            attr(&mut a, DW_AT_NAME, DW_FORM_STRP);
+            attr(&mut a, DW_AT_LOW_PC, DW_FORM_ADDR);
+            attr(&mut a, 0, 0);
+        }
         a.u8(0);
         self.push_blob(abbrev_sec, a, Span::DUMMY);
 
@@ -333,11 +354,18 @@ impl Assembler {
             name_at.push(s.len());
             s.str(&f.name);
         }
+        let mut label_names = Vec::new();
+        for (name, _) in &labels {
+            label_names.push(s.len());
+            s.str(name);
+        }
         self.push_blob(str_sec, s, Span::DUMMY);
 
         // .debug_info. The subprograms refer to the unspecified type that
         // follows them, by its offset in the unit, which a first pass finds.
-        let body = |asm: &mut Assembler, no_type: u64| -> Blob {
+        let mut names = Vec::new();
+        let mut body = |asm: &mut Assembler, no_type: u64| -> Blob {
+            names.clear();
             let mut b = Blob::new(endian);
             let length = b.start_unit(asm.options.dwarf64);
             b.int(version as u64, 2);
@@ -368,8 +396,27 @@ impl Assembler {
             asm.section_offset(&mut b, str_start, comp_dir_at);
             asm.section_offset(&mut b, str_start, producer_at);
             b.int(DW_LANG_MIPS_ASSEMBLER, 2);
+            for ((name, pos), &at) in labels.iter().zip(&label_names) {
+                names.push(NameEntry {
+                    name,
+                    string: at,
+                    die: b.len(),
+                    tag: DW_TAG_LABEL,
+                });
+                b.uleb(4);
+                asm.section_offset(&mut b, str_start, at);
+                asm.address(&mut b, *pos, 0, ptr);
+            }
             if !functions.is_empty() {
                 for (f, &at) in functions.iter().zip(&name_at) {
+                    if asm.options.debug_names {
+                        names.push(NameEntry {
+                            name: &f.name,
+                            string: at,
+                            die: b.len(),
+                            tag: DW_TAG_SUBPROGRAM,
+                        });
+                    }
                     b.uleb(2);
                     asm.section_offset(&mut b, str_start, at);
                     if func_form == DW_FORM_FLAG {
@@ -396,6 +443,8 @@ impl Assembler {
                 if version > 2 {
                     b.uleb(3);
                 }
+            }
+            if !labels.is_empty() || !functions.is_empty() {
                 b.uleb(0);
             }
             length.finish(&mut b);
@@ -416,7 +465,10 @@ impl Assembler {
                 b = body(self, no_type);
             }
         }
-        self.push_blob(info_sec, b, Span::DUMMY);
+        let unit = self.push_blob(info_sec, b, Span::DUMMY);
+        if !names.is_empty() {
+            self.emit_debug_names(unit, str_start, names);
+        }
     }
 
     // ---- llvm-mc -----------------------------------------------------------
@@ -587,16 +639,37 @@ impl Assembler {
         b.int(DW_LANG_MIPS_ASSEMBLER, 2);
         let file = if version >= 5 { 0 } else { 1 };
         let labels = self.dwarf.line.source.labels.clone();
-        for (name, line, pos) in labels {
+        let mut strings = Blob::new(endian);
+        let mut names = Vec::new();
+        for (name, line, pos) in &labels {
+            if self.options.debug_names {
+                names.push(NameEntry {
+                    name,
+                    string: strings.len(),
+                    die: b.len(),
+                    tag: DW_TAG_LABEL,
+                });
+                strings.str(name);
+            }
             b.uleb(2);
-            b.str(&name);
+            b.str(name);
             b.int(file, 4);
-            b.int(line as u64, 4);
-            self.address(&mut b, pos, 0, ptr);
+            b.int(*line as u64, 4);
+            self.address(&mut b, *pos, 0, ptr);
         }
         b.u8(0);
         length.finish(&mut b);
-        self.push_blob(info_sec, b, Span::DUMMY);
+        let unit = self.push_blob(info_sec, b, Span::DUMMY);
+        if !names.is_empty() {
+            let flags = SectionFlags {
+                merge: true,
+                strings: true,
+                ..SectionFlags::default()
+            };
+            let sec = self.dwarf_section(".debug_str", flags, 1, 1);
+            let start = self.push_blob(sec, strings, Span::DUMMY);
+            self.emit_debug_names(unit, start, names);
+        }
     }
 
     /// The DWARF section of that name, if the source or the assembler made

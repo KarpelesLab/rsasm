@@ -190,6 +190,11 @@ impl Assembler {
                 return false;
             }
         }
+        if self.options.debug_names && self.dwarf_line_version() < 5 {
+            self.diags
+                .error(Span::DUMMY, "a DWARF name index requires DWARF version 5");
+            return false;
+        }
         if let Some(v) = self.options.dwarf_version
             && !(2..=5).contains(&v)
         {

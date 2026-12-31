@@ -19,6 +19,17 @@ Combine it with `-g` or `--gdwarf-5` to describe the assembly source itself.
 `-g` normally selects version 2 on GNU targets and selects version 3
 with `--dwarf64`. The corresponding `--dwarf32` switch restores the default.
 
+## DWARF 5 name lookup
+
+Use `--debug-names` or `Options::with_debug_names(true)` to describe the
+assembly source in DWARF 5 and build a `.debug_names` index for each
+generated unit with named code. Debuggers use the index to find labels and
+subprograms by name. Private labels are omitted. On GNU targets, a sized
+`@function` symbol gets a subprogram entry and other named code labels get
+label entries. On LLVM targets, the index follows the existing label
+entries. A source-supplied `.debug_info` unit stays under the source's
+control.
+
 ## ELF debug compression
 
 Use `--compress-debug-sections` for zlib compression of ELF debug sections.
@@ -71,7 +82,7 @@ IMAGE_SCN_MEM_READ`, and writes an offset from one of them into another as
 section. A Mach-O object gathers them into a `__DWARF` segment
 (`__debug_line`, `__debug_line_str`, `__debug_info`, `__debug_abbrev`,
 `__debug_str`, `__debug_aranges`, `__debug_ranges`, `__debug_rnglists` and
-`__debug_frame`, each marked `S_ATTR_DEBUG`) and puts the frame table in
+`__debug_frame` and `__debug_names`, each marked `S_ATTR_DEBUG`) and puts the frame table in
 `__TEXT,__eh_frame`, with the compact unwind table beside it on arm64 (see
 [Compact unwind](macho.md#compact-unwind)), and needs far fewer relocations than
 either format: every section in the object already has an address there, so an

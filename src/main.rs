@@ -53,6 +53,7 @@ options:
                      also applies to `.loc` source
       --dwarf64      use 64-bit DWARF offsets (64-bit ELF or Mach-O,
                      version 3 or newer). --dwarf32 restores the default
+      --debug-names  index source labels and functions in DWARF 5
       --compress-debug-sections[=<type>]
                      compress ELF debug sections with zlib (default for
                      this flag), zlib-gabi, zlib-gnu, zstd or none
@@ -273,6 +274,7 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             "--dwarf32" | "-dwarf32" | "-gdwarf32" => {
                 edit(&mut a.options, |o| o.with_dwarf64(false))
             }
+            "--debug-names" => edit(&mut a.options, |o| o.with_debug_names(true)),
             "--compress-debug-sections" => {
                 edit(&mut a.options, |o| {
                     o.with_debug_compression(DebugCompression::Zlib)

@@ -63,7 +63,7 @@ impl Assembler {
         let st = &mut self.dwarf.line.source;
         if st.main.is_none() {
             st.main = Some(main);
-            st.on = self.options.debug_source;
+            st.on = self.options.debug_source();
             // llvm-mc describes the section it starts in.
             st.sections.push(self.cur);
         }
@@ -81,11 +81,7 @@ impl Assembler {
         st.on = false;
         st.labels.clear();
         if self.dwarf_target().flavor == Flavor::Llvm {
-            let file = if self.options.dwarf_version.unwrap_or(4) >= 5 {
-                0
-            } else {
-                1
-            };
+            let file = if self.dwarf_line_version() >= 5 { 0 } else { 1 };
             for (_, rows) in &mut self.dwarf.line.sequences {
                 for row in rows.iter_mut().filter(|r| r.gen_path.is_some()) {
                     row.gen_path = None;
@@ -198,10 +194,12 @@ impl Assembler {
         });
     }
 
-    /// Records a label for llvm-mc's compilation unit.
+    /// Record a label for llvm-mc's unit or the optional name index.
     pub(crate) fn dwarf_source_label(&mut self, name: &str, span: Span) {
         let target = self.dwarf_target();
-        if !self.dwarf.line.source.on || target.flavor != Flavor::Llvm {
+        if !self.dwarf.line.source.on
+            || (target.flavor != Flavor::Llvm && !self.options.debug_names)
+        {
             return;
         }
         self.dwarf.line.source.touched = true;
@@ -214,7 +212,12 @@ impl Assembler {
             return;
         };
         let line = file.line_col(span.lo).line;
-        let name = name.strip_prefix('_').unwrap_or(name).to_string();
+        let name = if target.flavor == Flavor::Llvm {
+            name.strip_prefix('_').unwrap_or(name)
+        } else {
+            name
+        }
+        .to_string();
         let pos = self.dwarf_pos();
         self.dwarf.line.source.labels.push((name, line, pos));
     }

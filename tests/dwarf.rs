@@ -429,3 +429,63 @@ fn dwarf64_requires_supported_arch_format_and_version() {
         assert!(asm.diags.render(&asm.sm, false).contains("DWARF64"));
     }
 }
+
+#[cfg(feature = "x86")]
+#[test]
+fn dwarf_name_index_points_to_the_final_label_and_subprogram_dies() {
+    // The two spellings share a hash but have different DIEs and strings.
+    let src = ".text\n.type Abc,@function\nAbc:\nnop\nabc:\nnop\n\
+               .Lprivate: nop\n.size Abc,.-Abc\n";
+    for wide in [false, true] {
+        let mut asm = Assembler::new(
+            rsasm::arch::lookup("x86-64").unwrap(),
+            Options::new().with_debug_names(true).with_dwarf64(wide),
+        );
+        asm.assemble_str("test.s", src);
+        assert!(asm.finish());
+        let info = section(&asm, ".debug_info");
+        let names = section(&asm, ".debug_names");
+        let width = if wide { 8 } else { 4 };
+        let start = if wide { 12 } else { 4 };
+        let field = |at, n| {
+            let mut bytes = [0u8; 8];
+            bytes[..n].copy_from_slice(&names[at..at + n]);
+            u64::from_le_bytes(bytes) as usize
+        };
+        assert_eq!(field(start, 2), 5);
+        assert_eq!(field(start + 4, 4), 1);
+        assert_eq!(field(start + 16, 4), 2);
+        assert_eq!(field(start + 20, 4), 2);
+        let abbrev_size = field(start + 24, 4);
+        let hashes = start + 32 + width + 8;
+        assert_eq!(field(hashes, 4), 0x0b88_5c8b);
+        assert_eq!(field(hashes + 4, 4), 0x0b88_5c8b);
+        let offsets = hashes + 8 + width * 2;
+        let pool = offsets + width * 2 + abbrev_size;
+        for (i, code) in [2, 4].into_iter().enumerate() {
+            let entry = pool + field(offsets + width * i, width);
+            let die = field(entry + 1, width);
+            assert_eq!(info[die], code);
+        }
+        assert_eq!(relocs_in(&asm, ".debug_names").len(), 3);
+    }
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
+fn dwarf_name_index_groups_repeated_label_names() {
+    let mut asm = Assembler::new(
+        rsasm::arch::lookup("aarch64").unwrap(),
+        Options::new().with_debug_names(true),
+    );
+    // The LLVM label DIEs drop the leading underscore.
+    asm.assemble_str("test.s", "_abc: nop\nabc: nop\n");
+    assert!(asm.finish());
+    let names = section(&asm, ".debug_names");
+    assert_eq!(names[24], 1); // name_count
+    let pool = 56 + names[28] as usize;
+    assert_eq!(names[pool], 1);
+    assert_eq!(names[pool + 5], 1);
+    assert_eq!(names[pool + 10], 0);
+    assert_eq!(relocs_in(&asm, ".debug_names").len(), 2);
+}

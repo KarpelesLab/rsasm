@@ -906,7 +906,8 @@ pub(crate) fn precreated(
         (
             "__DWARF",
             "__debug_line" | "__debug_line_str" | "__debug_info" | "__debug_abbrev" | "__debug_str"
-            | "__debug_aranges" | "__debug_ranges" | "__debug_rnglists" | "__debug_frame",
+            | "__debug_aranges" | "__debug_ranges" | "__debug_rnglists" | "__debug_frame"
+            | "__debug_names",
         ) => (S_REGULAR, S_ATTR_DEBUG),
         // The compact unwind table is read by the linker alone, and
         // dropped once it has read it.
