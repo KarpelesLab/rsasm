@@ -6,14 +6,14 @@ mod records;
 use std::collections::{HashMap, HashSet};
 
 use crate::assembler::Assembler;
-use crate::diag::DiagBag;
-use crate::expr::{ExprArena, ExprKind};
+use crate::dialect::{Alias, lookup_dotted};
+use crate::expr::ExprKind;
 use crate::intern::{Interner, Name};
-use crate::lexer::{Punct, TokKind, Token};
+use crate::lexer::{Dialect, Punct, TokKind, Token};
 use crate::parser::{Body, LabelDef, Statement};
 use crate::section::SectionId;
 use crate::source::Span;
-use crate::symbol::{SymbolTable, SymbolValue};
+use crate::symbol::SymbolValue;
 
 /// Turn a namespace path into one identifier before the statement parser
 /// consumes the colons. Both `foo :: bar` and `::foo::bar` are legal.
@@ -84,7 +84,15 @@ pub(crate) struct Scopes {
     // Search paths for unqualified forward references. An explicit
     // definition of foo::bar may appear even after foo has closed.
     fallbacks: HashMap<Name, (Name, Name)>,
+    pending_sizes: Vec<PendingSize>,
     next: u32,
+}
+
+struct PendingSize {
+    key: Name,
+    name: Name,
+    span: Span,
+    prefixes: Vec<String>,
 }
 
 struct Frame {
@@ -159,19 +167,38 @@ impl SegmentStarts {
 }
 
 impl Scopes {
-    pub(crate) fn finish(&self, diags: &mut DiagBag, exprs: &mut ExprArena, symbols: &SymbolTable) {
+    pub(crate) fn finish(&self, asm: &mut Assembler) {
         for frame in &self.stack {
-            diags.error(frame.span, format!("unclosed `{}`", frame.directive));
+            asm.diags
+                .error(frame.span, format!("unclosed `{}`", frame.directive));
         }
         for record in &self.records {
-            diags.error(record.span, format!("unclosed `{}`", record.directive));
+            asm.diags
+                .error(record.span, format!("unclosed `{}`", record.directive));
         }
-        if !self.fallbacks.is_empty() {
-            for node in &mut exprs.nodes {
+        let mut sizes = HashMap::new();
+        for pending in &self.pending_sizes {
+            let prefixes = pending.prefixes.iter().map(String::as_str);
+            let kind = match self.lookup_size(asm, pending.name, prefixes) {
+                Some(TokKind::Int(n)) => ExprKind::Int(n),
+                Some(TokKind::Ident(n)) => ExprKind::Sym(n),
+                _ => {
+                    Self::unknown_size(asm, pending.name, pending.span);
+                    ExprKind::Int(0)
+                }
+            };
+            sizes.insert(pending.key, kind);
+        }
+        if !self.fallbacks.is_empty() || !sizes.is_empty() {
+            for node in &mut asm.exprs.nodes {
                 if let ExprKind::Sym(name) = &mut node.kind {
+                    if let Some(size) = sizes.get(name) {
+                        node.kind = size.clone();
+                        continue;
+                    }
                     // Each step goes strictly outwards by one lexical level.
                     while let Some(&(local, parent)) = self.fallbacks.get(name) {
-                        if symbols.lookup(local).is_some() {
+                        if asm.symbols.lookup(local).is_some() {
                             *name = local;
                             break;
                         }
@@ -376,7 +403,81 @@ impl Scopes {
         }
     }
 
-    fn sizes(&self, asm: &mut Assembler, stmt: &mut Statement) {
+    fn lookup_size<'a>(
+        &self,
+        asm: &Assembler,
+        name: Name,
+        prefixes: impl Iterator<Item = &'a str>,
+    ) -> Option<TokKind> {
+        let lookup = |path: &str| {
+            self.sizes.get(path).copied().or_else(|| {
+                // An empty procedure has no size, despite its entry label.
+                if self.known.contains(path) {
+                    return None;
+                }
+                let name = asm.interner.lookup(path)?;
+                asm.ca65_labels.sizes.get(&name).copied()
+            })
+        };
+        let raw = asm.interner.get(name);
+        if let Some(global) = raw.strip_prefix("::") {
+            return lookup(global);
+        }
+        if raw.contains('\0') {
+            return lookup(raw);
+        }
+        // ca65 searches for a scope before consulting the closest symbol.
+        // For an explicit path, only the first component may search upwards.
+        let mut symbol = None;
+        for prefix in prefixes {
+            if let Some((first, _)) = raw.split_once("::") {
+                if self.known.contains(&format!("{prefix}{first}")) {
+                    return lookup(&format!("{prefix}{raw}"));
+                }
+                continue;
+            }
+            let path = format!("{prefix}{raw}");
+            if self.known.contains(&path) {
+                return lookup(&path);
+            }
+            if symbol.is_none()
+                && let Some(n) = asm.interner.lookup(&path)
+                && asm
+                    .symbols
+                    .lookup(n)
+                    .is_some_and(|id| asm.symbols.get(id).is_defined())
+            {
+                symbol = Some(n);
+            }
+        }
+        symbol.and_then(|n| lookup(asm.interner.get(n)))
+    }
+
+    fn unknown_size(asm: &mut Assembler, name: Name, span: Span) {
+        let raw = asm.interner.get(name);
+        let text = super::local_name(raw).unwrap_or(raw);
+        asm.diags
+            .error(span, format!("size of `{text}` is unknown"));
+    }
+
+    fn can_defer_size(&self, asm: &Assembler, stmt: &Statement) -> bool {
+        if !self.records.is_empty() {
+            return false;
+        }
+        match stmt.body {
+            Some(Body::Insn { .. } | Body::Assign { .. }) => true,
+            Some(Body::Directive { name, .. }) => matches!(
+                lookup_dotted(
+                    Dialect::EightBit,
+                    asm.interner.get(name).trim_start_matches('.')
+                ),
+                Some(Alias::Data(_) | Alias::ByteOf(_) | Alias::BigWord | Alias::Gas(".space"))
+            ),
+            _ => false,
+        }
+    }
+
+    fn sizes(&mut self, asm: &mut Assembler, stmt: &mut Statement) {
         let mut i = stmt.args;
         while i < stmt.toks.len() {
             if stmt.toks[i]
@@ -395,31 +496,26 @@ impl Scopes {
                     asm.diags.error(span, "expected `.sizeof(name)`");
                     return;
                 };
-                let raw = asm.interner.get(name);
-                let lookup = |path: &str| {
-                    self.sizes.get(path).or_else(|| {
-                        // A procedure's entry label does not give an
-                        // empty procedure a size of zero.
-                        if self.known.contains(path) {
-                            return None;
-                        }
-                        let name = asm.interner.lookup(path)?;
-                        asm.ca65_labels.sizes.get(&name)
-                    })
-                };
-                let value = if let Some(global) = raw.strip_prefix("::") {
-                    lookup(global)
-                } else {
-                    self.prefixes()
-                        .find_map(|prefix| lookup(&format!("{prefix}{raw}")))
-                };
-                let kind = if let Some(&size) = value {
+                let span = span.to(right.span);
+                let kind = if let Some(size) = self.lookup_size(asm, name, self.prefixes()) {
                     size
+                } else if self.can_defer_size(asm, stmt) {
+                    // An rsasm extension. Save the search path at the use,
+                    // before the surrounding scopes close or change.
+                    let key = asm
+                        .interner
+                        .intern(&format!(".L\0sizeof.{}", self.pending_sizes.len()));
+                    self.pending_sizes.push(PendingSize {
+                        key,
+                        name,
+                        span,
+                        prefixes: self.prefixes().map(str::to_owned).collect(),
+                    });
+                    TokKind::Ident(key)
                 } else {
-                    asm.diags.error(span, format!("size of `{raw}` is unknown"));
+                    Self::unknown_size(asm, name, span);
                     TokKind::Int(0)
                 };
-                let span = span.to(right.span);
                 stmt.toks[i].kind = kind;
                 stmt.toks[i].span = span;
                 stmt.toks.drain(i + 1..i + 4);

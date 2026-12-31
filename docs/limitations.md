@@ -85,8 +85,9 @@ and the relevant format guide before using compiler-generated input.
   GAS directives and does not read MACRO-11 source directives.
 - The [Motorola 8-bit targets](motorola.md) omit vasm's optional
   optimizer switches. HC12 uses the original CPU12 move rules.
-- On [6502 variants](retro-variants.md#ca65-structures-and-unions), ca65’s
-  `.sizeof` requires the label or declaration to appear before its use.
+- On [6502 variants](retro-variants.md#ca65-procedures-and-scopes), forward
+  `.sizeof` references are an rsasm extension. Conditions, repeat counts
+  and field declarations still require a known size when read.
 - The [8080 and 8085](retro-variants.md#z80-family) support Intel word
   operators. The macro-only `NUL` operator is missing, and ordinary arithmetic
   uses rsasm’s full expression width without Intel’s implicit 16-bit wrap.

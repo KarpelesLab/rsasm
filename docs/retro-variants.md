@@ -122,6 +122,22 @@ segment with bytes in the scope. It checks `CODE`, `RODATA`, `BSS`, `DATA`,
 `ZEROPAGE`, `NULL` and then user segments in creation order. An empty
 procedure or named scope has no size.
 
+**Forward sizes are an rsasm extension.** ca65 2.19 requires a known
+size at the point of use. In instruction operands, assignments and data
+directives, rsasm can resolve the size of a later label, scope, procedure,
+record or member. A visible definition still takes precedence. A size
+needed while reading the source, such as an `.if` condition, a `.repeat`
+count or a structure field count, must already be known.
+
+```asm
+        lda #.sizeof(message)    ; loads 3
+        .res .sizeof(Header)     ; reserves two bytes
+message: .byte "OK", 0
+.struct Header
+        length .word
+.endstruct
+```
+
 ### ca65 structures and unions
 
 Use `.struct` and `.union` to define field offsets without emitting bytes.

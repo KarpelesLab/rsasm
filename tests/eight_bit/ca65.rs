@@ -538,7 +538,106 @@ fn sizes_follow_the_statement_that_defined_the_label() {
             },
         ],
     );
-    errors("6502", ".byte .sizeof(later)\nlater: nop\n");
+}
+
+#[test]
+fn sizeof_resolves_visible_names_before_considering_forward_references() {
+    check(
+        "6502",
+        &[
+            Case {
+                name: "an already visible label keeps its size",
+                reference: "ca65 2.19 and ld65",
+                src: "item: .byte 1,2\n.scope Here\n.byte .sizeof(item)\nitem: .byte 7\n.endscope\n",
+                bytes: "01 02 02 07",
+            },
+            Case {
+                name: "a scope takes precedence over a closer label",
+                reference: "ca65 2.19 and ld65",
+                src: ".scope Foo\n.byte 1,2\n.endscope\n.scope Work\nFoo: .byte 5\n.byte .sizeof(Foo)\n.endscope\n",
+                bytes: "01 02 05 02",
+            },
+        ],
+    );
+}
+
+#[test]
+fn forward_sizes_in_expressions() {
+    check(
+        "6502",
+        &[
+            Case {
+                name: "a procedure, its entry instruction and a string",
+                reference: "rsasm extension",
+                src: ".byte .sizeof(Target), .sizeof(Target::entry)\n.proc Target\nentry: lda #.sizeof(Text)\nrts\n.endproc\nText: .byte \"abc\"\n",
+                bytes: "03 02 a9 03 60 61 62 63",
+            },
+            Case {
+                name: "scoped, global and sibling symbols",
+                reference: "rsasm extension",
+                src: ".scope First\n.byte .sizeof(item),.sizeof(::item),.sizeof(Second::item)\nitem: .word 1\n.endscope\n.scope Second\nitem: .byte 2,3,4\n.endscope\nitem: nop\n",
+                bytes: "02 01 03 01 00 02 03 04 ea",
+            },
+            Case {
+                name: "the enclosing procedure and reserved storage",
+                reference: "rsasm extension",
+                src: ".proc group\n.byte .sizeof(group),.sizeof(item)\nitem: .res 3\n.endproc\n",
+                bytes: "05 03 00 00 00",
+            },
+            Case {
+                name: "a record and a member",
+                reference: "rsasm extension",
+                src: ".byte .sizeof(Node), .sizeof(Node::pair)\n.struct Node\nflag .byte\npair .word 2\n.endstruct\n",
+                bytes: "05 04",
+            },
+            Case {
+                name: "a cheap local and a label on alignment padding",
+                reference: "rsasm extension",
+                src: "entry: .byte .sizeof(@local),.sizeof(pad)\n@local: .word 1,2\npad: .align 4,0\n",
+                bytes: "04 02 01 00 02 00 00 00",
+            },
+            Case {
+                name: "the reservation count also depends on a later label",
+                reference: "rsasm extension",
+                src: "len=.sizeof(buf)\nlda #len\nbuf: .res .sizeof(Text),$ff\nText: .byte \"abc\"\n",
+                bytes: "a9 03 ff ff ff 61 62 63",
+            },
+            Case {
+                name: "scope size in a different segment",
+                reference: "rsasm extension, CODE bytes",
+                src: ".byte .sizeof(Region)\n.scope Region\n.data\n.word 5,6\n.endscope\n",
+                bytes: "04",
+            },
+        ],
+    );
+}
+
+#[test]
+fn sizeof_rejects_unknown_sizes_and_forward_counts_needed_during_parsing() {
+    for src in [
+        ".byte .sizeof(missing)\n",
+        ".byte .sizeof(value)\nvalue=5\n",
+        ".byte .sizeof(Empty)\n.proc Empty\n.endproc\n",
+        "entry: .byte .sizeof(@local)\nnext: nop\n@local: .word 1,2\n",
+        "item: .byte 7\n.scope Here\nitem=1\n.byte .sizeof(item)\n.endscope\n",
+        ".if .sizeof(item)\n.endif\nitem: nop\n",
+        ".repeat .sizeof(item)\n.endrepeat\nitem: nop\n",
+        ".struct Record\nfield .res .sizeof(item)\n.endstruct\nitem: nop\n",
+        ".byte .sizeof(skipped)\n.if 0\nskipped: .byte 1\n.endif\n",
+    ] {
+        let message = errors("6502", src);
+        assert!(
+            message.contains("size of") && !message.contains('\0'),
+            "{src}\n{message}"
+        );
+    }
+    for src in [
+        "buf: .res .sizeof(buf)\n",
+        "count=.sizeof(buf)\nbuf: .res count\n",
+        "buf: .res .sizeof(other)\nother: .res .sizeof(buf)\n",
+    ] {
+        errors("6502", src);
+    }
 }
 
 #[test]

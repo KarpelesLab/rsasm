@@ -188,13 +188,26 @@ fn size_expression(
     start: SymbolId,
     span: Span,
 ) -> TokKind {
-    asm.section_mut(section).seal();
-    let end = asm.anon_label_at(section, asm.section(section).next_frag_index(), span);
-    let start = asm.exprs.alloc(ExprKind::SymId(start), span);
-    let end = asm.exprs.alloc(ExprKind::SymId(end), span);
-    let e = asm
-        .exprs
-        .alloc(ExprKind::Binary(BinOp::Sub, end, start), span);
+    // Preserve the dependency of a single reservation on its count. A
+    // difference of two labels would let `buf: .res .sizeof(buf)` settle
+    // on zero without reporting the circular definition.
+    let e = if let SymbolValue::Label { frag, .. } = asm.symbols.get(start).value
+        && let [
+            Fragment {
+                kind: FragKind::Space { size, .. },
+                ..
+            },
+        ] = &asm.section(section).frags[frag as usize..]
+    {
+        *size
+    } else {
+        asm.section_mut(section).seal();
+        let end = asm.anon_label_at(section, asm.section(section).next_frag_index(), span);
+        let start = asm.exprs.alloc(ExprKind::SymId(start), span);
+        let end = asm.exprs.alloc(ExprKind::SymId(end), span);
+        asm.exprs
+            .alloc(ExprKind::Binary(BinOp::Sub, end, start), span)
+    };
     let key = asm
         .interner
         .intern(&format!(".L\0size.{}", asm.symbols.len()));

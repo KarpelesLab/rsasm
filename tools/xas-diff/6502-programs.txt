@@ -204,3 +204,13 @@ debug   = 1
         .endscope
         .code
         .byte .sizeof(Outer), .sizeof(Outer::Inner)
+=== sizeof searches scopes before symbols and keeps a known outer size
+        .scope Foo
+        .byte 1,2
+        .endscope
+item:   .word 7
+        .scope Work
+Foo:    .byte 5
+        .byte .sizeof(Foo), .sizeof(item)
+item:   nop
+        .endscope

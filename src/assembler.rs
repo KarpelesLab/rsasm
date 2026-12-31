@@ -2660,8 +2660,9 @@ impl Assembler {
     /// Not API.
     #[doc(hidden)]
     pub fn report_undefined_locals(&mut self) {
-        if let Some(scopes) = &self.ca65_labels.scopes {
-            scopes.finish(&mut self.diags, &mut self.exprs, &self.symbols);
+        if let Some(scopes) = self.ca65_labels.scopes.take() {
+            scopes.finish(self);
+            self.ca65_labels.scopes = Some(scopes);
         }
         // Unlike ordinary undefined references, a local ca65 label cannot
         // be supplied by another object. Flat fixups diagnose these already.
