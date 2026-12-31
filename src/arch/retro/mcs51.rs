@@ -56,6 +56,9 @@
 //!   `expr::eval_bit_address`;
 //! - `SETB A` is refused, where AS assembles `DA A`.
 
+mod asm51;
+pub(crate) use asm51::{NOMOD51, State};
+
 use super::common::{self, Enc};
 use crate::arch::{AsmCtx, InsnRequest};
 use crate::expr::ExprRef;
@@ -167,7 +170,9 @@ fn parse_operand(cx: &mut AsmCtx<'_>, toks: &[Token], fallback: Span) -> Option<
         Some(TokKind::Punct(Punct::Slash)) => Arg::NotBit(common::expr_of(cx, &toks[1..], span)?),
         Some(TokKind::Punct(Punct::At)) => return indirect(cx, &toks[1..], span),
         _ => match common::sole_ident(cx, toks).as_deref() {
-            Some("cy") => Arg::Cy(common::expr_of(cx, toks, span)?),
+            Some("cy") if cx.state.private & NOMOD51 == 0 => {
+                Arg::Cy(common::expr_of(cx, toks, span)?)
+            }
             name => match name.and_then(register_word) {
                 Some(arg) => arg,
                 None => Arg::Value(common::expr_of(cx, toks, span)?),
@@ -768,7 +773,7 @@ const FIXED_OPERAND: [(&str, &str, u8); 8] = [
 
 /// Whether `name`, lowercased, is an 8051 mnemonic.
 pub fn is_mnemonic(name: &str) -> bool {
-    let mut found = false;
+    let mut found = name == "using";
     for_each_opcode(|m, _, _| found |= m == name);
     found
 }
@@ -1031,21 +1036,12 @@ const TIMER2_BITS: &[(&str, &str, u8)] = &[
     ("TF2", "T2CON", 7),
 ];
 
-/// The source assembled ahead of an 8051 program: the register and bit
-/// names, and `USING`.
+/// The register and bit names assembled ahead of an 8051 program.
 ///
 /// Symbols are case-sensitive in rsasm and AS's are not, so each name is
 /// defined in upper and in lower case; source written in either works, and
 /// one in mixed case needs a definition of its own. They are ordinary
-/// redefinable names, so a program that defines `P1` itself, or includes a
-/// header that does, is not refused; only a label spelled like one is, as it
-/// is by Intel's ASM51 and by `sdas8051`, which predefine them too.
-///
-/// `USING n` selects the register bank the direct-address names `AR0` to
-/// `AR7` refer to, `n * 8` to `n * 8 + 7`. It is AS's `stddef51.inc` macro,
-/// without the bookkeeping symbol it keeps for its own listing. Only the
-/// 8-bit dialect has the macro; in the GNU dialect the names are defined
-/// with `.set`.
+/// redefinable names, so programs can supply their own definitions.
 pub fn prelude(dialect: crate::lexer::Dialect) -> String {
     prelude_for(dialect, false)
 }
@@ -1058,8 +1054,8 @@ pub(super) fn prelude_for(dialect: crate::lexer::Dialect, timer2: bool) -> Strin
         Dialect::Gas => false,
         _ => return String::new(),
     };
-    // Both profiles share the base names and USING. Switching with
-    // `.arch` must preserve overrides and avoid redefining the macro.
+    // Both profiles share the base names. Switching with `.arch`
+    // must preserve overrides.
     let mut out = String::from(".ifndef .Lrsasm_mcs51\n.set .Lrsasm_mcs51,1\n");
     let define = |out: &mut String, name: &str, value: u8| {
         for n in [name.to_string(), name.to_ascii_lowercase()] {
@@ -1086,12 +1082,10 @@ pub(super) fn prelude_for(dialect: crate::lexer::Dialect, timer2: bool) -> Strin
     };
     definitions(&mut out, REGISTERS, BITS);
     if eight_bit {
-        out.push_str("USING MACRO BANK\n");
-        for n in 0..8 {
-            let _ = writeln!(out, "AR{n} SET ((BANK)*8)+{n}");
-            let _ = writeln!(out, "ar{n} SET ((BANK)*8)+{n}");
+        for bank in 0..4 {
+            define(&mut out, &format!("BANK{bank}"), bank);
+            let _ = writeln!(out, "Bank{bank} EQU {bank}");
         }
-        out.push_str(" ENDM\n");
     }
     out.push_str(".endif\n");
     if timer2 {

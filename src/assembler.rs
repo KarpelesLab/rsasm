@@ -536,6 +536,8 @@ pub struct Assembler {
     /// The labels written on the current statement's own line.
     stmt_labels: Vec<SymbolId>,
     pub(crate) ca65_labels: dialect::ca65::Labels,
+    #[cfg(feature = "retro")]
+    pub(crate) asm51: crate::arch::retro::mcs51::State,
     cond: Vec<Cond>,
     /// Guards against runaway `.include` recursion.
     include_depth: u32,
@@ -708,6 +710,8 @@ impl Assembler {
             here_sym: None,
             stmt_labels: Vec::new(),
             ca65_labels: dialect::ca65::Labels::default(),
+            #[cfg(feature = "retro")]
+            asm51: crate::arch::retro::mcs51::State::default(),
             #[cfg(feature = "avr")]
             avrasm: crate::arch::avr::asm2::State::default(),
             cond: Vec::new(),
@@ -802,6 +806,11 @@ impl Assembler {
     /// Assembles what the active backend predefines, the first time that
     /// backend is active; see [`Architecture::prelude`].
     pub(crate) fn arch_prelude(&mut self) {
+        #[cfg(feature = "retro")]
+        if self.asm51_active() && self.asm51.no_module() {
+            self.arch_state.private |= crate::arch::retro::mcs51::NOMOD51;
+            return;
+        }
         let name = self.arch.name();
         if self.arch_preludes.contains(&name) {
             return;
@@ -814,6 +823,10 @@ impl Assembler {
         let file = self.sm.add(format!("<{name} predefined names>"), text);
         let f = self.sm.file(file);
         self.arch_prelude_text.push((f.start, f.end()));
+        #[cfg(feature = "retro")]
+        if self.asm51_active() {
+            self.asm51.prelude = Span::new(f.start, f.end());
+        }
         self.assemble_file(file);
     }
 
@@ -1291,6 +1304,10 @@ impl Assembler {
         // A block construct inside a false conditional is not a block at
         // all; its statements are skipped one by one like everything else.
         if self.cond_active() {
+            #[cfg(feature = "retro")]
+            if self.asm51_active() && self.asm51_control(stmt) {
+                return true;
+            }
             match self.block_kind(stmt) {
                 Some(BlockKind::Macro) => {
                     self.define_macro(stmt, reader);
@@ -2699,6 +2716,11 @@ impl Assembler {
     }
 
     fn instruction(&mut self, stmt: &Statement, mnemonic: Name, span: Span) {
+        #[cfg(feature = "retro")]
+        if self.asm51_active() && self.interner.get(mnemonic) == "using" {
+            self.asm51_using(stmt);
+            return;
+        }
         let operands = &stmt.toks[stmt.args.min(stmt.toks.len())..];
         #[cfg(any(feature = "aarch64", feature = "arm"))]
         if operands

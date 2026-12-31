@@ -412,6 +412,39 @@ fn using_selects_the_bank_the_ar_names_refer_to() {
         "\tUSING 2\n\tPUSH AR1\n\tPOP AR6\n\tMOV A,AR7\n",
         "c0 11 d0 16 e5 17",
     );
+    check(
+        "USING Bank3\nPUSH AR1\nusing bank0\nPOP ar1\nUSING BANK1+1\nMOV A,AR4\n",
+        "c0 19 d0 01 e5 14",
+    );
+    for n in ["-1", "4", "256"] {
+        refused(&format!(" USING {n}\n"), "register bank from 0 to 3");
+    }
+}
+
+#[test]
+fn asm51_module_controls_select_the_device_names() {
+    // ASM51 syntax. AS takes these names from its stddef51.inc header.
+    check("$MOD51\n MOV A,P1\n SETB TR1\n", "e5 90 d2 8e");
+    check(
+        "$nomod51\n IFDEF P1\n DB 1\n ELSE\n DB 2\n ENDIF\nP1 DATA 20H\nCY BIT 7\n SETB P1.2\n SETB CY\n SETB C\n USING 2\n MOV A,AR1\n",
+        "02 d2 02 d2 07 d3 e5 11",
+    );
+    check(" IF 0\n$NOMOD51\n ENDIF\n MOV A,P1\n", "e5 90");
+    for cpu in ["8051", "8052"] {
+        for op in [
+            "MOV A,P1",
+            "MOV A,p1",
+            "SETB RI",
+            "CLR CY",
+            ".arch 8052\n SETB TR2",
+        ] {
+            let asm = assemble_for(cpu, &format!("$NOMOD51\n {op}\n"));
+            assert!(asm.diags.has_errors(), "{cpu}: {op}");
+        }
+    }
+    refused("$MOD51\n$NOMOD51\n", "duplicate ASM51 module control");
+    refused("$NOMOD51 foo\n", "unexpected operand");
+    refused(" NOP\n$NOMOD51\n", "must precede the program");
 }
 
 #[test]
@@ -568,6 +601,7 @@ fn switching_8051_profiles_keeps_users_definitions_and_using() {
             "P1 EQU 32\n .arch 8052\n SETB TR2\n USING 2\n MOV A,AR1\n .arch 8051\n MOV A,P1\n";
         assert_eq!(image_for(cpu, src), "d2 ca e5 11 e5 20");
     }
+    check("T2CON DATA 34H\n.arch 8052\n MOV A,T2CON\n", "e5 34");
 }
 
 #[test]

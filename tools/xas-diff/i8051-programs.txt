@@ -273,6 +273,13 @@ VEC:    DW      MSG
         USING   3
         MOV     A,AR5
         MOV     AR2,#1
+=== named register banks
+        USING   Bank3
+        PUSH    AR1
+        USING   bank0
+        POP     ar1
+        USING   (BANK1+1)
+        MOV     A,AR4
 === an 8052-style register defined in the program
 T2CON   SFRB    0C8H
 RCAP2L  SFR     0CAH

@@ -147,10 +147,18 @@ $ rsasm -a 8051 -f ihex --hex blink.asm
   2FH and the registers at a multiple of 8 have bits; AS warns about other
   bytes, or for 30H to 3FH says nothing, and assembles a bit of some other
   byte, where rsasm refuses them.
-- **The register and bit names are predefined,** as AS's `stddef51.inc`
-  defines them for the 8051, in upper and lower case, with its `USING` and
-  the `AR0`–`AR7` names; a label or `EQU` may take one over. `BIT`, `DATA`,
-  `IDATA`, `XDATA` and `CODE`, and AS's `SFR` and `SFRB`, define a name.
+- **Device names.** The 8-bit dialect defaults to `$MOD51`. It predefines
+  the selected processor’s register and bit names in upper and lower case,
+  as in AS’s `stddef51.inc`. A label or `EQU` can replace one. To supply
+  your own definitions, put `$NOMOD51` at the start of the source. Choose
+  at most one module control before any program statements. `$NOMOD51`
+  also disables the special spelling `CY`. Use `C` for the carry.
+- **Register banks.** `USING n` selects bank 0 through 3. It defines
+  `AR0`–`AR7` as direct addresses from `n * 8` through `n * 8 + 7`.
+  Under `$MOD51` you can also write `USING Bank2`. The directive emits
+  no instructions. Set the PSW bank bits separately at run time.
+- `BIT`, `DATA`, `IDATA`, `XDATA` and `CODE`, and AS's `SFR` and `SFRB`,
+  define a name.
 - The 8052 adds `T2CON`, `RCAP2L`, `RCAP2H`, `TL2` and `TH2`. Timer 2
   exposes pins `T2` and `T2EX`, interrupt bits `ET2` and `PT2`, and control
   bits `CPRL2`, `CT2`, `TR2`, `EXEN2`, `TCLK`, `RCLK`, `EXF2` and `TF2`.
