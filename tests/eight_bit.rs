@@ -588,6 +588,43 @@ fn intel_word_operators() {
             cpu,
             &[
                 Case {
+                    name: "NUL, ampersands, omitted positions and quoted space",
+                    reference: "Intel",
+                    src: r#"TEST MACRO X,Y,Z
+ IF NUL X&Y
+   DB 1
+   EXITM
+ ENDIF
+ IF NOT NUL Z
+   DB Z
+ ENDIF
+ ENDM
+ TEST ,,9
+ TEST '',,10
+ TEST ' ',,11
+ TEST B,,12
+ TEST ,ABC
+ TEST ,XYZ,13
+LOAD MACRO T,N
+ MVI T,N
+ DB '&T', 'T'
+ ENDM
+ LOAD C,7
+"#,
+                    bytes: "01 01 0b 0c 0d 0e 07 43 54",
+                },
+                Case {
+                    name: "arithmetic wraps at each operation, addresses retain their base",
+                    reference: "Intel",
+                    src: r#"v EQU 0ffffh+2
+ DW v,(-1)/2,0FFFFH*2,(0FFFFH+5)/2,(-2)*2
+ DB 0FFFFH+7
+ LXI H,done+1
+done: DB 0
+"#,
+                    bytes: "01 00 ff 7f fe ff 02 00 fc ff 06 21 0f 00 00",
+                },
+                Case {
                     name: "forward label, byte extraction, location and composition",
                     reference: "Intel",
                     src: r#"        ORG 1200H
@@ -635,6 +672,7 @@ flags   EQU NOT 0FFH
             errors(cpu, &format!(" DB {operand}\n"));
         }
         assert!(errors(cpu, " DW 7 MOD 0\n").contains("remainder by zero"));
+        assert!(errors(cpu, " DW 1/(0FFFFH+1)\n").contains("division by zero"));
     }
 }
 

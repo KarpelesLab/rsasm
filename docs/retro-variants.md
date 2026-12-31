@@ -271,7 +271,27 @@ The 8080 and 8085 accept Intel's case-insensitive word operators in the
 zeros and discard bits shifted out of the word. Byte operands accept
 −256 through 255, including the 16-bit spellings `0FF00H` through `0FFFFH`.
 See Intel’s [8080/8085 Assembly Language Programming Manual](https://bitsavers.trailing-edge.com/components/intel/MCS80/9800301D_8080_8085_Assembly_Language_Programming_Manual_May81.pdf),
-pages 2-12 through 2-16.
+pages 2-12 through 2-16. Arithmetic on absolute expressions wraps after
+each operation. For example, `(0FFFFH + 5) / 2` gives 2. Division uses
+unsigned words. Literals and final byte fields retain their range checks.
+
+Inside a named Intel macro, `NUL` tests the argument text, including
+concatenated arguments (manual p. 5-11). Omitted positions and `''` are
+empty. A quoted space is an actual character. Use `&` to join a parameter
+to surrounding text or to expand it inside a quoted string.
+
+```asm
+LOADOPT MACRO R,VAL
+        IF NUL VAL
+        EXITM
+        ENDIF
+        MVI R,VAL
+        ENDM
+        LOADOPT B,
+        LOADOPT C,7
+```
+
+Only the second call emits bytes, `0e 07`.
 
 The 8085 additionally accepts `DSUB`, `ARHL`, `RDEL`, `LDHI`, `LDSI`,
 `RSTV`, `SHLX`, `LHLX`, `JX5` and `JNX5`. The last two also accept

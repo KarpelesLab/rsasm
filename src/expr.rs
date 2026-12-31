@@ -30,6 +30,9 @@ pub enum UnOp {
     Bank,
     /// `HIGHW`: bits 16 to 31.
     HighW,
+    /// Intel 8080/8085 arithmetic wraps absolute terms to unsigned
+    /// 16-bit values while preserving the base of a relocatable address.
+    IntelWord,
     /// `LOWW`: bits 0 to 15.
     LowW,
     /// CC-RH `HIGHW1`: bits 16 to 31 plus bit 15, the high half that pairs
@@ -51,6 +54,7 @@ impl UnOp {
             UnOp::Low => "LOW",
             UnOp::Bank => "^",
             UnOp::HighW => "HIGHW",
+            UnOp::IntelWord => "16-bit arithmetic",
             UnOp::LowW => "LOWW",
             UnOp::HighW1 => "HIGHW1",
             UnOp::Abs => "ABS",
@@ -353,7 +357,7 @@ pub fn eval(arena: &ExprArena, r: ExprRef, cx: &mut dyn EvalCtx) -> Result<Value
         ExprKind::Unary(op, inner) => {
             let v = eval(arena, *inner, cx)?;
             let Some(a) = v.as_abs() else {
-                if *op == UnOp::Plus {
+                if matches!(op, UnOp::Plus | UnOp::IntelWord) {
                     return Ok(v);
                 }
                 return Err(EvalError::new(
@@ -375,7 +379,7 @@ pub fn eval(arena: &ExprArena, r: ExprRef, cx: &mut dyn EvalCtx) -> Result<Value
                 UnOp::Low => a & 0xff,
                 UnOp::Bank => (a >> 16) & 0xff,
                 UnOp::HighW => (a >> 16) & 0xffff,
-                UnOp::LowW => a & 0xffff,
+                UnOp::IntelWord | UnOp::LowW => a & 0xffff,
                 // Wraps to 0 when the high half is 0xffff and bit 15 is set
                 // (CC-RH §5.1.8, page 416).
                 UnOp::HighW1 => (((a >> 16) & 0xffff) + ((a >> 15) & 1)) & 0xffff,
@@ -865,7 +869,9 @@ impl<'a> ExprParser<'a> {
             cur.advance();
             // All operators here are left-associative.
             let mut rhs = self.parse_bp(cur, prec + 1)?;
-            if intel && !matches!(op, BinOp::And | BinOp::Or | BinOp::Xor) {
+            if intel && !matches!(op, BinOp::And | BinOp::Or | BinOp::Xor)
+                || self.intel_words && matches!(op, BinOp::Div | BinOp::Rem)
+            {
                 lhs = self.intel_word(lhs);
                 rhs = self.intel_word(rhs);
             }
@@ -883,6 +889,10 @@ impl<'a> ExprParser<'a> {
             }
             if intel && !matches!(op, BinOp::Rem | BinOp::Shr) {
                 lhs = self.intel_word(lhs);
+            } else if self.intel_words && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) {
+                lhs = self
+                    .arena
+                    .alloc(ExprKind::Unary(UnOp::IntelWord, lhs), span);
             }
         }
         Some(self.parse_postfix(cur, lhs))
@@ -1109,7 +1119,12 @@ impl<'a> ExprParser<'a> {
                 (Dialect::CcRl, UnOp::Low, ExprKind::Unary(UnOp::HighW, x)) => (UnOp::Bank, *x),
                 _ => (op, inner),
             };
-            return Some(self.arena.alloc(ExprKind::Unary(op, inner), span));
+            let e = self.arena.alloc(ExprKind::Unary(op, inner), span);
+            return Some(if self.intel_words && matches!(op, UnOp::Neg | UnOp::Not) {
+                self.arena.alloc(ExprKind::Unary(UnOp::IntelWord, e), span)
+            } else {
+                e
+            });
         }
 
         match tok.kind {

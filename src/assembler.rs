@@ -1698,6 +1698,11 @@ impl Assembler {
         let text = if self.options.dialect.renesas_cc() {
             let bindings = self.cc_local_bindings(&def.body, &bindings);
             self.cc_substitute(&def.body, &bindings)
+        } else if self.options.dialect == Dialect::EightBit
+            && self.arch.intel_word_operators()
+            && !def.params.is_empty()
+        {
+            macros::intel::expand(&def.body, &bindings)
         } else if self.options.dialect == Dialect::EightBit && !def.params.is_empty() {
             // ca65 names its parameters in the body as plain words. With no
             // parameters declared, vasm's `\1` is what the body uses.
@@ -1720,7 +1725,12 @@ impl Assembler {
         let mut bound: Vec<(String, Option<String>)> =
             def.params.iter().map(|p| (p.name.clone(), None)).collect();
 
-        let pieces = macros::split_args(args);
+        let pieces =
+            if self.options.dialect == Dialect::EightBit && self.arch.intel_word_operators() {
+                macros::intel::args(args)
+            } else {
+                macros::split_args(args)
+            };
 
         // The Renesas assemblers bind arguments by position only. CC-RH wants
         // exactly as many as there are parameters (page 460); CC-RL warns

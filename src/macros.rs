@@ -11,6 +11,7 @@
 //! out to be a feature: a diagnostic inside a macro points at the expanded
 //! text, with the file name saying which macro it came from.
 
+pub(crate) mod intel;
 use crate::intern::Name;
 use crate::source::Span;
 

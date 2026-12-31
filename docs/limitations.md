@@ -88,9 +88,6 @@ and the relevant format guide before using compiler-generated input.
 - On [6502 variants](retro-variants.md#ca65-procedures-and-scopes), forward
   `.sizeof` references are an rsasm extension. Conditions, repeat counts
   and field declarations still require a known size when read.
-- The [8080 and 8085](retro-variants.md#z80-family) support Intel word
-  operators. The macro-only `NUL` operator is missing, and ordinary arithmetic
-  uses rsasm’s full expression width without Intel’s implicit 16-bit wrap.
 - [8051 and 8052](dialects.md#intel-8051-and-8052) lack the extended
   80C320, 80C390 and 80251 instructions. `DATA`, `BIT`, `CODE` and related
   declarations define plain values without tracking address spaces. ASM51
