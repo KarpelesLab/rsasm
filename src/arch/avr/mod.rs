@@ -181,6 +181,8 @@ impl Avr {
     }
 }
 
+impl crate::arch::sealed::Sealed for Avr {}
+
 impl Architecture for Avr {
     fn name(&self) -> &'static str {
         self.mcu.get().name

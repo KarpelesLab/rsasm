@@ -171,6 +171,8 @@ pub struct Msp430 {
     checks: checks::Tracker,
 }
 
+impl crate::arch::sealed::Sealed for Msp430 {}
+
 impl Architecture for Msp430 {
     fn name(&self) -> &'static str {
         match self.isa.get() {

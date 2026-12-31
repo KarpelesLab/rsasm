@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// Identifies one file inside a [`SourceMap`].
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
+#[non_exhaustive]
 pub struct FileId(pub u32);
 
 /// A half-open byte range `[lo, hi)` in the [`SourceMap`]'s global position

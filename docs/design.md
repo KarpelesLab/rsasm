@@ -64,7 +64,8 @@ position, and executable alignment can require target-specific no-ops.
 ## Adding an architecture
 
 Implement `arch::Architecture` and register it in `arch::lookup`. The trait is
-the whole seam:
+the whole seam. It is sealed so that it can keep growing, so a backend lives in
+this crate and also implements the empty `arch::sealed::Sealed`:
 
 ```rust
 fn assemble(&self, cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>) -> Option<Vec<Variant>>;

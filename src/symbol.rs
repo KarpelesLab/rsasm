@@ -7,6 +7,7 @@ use crate::source::Span;
 use std::collections::HashMap;
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+#[non_exhaustive]
 pub struct SymbolId(pub u32);
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -45,10 +46,12 @@ pub enum SymbolValue {
     /// Referenced but never defined: the linker must supply it.
     Undefined,
     /// A label: the address of fragment `frag` in `section`.
+    #[non_exhaustive]
     Label { section: SectionId, frag: u32 },
     /// Defined by `.set` / `.equ` / `=`.
     Expr(ExprRef),
     /// A `.comm` / `.lcomm` tentative definition.
+    #[non_exhaustive]
     Common { size: u64, align: u64 },
 }
 

@@ -42,6 +42,9 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
 
 /// SPARC V9 ABI, processor-specific ELF header flags. The low two
 /// bits (EF_SPARCV9_MM) describe the required memory ordering.
+///
+/// Exhaustive on purpose: SPARC V9 defines exactly these three models and
+/// the ABI reserves the field's fourth value.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum SparcMemoryModel {
     /// Total store order.
@@ -65,6 +68,8 @@ impl SparcMemoryModel {
 pub struct Sparc {
     v9: bool,
 }
+
+impl crate::arch::sealed::Sealed for Sparc {}
 
 impl Architecture for Sparc {
     fn name(&self) -> &'static str {

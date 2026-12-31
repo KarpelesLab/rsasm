@@ -676,8 +676,8 @@ impl Assembler {
                     option_errors.push(msg);
                 }
             }
-            for &flag in &options.target_flags {
-                if !arch.select_flag(&mut st, flag) {
+            for flag in &options.target_flags {
+                if !arch.select_flag(&mut st, flag.clone()) {
                     option_errors.push(format!(
                         "`{}` is not an option of the {} backend",
                         flag.flag(),

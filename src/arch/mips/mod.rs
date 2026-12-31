@@ -91,6 +91,8 @@ pub struct Mips {
     abi: Abi,
 }
 
+impl crate::arch::sealed::Sealed for Mips {}
+
 impl Architecture for Mips {
     fn name(&self) -> &'static str {
         self.name

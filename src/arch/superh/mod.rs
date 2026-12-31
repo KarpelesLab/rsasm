@@ -69,6 +69,8 @@ pub struct SuperH {
     cpus: u32,
 }
 
+impl crate::arch::sealed::Sealed for SuperH {}
+
 impl Architecture for SuperH {
     fn name(&self) -> &'static str {
         self.name

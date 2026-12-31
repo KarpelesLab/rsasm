@@ -35,7 +35,7 @@ use crate::section::SectionId;
 use crate::source::Span;
 use crate::symbol::SymbolId;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 use token::Tok;
 
 /// A single-line macro: `%define name(params) body`.
@@ -69,7 +69,7 @@ pub(crate) struct MMacro {
 /// One multi-line macro expansion in progress.
 #[derive(Debug)]
 pub(crate) struct Frame {
-    pub mac: Rc<MMacro>,
+    pub mac: Arc<MMacro>,
     /// The name the call used, for `%?`.
     pub invoked: String,
     pub params: Vec<Vec<Tok>>,
@@ -138,8 +138,8 @@ pub(crate) struct State {
     /// `%defalias` names, and what they stand for.
     pub aliases: HashMap<String, String>,
     /// `%macro` definitions by name, and `%imacro` ones by lowercased name.
-    pub mmacros: HashMap<String, Vec<Rc<MMacro>>>,
-    pub immacros: HashMap<String, Vec<Rc<MMacro>>>,
+    pub mmacros: HashMap<String, Vec<Arc<MMacro>>>,
+    pub immacros: HashMap<String, Vec<Arc<MMacro>>>,
     pub contexts: Vec<Context>,
     pub next_context: u64,
     pub conds: Vec<Cond>,

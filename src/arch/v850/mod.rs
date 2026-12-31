@@ -61,6 +61,8 @@ pub struct V850 {
     rh850: bool,
 }
 
+impl crate::arch::sealed::Sealed for V850 {}
+
 impl Architecture for V850 {
     fn name(&self) -> &'static str {
         self.name

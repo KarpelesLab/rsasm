@@ -78,6 +78,8 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
 
 pub struct Rx;
 
+impl crate::arch::sealed::Sealed for Rx {}
+
 impl Architecture for Rx {
     fn name(&self) -> &'static str {
         "rx"

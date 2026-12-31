@@ -71,9 +71,28 @@
 //! Anything reachable but marked `Not API.`, and anything hidden from these
 //! docs, is not covered: it exists because the crate is split into modules,
 //! or because rsasm's own integration tests are separate crates that have to
-//! reach it. The public types that will keep growing are `#[non_exhaustive]`,
-//! so build [`assembler::Options`] with its constructors rather than with a
-//! struct literal.
+//! reach it.
+//!
+//! # Stability
+//!
+//! A compatible release may add to anything listed above:
+//!
+//! * Structs, enums and enum variants with named fields are
+//!   `#[non_exhaustive]`, so they can gain fields and variants. Build
+//!   [`assembler::Options`] with its constructors rather than with a struct
+//!   literal, end a `match` with `_` and a field pattern with `..`.
+//!   [`section::SectionId`], a plain index, and `arch::SparcMemoryModel`,
+//!   whose three models the SPARC V9 ABI fixes, are exhaustive on purpose.
+//! * [`arch::Architecture`] is sealed: only this crate's backends implement
+//!   it, and it can gain methods.
+//! * [`assembler::Assembler`] is `Send`, so it can be built on one thread and
+//!   run on another. It is not `Sync`, because backends keep caches in cells.
+//!   `tests/api.rs` in the repository asserts this and the other traits
+//!   callers may rely on.
+//!
+//! No dependency is part of the API: the qld linker behind the `link` and
+//! `compression` features appears in no public signature, so upgrading it
+//! does not break callers. Enabling a cargo feature only adds items.
 
 pub mod arch;
 pub mod assembler;
