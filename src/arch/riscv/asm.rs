@@ -821,7 +821,7 @@ impl<'c, 'a> Asm<'c, 'a> {
                     let v = self.constant(&imm, 0, 31, "a CSR immediate")?;
                     encode::rs1(w, v as u32)
                 };
-                self.emit(w);
+                self.emit_csr(w);
             }
             Kind::Fence => {
                 let (pred, succ) = if count == 2 {
@@ -932,9 +932,14 @@ impl<'c, 'a> Asm<'c, 'a> {
         }
     }
 
+    pub fn emit_csr(&mut self, word: u32) {
+        super::csr::check_write(self.cx, word, self.span);
+        self.emit(word);
+    }
+
     pub fn csr(&mut self, ops: &Operands<'_>, i: usize) -> Option<u32> {
         if let Some(word) = ops.word(self.cx, i)
-            && let Some(n) = insn::csr(&word)
+            && let Some(n) = super::csr::lookup(self.cx, &word, ops.piece_span(i))
         {
             return Some(n);
         }

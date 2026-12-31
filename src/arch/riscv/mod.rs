@@ -21,6 +21,7 @@
 
 pub mod asm;
 pub mod compress;
+mod csr;
 pub mod encode;
 pub mod insn;
 mod isa;
@@ -37,7 +38,7 @@ use crate::arch::{
 };
 use crate::cursor::Cursor;
 use crate::dwarf::{CfiTarget, DwarfTarget, Flavor, cfi, numbered_register};
-use crate::lexer::TokKind;
+use crate::lexer::{Punct, TokKind};
 use crate::section::Variant;
 use asm::Asm;
 use insn::Kind;
@@ -143,6 +144,7 @@ impl Architecture for Riscv {
             TargetFlag::Pic(enabled) => (PIC, enabled),
             #[cfg(feature = "msp430")]
             TargetFlag::Msp430(_) => return false,
+            TargetFlag::CsrCheck(enabled) => (isa::CSR_CHECK, enabled),
         };
         if enabled {
             state.cpu_features[2] |= mask;
@@ -355,7 +357,10 @@ impl Architecture for Riscv {
     }
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
-        isa::start(cx.state);
+        if cx.state.used & isa::STARTED == 0 {
+            isa::start(cx.state);
+            csr::validate_version(cx, req.span)?;
+        }
         let mnemonic = cx.name(req.mnemonic).to_ascii_lowercase();
         let rvc = rvc_enabled(cx.state);
         let cur = req.cursor();
@@ -410,7 +415,19 @@ impl Architecture for Riscv {
             cur.set_pos(cur.all().len());
             return true;
         };
-        let word = cx.name(n).to_ascii_lowercase();
+        let mut word = cx.name(n).to_ascii_lowercase();
+        // GNU spells the CSR options with hyphens, which are separate tokens.
+        if matches!(word.as_str(), "csr" | "no") {
+            while cur.check_punct(Punct::Minus) {
+                let Some(suffix) = cur.nth(1).ident() else {
+                    break;
+                };
+                cur.advance();
+                cur.advance();
+                word.push('-');
+                word.push_str(&cx.name(suffix).to_ascii_lowercase());
+            }
+        }
         if word == "arch" {
             if let Err(msg) = isa::option(cx, cur) {
                 cx.error(tok.span, msg);
@@ -431,6 +448,9 @@ impl Architecture for Riscv {
                 if let Err(msg) = isa::rvc(cx.state, word == "rvc") {
                     cx.error(tok.span, msg);
                 }
+            }
+            "csr-check" | "no-csr-check" => {
+                self.select_flag(cx.state, TargetFlag::CsrCheck(word == "csr-check"));
             }
             "pic" | "nopic" => {
                 self.select_flag(cx.state, TargetFlag::Pic(word == "pic"));
@@ -515,6 +535,20 @@ fn attribute(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>) {
     let value = match cur.peek().kind {
         TokKind::Int(n) if !wants_string => {
             cur.advance();
+            if !cur.at_end() {
+                cx.error(
+                    cur.remaining_span(),
+                    "unexpected operand after RISC-V attribute",
+                );
+                cur.set_pos(cur.all().len());
+                return;
+            }
+            if matches!(tag, 8 | 10 | 12)
+                && let Err(msg) = csr::set_version(cx.state, tag, n)
+            {
+                cx.error(span, msg);
+                return;
+            }
             crate::arch::AttrValue::Int(n)
         }
         TokKind::Str(i) if wants_string => {

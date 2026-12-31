@@ -67,6 +67,26 @@ Zilsd register pairs, RV32 `amocas.d` and RV64 `amocas.q` require even
 register numbers. The byte and halfword forms of compare-and-swap require
 both Zabha and Zacas.
 
+## Control and status registers
+
+CSR operands accept numbers from 0 to 4095 or [named registers and
+aliases](../src/arch/riscv/csr_data.rs). Use `frcsr`, `frrm` or `frflags`
+to read the floating-point controls. `fscsr`, `fsrm` and `fsflags` write
+from an integer register. `fsrmi` and `fsflagsi` take five-bit immediates.
+An optional first operand on a write receives the old value.
+
+Use `-mcsr-check` or `.option csr-check` for warnings about register width,
+required extensions, the privileged specification and writes to read-only
+CSRs. `-mno-csr-check` and `.option no-csr-check` turn them off. The default
+is off. The Rust API uses `TargetFlag::CsrCheck(bool)`. Push and pop save
+this option alongside the ISA.
+
+The default privileged specification is 1.11. Set the version before the
+first instruction with `.attribute priv_spec, 1` and
+`.attribute priv_spec_minor, 13` for version 1.13. The supported versions
+are 1.9.1 and 1.10 through 1.13. Version 1.9.1 also needs
+`.attribute priv_spec_revision, 1`.
+
 ## Compressed instructions
 
 With C or Zca, rsasm automatically uses 16-bit encodings when possible.

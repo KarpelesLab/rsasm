@@ -153,6 +153,8 @@ pub enum TargetFlag {
     /// MSP430 memory model and device options.
     #[cfg(feature = "msp430")]
     Msp430(Msp430Flag),
+    /// Warn about RISC-V CSR availability and writes to read-only CSRs.
+    CsrCheck(bool),
 }
 
 impl TargetFlag {
@@ -165,6 +167,8 @@ impl TargetFlag {
             Self::Pic(false) => "-fno-pic",
             #[cfg(feature = "msp430")]
             Self::Msp430(flag) => flag.flag(),
+            Self::CsrCheck(true) => "-mcsr-check",
+            Self::CsrCheck(false) => "-mno-csr-check",
         }
     }
 }

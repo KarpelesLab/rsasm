@@ -97,6 +97,9 @@ enum P {
     /// `fmv`, `fneg` and `fabs`, all of which are a sign-injection with the
     /// source used twice.
     FloatSign(u32),
+    /// Read or exchange a floating-point control register.
+    FloatRead(u32),
+    FloatWrite(u32, bool),
     /// `csrr rd, csr`
     CsrRead,
     /// `csrw csr, rs` and friends. The second word is the `...i` form, which
@@ -175,6 +178,14 @@ fn classify(name: &str) -> Option<P> {
         "fmv.d" => P::FloatSign(FSGNJ_D),
         "fneg.d" => P::FloatSign(FSGNJN_D),
         "fabs.d" => P::FloatSign(FSGNJX_D),
+        "frflags" => P::FloatRead(1),
+        "frrm" => P::FloatRead(2),
+        "frcsr" => P::FloatRead(3),
+        "fsflags" => P::FloatWrite(1, false),
+        "fsflagsi" => P::FloatWrite(1, true),
+        "fsrm" => P::FloatWrite(2, false),
+        "fsrmi" => P::FloatWrite(2, true),
+        "fscsr" => P::FloatWrite(3, false),
         "csrr" => P::CsrRead,
         "csrw" => P::CsrWrite(CSRRW, CSRRWI),
         "csrs" => P::CsrWrite(CSRRS, CSRRSI),
@@ -217,6 +228,9 @@ fn emit(a: &mut Asm<'_, '_>, p: P, name: &str, ops: &Operands<'_>) -> Option<()>
     use super::isa_data::Ext;
     match p {
         P::FloatSign(_) => a.require(if name.ends_with(".d") { Ext::D } else { Ext::F }, name)?,
+        P::FloatRead(_) | P::FloatWrite(..) if !super::isa::has(a.cx.state, Ext::Zfinx) => {
+            a.require(Ext::F, name)?
+        }
         P::CsrRead | P::CsrWrite(..) | P::CsrWriteImm(_) => a.require(Ext::Zicsr, name)?,
         _ => {}
     }
@@ -471,20 +485,36 @@ fn emit(a: &mut Asm<'_, '_>, p: P, name: &str, ops: &Operands<'_>) -> Option<()>
                 // `csrrwi`: binutils reads the mnemonic either way.
                 let imm = ops.imm(a.cx, 1)?;
                 let v = a.constant(&imm, 0, 31, "a CSR immediate")?;
-                a.emit(encode::rs1(imm_base, v as u32) | (csr << 20));
+                a.emit_csr(encode::rs1(imm_base, v as u32) | (csr << 20));
                 return Some(());
             }
             let rs = ops.xreg(a.cx, 1)?;
-            a.emit(encode::rs1(base, rs.bits()) | (csr << 20));
+            a.emit_csr(encode::rs1(base, rs.bits()) | (csr << 20));
         }
         P::CsrWriteImm(base) => {
             ops.arity(a.cx, name, &[2])?;
             let csr = a.csr(ops, 0)?;
             let imm = ops.imm(a.cx, 1)?;
             let v = a.constant(&imm, 0, 31, "a CSR immediate")?;
-            a.emit(encode::rs1(base, v as u32) | (csr << 20));
+            a.emit_csr(encode::rs1(base, v as u32) | (csr << 20));
         }
-        P::ReadCounter(csr) => {
+        P::FloatWrite(csr, immediate) => {
+            ops.arity(a.cx, name, &[1, 2])?;
+            let rd = if ops.len() == 2 {
+                ops.xreg(a.cx, 0)?
+            } else {
+                reg::ZERO
+            };
+            let pos = ops.len() - 1;
+            let (base, source) = if immediate {
+                let imm = ops.imm(a.cx, pos)?;
+                (CSRRWI, a.constant(&imm, 0, 31, "a CSR immediate")? as u32)
+            } else {
+                (CSRRW, ops.xreg(a.cx, pos)?.bits())
+            };
+            a.emit_csr(encode::rs1(encode::rd(base, rd.bits()), source) | (csr << 20));
+        }
+        P::FloatRead(csr) | P::ReadCounter(csr) => {
             ops.arity(a.cx, name, &[1])?;
             let rd = ops.xreg(a.cx, 0)?;
             a.emit(encode::rd(CSRRS, rd.bits()) | (csr << 20));

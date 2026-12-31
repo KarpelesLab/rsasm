@@ -83,6 +83,8 @@ options:
                      it, `-mimplicit-it=<m>`, as well
   -mrelax, -mno-relax
                      RISC-V: enable (default) or disable linker relaxation
+  -mcsr-check, -mno-csr-check
+                     RISC-V: warn about unavailable or read-only CSRs (off by default)
   -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
                      addresses (default). -fPIC is also accepted
   -KPIC              MIPS: use GOT loads and indirect calls

@@ -42,6 +42,8 @@ options:
                      it, `-mimplicit-it=<m>`, as well
   -mrelax, -mno-relax
                      RISC-V: enable (default) or disable linker relaxation
+  -mcsr-check, -mno-csr-check
+                     RISC-V: warn about unavailable or read-only CSRs (off by default)
   -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
                      addresses (default). -fPIC is also accepted
   -mP, -mQ           MSP430: accept polymorphic branches (default) and
@@ -250,6 +252,12 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                 let enabled = matches!(arg, "-mrelax" | "--mrelax");
                 edit(&mut a.options, |o| {
                     o.with_target_flag(TargetFlag::Relax(enabled))
+                });
+            }
+            "-mcsr-check" | "--mcsr-check" | "-mno-csr-check" | "--mno-csr-check" => {
+                let enabled = matches!(arg, "-mcsr-check" | "--mcsr-check");
+                edit(&mut a.options, |o| {
+                    o.with_target_flag(TargetFlag::CsrCheck(enabled))
                 });
             }
             "-fpic" | "-fPIC" | "--fpic" | "--fPIC" | "-fno-pic" | "--fno-pic" | "-KPIC" => {

@@ -417,26 +417,6 @@ pub fn fence_set(text: &str) -> Option<u32> {
     Some(bits)
 }
 
-/// The control and status registers that have a name in common use. Anything
-/// else can still be named by number.
-#[rustfmt::skip]
-pub fn csr(name: &str) -> Option<u32> {
-    Some(match name {
-        "fflags" => 0x001, "frm" => 0x002, "fcsr" => 0x003,
-        "cycle" => 0xc00, "time" => 0xc01, "instret" => 0xc02,
-        "sstatus" => 0x100, "sie" => 0x104, "stvec" => 0x105,
-        "scounteren" => 0x106, "sscratch" => 0x140, "sepc" => 0x141,
-        "scause" => 0x142, "stval" => 0x143, "sip" => 0x144, "satp" => 0x180,
-        "mstatus" => 0x300, "misa" => 0x301, "medeleg" => 0x302,
-        "mideleg" => 0x303, "mie" => 0x304, "mtvec" => 0x305,
-        "mcounteren" => 0x306, "mscratch" => 0x340, "mepc" => 0x341,
-        "mcause" => 0x342, "mtval" => 0x343, "mip" => 0x344,
-        "mvendorid" => 0xf11, "marchid" => 0xf12, "mimpid" => 0xf13,
-        "mhartid" => 0xf14,
-        _ => return None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -122,3 +122,24 @@ fn reject_riscv_flags_on_x86() {
         assert!(String::from_utf8_lossy(&out.stderr).contains(arg));
     }
 }
+
+#[cfg(feature = "riscv")]
+#[test]
+fn riscv_csr_checks_are_opt_in_warnings() {
+    let src = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("riscv-checks.s");
+    std::fs::write(&src, "csrw cycle, a0\n").unwrap();
+    let check = |options: &[&str]| {
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_rsasm"))
+            .args(["-a", "riscv64", "-march=rv64i_zicsr", "--hex"])
+            .args(options)
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8_lossy(&result.stderr).contains("read-only CSR")
+    };
+    assert!(!check(&[]));
+    assert!(check(&["-mcsr-check"]));
+    assert!(!check(&["--mcsr-check", "-mno-csr-check"]));
+    std::fs::remove_file(src).unwrap();
+}

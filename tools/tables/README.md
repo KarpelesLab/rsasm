@@ -45,6 +45,9 @@ and checked against it.
   extension form with GNU as and checks the register and immediate fields.
   `upstream` additionally compares these forms, alternative extension
   names, aliases and atomic ordering suffixes with the built rsasm.
+- `riscv-csr.py` extracts control and status register names, numbers,
+  aliases and availability rules from binutils' `include/opcode/riscv-opc.h`.
+  Use `upstream` to compare every named register with GNU as on both widths.
 - `powerpc.py` reads binutils' `opcodes/ppc-opc.c` and writes
   `src/arch/powerpc/vector.rs` and the generated blocks of the PowerPC
   corpora; see its own `--help`.

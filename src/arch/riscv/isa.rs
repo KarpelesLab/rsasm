@@ -16,7 +16,8 @@ use std::fmt::Write;
 pub(super) const PIC: u64 = 1 << 63;
 pub(super) const RELAX: u64 = 1 << 62;
 const OLD_I: u64 = 1 << 61;
-const OPTIONS: u64 = PIC | RELAX;
+pub(super) const CSR_CHECK: u64 = 1 << 60;
+const OPTIONS: u64 = PIC | RELAX | CSR_CHECK;
 const _: () = assert!(ISA.len() <= 184);
 
 // ArchState::used records facts that survive an .option pop.
@@ -274,12 +275,10 @@ fn apply(state: &mut ArchState, mut set: Set) {
 /// GNU as records the E register convention when assembly starts.
 /// The float ABI is finalized after the last instruction.
 pub(super) fn start(state: &mut ArchState) {
-    if state.used & STARTED == 0 {
-        if has(state, E) && !has(state, D) {
-            state.used |= RVE;
-        }
-        state.used |= STARTED;
+    if has(state, E) && !has(state, D) {
+        state.used |= RVE;
     }
+    state.used |= STARTED;
 }
 
 pub(super) fn elf_flags(state: &ArchState) -> u32 {
