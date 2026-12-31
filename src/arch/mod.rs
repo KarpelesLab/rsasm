@@ -148,7 +148,7 @@ impl CpuOption {
 pub enum TargetFlag {
     /// Allow linker relaxation on RISC-V.
     Relax(bool),
-    /// Select position-independent addressing for RISC-V `la`.
+    /// Select position-independent addressing for RISC-V or MIPS.
     Pic(bool),
     /// MSP430 memory model and device options.
     #[cfg(feature = "msp430")]

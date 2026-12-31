@@ -57,6 +57,8 @@ pub const HIGHEST: u32 = 29;
 /// of an ordinary one.
 pub const CALL_HI16: u32 = 30;
 pub const CALL_LO16: u32 = 31;
+/// A linker hint on an indirect call whose target is known.
+pub const JALR: u32 = 37;
 pub const PC32: u32 = 248;
 
 /// The thread-local access models, which are the same numbers in all three

@@ -47,6 +47,7 @@ options:
   -mmcu=<device>     MSP430: select the processor by TI device name
   -ml                MSP430: large code and data models (default small)
   -mdata-region=<r>  MSP430: lower (default), upper, either or none
+  -KPIC              MIPS: use GOT loads and indirect calls
   -I <dir>           add <dir> to the .include search path
   -D <sym>[=<val>]   define <sym> before assembling (default value 1)
       --base <addr>  base address for `bin` and `ihex` output (default 0)
@@ -249,7 +250,7 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                     o.with_target_flag(TargetFlag::Relax(enabled))
                 });
             }
-            "-fpic" | "-fPIC" | "--fpic" | "--fPIC" | "-fno-pic" | "--fno-pic" => {
+            "-fpic" | "-fPIC" | "--fpic" | "--fPIC" | "-fno-pic" | "--fno-pic" | "-KPIC" => {
                 let enabled = !arg.ends_with("no-pic");
                 edit(&mut a.options, |o| {
                     o.with_target_flag(TargetFlag::Pic(enabled))

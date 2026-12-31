@@ -85,6 +85,7 @@ options:
                      RISC-V: enable (default) or disable linker relaxation
   -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
                      addresses (default). -fPIC is also accepted
+  -KPIC              MIPS: use GOT loads and indirect calls
   -I <dir>           add <dir> to the .include search path
   -D <sym>[=<val>]   define <sym> before assembling (default value 1)
       --base <addr>  base address for `bin` and `ihex` output (default 0)

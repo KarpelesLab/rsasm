@@ -1125,6 +1125,20 @@ impl Assembler {
     /// the fragment taking that candidate's size and everything after it
     /// moved by a further `stretch` bytes.
     fn variant_fits(&mut self, si: usize, fi: usize, k: usize, stretch: i64) -> bool {
+        if let Some(fixup) = self.sections[si].frags[fi].fixups(k).first()
+            && let Some(want_local) = fixup.kind.variant_for_local
+        {
+            let expr = fixup.expr;
+            let local = self.eval(expr).is_ok_and(|v| {
+                v.minus.is_none()
+                    && v.plus.is_some_and(|id| {
+                        let sym = self.symbols.get(id);
+                        sym.binding == Binding::Local
+                            && matches!(sym.value, SymbolValue::Label { .. })
+                    })
+            });
+            return local == want_local;
+        }
         let frag_off = self.sections[si].frags[fi].offset;
         let (count, delta) = match &self.sections[si].frags[fi].kind {
             FragKind::Bytes { variants, chosen } => (

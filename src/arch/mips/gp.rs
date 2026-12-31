@@ -12,12 +12,9 @@
 //! directive that belongs to the other ABI is not an error in either
 //! reference: it is read and ignored, and it is here too.
 //!
-//! None of them does anything until the file has said `.abicalls`, or
-//! `.option pic2`, which is the same thing. That is GNU as's rule — its
-//! `mips_pic` starts at `NO_PIC` for an ELF target given no `-KPIC` — and
-//! quietly ignoring a `.cpload` in a file that never asked for
-//! position-independent code is what both references do. rsasm has no
-//! `-KPIC` of its own, so `.abicalls` is the only way in.
+//! The directives are active after `-KPIC`, `.abicalls` or `.option pic2`.
+//! See the PIC macros in [`super::pic`] for their effect on address loads
+//! and calls.
 //!
 //! # `.set noreorder` and `.set nomacro`
 //!
@@ -30,15 +27,6 @@
 //! expanded into multiple instructions" about each of these and about `li`
 //! and `la`, and emit the same bytes either way, which is why rsasm accepts
 //! the option and goes on expanding.
-//!
-//! # What is not here
-//!
-//! `.abicalls` also changes how GNU as expands `la`, `j` and `jal`: each
-//! reaches its symbol through the GOT instead, in a sequence that differs
-//! by ABI, by whether the symbol is local, and by whether a `.cprestore`
-//! has been seen, and `j` of a symbol stops being a jump at all. rsasm
-//! expands none of that and refuses the three rather than assemble the
-//! direct form, which would be a different program.
 
 use super::encode::{Words, field_hi16, field_imm16, imm, rd, rs, rt};
 use super::operand::OperandParser;
@@ -56,6 +44,7 @@ use crate::source::Span;
 const LUI: u32 = 0x0f << 26;
 const ADDIU: u32 = 0x09 << 26;
 const SW: u32 = 0x2b << 26;
+const LW: u32 = 0x23 << 26;
 const SD: u32 = 0x3f << 26;
 const LD: u32 = 0x37 << 26;
 /// SPECIAL function codes.
@@ -112,6 +101,10 @@ impl GpState {
         };
         *private = 1 | (u64::from(self.gp.num) << 1) | (flag << 6) | (reg << 7) | (off << 12);
     }
+}
+
+pub(super) fn current(state: &crate::arch::ArchState) -> Reg {
+    GpState::load(state.private).gp
 }
 
 /// True once the file has said `.abicalls` or `.option pic2`.
@@ -227,7 +220,15 @@ impl Mips {
         let Some(off) = absolute(cx, cur, ".cprestore") else {
             return;
         };
-        let gp = GpState::load(cx.state.private).gp;
+        // The high word, unused by the new ABIs, is zero until the first
+        // save. A negative offset disables the automatic reload in GNU as.
+        let save = if off < 0 {
+            0
+        } else {
+            (off as u32).wrapping_add(1)
+        };
+        cx.state.private = u64::from(save) << 32;
+        let gp = current(cx.state);
         super::abi::mark(cx.state, gp);
         super::abi::mark(cx.state, reg::SP);
         let mut w = Words::new(self.endian);
@@ -249,6 +250,27 @@ impl Mips {
             w.push(SW | rt(gp.num) | rs(reg::AT.num) | imm(off));
         }
         emit(cx, w);
+    }
+
+    /// A `jal` macro after `.cprestore` must wait for the call to return
+    /// before loading the saved $gp. GNU as fills this delay slot itself
+    /// even in noreorder mode. An explicit `jalr` leaves the slot alone.
+    pub(super) fn restore_gp(&self, cx: &mut AsmCtx<'_>, w: &mut Words) {
+        let save = cx.state.private >> 32;
+        if self.bits != 32 || !pic(cx) || save == 0 {
+            return;
+        }
+        let off = (save - 1) as i64;
+        w.push(0);
+        let base = if off > 0x7fff {
+            super::abi::mark(cx.state, reg::AT);
+            w.push(LUI | rt(1) | imm((off + 0x8000) >> 16));
+            w.push(rd(1) | rs(1) | rt(reg::SP.num) | ADDU);
+            reg::AT
+        } else {
+            reg::SP
+        };
+        w.push(LW | rt(reg::GP.num) | rs(base.num) | imm(off));
     }
 
     /// `.cpsetup $reg1, offset|$reg2, label`, the n32 and n64 prologue:

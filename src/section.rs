@@ -287,6 +287,10 @@ pub struct FixupKind {
     /// Anything it cannot evaluate gets the widest field. `range` still
     /// decides whether the value that is finally written is accepted.
     pub relax_difference: bool,
+    /// If set on a variant's first fixup, layout selects that entire
+    /// expansion by the final binding of its target. MIPS PIC address
+    /// macros use a different GOT sequence for local symbols.
+    pub(crate) variant_for_local: Option<bool>,
     /// A further test the value has to pass, beyond range and alignment, for
     /// fields that hold only some of the values in their range: an ARM `adr`
     /// is an `add` or `sub` of a modified immediate, so it reaches `pc + 0x400`
@@ -389,6 +393,7 @@ impl FixupKind {
             without_symbol: false,
             pc_align: 1,
             relax_difference: false,
+            variant_for_local: None,
             accepts: None,
             range_hint: None,
             relocated_when_relaxed: false,

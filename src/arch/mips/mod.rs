@@ -9,15 +9,15 @@
 //! `.set reorder`, in which the assembler may move an instruction into the
 //! slot after a branch or insert a `nop` there. This backend behaves as
 //! `.set noreorder` always: it emits exactly the instructions written, in the
-//! order written, and never invents a `nop`. Multi-instruction *macros* such
-//! as `li` and `la` are still expanded, since almost no real source avoids
-//! them.
+//! order written. The one exception is inside a `jal` macro that must
+//! reload $gp after the call. The expansion contains its own delay slot.
 
 pub(crate) mod abi;
 pub mod encode;
 pub(crate) mod gp;
 pub mod insn;
 pub mod operand;
+mod pic;
 pub mod pseudo;
 pub mod reg;
 pub mod reloc;
@@ -48,6 +48,7 @@ pub(crate) const FEATURE_NO_ODD_SPREG: u64 = 8;
 /// header's `EF_MIPS_PIC` records and what turns the `$gp` setup
 /// directives on; see [`gp`].
 pub(crate) const FEATURE_PIC: u64 = 16;
+const FEATURE_NOAT: u64 = 32;
 
 pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
     let (canonical, endian, bits) = match name {
@@ -97,6 +98,18 @@ impl Architecture for Mips {
             used: 0,
             private: 0,
         }
+    }
+
+    fn select_flag(&self, state: &mut ArchState, flag: crate::arch::TargetFlag) -> bool {
+        let crate::arch::TargetFlag::Pic(enabled) = flag else {
+            return false;
+        };
+        if enabled {
+            state.features |= FEATURE_PIC;
+        } else {
+            state.features &= !FEATURE_PIC;
+        }
+        true
     }
 
     fn supports_syntax(&self, syntax: Syntax) -> bool {
@@ -292,10 +305,19 @@ impl Architecture for Mips {
                 cx.state.features |= FEATURE_NOREORDER;
                 true
             }
-            "noat" | "at" | "nomacro" | "macro" | "push" | "pop" | "nomips16" | "nomicromips"
-            | "mips1" | "mips2" | "mips3" | "mips4" | "mips5" | "mips32" | "mips32r2"
-            | "mips32r6" | "mips64" | "mips64r2" | "mips64r6" | "hardfloat" | "softfloat"
-            | "nodsp" | "oddspreg" | "nooddspreg" => {
+            "noat" | "at" => {
+                cur.advance();
+                if opt == "noat" {
+                    cx.state.features |= FEATURE_NOAT;
+                } else {
+                    cx.state.features &= !FEATURE_NOAT;
+                }
+                true
+            }
+            "nomacro" | "macro" | "push" | "pop" | "nomips16" | "nomicromips" | "mips1"
+            | "mips2" | "mips3" | "mips4" | "mips5" | "mips32" | "mips32r2" | "mips32r6"
+            | "mips64" | "mips64r2" | "mips64r6" | "hardfloat" | "softfloat" | "nodsp"
+            | "oddspreg" | "nooddspreg" => {
                 cur.advance();
                 true
             }
@@ -320,6 +342,20 @@ impl Architecture for Mips {
             span: req.span,
         };
 
+        if matches!(mnemonic.as_str(), "j" | "jal")
+            && ops.first().is_some_and(|op| op.gpr().is_some())
+        {
+            return self.jump_register(cx, &args);
+        }
+        if cx.state.features & FEATURE_PIC != 0 {
+            match mnemonic.as_str() {
+                "la" | "dla" => return self.pic_address(cx, &args),
+                "jal" => return self.pic_call(cx, &args),
+                "j" => return self.pic_jump(cx, &args),
+                _ => {}
+            }
+        }
+
         // Macros are tried first: `b` and `move` are not real opcodes, so
         // there is nothing in the table for them to shadow.
         if pseudo::is_pseudo(&mnemonic) {
@@ -334,26 +370,6 @@ impl Architecture for Mips {
             );
             return None;
         };
-        // Under `.abicalls` GNU as stops assembling these two as jumps: the
-        // target is reached through the GOT, so `jal sym` becomes a load
-        // and a `jalr`, and `j sym` becomes a branch. Assembling the direct
-        // form instead would be a different program, and one GNU ld refuses
-        // to put in a shared object, so rsasm refuses the spelling and
-        // leaves the sequence to be written out. `jalx`, which changes ISA
-        // mode, keeps its `R_MIPS_26` in both references.
-        if matches!(mnemonic.as_str(), "j" | "jal") && cx.state.features & FEATURE_PIC != 0 {
-            cx.error(
-                req.mnemonic_span,
-                format!(
-                    "`{mnemonic}` of a symbol in position-independent code goes through \
-                     the GOT, which rsasm does not expand; write the `lw` with `%call16` \
-                     and the `jalr` yourself"
-                ),
-            );
-            return None;
-        }
-        // Every MIPS instruction is one word wide, so there is never more than
-        // one candidate for the layout pass to choose between.
         encode::encode(cx, &def, &args, self.endian, self.bits == 64).map(|v| vec![v])
     }
 }

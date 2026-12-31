@@ -53,15 +53,7 @@ and the relevant format guide before using compiler-generated input.
   floating-point unit are there; and the n32 ABI, since no target name
   selects it — `mips` and `mipsel` are o32, `mips64` and `mips64el` n64 —
   so of the two shapes of `$gp` prologue each is checked in one ABI rather
-  than two. The position-independent operators are there, but not what
-  `.abicalls` does to the *macros*: GNU as then reaches a symbol through the
-  GOT for `la`, `j` and `jal`, in a sequence that differs by ABI, by whether
-  the symbol is local and by whether a `.cprestore` has been seen, and `j`
-  of a symbol stops being a jump at all, so rsasm refuses those three in
-  position-independent code rather than assemble the direct form GNU ld will
-  not put in a shared object. `-KPIC` has no rsasm spelling either, so
-  `.abicalls` or `.option pic2` is the only way to ask for
-  position-independent code. Five spellings GNU as takes are refused with
+  than two. Five spellings GNU as takes are refused with
   the reason: `%neg` written as the outermost operator, which GNU as stops
   on with an internal error; a number under a composite operator, which it
   relocates against nothing; `%half` of a number, for which it writes the

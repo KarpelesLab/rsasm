@@ -1,9 +1,7 @@
 //! MIPS encoding tests.
 //!
-//! Every expected byte string here was taken from a run of
-//! `tools/mc-diff/run.sh mips mipsel mips64`, which assembles the same source
-//! with rsasm and with llvm-mc 22 and compares the `.text` bytes. Nothing in
-//! this file is an encoding rsasm invented for itself.
+//! Expected bytes come from llvm-mc 22 in `tools/mc-diff/run.sh` and, for
+//! the PIC macros, GNU as 2.47 with -march=mips32 or -march=mips64.
 //!
 //! The comparison is made in `.set noreorder` mode: rsasm emits exactly the
 //! instructions written and never fills a delay slot. llvm-mc defaults to
@@ -1306,23 +1304,60 @@ fn thread_local_offsets_in_data() {
     assert!(e.contains("outside a thread-local section"), "{e}");
 }
 
-/// Under `.abicalls` GNU as reaches a symbol through the GOT for `la`, `j`
-/// and `jal`, in a sequence that differs by ABI and by whether the symbol is
-/// local, and `j` of a symbol stops being a jump at all. rsasm expands none
-/// of it and refuses the three rather than assemble the direct form, which
-/// GNU ld will not put in a shared object.
 #[test]
-fn the_pic_expansions_of_la_j_and_jal_are_refused() {
-    let e = errors_for("mips", ".abicalls\nla $4, x");
-    assert!(e.contains("does not expand"), "{e}");
-    for src in [".abicalls\njal x", ".abicalls\nj x"] {
-        let e = errors_for("mips", src);
-        assert!(e.contains("the GOT"), "{src}: {e}");
-    }
-    // A number is not reached through the GOT, and `jalx`, which changes
-    // ISA mode, keeps its `R_MIPS_26` in both references.
+fn pic_macro_variants_follow_final_symbol_binding() {
+    let src = ".abicalls\nla $2, loc\nla $3, ext\nla $4, glob\nla $25, ext\n\
+               j loc\nnop\nloc: nop\n.globl glob\nglob: nop\n";
+    enc(
+        src,
+        "8f 82 00 00 24 42 00 1c 8f 83 00 00 8f 84 00 00 8f 99 00 00 \
+              10 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00",
+    );
+    assert_eq!(relocs("mips", src), [9, 6, 9, 9, 11]);
+    enc64(
+        src,
+        "df 82 00 00 df 83 00 00 df 84 00 00 df 99 00 00 \
+                10 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00",
+    );
+    assert_eq!(relocs("mips64", src), [19, 19, 19, 11]);
     enc(".abicalls\nla $4, 0x1234", "24 04 12 34");
     assert_eq!(relocs("mips", ".abicalls\njalx x"), [4]);
+}
+
+#[test]
+fn pic_call_hints_and_saved_gp() {
+    let src = ".abicalls\n.cprestore 16\njal ext\njal loc\nloc: jal $25\njalr $25\n";
+    enc(
+        src,
+        "af bc 00 10 8f 99 00 00 03 20 f8 09 00 00 00 00 8f bc 00 10 \
+              8f 99 00 00 27 39 00 28 03 20 f8 09 00 00 00 00 8f bc 00 10 \
+              03 20 f8 09 00 00 00 00 8f bc 00 10 03 20 f8 09",
+    );
+    assert_eq!(relocs("mips", src), [11, 37, 9, 6, 37]);
+    assert_eq!(relocs("mips64", src), [11, 37, 19, 37]);
+    let asm = assemble_for("mips", src);
+    let hint = asm.relocs[4].symbol.unwrap();
+    assert_eq!(asm.interner.get(asm.symbols.get(hint).name), "loc");
+    assert_eq!(relocs("mips", ".abicalls\njal ext+4"), [11]);
+    assert_eq!(relocs("mips64", ".abicalls\njal ext+4"), [11, 37]);
+}
+
+#[test]
+fn pic_addresses_keep_the_base_and_adjust_the_got_offset() {
+    enc(
+        ".option pic2\nla $2, ext+4($2)",
+        "8f 81 00 00 24 21 00 04 00 22 10 21",
+    );
+    enc(
+        ".abicalls\nla $2, ext+0x12345",
+        "8f 82 00 00 3c 01 00 01 34 21 23 45 00 41 10 21",
+    );
+    enc64(
+        ".abicalls\n.cplocal $17\ndla $2, ext+4",
+        "de 22 00 00 64 42 00 04",
+    );
+    assert!(errors_for("mips", ".abicalls\n.set noat\nla $2,ext($2)").contains("requires $at"));
+    assert!(errors_for("mips", ".abicalls\njal 10").contains("needs a symbol"));
 }
 
 /// A relocation operator has nowhere to go on a branch or jump target, on a

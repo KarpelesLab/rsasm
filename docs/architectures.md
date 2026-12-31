@@ -104,9 +104,15 @@ form by form and in random whole programs as well.
   prologue directives, each the instruction sequence GNU as expands it to —
   `.cpload` and `.cprestore` in o32, `.cpsetup`, `.cpreturn` and `.cplocal`
   in n32 and n64, with the ones belonging to the other ABI read and ignored
-  as both references read them; `.abicalls` and `.option pic2`, which turn
-  all of that on and set `EF_MIPS_PIC`, and `.option pic0`, which takes it
-  back; and `.gpword` and `.gpdword`, a symbol's distance from `_gp` in four
+  as both references read them. `-KPIC`, `-fPIC`, `.abicalls` and
+  `.option pic2` enable position-independent code and set `EF_MIPS_PIC`.
+  `.option pic0` disables it. In PIC mode, `la` loads an address from the
+  GOT, `j symbol` becomes a PC-relative branch and `jal symbol` loads
+  `$t9` before an indirect call. Local symbols use the GOT page and low
+  half on o32. The new ABIs load the full address with `%got_disp`.
+  An o32 `.cprestore` also makes the `jal` macro supply a delay-slot
+  `nop` and reload `$gp`. An explicit `jalr` leaves both to the source.
+  `.gpword` and `.gpdword` store a symbol's distance from `_gp` in four
   bytes or eight, which outside position-independent code are the plain
   absolute words GNU as makes them
 - `x@SIZE` on x86, the size of a symbol rather than its address:

@@ -216,7 +216,7 @@ fn tls_fixup(reloc: u32, high: bool) -> FixupKind {
 /// `got` says the value is a place in the GOT rather than a distance from
 /// `$gp`, which is all a writer that does not number relocations as ELF
 /// does could tell them apart by.
-fn got_fixup(reloc: u32, high: bool, got: bool) -> FixupKind {
+pub(super) fn got_fixup(reloc: u32, high: bool, got: bool) -> FixupKind {
     let class = if got {
         crate::reloc::RelocClass::Got
     } else {

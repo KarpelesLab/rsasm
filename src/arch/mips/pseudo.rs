@@ -135,18 +135,6 @@ pub fn expand(
                     );
                     return None;
                 }
-                // Under `.abicalls` GNU as reaches a symbol through the GOT
-                // instead, in a sequence that differs by ABI and by whether
-                // the symbol is local; rsasm expands none of it.
-                if cx.state.features & super::FEATURE_PIC != 0 {
-                    cx.error(
-                        v.span,
-                        "`la` of a symbol in position-independent code loads a GOT \
-                         entry, which rsasm does not expand; write the `lw` with \
-                         `%got` or `%got_disp` yourself",
-                    );
-                    return None;
-                }
                 let hi = Imm {
                     mods: RelocMods::one(RelocMod::Hi),
                     ..v
@@ -207,7 +195,13 @@ pub fn expand(
 /// one is one `ori`, a value with no low half is one `lui`, and only the rest
 /// take two instructions. Note the *signed 32-bit* reading: `li $a0,
 /// 0xffffffff` is `addiu $a0, $zero, -1`, not a two-instruction sequence.
-fn load_constant(cx: &mut AsmCtx<'_>, w: &mut Words, dest: Reg, v: Imm, narrow: u32) -> Option<()> {
+pub(super) fn load_constant(
+    cx: &mut AsmCtx<'_>,
+    w: &mut Words,
+    dest: Reg,
+    v: Imm,
+    narrow: u32,
+) -> Option<()> {
     // The whole value goes in, so there is no field for a relocation
     // operator to name part of.
     if !v.mods.is_empty() {
