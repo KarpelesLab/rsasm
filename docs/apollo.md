@@ -63,6 +63,29 @@ bit changes only the base. Use an ordinary D or A register as the index.
 Predecrement with a B base follows the manual's addressing table on page
 50 even though vasm 2.0f rejects it.
 
+### Earlier B-register encodings
+
+Use `-a 68080,legacy-b` for additional encodings from vasm 2.0f. Page 7 of
+the current manual lists fewer B-register operations, so confirm which
+ones your FPGA supports. These forms use their own register fields.
+
+```asm
+        .arch 68080,legacy-b
+        adda.l  b3,a5
+        suba.l  (a2),b3
+        cmpa.l  b7,b3
+        andn.w  (b1)+,d0
+        sub.l   4(b3,d1.w*2),a2
+        .arch 68080,no-legacy-b
+```
+
+The option enables `ADDA.L`, `SUBA.L` and `CMPA.L` with a B register.
+It also enables B memory bases on `ABS`, `MIN`, `MAX`, `ANDN`, `ADD`,
+`SUB`, `CMP`, `AND`, `OR`, `EOR`, `MOVES` and `MOVEX`. Use indirect,
+postincrement, displacement or indexed addressing with a B base.
+These forms take D, A and B registers. The separate `ANDN` instruction
+with ordinary registers and memory is available on the base target too.
+
 ## AMMX registers and groups
 
 AMMX treats D0–D7 and E0–E23 as 32 quadword registers. A `.w` immediate
@@ -85,6 +108,8 @@ lists the supported mnemonics.
 * `TRANSHI` and `TRANSLO` read four consecutive registers starting at a
   multiple of four. Each writes an even-aligned pair. A range like
   `E8-E11` or its starting register `E8` identifies the group.
+* The older `TRANSILO` spelling from vasm 2.0f uses the same groups
+  as `TRANSLO` and sets bit 12 in the extension word.
 * Use the four-register range for `MINTERM` to have the assembler check
   group size and alignment. The earlier single-register spelling remains
   available to encode a raw source field.

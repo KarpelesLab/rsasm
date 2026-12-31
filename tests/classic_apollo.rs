@@ -842,3 +842,57 @@ fn apollo_id_six_floating_point_encodings_are_opt_in() {
     }
     assert!(rsasm::arch::lookup("68060,apollo-fpu").is_none());
 }
+
+#[test]
+fn apollo_legacy_scalar_and_b_address_forms_match_vasm() {
+    for (src, expected) in [
+        (" andn.l d1,d2", "0e 81 20 07"),
+        (" andn.w d1,(a2)", "0e 52 18 07"),
+        (" andn.l #123,d1", "0e bc 10 07 00 00 00 7b"),
+        (" transilo e12-e15,e20:e21", "ff 44 1c 03"),
+    ] {
+        assert_eq!(hex(&text_dialect("68080", Motorola, src)), expected);
+        errors_dialect("68060", Motorola, src);
+    }
+    let cpu = "68080,legacy-b";
+    for (src, expected) in [
+        (" add.l b1,8(a1)", "0e a9 98 88 00 08"),
+        (" add.b a0,(b2)", "0e 12 89 08"),
+        (" sub.l 4(b3,d1.w*2),a2", "0e b3 a1 09 12 04"),
+        (" cmp.w b1,d0", "0e 49 01 0a"),
+        (" moves.l a2,(b1)+", "0e 99 a9 00"),
+        (" moves.w #7,d3", "0e 7c 30 00 00 07"),
+        (" andn.l b1,b5", "0e 89 d1 87"),
+        (" max.w b3,(b2)+", "0e 5a b9 83"),
+        (" cmpa.l b7,b3", "77 df"),
+        (" adda.l b3,a5", "7b eb"),
+        (" suba.l (a2),b3", "77 12"),
+        (" adda.l #123,b2", "75 7c 00 00 00 7b"),
+    ] {
+        assert_eq!(hex(&text_dialect(cpu, Motorola, src)), expected, "{src}");
+        errors_dialect("68080", Motorola, src);
+    }
+    assert_eq!(
+        hex(&text_dialect(
+            cpu,
+            Gas,
+            "addl %b1@,%d0\naddal %b3,%a5\nsub.l 4(%b3,%d1.w*2),%a2"
+        )),
+        "0e 91 01 08 7b eb 0e b3 a1 09 12 04"
+    );
+    for src in [
+        " add.l -(b1),d0",
+        " andn.l e1,d2",
+        " adda.w d1,b2",
+        " adda.l (b1),b3",
+        " move.l (b1),d0",
+        " cmp.l (b1),(b2)",
+        " sub.b (b0),e2",
+    ] {
+        errors_dialect(cpu, Motorola, src);
+    }
+    // A parenthesized B register must never produce a symbol relocation.
+    errors_dialect("68080", Motorola, " move.l (b1),d0");
+    errors_dialect("68080", Motorola, " fadd.d (b1),fp2,fp3");
+    assert!(rsasm::arch::lookup("68060,legacy-b").is_none());
+}

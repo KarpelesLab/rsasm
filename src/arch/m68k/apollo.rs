@@ -9,6 +9,7 @@ mod ammx;
 mod extended;
 mod fpu;
 mod fusion;
+mod legacy;
 mod texture;
 use super::operand::{self, Mode, Operand, register_text};
 use super::{Cpu, M68k, branch, f, insn, table};
@@ -21,6 +22,8 @@ pub(super) const NEA: u32 = 1 << 30;
 // PRM p. 92 warns of a Line-F exception on current cores. Keep these
 // experimental ID-6 opcodes separate from the ordinary 6888x FPU.
 pub(super) const APOLLO_FPU: u32 = 1 << 29;
+// Additional B-register forms in vasm's earlier Apollo instruction set.
+pub(super) const LEGACY_B: u32 = 1 << 28;
 
 // Both late 68k instruction sets and the 6888x math operations. Use the
 // 68060 control register set for the common MOVEC controls.
@@ -202,33 +205,6 @@ fn scalar(
             };
             Some(build(base, vec![Part::words(bytes, fixups), ea]))
         }
-        ("abs" | "min" | "max" | "movex", [src, dst]) => {
-            let sz = match size {
-                "" | "w" => Sz::W,
-                "l" => Sz::L,
-                "b" if op != "movex" => Sz::B,
-                _ => return None,
-            };
-            let (ea, reg) = if let Some(reg) = general(dst) {
-                (src, reg << 12)
-            } else if encode::class(dst) & encode::MEM_ALT != 0 {
-                (dst, 0x800 | (general(src)? << 12))
-            } else {
-                return None;
-            };
-            let ext = reg
-                | match op {
-                    "abs" => 1,
-                    "min" => 2,
-                    "max" => 3,
-                    _ => 16,
-                };
-            let alts = encode::ea(cx, ea, EaCtx { size: sz, ..ecx })?;
-            Some(build(
-                0x0e00 | (sz.bits() << 6),
-                vec![Part::fixed(ext.to_be_bytes().to_vec()), Part::low(alts)],
-            ))
-        }
         _ => None,
     }
 }
@@ -259,8 +235,7 @@ fn breg(
     size: &str,
     parts: &[&[Token]],
 ) -> Option<Vec<Variant>> {
-    let extended = matches!(op, "abs" | "min" | "max" | "movex");
-    if !extended && size != "l" && !(size.is_empty() && op == "lea") {
+    if size != "l" && !(size.is_empty() && op == "lea") {
         return None;
     }
     let [src, dst] = parts else {
@@ -268,68 +243,6 @@ fn breg(
     };
     let b = |p| number(&register_text(cx, p)?, 'b').filter(|&n| n < 8);
     let (bs, bd) = (b(src), b(dst));
-    if extended || matches!(op, "add" | "sub" | "cmp" | "and" | "or" | "eor") {
-        let size = match size {
-            "l" => Sz::L,
-            "w" | "" => Sz::W,
-            "b" if op != "movex" => Sz::B,
-            _ => return None,
-        };
-        let code = match op {
-            "abs" => 1,
-            "min" => 2,
-            "max" => 3,
-            "or" => 4,
-            "eor" => 5,
-            "and" => 6,
-            "add" => 8,
-            "sub" => 9,
-            "cmp" => 10,
-            _ => 16,
-        };
-        let ecx = EaCtx {
-            cpu,
-            size,
-            float: None,
-        };
-        let (ext, alts) = if let Some(dst) = bd {
-            let mut ext = 0x8080 | (dst << 12) | code;
-            let ea = if let Some(src) = bs {
-                ext |= 0x100;
-                vec![encode::Alt::field(1, src as u8)]
-            } else {
-                let operand = operand::single(cx, src)?;
-                encode::ea(cx, &operand, ecx)?
-            };
-            (ext, ea)
-        } else {
-            let src = bs?;
-            let ea = operand::single(cx, dst)?;
-            if let Some(reg) = general(&ea) {
-                // ADD/SUB/CMP from Bn to Dn have a short form.
-                if reg < 8 && matches!(op, "add" | "sub" | "cmp") {
-                    let base = match op {
-                        "add" => 0x71f0,
-                        "sub" => 0x71d0,
-                        _ => 0xc180,
-                    };
-                    return Some(build(base | (reg << 9) | src, vec![]));
-                }
-                (
-                    0x0100 | (reg << 12) | code,
-                    vec![encode::Alt::field(1, src as u8)],
-                )
-            } else if extended && encode::class(&ea) & encode::MEM_ALT != 0 {
-                (0x8880 | (src << 12) | code, encode::ea(cx, &ea, ecx)?)
-            } else {
-                return None;
-            }
-        };
-        return Some(build(
-            0x0e00 | (size.bits() << 6),
-            vec![Part::fixed(ext.to_be_bytes().to_vec()), Part::low(alts)],
-        ));
-    }
     let (other, n, source) = match (bs, bd) {
         (Some(n), None) => (dst, n, true),
         (None, Some(n)) => (src, n, false),
@@ -486,7 +399,12 @@ pub(super) fn assemble(
     name: &str,
     req: &InsnRequest<'_>,
 ) -> Option<Option<Vec<Variant>>> {
-    let (op, size) = name.split_once('.').unwrap_or((name, ""));
+    // GNU also accepts compact spellings such as addl and cmpal.
+    let resolved = insn::resolve(name).ok();
+    let (op, size) = match resolved {
+        Some((_, Some(_), stem)) if !name.contains('.') => (stem, &name[stem.len()..]),
+        _ => name.split_once('.').unwrap_or((name, "")),
+    };
     let parts = req.cursor().split_commas();
     let before = cx.diags.error_count();
     let result = if cpu.has(APOLLO_FPU)
@@ -571,12 +489,23 @@ pub(super) fn assemble(
                 | "max"
                 | "movex"
         );
-        if fpu::bankable(op) && (parts.len() == 3 || has_reg(&parts, 'e')) {
+        let b_memory = parts.iter().any(|p| legacy::b_base(cx, p));
+        let b_direct = has_reg(&parts, 'b');
+        let alu = matches!(op, "abs" | "min" | "max" | "andn" | "movex")
+            || (op == "moves" && cpu.has(LEGACY_B));
+        if b_memory && !cpu.has(LEGACY_B) {
+            cx.error(
+                req.span,
+                "this instruction has no B-register addressing on current cores",
+            );
+            None
+        } else if (b_memory || matches!(op, "moves" | "andn")) && has_reg(&parts, 'e') {
+            None
+        } else if fpu::bankable(op) && (parts.len() == 3 || has_reg(&parts, 'e')) {
             fpu::floating(arch, cx, op, size, req, &parts)
         } else {
             use insn::Kind::*;
-            // Resolve GNU compact size spellings (e.g. addil) too.
-            let resolved = insn::resolve(name).ok().map(|(d, sz, _)| (d.kind, sz));
+            let resolved = resolved.map(|(d, sz, _)| (d.kind, sz));
             let kind = resolved.map(|(kind, _)| kind);
             let operands = if matches!(kind, Some(DBcc(_))) {
                 &parts[..parts.len().min(1)]
@@ -628,6 +557,15 @@ pub(super) fn assemble(
                 } else {
                     banked(arch, cx, req, operands)
                 }
+            } else if alu
+                || ((b_memory || b_direct)
+                    && matches!(op, "add" | "sub" | "cmp" | "or" | "and" | "eor" | "moves"))
+            {
+                legacy::alu(cx, cpu, op, size, &parts)
+            } else if b_memory {
+                None
+            } else if b_direct && matches!(op, "adda" | "suba" | "cmpa") {
+                legacy::address_arithmetic(cx, cpu, op, size, &parts)
             } else if (scalar_op || ordinary) && has_reg(operands, 'b') {
                 breg(cx, cpu, op, size, &parts)
             } else if scalar_op {

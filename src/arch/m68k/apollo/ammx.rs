@@ -27,6 +27,7 @@ pub(super) fn lookup(op: &str) -> Option<Form> {
     Some(match op {
         "transhi" => Transpose(0x02),
         "translo" => Transpose(0x03),
+        "transilo" => Transpose(0x1003),
         "load" => Read(0x01),
         "loadi" => Read(0x1001),
         "store" => Write(0x04),

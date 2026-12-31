@@ -231,7 +231,7 @@ vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
 * The [Apollo guide](apollo.md) covers the extra `movec` controls and
   `touch` cache prefetch, including version-specific counters.
 * Scalar operations include `movex`, `abs`, `min`, `max`, `perm`, `mov3q`,
-  `moviw`, `addiw`, `cmpiw`, `extub` and `extuw`.
+  `moviw`, `addiw`, `cmpiw`, `andn`, `extub` and `extuw`.
 * Core 12898 extends [long multiply and divide](apollo.md#long-multiply-and-divide)
   to E registers, including both halves of a register pair.
 * Recent cores add [multiply and accumulate](apollo.md#multiply-and-accumulate)
@@ -251,6 +251,7 @@ vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
   [core 12898 register fields](apollo.md#core-12898-register-fields)
   in `move` and `movex`. B registers work as AMMX memory bases and with
   `movea.l`, `move.l`, `lea` and selected arithmetic and logic forms.
+  Select `68080,legacy-b` for [earlier B-register encodings](apollo.md#earlier-b-register-encodings).
 * Floating-point instructions accept E registers on selected unary and
   binary operations. See [floating-point conversions](apollo.md#floating-point-conversions)
   for `fmove.d`, `fmove.x`, `floadi`, `fstorei`, `fmoverz` and `fmoveurz`.
