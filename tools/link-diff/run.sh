@@ -241,6 +241,12 @@ script() { # base script-commands bits nobits
     # an output one of the wrong size, which is what `*(*)` would make of two
     # objects' worth.
     echo "  /DISCARD/ : { *(.reginfo) *(.MIPS.*) *(.ARM.*) *(.comment) *(.pdr) }"
+    # MIPS Tag_GNU_MIPS_ABI_FP lives in a non-allocated attribute
+    # section. Mixing it into .rest shifts the GOT and COMMON addresses
+    # when only one of the assemblers supplies the optional tag.
+    if [ -n "$needs_gp" ]; then
+      echo "  /DISCARD/ : { *(.gnu.attributes) }"
+    fi
     echo "  .rest : { *(*) }"
     echo "}"
   } > "$d/link.ld"
