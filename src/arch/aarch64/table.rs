@@ -1098,16 +1098,11 @@ fn encode(form: Form, shape: &[u16], atoms: &[(Atom, Span)]) -> Result<u32, (Spa
 }
 
 /// The forms of one mnemonic, in the order they are tried.
-fn forms_of(mnemonic: &str) -> Option<&'static [Form]> {
+pub(super) fn forms_of(mnemonic: &str) -> Option<&'static [Form]> {
     let index = MNEMONICS.binary_search(&mnemonic).ok()? as u16;
     let lo = FORMS.partition_point(|f| f.0 < index);
     let hi = FORMS.partition_point(|f| f.0 <= index);
     Some(&FORMS[lo..hi])
-}
-
-/// True if the table has any form of this mnemonic.
-pub fn knows(mnemonic: &str) -> bool {
-    forms_of(mnemonic).is_some()
 }
 
 /// True if the operand tokens name a register only a table form can take:
@@ -1121,6 +1116,16 @@ pub fn has_simd_operand(cx: &AsmCtx<'_>, toks: &[Token], scalar: bool) -> bool {
             return false;
         };
         let name = word.as_ref();
+        // A general-purpose register or shift never selects a SIMD form.
+        if !matches!(name.as_bytes().first(), Some(b'v' | b'z' | b'p'))
+            && !(scalar
+                && matches!(
+                    name.as_bytes().first(),
+                    Some(b'b' | b'h' | b's' | b'd' | b'q')
+                ))
+        {
+            return false;
+        }
         match register(name) {
             Some(Atom::Vec(..) | Atom::Z(..) | Atom::P(..)) => true,
             Some(Atom::Scalar(..)) => scalar,
@@ -1170,14 +1175,11 @@ fn memory_overlap(mnemonic: &str, atoms: &[(Atom, Span)]) -> Option<&'static str
 /// Assembles `mnemonic` from the table.
 pub fn assemble(
     cx: &mut AsmCtx<'_>,
+    forms: &[Form],
     mnemonic: &str,
     mnemonic_span: Span,
     toks: &[Token],
 ) -> Option<Vec<Variant>> {
-    let Some(forms) = forms_of(mnemonic) else {
-        cx.error(mnemonic_span, format!("unknown instruction `{mnemonic}`"));
-        return None;
-    };
     let atoms = parse(cx, toks)?;
     let mut range_error = None;
     // The first form whose operands fit and whose features the target has

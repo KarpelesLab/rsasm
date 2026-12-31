@@ -54,12 +54,35 @@ pub const NAMES: &[&str] = &["aarch64"];
 
 pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
     match name {
-        "aarch64" | "arm64" | "armv8" | "armv8-a" | "aarch64le" => Some(Box::new(AArch64)),
+        "aarch64" | "arm64" | "armv8" | "armv8-a" | "aarch64le" => {
+            Some(Box::new(AArch64::default()))
+        }
         _ => None,
     }
 }
 
-pub struct AArch64;
+#[derive(Default)]
+pub struct AArch64 {
+    mnemonics: super::Mnemonics<Dispatch>,
+}
+
+struct Dispatch {
+    handwritten: bool,
+    mops: bool,
+    forms: Option<&'static [table::Form]>,
+    features: cpu::Set,
+}
+
+impl Dispatch {
+    fn new(text: &str) -> Self {
+        Self {
+            handwritten: insn::handwritten(text),
+            mops: insn::is_mops(text),
+            forms: table::forms_of(text),
+            features: cpu::mnemonic_feats(text),
+        }
+    }
+}
 
 /// The canonical `nop`. Alignment padding in an executable section must stay
 /// executable, and unlike x86 there is only one no-op worth emitting.
@@ -495,44 +518,48 @@ impl Architecture for AArch64 {
     }
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
-        let mnemonic = cx.name(req.mnemonic).to_ascii_lowercase();
+        let cached = self
+            .mnemonics
+            .get(req.mnemonic, cx.name(req.mnemonic), Dispatch::new);
+        let mnemonic = cached.text.as_str();
+        let op = &cached.info;
         // A mnemonic only the table has is the table's. One the handwritten
         // encoders also have is theirs until an operand is something only a
         // table form takes: `add x0, x1, x2` is handwritten, `add v0.8b,
         // v1.8b, v2.8b` and `add d0, d1, d2` are not, and `ldr d0, [x0]` is
         // handwritten again, since loads and stores take the scalar SIMD
         // registers themselves.
-        if sme::owns(cx, &mnemonic, req.operands) {
-            return sme::assemble(cx, req, &mnemonic);
+        if sme::owns(cx, mnemonic, req.operands) {
+            return sme::assemble(cx, req, mnemonic);
         }
         // FEAT_MOPS, whose operands are an address written back with no
         // offset (`[x0]!`) and a register written back with no brackets
         // (`x2!`), neither of which the shared operand parser reads.
-        if insn::is_mops(&mnemonic) {
-            has_mnemonic(cx, req.mnemonic_span, &mnemonic).then_some(())?;
-            return insn::mops_insn(cx, req, &mnemonic);
+        if op.mops {
+            has_mnemonic(cx, req.mnemonic_span, mnemonic, op.features).then_some(())?;
+            return insn::mops_insn(cx, req, mnemonic);
         }
-        if table::knows(&mnemonic)
-            && (!insn::handwritten(&mnemonic)
-                || table::has_simd_operand(cx, req.operands, !insn::loads(&mnemonic)))
+        if let Some(forms) = op.forms
+            && (!op.handwritten
+                || table::has_simd_operand(cx, req.operands, !insn::loads(mnemonic)))
         {
-            let encoded = table::assemble(cx, &mnemonic, req.mnemonic_span, req.operands)?;
+            let encoded = table::assemble(cx, forms, mnemonic, req.mnemonic_span, req.operands)?;
             if mnemonic == "movprfx" {
                 cx.requests.push(crate::arch::Request::CheckMovprfx);
             }
             return Some(encoded);
         }
-        if !insn::handwritten(&mnemonic) {
+        if !op.handwritten {
             cx.error(
                 req.mnemonic_span,
                 format!("unknown instruction `{mnemonic}`"),
             );
             return None;
         }
-        has_mnemonic(cx, req.mnemonic_span, &mnemonic).then_some(())?;
+        has_mnemonic(cx, req.mnemonic_span, mnemonic, op.features).then_some(())?;
         let cur = req.cursor();
         let ops = operand::parse_list(cx, &cur)?;
-        insn::assemble(cx, req, &mnemonic, &ops)
+        insn::assemble(cx, req, mnemonic, &ops)
     }
 }
 
@@ -541,8 +568,12 @@ impl Architecture for AArch64 {
 /// gives every row of that name. A form of the generated table carries a set
 /// of its own, which `table::assemble` reads and which is finer, one form
 /// there being one operand shape.
-fn has_mnemonic(cx: &mut AsmCtx<'_>, span: crate::source::Span, mnemonic: &str) -> bool {
-    let feats = cpu::mnemonic_feats(mnemonic);
+fn has_mnemonic(
+    cx: &mut AsmCtx<'_>,
+    span: crate::source::Span,
+    mnemonic: &str,
+    feats: cpu::Set,
+) -> bool {
     if cpu::supports(cx.state, feats) {
         return true;
     }

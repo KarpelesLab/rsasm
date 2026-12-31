@@ -76,6 +76,54 @@ pub mod k78;
 #[doc(hidden)]
 pub mod retro;
 
+/// A small, per-backend cache for the static part of instruction selection.
+/// The spelling check covers both slot collisions and the case where a
+/// backend is reused with another assembler's interner. CPU features, operand
+/// types, aliases and any other mutable state must be checked on every use.
+#[cfg(any(feature = "aarch64", feature = "x86"))]
+struct Mnemonics<T>(std::cell::RefCell<Vec<MnemonicSlot<T>>>);
+#[cfg(any(feature = "aarch64", feature = "x86"))]
+type MnemonicSlot<T> = Option<std::rc::Rc<Mnemonic<T>>>;
+
+#[cfg(any(feature = "aarch64", feature = "x86"))]
+struct Mnemonic<T> {
+    text: String,
+    info: T,
+}
+
+#[cfg(any(feature = "aarch64", feature = "x86"))]
+impl<T> Default for Mnemonics<T> {
+    fn default() -> Self {
+        Self(Default::default())
+    }
+}
+
+#[cfg(any(feature = "aarch64", feature = "x86"))]
+impl<T> Mnemonics<T> {
+    fn get(
+        &self,
+        id: Name,
+        text: &str,
+        decode: impl FnOnce(&str) -> T,
+    ) -> std::rc::Rc<Mnemonic<T>> {
+        let mut slots = self.0.borrow_mut();
+        if slots.is_empty() {
+            slots.resize_with(128, || None);
+        }
+        let slot = &mut slots[id.index() % 128];
+        if let Some(found) = slot
+            && (found.text == text || found.text.eq_ignore_ascii_case(text))
+        {
+            return std::rc::Rc::clone(found);
+        }
+        let text = text.to_ascii_lowercase();
+        let info = decode(&text);
+        let entry = std::rc::Rc::new(Mnemonic { text, info });
+        *slot = Some(std::rc::Rc::clone(&entry));
+        entry
+    }
+}
+
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum Endian {

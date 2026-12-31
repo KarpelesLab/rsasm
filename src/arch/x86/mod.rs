@@ -36,13 +36,20 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
             (if cpu < classic::I386 { 16 } else { 32 }, cpu)
         }
     };
-    Some(Box::new(X86 { bits, cpu }))
+    Some(Box::new(X86 {
+        bits,
+        cpu,
+        att: Default::default(),
+        intel: Default::default(),
+    }))
 }
 
 pub struct X86 {
     /// Default operating mode, before any `.code16`/`.code32`/`.code64`.
     bits: u8,
     cpu: u64,
+    att: super::Mnemonics<Option<Dispatch>>,
+    intel: super::Mnemonics<Option<Dispatch>>,
 }
 
 impl Architecture for X86 {
@@ -641,9 +648,12 @@ impl Architecture for X86 {
     }
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
-        let mnemonic = cx.name(req.mnemonic).to_ascii_lowercase();
+        let cache = match cx.state.syntax {
+            Syntax::Att => &self.att,
+            Syntax::Intel => &self.intel,
+        };
         let abi = reloc::Abi::for_object_bits(self.bits);
-        assemble_inner(cx, req, &mnemonic, Prefixes::default(), abi, 0)
+        assemble_inner(cx, req, cache, Prefixes::default(), abi, 0)
     }
 
     fn directive(&self, cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -> bool {
@@ -800,11 +810,15 @@ fn nasm_far_width(cx: &AsmCtx<'_>, cur: &mut Cursor<'_>) -> Option<u8> {
 fn assemble_inner(
     cx: &mut AsmCtx<'_>,
     req: &InsnRequest<'_>,
-    mnemonic: &str,
+    cache: &super::Mnemonics<Option<Dispatch>>,
     mut prefixes: Prefixes,
     abi: reloc::Abi,
     depth: u32,
 ) -> Option<Vec<Variant>> {
+    let entry = cache.get(req.mnemonic, cx.name(req.mnemonic), |s| {
+        Dispatch::new(s, cx.state.syntax)
+    });
+    let mnemonic = entry.text.as_str();
     if depth > 12 {
         cx.error(req.span, "too many instruction prefixes");
         return None;
@@ -943,14 +957,13 @@ fn assemble_inner(
             cx.error(tok.span, "expected an instruction after a prefix");
             return None;
         };
-        let next_text = cx.name(next).to_ascii_lowercase();
         let sub = InsnRequest {
             mnemonic: next,
             mnemonic_span: next_span,
             operands: cur.rest(),
             span: req.span,
         };
-        return assemble_inner(cx, &sub, &next_text, prefixes, abi, depth + 1);
+        return assemble_inner(cx, &sub, cache, prefixes, abi, depth + 1);
     }
 
     let syntax = cx.state.syntax;
@@ -983,7 +996,19 @@ fn assemble_inner(
     } else {
         mnemonic
     };
-    let Some(mut resolved) = resolve_mnemonic(lookup, syntax) else {
+    // Hyphenated aliases and NASM far branches can change the lookup
+    // spelling after the first token. Their operand tokens choose the row.
+    let dispatch = if lookup == entry.text {
+        entry.info
+    } else {
+        Dispatch::new(lookup, syntax)
+    };
+    let Some(Dispatch {
+        mut resolved,
+        relative,
+        preserve_base,
+    }) = dispatch
+    else {
         cx.error(
             req.mnemonic_span,
             format!("unknown instruction `{mnemonic}`"),
@@ -1023,12 +1048,6 @@ fn assemble_inner(
             prefixes.dfv = Some(found?);
         }
     }
-    let relative = resolved
-        .defs
-        .iter()
-        .any(|d| d.ops.first().is_some_and(|o| matches!(o, Op::Rel(_))));
-    let preserve_base = matches!(mnemonic, "bndmk" | "bndldx" | "bndstx")
-        || resolved.defs.iter().any(|d| d.flags & insn::SIBMEM != 0);
     // Most instructions have two operands. Stream comma-delimited spans
     // directly into the parser instead of collecting a second vector.
     let mut ops = Vec::with_capacity(if cur.is_empty() { 0 } else { 2 });
@@ -1759,7 +1778,33 @@ fn truncate_diags(cx: &mut AsmCtx<'_>, len: usize) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Dispatch {
+    resolved: Resolved,
+    relative: bool,
+    preserve_base: bool,
+}
+
+impl Dispatch {
+    fn new(mnemonic: &str, syntax: Syntax) -> Option<Self> {
+        let resolved = resolve_mnemonic(mnemonic, syntax)?;
+        let relative = resolved
+            .defs
+            .iter()
+            .any(|d| d.ops.first().is_some_and(|o| matches!(o, Op::Rel(_))));
+        let preserve_base = matches!(mnemonic, "bndmk" | "bndldx" | "bndstx")
+            || resolved.defs.iter().any(|d| d.flags & insn::SIBMEM != 0);
+
+        Some(Self {
+            resolved,
+            relative,
+            preserve_base,
+        })
+    }
+}
+
 /// What a mnemonic resolved to, including any width implied by an AT&T suffix.
+#[derive(Clone, Copy)]
 struct Resolved {
     defs: &'static [Def],
     /// Required `Def::opsize`, from a suffix such as the `l` in `movl`.
