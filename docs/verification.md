@@ -337,6 +337,12 @@ bound. Use `--size 50000` for larger inputs or repeat `--case labels` and
 `--case ihex` to select particular workloads. On Linux, prefix the command
 with `taskset -c 3` to run both builds on the same logical CPU.
 
+If a change reorders COFF symbol or string tables, use `--canonical-coff`.
+For the `coff` and `comdat` workloads this checks section bytes and flags,
+symbols, auxiliary records and relocations with `llvm-readobj` during
+warm-up. Each subsequent output must match its own build's checked object
+byte for byte. All other workloads keep the default byte comparison.
+
 Large fills and repeated data also measure filesystem throughput.
 To check how much it contributes, rerun those cases with a temporary
 directory on a RAM-backed filesystem that has room for both outputs.

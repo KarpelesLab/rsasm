@@ -5,6 +5,7 @@ import argparse
 import filecmp
 import os
 from pathlib import Path
+import shutil
 import statistics
 import subprocess
 import sys
@@ -45,7 +46,8 @@ def cases(n):
     yield "times", "-a i386 -d nasm -f bin", f"times {n} mov eax, addr1\naddr1: ret\n"
     yield "pattern", "-a x86-64 -f bin", f".byte 0xff\n.fill {n * 341},3,0x123456\n"
     yield "fill", "-a x86-64 -f bin", f".space {n * 2048},90\n"
-    yield "ihex", "-a 8051 -f ihex", f".space {n * 128},90\n"
+    # A large HEX workload crosses 64 KiB and needs a wider code address.
+    yield "ihex", "-a arm -f ihex", f".space {n * 128},90\n"
     yield "hex", "-a x86-64 -f bin --hex", f".space {n * 64},90\n"
 
 
@@ -66,6 +68,15 @@ def measure(binary, args, source, output):
     return duration * 1000, (usage.ru_utime + usage.ru_stime) * 1000, rss
 
 
+def canonical_coff(path):
+    """Compare COFF tables independently of symbol and string table order."""
+    script = Path(__file__).resolve().parent / "coff-diff" / "canon.sh"
+    records = subprocess.check_output(["bash", "-eo", "pipefail", script, path])
+    if not all(key in records for key in (b"machine ", b"\nsection ", b"\nsymbol ", b"\nreloc ")):
+        sys.exit(f"{path}: incomplete COFF comparison")
+    return records
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
@@ -73,6 +84,8 @@ def main():
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument("--size", type=int, default=20000)
     parser.add_argument("--case", action="append", choices=[c[0] for c in cases(1)])
+    parser.add_argument("--canonical-coff", action="store_true",
+                        help="allow reordered COFF tables in coff and comdat (requires llvm-readobj)")
     args = parser.parse_args()
     if args.runs <= 0 or args.size <= 0:
         parser.error("size and runs must be positive")
@@ -87,6 +100,7 @@ def main():
                 continue
             source.write_text(code)
             samples = [], []
+            reference = None
             for run in range(args.runs + 1):
                 # Warm up each build once. Alternate which build runs first.
                 for i in (0, 1) if run % 2 == 0 else (1, 0):
@@ -94,7 +108,16 @@ def main():
                     if run:
                         samples[i].append(result)
                 filecmp.clear_cache()
-                if not outputs[0].stat().st_size or not filecmp.cmp(*outputs, shallow=False):
+                if reference:
+                    if not all(filecmp.cmp(a, b, shallow=False) for a, b in zip(reference, outputs)):
+                        sys.exit(f"{case}: output changed after warm-up")
+                elif not run and args.canonical_coff and case in ("coff", "comdat"):
+                    if canonical_coff(outputs[0]) != canonical_coff(outputs[1]):
+                        sys.exit(f"{case}: different COFF records")
+                    # Inspect each object once, outside the measurements. Verify
+                    # every later output against its own checked warm-up image.
+                    reference = [shutil.copyfile(p, p.with_suffix(".obj")) for p in outputs]
+                elif not outputs[0].stat().st_size or not filecmp.cmp(*outputs, shallow=False):
                     sys.exit(f"{case}: empty or different output")
             medians = [list(map(statistics.median, zip(*runs))) for runs in samples]
             columns = [f"{a:8.1f} / {b:7.1f}" for a, b in zip(*medians)]
