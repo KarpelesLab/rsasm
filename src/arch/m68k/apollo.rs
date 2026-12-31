@@ -8,6 +8,7 @@ use super::encode::{self, EaCtx, Part, Place, Sz, build};
 mod ammx;
 mod extended;
 mod fpu;
+mod fusion;
 mod texture;
 use super::operand::{self, Mode, Operand, register_text};
 use super::{Cpu, M68k, branch, f, insn, table};
@@ -590,7 +591,12 @@ pub(super) fn assemble(
                         | Bf(_, insn::BfShape::Ea)
                 )
             );
-            if let Some((kind @ (MulDiv(..) | DivL(_)), Some('l'))) = resolved {
+            if parts.len() == 3
+                && let Some((kind, size)) = resolved
+                && fusion::supports(kind)
+            {
+                fusion::assemble(arch, cx, req, &parts, kind, size)
+            } else if let Some((kind @ (MulDiv(..) | DivL(_)), Some('l'))) = resolved {
                 extended::mul_div(cx, cpu, kind, &parts)
             } else if matches!(kind, Some(MulDiv(..))) && has_reg(operands, 'e') {
                 // The word forms have no extension word for an E register.

@@ -269,8 +269,8 @@ vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
 ```
 
 See the [texture guide](apollo.md#texture-access) for the two `tex`
-formats and `rex`. Generalized register banking and arbitrary three-operand
-integer instructions remain outside this set. See the [Apollo Core reference](https://wiki.apollo-computer.com/doku.php?id=apollo_core:start)
+formats and `rex`. [Integer three-operand shorthand](apollo.md#integer-three-operand-shorthand)
+uses a move and an operation, which the core may fuse. See the [Apollo Core reference](https://wiki.apollo-computer.com/doku.php?id=apollo_core:start)
 and the [encoding tests](../tests/classic_apollo.rs).
 
 ## POWER and PowerPC

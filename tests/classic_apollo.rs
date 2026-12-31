@@ -735,3 +735,58 @@ fn apollo_nea_move_and_movex_use_the_core_12898_register_fields() {
     }
     assert!(rsasm::arch::lookup("68060,nea").is_none());
 }
+
+#[test]
+fn apollo_three_operand_integer_shorthand_matches_fusion_pairs() {
+    // The first example is the instruction pair on page 4. Page 103
+    // lists common pairs that the CPU can execute as one operation.
+    for (src, pair) in [
+        ("add.l #120,d1,d2", "move.l #120,d2\n add.l d1,d2"),
+        ("sub.w d0,d1,d2", "move.l d1,d2\n sub.w d0,d2"),
+        ("addq.l #1,e7,e8", "move.l e7,e8\n addq.l #1,e8"),
+        ("subi.l #8,d3,d4", "move.l d3,d4\n subi.l #8,d4"),
+        ("add.l #5,e1,e2", "move.l e1,e2\n addi.l #5,e2"),
+        ("andi.w #7,d0,d2", "move.l d0,d2\n andi.w #7,d2"),
+        ("or.w #8,e3,e1", "move.l e3,e1\n ori.w #8,e1"),
+        ("eor.b d7,d1,d0", "move.l d1,d0\n eor.b d7,d0"),
+        ("bset d2,d3,d4", "move.l d3,d4\n bset d2,d4"),
+        ("bclr #31,d2,d1", "move.l d2,d1\n bclr #31,d1"),
+        ("asr.l d1,d2,d3", "move.l d2,d3\n asr.l d1,d3"),
+        ("lsl.l #4,e0,e8", "move.l e0,e8\n lsl.l #4,e8"),
+        ("ror.b #8,d7,d6", "move.l d7,d6\n ror.b #8,d6"),
+        ("sub.w d1,d2,d2", "sub.w d1,d2"),
+        ("add.l d1,d2,d1", "add.l d2,d1"),
+    ] {
+        assert_eq!(
+            text_dialect("68080", Motorola, &format!(" {src}")),
+            text_dialect("68080", Motorola, &format!(" {pair}")),
+            "{src}"
+        );
+    }
+    assert_eq!(
+        hex(&text_dialect("68080", Gas, "addl #120,%d1,%d2")),
+        "24 3c 00 00 00 78 d4 81"
+    );
+    let a = assemble_dialect("68080", Motorola, " add.l #x,d1,d2\n subi.l #y,d1,d2");
+    assert!(!a.diags.has_errors(), "{}", a.diags.render(&a.sm, false));
+    assert_eq!(
+        a.relocs.iter().map(|r| r.offset).collect::<Vec<_>>(),
+        [2, 12]
+    );
+    for src in [
+        " sub.l d0,d1,d0",
+        " add.w d0,d1,d0",
+        " eor.b e0,e1,e0",
+        " lsr.l d0,d1,d0",
+        " add.l (a1),d1,d2",
+        " and.l d0,(a1),d2",
+        " eor.l d0,d1,(a0)",
+        " or.l d0,d1,e24",
+        " addq.l #9,d1,d2",
+        " ror.w #0,d0,d1",
+        " cmp.l d0,d1,d2",
+    ] {
+        errors_dialect("68080", Motorola, src);
+    }
+    errors_dialect("68060", Motorola, " add.l d0,d1,d2");
+}

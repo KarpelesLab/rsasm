@@ -144,10 +144,35 @@ directed. vasm 2.0f sets only the source bank on these forms.
 
 Check the FPGA revision when using E registers. Page 4 warns about
 banking on `MOVEX`, `ADD`, `SUB`, `CMP`, `AND` and `OR`. rsasm retains
-these encodings for compatibility. The manual also describes integer
-three-operand execution through instruction fusion. For example, write
-`MOVE.L #120,D2` followed by `ADD.L D1,D2` to compute 120 + D1 in D2.
-There is no supported integer BANK prefix for a separate result yet.
+these encodings for compatibility. Page 14 also reserves BANK fields
+for extended memory addressing. The manual says that the hardware has
+yet to implement these fields.
+
+### Integer three-operand shorthand
+
+On a 68080, rsasm accepts a separate result for `ADD`, `SUB`, `AND`, `OR`,
+`EOR`, their immediate and quick forms, `BCHG`, `BSET`, `BCLR`, arithmetic
+and logical shifts, and `ROL` and `ROR`. The first operand is a D or E
+register or an immediate, subject to the instruction’s usual limits.
+The second operand and the result must be D or E registers.
+
+```asm
+        add.l #120,d1,d2   ; move.l #120,d2 then add.l d1,d2
+        sub.w d0,d1,d2     ; move.l d1,d2 then sub.w d0,d2
+        lsl.l #4,e0,e8     ; move.l e0,e8 then lsl.l #4,e8
+```
+
+The assembler emits a `MOVE.L` and the operation, with the condition codes
+of that sequence. Byte and word results retain the high bits from the
+second operand. The core can fuse some pairs as described on pages 4
+and 103. Hardware fusion depends on the operands and core revision.
+The separate integer result field in BANK remains unimplemented in the
+hardware described by the manual.
+
+When the second operand is already the destination, rsasm emits just
+the operation. Reusing the first register as the destination would
+overwrite an input, so rsasm rejects that case except when a longword
+`ADD`, `AND`, `OR` or `EOR` can exchange its inputs.
 
 ### Core 12898 register fields
 
