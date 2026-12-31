@@ -895,9 +895,6 @@ impl Encoder<'_, '_> {
         let Mode::Abs(v) = op.mode else {
             return Some(());
         };
-        if v.width.is_some() {
-            return self.err(v.span, "a branch target takes no `.w` or `.l`");
-        }
         let pc =
             |size: u8| FixupKind::pcrel(size, 0).with_reloc(reloc::data(size, true).unwrap_or(0));
         match p {

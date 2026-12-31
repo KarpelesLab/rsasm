@@ -1054,7 +1054,7 @@ impl Asm<'_, '_> {
 
     fn target(&mut self, op: &Operand) -> Option<crate::expr::ExprRef> {
         match op.mode {
-            Mode::Abs(v) if v.width.is_none() => Some(v.e),
+            Mode::Abs(v) => Some(v.e),
             _ => {
                 let name = self.name;
                 self.err(

@@ -737,6 +737,48 @@ fn position_independent_suffixes_relocate_the_field_the_operand_landed_in() {
     );
 }
 
+#[test]
+fn operand_annotations_do_not_override_instruction_widths() {
+    for (sized, plain) in [
+        ("move.l #x:w,%d0", "move.l #x,%d0"),
+        ("move.b #x.l,%d0", "move.b #x,%d0"),
+        ("btst.b #5:l,(%a0)", "btst.b #5,(%a0)"),
+        ("fmove.s #0r1.5:w,%fp0", "fmove.s #0r1.5,%fp0"),
+        ("bra x:b", "bra x"),
+        ("bra.w x:l", "bra.w x"),
+        ("dbra %d1,x:l", "dbra %d1,x"),
+        ("fbeq x:w", "fbeq x"),
+        ("fdbne %d2,x:l", "fdbne %d2,x"),
+    ] {
+        let annotated = format!(" {sized}\n");
+        let plain = format!(" {plain}\n");
+        assert_eq!(obj("m68k", Gas, &annotated), obj("m68k", Gas, &plain));
+        assert_eq!(named_relocs(&annotated), named_relocs(&plain));
+    }
+    err("m68k", Gas, " move.l #x:z,%d0\n", "unexpected token");
+}
+
+#[test]
+fn a_width_after_a_modifier_selects_its_relocation() {
+    let src = " move.l x:w@GOT(%a0),%d0\n move.l x:l@GOT:w(%a0),%d0\n\
+                move.l x.w@GOT:w(%a0),%d0\n move.l #x:w@GOTPC,%d0\n";
+    assert_eq!(
+        named_relocs(src),
+        vec![
+            (4, 10, "x".into()),  // GOT32O
+            (10, 11, "x".into()), // GOT16O
+            (14, 11, "x.w".into()),
+            (18, 7, "x".into()), // GOT32
+        ]
+    );
+    err(
+        "m68k",
+        Gas,
+        " move.l x:z@GOT(%a0),%d0\n",
+        "unexpected token",
+    );
+}
+
 /// A `:b` or `:s` displacement, which fits only in the low byte of a brief
 /// extension word. GNU as widens it wherever the operand has no such word:
 /// silently to the word a `d(An)` or `d(PC)` already uses, and with a warning
@@ -811,6 +853,31 @@ fn only_dot_long_reads_a_relocation_modifier_in_data() {
 }
 
 // ---- the 68000 and 68010 ------------------------------------------------------
+
+#[test]
+fn early_cores_use_the_only_available_displacement_field() {
+    let src = " move.l x:w(%a0,%d1.w),%d0\n move.l x:l(%pc,%d1.w),%d0\n\
+                move.l 0:l(%a0),%d0\n move.l 200:l(%pc),%d0\n";
+    for cpu in ["68000", "68010"] {
+        assert_eq!(relocs(cpu, Gas, src), vec![(3, 3, 0), (7, 6, 1)]);
+        assert_eq!(
+            obj(cpu, Gas, src),
+            "20 30 10 00 20 3b 10 00 20 28 00 00 20 3a 00 c8"
+        );
+        let asm = assemble_dialect(cpu, Gas, " move.l 12:w(%a0,%d1.w),%d0\n");
+        assert!(!asm.diags.has_errors());
+        assert!(
+            asm.diags
+                .render(&asm.sm, false)
+                .contains("forcing byte displacement")
+        );
+        assert_eq!(hex(&asm.section_bytes(SectionId(0))), "20 30 10 0c");
+        err(cpu, Gas, " move.l 128:w(%a0,%d1.w),%d0\n", "8-bit");
+        err(cpu, Gas, " move.l -129:l(%pc,%d1.w),%d0\n", "68020");
+        err(cpu, Gas, " move.l x:l(%a0),%d0\n", "68020");
+    }
+    gas(" move.l 12:w(%a0,%d1.w),%d0\n", "20 30 11 20 00 0c");
+}
 
 #[test]
 fn the_68000_rejects_what_it_lacks() {

@@ -441,7 +441,7 @@ fn decrement(cx: &mut AsmCtx<'_>, cpu: Cpu, cond: u8, parts: &[&[Token]]) -> Opt
     let n = vector_reg(cx, counter)?;
     let addr = operand::single(cx, target)?;
     let Mode::Abs(v) = addr.mode else { return None };
-    if v.width.is_some() || !addr.brace.is_empty() {
+    if !addr.brace.is_empty() {
         return None;
     }
     let mut out = branch::dbcc(

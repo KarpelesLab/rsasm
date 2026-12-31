@@ -100,16 +100,8 @@ and the relevant format guide before using compiler-generated input.
   controls (`$MOD51`, `$NOMOD51`), segments and OMF-51 files are unsupported.
 - [Apollo 68080](classic-variants.md#apollo-ac68080) has selected AMMX, banked
   register and floating-point forms. Check the guide for the current subset.
-- The [m68k backend](classic-variants.md#motorola-680x0-and-cpu32) rejects
-  a size on an operand whose width the
-  instruction itself settles
-  (`move.l #x:w,%d0`, `bra x:b`), one written in front of a suffix rather
-  than after it (`x:w@GOT`, where `x@GOT:w` is the ordinary spelling), and
-  one wider than the field the CPU has, which on a 68000 is a `:w` or `:l`
-  displacement beside an index register. On ColdFire, an
-  instruction as written that the core dropped is refused where GNU as
-  substitutes one it kept (`addil #5,%a0@`, which GNU as writes as `addql`),
-  since rsasm substitutes nothing
+- The [ColdFire backend](classic-variants.md#coldfire) requires explicit
+  `addq.l` and `subq.l` for quick immediate arithmetic on memory.
 - In the Z80 GNU dialect, use `.byte`, `.word` and `.space`. The 8-bit dialect
   also accepts `db`, `dw` and `ds`.
 

@@ -449,7 +449,27 @@ impl Parser<'_, '_> {
             return None;
         }
         let (toks, width) = self.strip_width(toks);
+        let e = self.expression(toks)?;
+        Some(Value { e, width, span })
+    }
+
+    fn expression(&mut self, mut toks: Cow<'_, [Token]>) -> Option<ExprRef> {
         self.suffix_at_end(&toks)?;
+        // GNU accepts a size *before* a relocation, but only a trailing
+        // size controls its field. Keep dotted names intact: x.w@GOT
+        // references the symbol x.w, whereas x:w@GOT references x.
+        let n = toks.len();
+        if n >= 5
+            && toks[n - 2].is_punct(Punct::At)
+            && toks[n - 4].is_punct(Punct::Colon)
+            && self
+                .text(&toks[n - 3])
+                .as_deref()
+                .and_then(Self::width_of)
+                .is_some()
+        {
+            toks.to_mut().drain(n - 4..n - 2);
+        }
         let mut cur = Cursor::new(&toks);
         let e = self.cx.expr_parser().parse(&mut cur)?;
         if !cur.is_empty() {
@@ -457,7 +477,7 @@ impl Parser<'_, '_> {
                 .error(cur.peek().span, "unexpected token after expression");
             return None;
         }
-        Some(Value { e, width, span })
+        Some(e)
     }
 
     /// Checks that a relocation suffix is the last thing the operand writes.
@@ -485,6 +505,15 @@ impl Parser<'_, '_> {
         None
     }
 
+    fn width_of(s: &str) -> Option<Width> {
+        match s {
+            "b" | "s" => Some(Width::B),
+            "w" => Some(Width::W),
+            "l" => Some(Width::L),
+            _ => None,
+        }
+    }
+
     /// Removes a trailing width: a separate `.w` token (after a number or a
     /// parenthesis), a `.w` glued to a symbol name, or GNU's `:w`.
     ///
@@ -492,15 +521,9 @@ impl Parser<'_, '_> {
     /// means the same thing in a displacement as it does in a branch.
     fn strip_width<'t>(&mut self, toks: &'t [Token]) -> (Cow<'t, [Token]>, Option<Width>) {
         let n = toks.len();
-        let width_of = |s: &str| match s {
-            "b" | "s" => Some(Width::B),
-            "w" => Some(Width::W),
-            "l" => Some(Width::L),
-            _ => None,
-        };
         if n >= 3
             && toks[n - 2].is_punct(Punct::Colon)
-            && let Some(w) = self.text(&toks[n - 1]).as_deref().and_then(width_of)
+            && let Some(w) = self.text(&toks[n - 1]).as_deref().and_then(Self::width_of)
         {
             return (Cow::Borrowed(&toks[..n - 2]), Some(w));
         }
@@ -509,7 +532,7 @@ impl Parser<'_, '_> {
         {
             let text = self.cx.name(name);
             if let Some(dot) = text.rfind('.') {
-                let w = width_of(&lowercase(&text[dot + 1..]));
+                let w = Self::width_of(&lowercase(&text[dot + 1..]));
                 if let Some(w) = w {
                     let stem = &text[..dot];
                     let mut v = toks[..n - 1].to_vec();
@@ -651,20 +674,13 @@ impl Parser<'_, '_> {
                 self.cx.error(span, "expected an expression after `#`");
                 return None;
             }
-            let rest = &toks[1..];
-            let text = self.cx.sources.span_text(span_of(rest));
+            // Immediate width comes from the opcode, even for #x:w.
+            let (rest, _) = self.strip_width(&toks[1..]);
+            let text = self.cx.sources.span_text(span_of(&rest));
             if let Some(f) = float::parse(text, self.cx.dialect) {
                 return Some(Mode::FImm(f, span));
             }
-            self.suffix_at_end(rest)?;
-            let mut cur = Cursor::new(rest);
-            let e = self.cx.expr_parser().parse(&mut cur)?;
-            if !cur.is_empty() {
-                self.cx
-                    .error(cur.peek().span, "unexpected token after immediate");
-                return None;
-            }
-            return Some(Mode::Imm(e, span));
+            return Some(Mode::Imm(self.expression(rest)?, span));
         }
 
         if let Some((r, n)) = self.reg_at(toks, 0) {

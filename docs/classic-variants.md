@@ -154,6 +154,18 @@ A 68020 full extension word can suppress the base with `za0`–`za7` or
 `move.l 4(za2,zd2.l*2),d0` encodes both suppression bits. Motorola syntax
 retains the unused index size and scale. GNU syntax clears those bits.
 
+An operand size such as `:w` or `.l` can select a displacement or absolute
+address size. On immediates and branch targets the instruction selects the
+field width. For example, `move.l #x:w,%d0` has a 32-bit immediate and
+`bra.w x:b` has a 16-bit displacement. With a GNU relocation, put the size
+last to select a field. `x@GOT:w` requests a word, `x:w@GOT` leaves the
+size up to the addressing mode and `x.w@GOT` references a symbol named `x.w`.
+
+A 68000 or 68010 can encode only a signed byte displacement with an index
+register. Even `:w` and `:l` use that byte and out-of-range values fail.
+Without an index register, a known displacement marked `:l` can use the
+16-bit field if it fits.
+
 The CPU32 lookup instructions `tblu`, `tblun`, `tbls` and `tblsn` accept
 byte, word and long sizes with a register pair or a memory operand.
 

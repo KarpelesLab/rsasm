@@ -624,6 +624,25 @@ fn disp_field(cx: &mut AsmCtx<'_>, v: &Value, long: bool, pc: bool) -> Field {
     }
 }
 
+/// CPUs without the full extension word have one displacement field per
+/// addressing mode. GNU accepts :w/:l on an indexed operand but still checks
+/// its signed byte range. A non-indexed :l can use a word if already known.
+fn displacement_width(cx: &mut AsmCtx<'_>, cpu: Cpu, v: &Value, indexed: bool) -> Option<Width> {
+    if !cpu.wide() && matches!(v.width, Some(Width::W | Width::L)) {
+        if indexed {
+            if cx.constant(v.e).is_some() {
+                cx.diags
+                    .warning(v.span, "forcing byte displacement on this CPU");
+            }
+            return None;
+        }
+        if cx.constant(v.e).is_some_and(fits_i16) {
+            return Some(Width::W);
+        }
+    }
+    v.width
+}
+
 fn indexed(
     cx: &mut AsmCtx<'_>,
     base: Base,
@@ -671,7 +690,8 @@ fn indexed(
             // Forms in order of preference, each allowed only if the value
             // fits and the CPU has it. A byte reaching here has no index
             // register, so it is the word `d(An)` already is.
-            let long = match (v.width, constant) {
+            let width = displacement_width(cx, cpu, v, index.is_some());
+            let long = match (width, constant) {
                 (Some(Width::L), _) => true,
                 (Some(Width::W | Width::B), Some(n)) => {
                     if !fits_i16(n) {
@@ -875,6 +895,7 @@ fn pc_relative(
         }]);
     };
 
+    let width = displacement_width(cx, cpu, v, index.is_some());
     if !pc_is_target(cx, v) {
         let n = cx.constant(v.e).unwrap_or(0);
         return match index {
@@ -882,14 +903,14 @@ fn pc_relative(
             // index register there is no brief extension word; see
             // `no_brief_word`.
             Some(ix) if v.width == Some(Width::B) => Some(vec![byte_brief(cx, 0o73, ix, v)]),
-            None if fits_i16(n) && v.width != Some(Width::L) => Some(vec![Alt {
+            None if fits_i16(n) && width != Some(Width::L) => Some(vec![Alt {
                 field: 0o72,
                 ..word_disp(0, n)
             }]),
-            Some(ix) if fits_i8(n) && v.width.is_none() => Some(vec![brief(0o73, ix, n)]),
+            Some(ix) if fits_i8(n) && width.is_none() => Some(vec![brief(0o73, ix, n)]),
             _ => {
                 need_020(cx, cpu, span, "a PC displacement this wide")?;
-                let long = v.width == Some(Width::L) || !fits_i16(n);
+                let long = width == Some(Width::L) || !fits_i16(n);
                 let bd = disp_field(cx, v, long, false);
                 let mut alt = full(index.as_ref(), false, bd, 0, Field::Null);
                 alt.field = 0o73;
@@ -916,7 +937,7 @@ fn pc_relative(
     };
 
     let mut alts = Vec::new();
-    match (index, v.width) {
+    match (index, width) {
         // A byte displacement is the brief extension word's alone, and with an
         // index register that word is already what `d(PC,Xn)` uses; with none,
         // it widens to the word `d(PC)` has; see `no_brief_word`.
