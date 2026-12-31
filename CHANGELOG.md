@@ -7,6 +7,148 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/KarpelesLab/rsasm/compare/v0.2.0...v0.3.0) - 2026-12-31
+
+### Other
+
+- Fix rejected reference cache paths in CI and run actions/cache on Node 24
+- Handle CRLF corpus headers in CodeView and DWARF tests on Windows
+- Defer m68k diagnostics until fallback matching ends and reuse Apollo register names
+- Sort COFF suffixes by cached keys and index long names by symbol and section
+- Check reordered COFF tables in performance runs and use a valid large HEX target
+- Preserve 8080 ORG gaps when substituting boundary operands during fuzzing
+- Check NASM reservation factors separately after branch relaxation
+- Ship the linked Renesas and OMF examples and run checks with the archived CLI
+- Read assembly from stdin and stream binary outputs to stdout with dash paths
+- Resolve MACRO-11 nested source files and unsigned location-counter expressions
+- Parse named bit indices for MCS-51 and SPC700
+- Assemble RISC-V .insn formats and raw instructions up to 176 bits
+- Exercise Intel modulo-word boundaries and enable AMX transpose in GNU comparisons
+- Check MACRO-11 register controls, global references, odd addresses and remark blocks
+- Read AVRASM2 part metadata and check flash, SRAM and EEPROM limits
+- Encode exact DEC floating words, F and D data and FP11 decimals
+- Check implicit MCS-51 code ranges and bit selectors in every expression
+- Expand AVRASM2 function macros, source locations and preprocessor conditions
+- Encode RISC-V guest access, invalidation, control flow, Zimop and scalar Zk instructions
+- Track MACRO-11 program sections, saved contexts and flat image limits
+- Expand MACRO-11 arguments, local symbols, repeats and conditional assembly blocks
+- Prefilter x86 rows by operand width and mode and benchmark symbolic TIMES
+- Implement ASM51 absolute segments with independent RAM and bit counters
+- Pack CC-RL bit sections and link public and external bit operands
+- Support NASM OMF DLL imports and exports by name and ordinal
+- Read DEC MACRO-11 words, local symbols, register expressions and data directives
+- Validate MCS-51 address spaces for declarations, aliases and instruction operands
+- Write Microsoft LINNUM records for OMF and preserve NASM macro call locations
+- Support absolute OMF frames, overlay names and full 4 GiB USE32 segments
+- Handle ASM51 module controls and range-check 8051 register-bank selections
+- Add explicit unaligned SPARC relocations and V9 ELF memory models
+- Assemble CC-RH GP and EP references with relative RH850 fixups
+- Keep non-allocated MIPS GNU attributes out of linked test images
+- Implement Intel 8080 and 8085 macro NUL and 16-bit expression arithmetic
+- Handle vasm Apollo B-address arithmetic, ANDN and TRANSILO with core checks
+- Resolve forward ca65 .sizeof operands from their original lexical scope
+- Resolve Renesas section operators for flat images and linked ELF outputs
+- Track ca65 procedure and scope sizes across segment changes
+- Emit and validate split interrupt vector sections for CC-RL and CC-RX
+- Expose experimental coprocessor ID 6 arithmetic with explicit ApolloFPU selection
+- Expand Apollo integer three-operand shorthand into checked fusion pairs
+- Relax NASM TIMES branches and immediates in runs and repeat reservations and files
+- Select the CC-RX PID register and emit the RX ELF PID flag
+- Validate COFF relocation field widths and operands before folding local expressions
+- Support Apollo core 12898 direct MOVE and MOVEX fields with the NEA option
+- Encode Apollo long multiply/divide with 32-register sources and result pairs
+- Emit RX and RL78 ELF expression stacks for linked selectors and differences
+- Cache x86 and AArch64 mnemonic dispatch while checking operands and features per use
+- Encode Apollo block clears, copies, masked moves and counted moves
+- Support ARM64 COFF section-relative instruction fields and test Windows TLS on all three targets
+- Reuse recently interned instruction and register names after an exact spelling check
+- Select the viable ColdFire quick form for immediate arithmetic on memory
+- Honor m68k operand annotations and narrow-core displacement fields
+- Honor CC-RX operand widths in encoding, layout and ELF relocations
+- Check Arm and Thumb exception tables against live Clang C++ and LLVM assembly
+- Track saved stack pointers, raw opcode groups, PAC and both VFP banks in ARM unwind programs
+- Write 16-bit and 32-bit x86 OMF modules with NASM segments, groups and frame fixups
+- Emit ARM EHABI generic and compact personalities, exception descriptors and PREL31 data
+- Evaluate CC-RX string functions in expressions, byte data and macro repeats
+- Emit CC-RH and CC-RX floating-point data and honor CC-RX section byte order
+- add AVRASM2 source, absolute segments, sparse HEX and current device profiles
+- Assemble half and quad RISC-V floating point, Zfa, BFloat16 and Zfinx forms
+- Select MIPS ISA and extension profiles, restore scoped options and encode release-specific instructions
+- combine same-machine profiles and support GNU switches and diagnostics
+- generate GCC interrupt prologues and exits from handler register use
+- Handle explicit SPARC displacement, PLT and TLS data relocations
+- Encode RISC-V V 1.0, Zve and Zv instructions and validate vector register groups
+- evaluate scaled same-section distances once label offsets settle
+- Check AArch64 register and PSTATE feature requirements for the selected CPU
+- Keep MIPS GNU floating-point tags in sync with module ABI flags and overrides
+- diagnose silicon errata and handle interrupt NOPs per section
+- Emit MIPS TLS_TPREL64 from .tpreldword and document ELF32 linker support
+- Assemble MIPS n32 in both byte orders with ELF32 RELA chains and ABI selection
+- Accept a validated RISC-V ISA or profile directly as the target
+- Benchmark AArch64 scalar and SVE code and RISC-V alongside the existing targets
+- Recognize RISC-V CSR names and aliases and check register use on request
+- Warn about unpredictable AArch64 MOVPRFX pairs after final instruction layout
+- Expand full-width MIPS64 addresses and constants and use n64 register names
+- relax polymorphic branches and MOVX.A with -mQ
+- Encode explicit compressed RISC-V, Zcb, Zclsd, Zcmp, Zcmt and Zcmop forms
+- branch on negative correctly in the long MSP430X bltn expansion
+- Expand MIPS PIC address and call macros after symbol binding
+- Encode RISC-V scalar bit operations, cache controls, atomics and register pairs
+- emit GNU profiling records and relocations in .profiler
+- Encode SME vector arithmetic, array accumulators, MOP4 and TMOP with per-form constraints
+- select cores and TI devices, preserve relocations and support .refsym
+- Select RISC-V ISAs, canonicalize ELF attributes and scope option changes
+- Record macro definitions, removals and nested includes in DWARF 5
+- support large memory models and data region selection
+- Index generated DWARF 5 labels and subprograms in .debug_names
+- Compress ELF debug sections with qld zlib and Zstandard codecs
+- Handle SME2 array groups, MOVAZ, partial clearing and table lookups through LUTI6
+- add MPX and PadLock and preserve distinct address register roles
+- Honor divided syntax for classic ARM conditions and Thumb encodings
+- Generate DWARF64 line tables, units, ranges and debug frames
+- Support consecutive and strided AArch64 vector transfers, SEL and SVE AES2
+- support VMX, SGX, TDX, SVM and SEV-SNP instructions
+- Warn about incomplete IT and VPT blocks in active and suspended sections
+- Emit GNU MIPS compact exception entries, inline LSDA programs and fallback FDEs
+- Encode ARMv8.1-M register clearing and context transfers
+- Scan common decimal literals and UTF-8 identifiers without rescanning
+- add AMX memory, arithmetic and row operations and Xeon Phi register groups
+- Emit runs of integer data directly into the section buffer
+- Honor Thumb-1 rewrites, ARMv8-M Baseline widths and branch relocations
+- Emit fixed-width literal AArch64 and A32 instructions from .inst
+- check VEX and APX map 7 invariants in the table tests
+- encode USER_MSR and map 7 MSR immediates with their APX forms
+- Add CFI frame labels, encoded register values and LLVM address-space and AArch64 rules
+- Check MVE encodings against the binutils ARM testsuite
+- Emit .inst directives in ARM and Thumb instruction order
+- Support ARM and AArch64 register aliases with .req and .unreq
+- honor GNU displacement, direction and immediate pseudo-prefixes
+- Share LLVM extension flags across AArch64 byte and Mach-O comparisons
+- Assemble MVE contiguous, gather, scatter and interleaved memory operations
+- support ZA outer products, tile transfers and SME memory operations
+- Update platform guides for Windows unwind, SafeSEH and CodeView support
+- Compare live Clang CodeView assembly and verify linked PDBs
+- Emit i386 CodeView frame data and postfix unwind programs
+- Support MVE modified immediates and scalar and lane transfers
+- encode predicate counters, indexed selects and SME tile masks
+- Assemble MVE shifts, stride duplicates, complex arithmetic and conversions
+- Encode CodeView inline sites and attribute nested rows to their callers
+- place TLS and split address relocations in the correct ABI fields
+- Encode MVE register arithmetic, reductions, compares and VPT blocks
+- Stream ELF comparisons and distinguish expected diagnostics from tool failures
+- Write CodeView variable definition ranges with gaps and split long spans
+- cover POWER system, cache, synchronization and transactional instructions
+- Support AArch64 paired system instructions, BRBE, GICv5 and ARMv8-R DFB
+- Parse quoted COFF symbols and preserve LLVM symbol and string offsets
+- Derive ARM FP, SIMD, DSP and MVE tags from enabled features and honor CPU defaults
+- implement branches through TAR and check target hints
+- Write ARMv7 and Thumb Mach-O objects with interworking, paired fixups, unwind and literal regions
+- Emit packed and full ARM64 Windows unwind records with epilogues and exception handlers
+- Add ARMv8-M custom datapath core and vector operations and gate coprocessor assignments
+- support decimal floating point and quadword GPR loads and stores
+- assemble MMA, paired AES and Galois-field instructions
+- Encode ARMv8.1-M loops, tail predication, conditional selection and branch future relocations
+
 ## [0.2.0](https://github.com/KarpelesLab/rsasm/compare/v0.1.3...v0.2.0) - 2026-12-30
 
 ### Other
