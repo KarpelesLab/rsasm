@@ -149,6 +149,22 @@ three-operand execution through instruction fusion. For example, write
 `MOVE.L #120,D2` followed by `ADD.L D1,D2` to compute 120 + D1 in D2.
 There is no supported integer BANK prefix for a separate result yet.
 
+### Core 12898 register fields
+
+For the direct E register fields in `MOVE` and `MOVEX` on pages 27 and 40,
+select `-a 68080,nea` or `.arch 68080,nea`. The `nea` option refers to the
+manual’s `<nea>` addressing format. Its `MOVE` encoding is marked as
+unvalidated. The default preserves the older BANK encodings used by
+vasm 2.0f. Moves involving B registers, address register destinations
+and special register transfers keep their original encodings.
+
+```asm
+        .arch 68080,nea
+        move.l  e10,e3
+        movex.w (a1),e3
+        .arch 68080,no-nea
+```
+
 ## Branches and loops
 
 A 68080 short branch can reach an even displacement from −256 through

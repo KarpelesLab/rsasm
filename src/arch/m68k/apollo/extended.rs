@@ -172,12 +172,13 @@ pub(super) fn transfer(
 ) -> Option<Vec<Variant>> {
     let [src, dst] = parts else { return None };
     let size = match size {
-        "b" if op != "moveh" => Sz::B,
+        "b" if !matches!(op, "moveh" | "movex") => Sz::B,
         "" | "w" => Sz::W,
-        "l" if op == "move2" => Sz::L,
+        "l" if matches!(op, "move2" | "movex") => Sz::L,
         _ => return None,
     };
     let code = match op {
+        "movex" => 0x10,
         "moveh" => 0x13,
         "movs" => 0x14,
         "movz" => 0x16,
@@ -191,6 +192,38 @@ pub(super) fn transfer(
     let (bank, ea) = address(cx, cpu, size, addr, allowed)?;
     let ext = data_reg(reg) | dir | bank | code;
     Some(words(0x0e00 | size.bits() << 6, ext, ea))
+}
+
+// Special register moves and MOVEA retain the legacy opcode and BANK.
+// This includes moves between an E register and a B register (PRM pp. 27–28).
+pub(super) fn nea_move_eligible(cx: &AsmCtx<'_>, parts: &[&[Token]]) -> bool {
+    use super::super::reg::{Reg, lookup};
+    let gnu = cx.dialect == crate::lexer::Dialect::Gas;
+    parts.iter().all(|p| {
+        let Some(name) = register_text(cx, p) else {
+            return true;
+        };
+        number(&name, 'b').is_none() && matches!(lookup(&name, gnu), None | Some(Reg::D(_)))
+    })
+}
+
+pub(super) fn nea_move(
+    cx: &mut AsmCtx<'_>,
+    cpu: Cpu,
+    size: Option<char>,
+    parts: &[&[Token]],
+) -> Option<Vec<Variant>> {
+    let [src, dst] = parts else { return None };
+    // Page 27 reserves size 2 for a three-byte move.
+    let (size, base) = match size {
+        Some('b') => (Sz::B, 0x0400),
+        Some('w') | None => (Sz::W, 0x1400),
+        Some('l') => (Sz::L, 0x3400),
+        _ => return None,
+    };
+    let (a, src) = address(cx, cpu, size, src, encode::DATA)?;
+    let (b, dst) = address(cx, cpu, size, dst, encode::DATA_ALT)?;
+    two_addresses(0x0ec0, base | a | (b >> 2), src, dst.alts)
 }
 
 pub(super) enum Block {
@@ -267,9 +300,17 @@ pub(super) fn block(
         float: None,
     };
     let source = Part::low(encode::ea(cx, &src, ctx)?);
+    two_addresses(opcode, ext, source, encode::ea(cx, &dst, ctx)?)
+}
+
+fn two_addresses(
+    opcode: u16,
+    ext: u16,
+    source: Part,
+    dest: Vec<encode::Alt>,
+) -> Option<Vec<Variant>> {
     // The destination mode belongs in the low six bits of word two.
     // Only PC-relative addresses relax, so the writable EA has one form.
-    let dest = encode::ea(cx, &dst, ctx)?;
     let [field] = dest.as_slice() else {
         return None;
     };

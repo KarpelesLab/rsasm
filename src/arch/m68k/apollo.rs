@@ -15,6 +15,9 @@ use crate::arch::{Architecture, AsmCtx, InsnRequest};
 use crate::lexer::{Punct, TokKind, Token};
 use crate::section::Variant;
 
+// Prefer the core 12898 MOVE and MOVEX register fields over BANK.
+pub(super) const NEA: u32 = 1 << 30;
+
 // Both late 68k instruction sets and the 6888x math operations. Use the
 // 68060 control register set for the common MOVEC controls.
 pub(super) static MODEL: table::CpuDef = table::CpuDef {
@@ -593,7 +596,16 @@ pub(super) fn assemble(
                 // The word forms have no extension word for an E register.
                 None
             } else if (scalar_op || ordinary) && has_reg(operands, 'e') {
-                banked(arch, cx, req, operands)
+                if cpu.has(NEA) && !has_reg(operands, 'b') && op == "movex" {
+                    extended::transfer(cx, cpu, op, size, &parts)
+                } else if cpu.has(NEA)
+                    && let Some((Move, size)) = resolved
+                    && extended::nea_move_eligible(cx, &parts)
+                {
+                    extended::nea_move(cx, cpu, size, &parts)
+                } else {
+                    banked(arch, cx, req, operands)
+                }
             } else if (scalar_op || ordinary) && has_reg(operands, 'b') {
                 breg(cx, cpu, op, size, &parts)
             } else if scalar_op {

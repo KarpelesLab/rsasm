@@ -685,3 +685,53 @@ fn apollo_long_products_quotients_and_remainders() {
     }
     errors_dialect("68060", Motorola, " muls.l d1,e0");
 }
+
+#[test]
+fn apollo_nea_move_and_movex_use_the_core_12898_register_fields() {
+    // Pages 27 and 40. Source bank in 9:8 and destination bank in 7:6
+    // for a read. MOVEX from a register to memory reverses direction.
+    for (src, expected) in [
+        (" move.b e0,e8", "0e c0 05 80"),
+        (" move.w e9,e23", "0e c1 16 c7"),
+        (" move.l e10,e3", "0e c2 36 43"),
+        (" move.l (a0)+,e17", "0e d8 34 c1"),
+        (" move.l e1,8(a2)", "0e c1 35 2a 00 08"),
+        (" movex.l d1,e3", "0e 81 30 50"),
+        (" movex.l e10,e3", "0e 82 32 50"),
+        (" movex.w (a1),e3", "0e 51 30 50"),
+        (" movex.l e16,(a3)", "0e 93 08 d0"),
+        // The option leaves classic and B register transfers alone.
+        (" move.l d0,d1", "22 00"),
+        (" move.l e1,a2", "71 04 24 41"),
+        (" move.l e1,b2", "71 04 14 41"),
+    ] {
+        assert_eq!(
+            hex(&text_dialect("68080,nea", Motorola, src)),
+            expected,
+            "{src}"
+        );
+    }
+    assert_eq!(
+        hex(&text_dialect(
+            "68080",
+            Gas,
+            ".arch 68080,nea\nmovel %e10,%e3\n.arch 68080,no-nea\nmovel %e10,%e3"
+        )),
+        "0e c2 36 43 71 09 26 02"
+    );
+    let a = assemble_dialect("68080,nea", Motorola, " move.l #val,e7\n movex.l e16,ext");
+    assert!(!a.diags.has_errors(), "{}", a.diags.render(&a.sm, false));
+    assert_eq!(
+        a.relocs.iter().map(|r| r.offset).collect::<Vec<_>>(),
+        [4, 12]
+    );
+    for src in [
+        " move.b a1,e2",
+        " move.l e24,e0",
+        " movex.b e1,e2",
+        " movex.w e0,#3",
+    ] {
+        errors_dialect("68080,nea", Motorola, src);
+    }
+    assert!(rsasm::arch::lookup("68060,nea").is_none());
+}
