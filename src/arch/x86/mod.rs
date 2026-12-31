@@ -1351,7 +1351,10 @@ fn assemble_inner(
 
     // Stack and branch instructions have a default operand size in every
     // mode, which the rest do not; the rows long mode widened say which.
-    let stack = resolved.defs.iter().any(|d| d.flags & DEF64 != 0);
+    // An explicit AT&T suffix bypasses both the Intel ambiguity
+    // check and default-size selection. Avoid rescanning all rows.
+    let stack = (resolved.opsize.is_none() || syntax == Syntax::Intel)
+        && resolved.defs.iter().any(|d| d.flags & DEF64 != 0);
     // The extending moves always need the source's size, even where the
     // destination leaves only one.
     let extends = matches!(mnemonic, "movzx" | "movsx")
@@ -1937,20 +1940,23 @@ fn resolve_mnemonic(mnemonic: &str, syntax: Syntax) -> Option<Resolved> {
     })
 }
 
-/// True if `def` exists in the current mode and syntax.
-fn available(cx: &AsmCtx<'_>, bits: u8, def: &Def) -> bool {
-    let mode_ok = if bits == 64 {
-        def.flags & NO64 == 0
+/// One mask rejects all rows excluded by mode, syntax or dialect.
+fn excluded_flags(cx: &AsmCtx<'_>, bits: u8) -> u32 {
+    let mode = if bits == 64 { NO64 } else { ONLY64 };
+    let syntax = match cx.state.syntax {
+        Syntax::Att => INTEL_ONLY,
+        Syntax::Intel => ATT_ONLY,
+    };
+    let dialect = if cx.dialect == crate::lexer::Dialect::Nasm {
+        0
     } else {
-        def.flags & ONLY64 == 0
+        insn::NASM_ONLY
     };
-    let syntax_ok = match cx.state.syntax {
-        Syntax::Att => def.flags & INTEL_ONLY == 0,
-        Syntax::Intel => def.flags & ATT_ONLY == 0,
-    };
-    mode_ok
-        && syntax_ok
-        && (def.flags & insn::NASM_ONLY == 0 || cx.dialect == crate::lexer::Dialect::Nasm)
+    mode | syntax | dialect
+}
+
+fn available(cx: &AsmCtx<'_>, bits: u8, def: &Def) -> bool {
+    def.flags & excluded_flags(cx, bits) == 0
 }
 
 /// Every definition that accepts `ops`, in table (preference) order.
@@ -1963,12 +1969,11 @@ fn select<'d>(
     prefixes: Prefixes,
 ) -> Vec<&'d Def> {
     let mut out = Vec::new();
+    let excluded = excluded_flags(cx, bits);
     for def in defs {
-        if def.ops.len() != ops.len() || !available(cx, bits, def) {
-            continue;
-        }
-        if let Some(want) = resolved.opsize
-            && def.opsize != want
+        if resolved.opsize.is_some_and(|want| want != def.opsize)
+            || def.ops.len() != ops.len()
+            || def.flags & excluded != 0
         {
             continue;
         }
@@ -2018,7 +2023,7 @@ fn select<'d>(
     if out.is_empty() && resolved.branch && branch_suffix {
         for def in defs {
             if def.ops.len() == ops.len()
-                && available(cx, bits, def)
+                && def.flags & excluded == 0
                 && matches!(def.ops.first(), Some(Op::Rel(_)))
                 && def
                     .ops
@@ -2033,7 +2038,7 @@ fn select<'d>(
     if out.is_empty() {
         for def in resolved.fallback {
             if def.ops.len() == ops.len()
-                && available(cx, bits, def)
+                && def.flags & excluded == 0
                 && def
                     .ops
                     .iter()
