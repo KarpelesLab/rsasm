@@ -2559,3 +2559,22 @@ fn register_aliases_are_scoped_to_register_lookups() {
     rejects(".unreq x1", &["register alias"]);
     rejects(".unreq lr\n.unreq lr", &["unknown register alias"]);
 }
+
+#[test]
+fn inst_emits_a64_words_and_switches_back_to_code() {
+    let src = ".set nop_code,0xd503201f\n.word 0\n.inst nop_code, 1<<31, -1\n.word 1";
+    check(&[(
+        src,
+        "00 00 00 00 1f 20 03 d5 00 00 00 80 ff ff ff ff 01 00 00 00",
+    )]);
+    let a = assemble_for(ARCH, src);
+    let symbols: Vec<_> = a
+        .mapping_symbols
+        .iter()
+        .map(|m| (m.offset, m.name))
+        .collect();
+    assert_eq!(symbols, [(0, "$d"), (4, "$x"), (16, "$d")]);
+    rejects(".inst symbol", &["constant"]);
+    rejects(".inst 1,", &["expression"]);
+    rejects(".inst.n 0", &["unknown directive"]);
+}

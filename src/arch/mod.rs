@@ -743,6 +743,39 @@ pub struct AsmCtx<'a> {
 }
 
 impl AsmCtx<'_> {
+    /// Fixed-width A32 and A64 instructions use the same .inst syntax
+    /// and little-endian instruction byte order. Thumb also needs to
+    /// recognize narrow instructions and advance IT and VPT state.
+    #[cfg(any(feature = "aarch64", feature = "arm"))]
+    fn arm_inst_words(&mut self, cur: &mut Cursor<'_>) {
+        if cur.at_end() {
+            return;
+        }
+        let mut bytes = Vec::new();
+        loop {
+            let span = cur.peek().span;
+            let Some(expr) = self.expr_parser().parse(cur) else {
+                return;
+            };
+            let Some(value) = self.constant(expr) else {
+                self.error(span, ".inst requires a constant expression");
+                return;
+            };
+            if !(-0x1_0000_0000..=0xffff_ffff).contains(&value) {
+                self.diags
+                    .warning(span, ".inst truncates the instruction to 32 bits");
+            }
+            bytes.extend_from_slice(&(value as u32).to_le_bytes());
+            if cur.eat_punct(crate::lexer::Punct::Comma).is_none() {
+                break;
+            }
+        }
+        self.requests.push(Request::Emit {
+            bytes: Variant::new(bytes),
+            code: true,
+        });
+    }
+
     /// Places `value` in the current section's literal pool and returns an
     /// expression for the address of its entry.
     ///

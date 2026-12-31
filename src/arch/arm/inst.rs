@@ -10,8 +10,11 @@ pub(super) fn emit(cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -> Opt
     if cur.at_end() {
         return Some(());
     }
-    let thumb = cx.state.bits == THUMB_BITS;
-    if !thumb && name != ".inst" {
+    if cx.state.bits != THUMB_BITS {
+        if name == ".inst" {
+            cx.arm_inst_words(cur);
+            return Some(());
+        }
         cx.error(
             cur.peek().span,
             "instruction width suffixes require Thumb mode",
@@ -29,9 +32,7 @@ pub(super) fn emit(cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -> Opt
         // GNU as treats the low 32 bits as an opcode. A Thumb-2
         // instruction starts with 11101, 11110 or 11111.
         let word = value as u32;
-        if !thumb {
-            bytes.extend(word.to_le_bytes());
-        } else if name == ".inst.n" || (name == ".inst" && word < 0xe800) {
+        if name == ".inst.n" || (name == ".inst" && word < 0xe800) {
             let Ok(halfword) = u16::try_from(word) else {
                 cx.error(span, ".inst.n expects a 16-bit instruction");
                 return None;

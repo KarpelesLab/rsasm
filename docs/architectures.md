@@ -425,11 +425,11 @@ The following conventions matter when comparing object files.
   vasm writes both correctly, from a C `double`, and so does rsasm. The m68k
   backend follows GNU as otherwise.
 
-## Literal ARM and Thumb instructions
+## Literal ARM, Thumb and AArch64 instructions
 
 Use `.inst` for the encoding of an instruction. It accepts one or more
 comma-separated constants and switches ELF mapping symbols back to code.
-In ARM mode each constant emits one 32-bit word. In Thumb mode `.inst`
+In ARM and AArch64 modes each constant emits one 32-bit word. In Thumb mode `.inst`
 infers the size from the opcode. Use `.inst.n` for a 16-bit encoding and
 `.inst.w` for a 32-bit encoding when the size would be ambiguous.
 

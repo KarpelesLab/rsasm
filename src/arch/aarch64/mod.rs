@@ -422,6 +422,10 @@ impl Architecture for AArch64 {
         cur: &mut crate::cursor::Cursor<'_>,
     ) -> bool {
         let mark = match name {
+            ".inst" => {
+                cx.arm_inst_words(cur);
+                return true;
+            }
             ".ltorg" | ".pool" => {
                 cx.requests.push(crate::arch::Request::FlushLiterals);
                 return true;

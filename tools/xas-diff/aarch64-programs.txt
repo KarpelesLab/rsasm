@@ -315,3 +315,7 @@ bottom:
 === the nXS barriers on an ARMv8.7-A
 	.arch	armv8.7-a
 	dsb	ishnxs
+=== Literal encodings after data
+.word 0
+.inst 0xd503201f, 1 << 31, -1
+.word 1
