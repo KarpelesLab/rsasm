@@ -186,6 +186,7 @@ pub(crate) fn lookup(dialect: Dialect, word: &str) -> Option<Alias> {
         | Dialect::CcRl
         | Dialect::CcRh
         | Dialect::CcRx
+        | Dialect::AvrAsm2
         | Dialect::EightBit => None,
     }
 }

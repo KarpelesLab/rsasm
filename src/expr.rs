@@ -35,6 +35,9 @@ pub enum UnOp {
     /// CC-RH `HIGHW1`: bits 16 to 31 plus bit 15, the high half that pairs
     /// with a sign-extended `LOWW`.
     HighW1,
+    /// AVRASM2 integer functions.
+    Abs,
+    Log2,
 }
 
 impl UnOp {
@@ -50,6 +53,8 @@ impl UnOp {
             UnOp::HighW => "HIGHW",
             UnOp::LowW => "LOWW",
             UnOp::HighW1 => "HIGHW1",
+            UnOp::Abs => "ABS",
+            UnOp::Log2 => "LOG2",
         }
     }
 }
@@ -358,6 +363,11 @@ pub fn eval(arena: &ExprArena, r: ExprRef, cx: &mut dyn EvalCtx) -> Result<Value
             };
             Ok(Value::abs(match op {
                 UnOp::Neg => a.wrapping_neg(),
+                UnOp::Abs => a.wrapping_abs(),
+                UnOp::Log2 => i64::from(
+                    a.checked_ilog2()
+                        .ok_or_else(|| EvalError::new(span, "LOG2 expects a positive integer"))?,
+                ),
                 UnOp::Not => !a,
                 UnOp::LogicalNot => (a == 0) as i64,
                 UnOp::Plus => a,
@@ -1149,6 +1159,15 @@ impl<'a> ExprParser<'a> {
                     return None;
                 }
                 Some(self.arena.alloc(ExprKind::Sym(n), tok.span))
+            }
+            #[cfg(feature = "avr")]
+            TokKind::Ident(n)
+                if self.dialect == Dialect::AvrAsm2 && cur.nth(1).is_punct(Punct::LParen) =>
+            {
+                cur.advance();
+                let inner = self.parse_prefix(cur)?;
+                let span = tok.span.to(self.arena.span(inner));
+                crate::arch::avr::asm2::function(self, n, inner, span)
             }
             // ca65's function spellings of the byte selectors.
             TokKind::Ident(n)

@@ -485,6 +485,8 @@ pub struct Assembler {
     #[doc(hidden)]
     pub interner: Interner,
     pub(crate) pool: LitPool,
+    #[cfg(feature = "avr")]
+    pub(crate) avrasm: crate::arch::avr::asm2::State,
     /// Not API.
     #[doc(hidden)]
     pub diags: DiagBag,
@@ -702,6 +704,8 @@ impl Assembler {
             here_sym: None,
             stmt_labels: Vec::new(),
             ca65_labels: dialect::ca65::Labels::default(),
+            #[cfg(feature = "avr")]
+            avrasm: crate::arch::avr::asm2::State::default(),
             cond: Vec::new(),
             include_depth: 0,
             macros: HashMap::new(),
@@ -776,6 +780,14 @@ impl Assembler {
                 asm.sections[0].align = 16;
             }
             asm.nasm_prelude();
+        }
+        if asm.options.dialect == Dialect::AvrAsm2 {
+            if asm.arch.elf_machine() != 83 || !cfg!(feature = "avr") {
+                asm.diags
+                    .error(Span::DUMMY, "AVRASM2 requires the AVR backend");
+            }
+            #[cfg(feature = "avr")]
+            asm.avrasm_init();
         }
         asm.arch_prelude();
         asm
@@ -1046,6 +1058,12 @@ impl Assembler {
         let flags = self.arch.label_flags(&mut self.arch_state, name, in_code);
         let sym = self.symbols.get_mut(id);
         sym.value = SymbolValue::Label { section, frag };
+        #[cfg(feature = "avr")]
+        if self.options.dialect == Dialect::AvrAsm2 {
+            // AVRASM2 labels are absolute and expressed in the current
+            // segment's own address units. This also covers macro calls.
+            sym.value = SymbolValue::Expr(self.exprs.int(self.avrasm.pc(), span));
+        }
         sym.def_span = span;
         sym.target_flags = flags;
         self.symbols.mark_defined(id);
@@ -1643,6 +1661,16 @@ impl Assembler {
         }
         let def = self.macros[&mnemonic].clone();
         let args = self.arg_text(stmt);
+        #[cfg(feature = "avr")]
+        if self.options.dialect == Dialect::AvrAsm2 {
+            if let Some(text) =
+                crate::arch::avr::asm2::expand_macro(&def.body, &args, span, &mut self.diags)
+            {
+                let name = self.interner.get(def.name).to_string();
+                self.expand(&format!("macro {name}"), text, span, None);
+            }
+            return true;
+        }
         let Some(bindings) = self.bind_macro_args(&def, &args, span) else {
             return true;
         };
@@ -2019,6 +2047,11 @@ impl Assembler {
     }
 
     fn process(&mut self, stmt: &Statement) {
+        #[cfg(feature = "avr")]
+        if self.options.dialect == Dialect::AvrAsm2 {
+            self.avrasm_process(stmt);
+            return;
+        }
         // While a conditional is false, only the directives that can end it
         // are looked at.
         if !self.cond_active() {

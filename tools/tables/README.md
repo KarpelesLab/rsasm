@@ -200,3 +200,16 @@ the backend tries it, on every line assembled so far.
 - `aarch64.py` sweeps, fits, checks and writes the table and corpora.
 - `aarch64-probe.py` fits one line and prints what it measured, for looking
   into a form.
+
+## AVR device profiles
+
+`avr.py` reads [GCC 16.1's AVR device metadata](https://github.com/gcc-mirror/gcc/blob/releases/gcc-16.1.0/gcc/config/avr/avr-mcus.def).
+It derives SRAM starts and flash capacity for AVRASM2, and extends the
+GNU as name table with additional devices. The original GNU as profiles
+take precedence for names present in both sources.
+
+```sh
+python3 tools/tables/avr.py /path/to/gcc/config/avr/avr-mcus.def --check
+```
+
+Omit `--check` to update `src/arch/avr/isa/devices.rs`.

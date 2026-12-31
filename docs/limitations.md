@@ -116,7 +116,9 @@ and the relevant format guide before using compiler-generated input.
 - In the Z80 GNU dialect, use `.byte`, `.word` and `.space`. The 8-bit dialect
   also accepts `db`, `dw` and `ds`.
 
-- [AVR](avr.md) lacks Atmel’s AVRASM2 syntax.
+- The [AVRASM2 subset](avr.md#avrasm2) lacks floating-point expressions,
+  function-like preprocessor macros, overlapping origin ranges and AT94K
+  memory partition selection. Listing directives and `#pragma` have no effect.
 
 ## Unwind data and linking
 

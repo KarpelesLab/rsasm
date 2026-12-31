@@ -209,11 +209,12 @@ fn operand(
             Some(mask)
         }
         b'h' => {
-            enc.field(0, operand::expr(cx, op)?, reloc::call());
+            let dest = target(cx, op, false)?;
+            enc.field(0, dest, reloc::call());
             Some(0)
         }
         b'L' => {
-            let x = operand::expr(cx, op)?;
+            let x = target(cx, op, true)?;
             let wraps = cx.state.features & super::option::NO_WRAP == 0
                 && match cx.constant(x.e) {
                     Some(_) => mcu.isa & ISA_MEGA == 0,
@@ -223,7 +224,8 @@ fn operand(
             Some(0)
         }
         b'l' => {
-            enc.field(0, operand::expr(cx, op)?, reloc::rel7());
+            let dest = target(cx, op, true)?;
+            enc.field(0, dest, reloc::rel7());
             Some(0)
         }
         b'i' => {
@@ -261,4 +263,25 @@ fn operand(
         }
         _ => unreachable!("constraint `{}` in the opcode table", c as char),
     }
+}
+
+/// GNU target operands are byte addresses. AVRASM2 targets are absolute
+/// program words, including labels and `PC`. A numeric PC-relative target
+/// is measured by the core from the start of the output section.
+fn target(cx: &mut AsmCtx<'_>, op: Operand<'_>, relative: bool) -> Option<Expr> {
+    use crate::expr::{BinOp, ExprKind};
+    let mut x = operand::expr(cx, op)?;
+    if cx.dialect == crate::lexer::Dialect::AvrAsm2 {
+        let two = cx.exprs.int(2, x.span);
+        x.e = cx
+            .exprs
+            .alloc(ExprKind::Binary(BinOp::Mul, x.e, two), x.span);
+        if relative && let Some(origin) = cx.sections[cx.section.0 as usize].origin {
+            let base = cx.exprs.int(origin, x.span);
+            x.e = cx
+                .exprs
+                .alloc(ExprKind::Binary(BinOp::Sub, x.e, base), x.span);
+        }
+    }
+    Some(x)
 }

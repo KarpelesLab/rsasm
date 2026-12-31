@@ -54,6 +54,9 @@ pub enum Dialect {
     /// `ORG` to say where the code is loaded. See the crate's `dialect`
     /// module for how the references differ and which one each rule follows.
     EightBit,
+    /// Microchip AVR Assembler (AVRASM2), with word-addressed program
+    /// memory and byte-addressed SRAM and EEPROM.
+    AvrAsm2,
 }
 
 impl Dialect {
@@ -61,6 +64,7 @@ impl Dialect {
         Some(match name.to_ascii_lowercase().as_str() {
             "gas" | "gnu" | "att" => Dialect::Gas,
             "nasm" => Dialect::Nasm,
+            "avrasm" | "avrasm2" => Dialect::AvrAsm2,
             "motorola" | "mot" | "vasm" | "devpac" | "mri" => Dialect::Motorola,
             "renesas" | "ca78k0" | "nec" => Dialect::Renesas,
             "ccrl" | "cc-rl" => Dialect::CcRl,
@@ -211,6 +215,16 @@ pub struct LexConfig {
 impl LexConfig {
     pub fn for_dialect(d: Dialect) -> LexConfig {
         match d {
+            Dialect::AvrAsm2 => LexConfig {
+                dialect: d,
+                line_comment: vec![";", "//"],
+                stmt_sep: vec![],
+                local_label_refs: false,
+                octal_leading_zero: false,
+                number_prefixes: vec![('$', 16)],
+                dollar_in_idents: false,
+                ..LexConfig::for_dialect(Dialect::Gas)
+            },
             Dialect::Gas => LexConfig {
                 dialect: d,
                 line_comment: vec!["#", "//"],

@@ -77,7 +77,8 @@ options:
   -s, --syntax <s>   initial operand syntax: att (default) or intel
   -d, --dialect <d>  source dialect: gas, nasm, motorola, renesas (CA78K0),
                      ccrl (Renesas CC-RL), ccrh (Renesas CC-RH),
-                     ccrx (Renesas CC-RX) or 8bit (e.g. 6502, Z80, 6809)
+                     ccrx (Renesas CC-RX), avrasm2 (Microchip AVR)
+                     or 8bit (e.g. 6502, Z80, 6809)
                      (default: the architecture's usual one)
       --march=<name> select the instruction set on targets with CPU profiles
                      (e.g. armv4t, armv9.5-a+sve2+nolse, 68040 or booke).

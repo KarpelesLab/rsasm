@@ -66,6 +66,7 @@
 //!   folds there too — rsasm writes the number the linker would start from
 //!   without the relocation.
 
+pub mod asm2;
 pub mod encode;
 pub mod insn;
 pub mod isa;

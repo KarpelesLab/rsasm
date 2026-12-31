@@ -139,6 +139,17 @@ impl Assembler {
         if self.options.dialect == crate::lexer::Dialect::Nasm {
             self.nasm_report_undefined();
         }
+        // AVRASM2 absolute labels must resolve even in an ELF container.
+        if self.options.dialect == crate::lexer::Dialect::AvrAsm2 && !self.diags.has_errors() {
+            for (_, sym) in self.symbols.iter() {
+                if sym.used && !sym.is_defined() {
+                    self.diags.error(
+                        sym.first_use,
+                        format!("undefined AVRASM2 symbol `{}`", self.interner.get(sym.name)),
+                    );
+                }
+            }
+        }
         self.materialize();
         !self.diags.has_errors()
     }

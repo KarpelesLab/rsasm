@@ -53,7 +53,7 @@ pub struct Expr {
 /// The register a name stands for, without any of the per-constraint range
 /// checks: `r0`-`r31`, the halves `xl`-`zh`, and, where `wide` (the `movw`
 /// and `adiw` constraints), the pair names `x`, `y` and `z`.
-fn register_name(name: &str, wide: bool) -> Option<u16> {
+pub(super) fn register_name(name: &str, wide: bool) -> Option<u16> {
     let b = name.as_bytes();
     match b {
         [b'r', d] if d.is_ascii_digit() => Some((d - b'0') as u16),

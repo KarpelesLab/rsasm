@@ -1,11 +1,13 @@
 //! Which AVR core a file is for: the instruction-set bits, and the `-mmcu`
 //! names that select a set of them.
 //!
-//! Both tables come from `include/opcode/avr.h` and `gas/config/tc-avr.c` of
-//! binutils 2.47, transcribed rather than reconstructed. The AVR family is
-//! not one instruction set but a couple of dozen overlapping ones, and which
-//! instructions a device has is a property of that device, so there is
-//! nowhere else to get it from.
+//! The base tables come from `include/opcode/avr.h` and `gas/config/tc-avr.c`
+//! of binutils 2.47. GCC's device metadata supplies additional profiles and
+//! addresses for the AVRASM2 dialect. Devices in one machine family can
+//! differ in their supported instructions.
+
+mod devices;
+pub use devices::memory;
 
 /// A set of instruction-set feature bits, as `include/opcode/avr.h` numbers
 /// them. The names below are that header's.
@@ -110,13 +112,14 @@ pub struct Mcu {
 /// Looks up an MCU name, case-insensitively as `md_parse_option` does.
 pub fn lookup(name: &str) -> Option<Mcu> {
     MCUS.iter()
+        .chain(devices::EXTRA)
         .find(|(n, _, _)| n.eq_ignore_ascii_case(name))
         .map(|&(name, isa, mach)| Mcu { name, isa, mach })
 }
 
 /// The architecture family names, which are what `--list-arch` shows and
 /// what source normally writes. Every device name in [`MCUS`] is accepted as
-/// well, but there are 270 of them and listing them all would say nothing.
+/// well, along with newer device names from the GCC AVR device metadata.
 pub const FAMILIES: &[&str] = &[
     "avr",
     "avr1",

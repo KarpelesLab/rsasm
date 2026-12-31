@@ -2094,3 +2094,201 @@ fn no_link_relax_changes_flags_local_targets_and_property_records() {
     );
     assert_eq!(asm.relocs[0].addend, 0);
 }
+
+mod avrasm2 {
+    // Absolute addresses from the Microchip AVR Assembler manual, chapters
+    // 3, 5 and 7. AVRA 1.4.2 independently verifies the common syntax.
+    use super::*;
+    use rsasm::assembler::{Assembler, Options};
+    use rsasm::lexer::Dialect;
+    use rsasm::output::{self, Format};
+
+    fn assemble(src: &str, format: Format) -> Assembler {
+        let opts = Options::new()
+            .with_format(format)
+            .with_dialect(Dialect::AvrAsm2);
+        let mut asm = Assembler::new(arch::lookup("avr").unwrap(), opts);
+        asm.assemble_str("test.asm", src);
+        asm.finish();
+        asm
+    }
+
+    fn image(src: &str) -> Vec<u8> {
+        let asm = assemble(src, Format::Binary);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        output::raw::build(&asm).unwrap()
+    }
+
+    #[test]
+    fn separate_memory_spaces_and_word_addresses() {
+        let src = "
+.device ATmega328P
+.dseg
+A: .byte 10
+B: .byte 4
+.eseg
+.org 2
+foo: .db $12
+.byte 3
+bar: .dw 2
+.cseg
+.org $100
+start:
+    rjmp end
+    ldi r16,low(a)
+    ldi r17,high(b)
+    ldi r18,high(end)
+    jmp start
+    rjmp pc
+end: nop
+.dw a,b,start,end,foo,bar
+";
+        assert_eq!(
+            hex(&image(src)),
+            "06 c0 00 e0 11 e0 21 e0 0c 94 00 01 ff cf 00 00 00 01 0a 01 00 01 07 01 02 00 06 00"
+        );
+        let asm = assemble(src, Format::IntelHex);
+        assert!(asm.diags.is_empty(), "{}", asm.diags.render(&asm.sm, false));
+        assert_eq!(output::ihex::build(&asm).unwrap(),b":1002000006C000E011E021E00C940001FFCF0000E7\n:0C02100000010A010001070102000600C5\n:02000004008179\n:0100020012EB\n:020006000200F6\n:00000001FF\n");
+        let asm = assemble(src, Format::Elf);
+        assert!(asm.diags.is_empty(), "{}", asm.diags.render(&asm.sm, false));
+        assert!(asm.relocs.is_empty());
+        assert_eq!(output::elf::build(&asm).unwrap()[0x24], 5);
+        assert_eq!(section(&asm, ".eeprom"), [0, 0, 0x12, 0, 0, 0, 2, 0]);
+        assert_eq!(&section(&asm, ".text")[0x200..], image(src));
+    }
+
+    #[test]
+    fn macros_aliases_and_per_item_location_counters() {
+        let src = r#"
+.device ATmega328P
+.macro Fill
+    ldi @0,low(@1) ; @9 is in a comment
+.endmacro
+.def temp = r16
+.equ Value = $42
+.set c = 7
+.dseg
+buffer: .byte 32
+bytes: .byte 3
+.cseg
+.org 0
+rjmp reset
+nop
+.org $10
+reset: Fill Temp, value
+    ldi r17,low(table*2)
+    ldi r18,high(table*2)
+    ldi r19,low(buffer)
+    ldi r20,high(bytes)
+    sts bytes, r20
+    out 5,temp
+    rjmp PC
+    rjmp reset
+table: .db "abc"
+    .db 1,2,3
+    .dw table,reset,pc
+    .dw c
+.set c=c+1
+    .dw c
+.undef temp
+"#;
+        // AVRA's HEX records, without the redundant segment-0 record.
+        let asm = assemble(src, Format::IntelHex);
+        assert!(asm.diags.is_empty(), "{}", asm.diags.render(&asm.sm, false));
+        assert_eq!(output::ihex::build(&asm).unwrap(),b":040000000FC000002D\n:1000200002E414E320E030E041E04093200105B910\n:10003000FFCFF6CF61626300010203001A001000D7\n:060040002000070008008B\n:00000001FF\n");
+    }
+
+    #[test]
+    fn conditional_headers_integer_functions_and_register_definitions() {
+        let src = r#"
+.device ATmega328P
+#ifndef GUARD
+#define GUARD
+#define PREDEF 4
+#define DEST r24
+.def foo = DEST
+.if defined(foo) && defined PREDEF
+    ldi FoO, pREDef // names ignore case
+.else
+    .error "expected PREDEF"
+.endif
+#ifdef foo
+    inc foo
+#endif
+.undef foo
+#if defined(foo)
+    .error "foo"
+#elif PREDEF == 4
+    nop
+#endif
+#undef PREDEF
+.ifdef PREDEF
+  .error "undef"
+.endif
+#endif
+.dw LOW($12345678), HIGH($12345678), BYTE2($12345678), BYTE3($12345678), BYTE4($12345678)
+.dw LWRD($12345678), HWRD($12345678), PAGE($12345678)
+.dw EXP2(4), LOG2(65), ABS(-23), STRLEN("Hi!")
+.dd $87654321
+.dq $1122334455667788
+"#;
+        assert_eq!(
+            hex(&image(src)),
+            "84 e0 83 95 00 00 78 00 56 00 56 00 34 00 12 00 78 56 34 12 34 00 10 00 06 00 17 00 03 00 21 43 65 87 88 77 66 55 44 33 22 11"
+        );
+    }
+
+    #[test]
+    fn device_profiles_supply_sram_and_instruction_limits() {
+        for (part, sram, machine) in [
+            ("ATtiny104", 0x40u16, 100),
+            ("ATtiny85", 0x60, 25),
+            ("ATmega324PB", 0x100, 5),
+            ("ATmega2560", 0x200, 6),
+            ("ATmega4809", 0x2800, 103),
+            ("ATtiny202", 0x3f80, 103),
+            ("AVR64DA28", 0x6000, 102),
+            ("AVR128DA64", 0x4000, 104),
+        ] {
+            let src = format!(".device {part}\n.dseg\nbuf: .byte 1\n.cseg\n.dw buf");
+            assert_eq!(image(&src), sram.to_le_bytes(), "{part}");
+            let asm = assemble(&src, Format::Elf);
+            assert_eq!(output::elf::build(&asm).unwrap()[0x24], machine);
+        }
+        refused("attiny202", "call 0", "not available");
+        refused("atmega4809", "des 1", "not available");
+        refused("atmega4809", "elpm", "not available");
+        assert_eq!(hex(&text_for("avr128da64", "elpm")), "d8 95");
+    }
+
+    #[test]
+    fn invalid_sources_are_diagnosed() {
+        for src in [
+            ".device unknown",
+            ".dseg\nnop",
+            ".eseg\nrjmp 3",
+            ".dseg\n.db 1",
+            ".byte 2",
+            ".dseg\n.byte -1",
+            ".def foo=r32",
+            ".device attiny104\n.def temp=r12",
+            ".def temp=r18\n.undef temp\ninc temp",
+            ".equ a=2\n.equ a=3",
+            ".cseg\n.org -1",
+            ".cseg\nnop\n.org 0",
+            ".device attiny85\n.org $1000\nnop",
+            ".db log2(0)",
+            ".dw undefined",
+            ".macro example\nldi @0,@1\n.endm\nexample r16",
+            "#define A A\n.dw A",
+        ] {
+            let asm = assemble(src, Format::Elf);
+            assert!(asm.diags.has_errors(), "{src}");
+        }
+    }
+}

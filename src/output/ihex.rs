@@ -21,15 +21,73 @@ const RECORD: usize = 16;
 
 /// Builds the Intel HEX text of the flat image.
 pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
+    #[cfg(feature = "avr")]
+    if asm.options.dialect == crate::lexer::Dialect::AvrAsm2 && !asm.options.relocatable {
+        return avrasm(asm);
+    }
     let image = super::raw::build_image(asm, Some(1 << 32))?;
     let start = super::raw::image_start(asm);
     encode(start, &image)
+}
+
+/// AVRASM2 uses separate address spaces. Keep unprogrammed ranges absent
+/// and use the AVR ELF toolchain's EEPROM base so flash and EEPROM can
+/// coexist in one Intel HEX file.
+#[cfg(feature = "avr")]
+fn avrasm(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
+    let mut out = Vec::new();
+    let mut window = 0;
+    for (name, base) in [(".text", 0), (".eeprom", 0x810000)] {
+        let Some(section) = asm
+            .sections
+            .iter()
+            .find(|s| asm.interner.get(s.name) == name)
+        else {
+            continue;
+        };
+        let start = section
+            .origin
+            .unwrap_or(0)
+            .checked_add(base)
+            .ok_or_else(|| OutputError::Unsupported("Intel HEX address overflow".into()))?;
+        let image = asm.section_bytes(section.id);
+        let mut at = 0usize;
+        for frag in &section.frags {
+            if matches!(
+                frag.kind,
+                crate::section::FragKind::Org { .. } | crate::section::FragKind::Fill { .. }
+            ) {
+                let next = frag.offset as usize;
+                if next > at {
+                    encode_range(&mut out, &mut window, start + at as u64, &image[at..next])?;
+                }
+                at = next + frag.size() as usize;
+            }
+        }
+        if at < image.len() {
+            encode_range(&mut out, &mut window, start + at as u64, &image[at..])?;
+        }
+    }
+    record(&mut out, 0, 0x01, &[]);
+    Ok(out)
 }
 
 /// The Intel HEX records for `image` loaded at `start`.
 /// Not API.
 #[doc(hidden)]
 pub fn encode(start: u64, image: &[u8]) -> Result<Vec<u8>, OutputError> {
+    let mut out = Vec::new();
+    encode_range(&mut out, &mut 0, start, image)?;
+    record(&mut out, 0, 0x01, &[]);
+    Ok(out)
+}
+
+fn encode_range(
+    out: &mut Vec<u8>,
+    base: &mut u64,
+    start: u64,
+    image: &[u8],
+) -> Result<(), OutputError> {
     let end = start
         .checked_add(image.len() as u64)
         .ok_or_else(|| OutputError::Unsupported("Intel HEX address overflow".into()))?;
@@ -45,43 +103,35 @@ pub fn encode(start: u64, image: &[u8]) -> Result<Vec<u8>, OutputError> {
     let records = image.len() as u64 / RECORD as u64 + 2;
     let bound = 2 * image.len() as u64 + 12 * (records + 1) + 16 * (crossings + 2);
     let too_large = || OutputError::Unsupported("Intel HEX output too large".into());
-    let mut out = Vec::new();
     out.try_reserve_exact(usize::try_from(bound).map_err(|_| too_large())?)
         .map_err(|_| too_large())?;
     // The base the extended address records have set, and whether the last
     // one was a segment record, which a linear one has to cancel.
-    let mut base = 0u64;
-    let mut segment = false;
+    let mut segment = *base != 0 && *base < 1 << 20;
     let mut addr = start;
     let mut rest = image;
     while !rest.is_empty() {
         let window = addr & !0xffff;
-        if window != base {
+        if window != *base {
             if addr < 1 << 20 {
-                record(&mut out, 0, 0x02, &[(window >> 12) as u8, 0]);
+                record(out, 0, 0x02, &[(window >> 12) as u8, 0]);
                 segment = window != 0;
             } else {
                 if segment {
-                    record(&mut out, 0, 0x02, &[0, 0]);
+                    record(out, 0, 0x02, &[0, 0]);
                     segment = false;
                 }
-                record(
-                    &mut out,
-                    0,
-                    0x04,
-                    &[(window >> 24) as u8, (window >> 16) as u8],
-                );
+                record(out, 0, 0x04, &[(window >> 24) as u8, (window >> 16) as u8]);
             }
-            base = window;
+            *base = window;
         }
         let room = (window + 0x10000 - addr) as usize;
         let n = rest.len().min(RECORD).min(room);
-        record(&mut out, (addr & 0xffff) as u16, 0x00, &rest[..n]);
+        record(out, (addr & 0xffff) as u16, 0x00, &rest[..n]);
         rest = &rest[n..];
         addr += n as u64;
     }
-    record(&mut out, 0, 0x01, &[]);
-    Ok(out)
+    Ok(())
 }
 
 /// Appends one record: `:`, the byte count, the 16-bit address, the type,

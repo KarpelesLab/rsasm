@@ -77,3 +77,89 @@ accounts for implicit uses such as a multiply or a call. Other registers
 must be preserved by the handler. An explicit write to SREG via `out` or a
 store is indistinguishable from ordinary I/O during this scan. Save SREG
 explicitly when writing a handler that relies on such operations.
+
+## AVRASM2
+
+Select Microchip's assembler syntax with `-d avrasm2` (alias `avrasm`).
+The command line chooses `avr` when no target is given. A `.device` directive
+or `-a` selects the chip. Use `-I` to add the directory containing your
+device's definition file.
+
+```sh
+rsasm -d avrasm2 -I include -f ihex -o blink.hex blink.asm
+```
+
+```asm
+.device ATmega328P
+.def temp = r16
+.equ count = 8
+
+.dseg
+buffer: .byte count
+
+.cseg
+.org 0
+    rjmp reset
+.org $10
+reset:
+    ldi temp, low(buffer)
+    ldi r17, high(buffer)
+    ldi ZL, low(2 * text)
+    ldi ZH, high(2 * text)
+    rjmp PC
+text: .db "ready", 0
+```
+
+### Address units and files
+
+| Segment | Address unit | Contents |
+| --- | --- | --- |
+| `.cseg` | 16-bit program words | Instructions and initialized data |
+| `.dseg` | SRAM bytes | `.byte n` reservations |
+| `.eseg` | EEPROM bytes | Initialized data and `.byte n` reservations |
+
+Each segment has its own counter. `.org` sets that counter, and `PC` reads
+it. Code and EEPROM start at zero. SRAM starts at the address in the
+device's `SRAM_START` constant or the selected chip's memory map. Locations
+in the code segment include both labels and branch destinations in words.
+Use `2 * label` for a flash byte address such as an `lpm` pointer.
+`rjmp PC` jumps to itself.
+
+- `-f ihex` leaves gaps and reservations unprogrammed. A combined file places
+  EEPROM at the AVR ELF toolchain's address `0x810000`, separate from flash.
+  Check that your programmer accepts this convention.
+- `-f bin` gives a contiguous flash image when flash and EEPROM are both
+  present. Gaps between code ranges are zero-filled.
+- ELF contains absolute assembler symbols. The code, SRAM and EEPROM
+  sections are `.text`, `.bss` and `.eeprom`. All names must resolve during
+  assembly. Linker relaxation is disabled to preserve absolute addresses.
+
+### Source forms
+
+- Names ignore ASCII case. Strings retain it. Use `;`, `//` or `/* ... */`
+  for comments. Integer literals include `$2a`, `0x2a`, `0b101010` and `42`.
+- `.equ name = value` defines a constant. `.set name = value` permits
+  reassignment. `.def name = r16` defines a register alias and `.undef name`
+  removes it.
+- `.db`, `.dw`, `.dd` and `.dq` emit one, two, four and eight bytes per
+  value, least significant byte first. `.db` accepts strings. In code, each
+  odd-length `.db` ends with its own zero padding byte.
+- Integer functions include `LOW`, `HIGH`, `BYTE2`, `BYTE3`, `BYTE4`, `LWRD`,
+  `HWRD`, `PAGE`, `EXP2`, `LOG2`, `ABS`, `DEFINED` and `STRLEN`.
+- `.macro name` through `.endmacro` or `.endm` defines a macro with
+  `@0` through `@9` positional arguments. Conditions include `.if`, `.ifdef`,
+  `.ifndef`, `.elif`, `.else` and `.endif`. Common header guards,
+  `#include`, object-like `#define` in operands and `#undef` work as well.
+- Use `.message`, `.warning` and `.error` with a quoted message.
+
+The implementation follows chapters 3, 5 and 7 of the
+[Microchip AVR Assembler manual](https://onlinedocs.microchip.com/oxy/GUID-E06F3258-483F-4A7B-B1F8-69933E029363-en-US-2/GUID-07212E91-A6EC-488C-9580-F8ECB5B2D350.html).
+The [AVRA assembler](https://github.com/Ro5bert/avra) provides an
+independent check of common source forms. The assembler accepts the device
+names known to GNU as 2.47 and an additional 146 from GCC 16.1. See
+[device table generation](../tools/tables/README.md) for the source.
+
+The dialect is a subset. Floating-point expressions, function-like
+preprocessor macros, overlapping origin ranges and the AT94K configurable
+memory partition are unsupported. Listing directives and `#pragma` are
+accepted without generating listings or changing the device configuration.
