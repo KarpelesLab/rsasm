@@ -36,6 +36,20 @@ const PSEUDO: &[&str] = &[
     "resy", "resz", "incbin", "equ", "times",
 ];
 
+fn reserve_width(name: &str) -> Option<u64> {
+    Some(match name {
+        "resb" => 1,
+        "resw" => 2,
+        "resd" => 4,
+        "resq" => 8,
+        "rest" => 10,
+        "reso" => 16,
+        "resy" => 32,
+        "resz" => 64,
+        _ => return None,
+    })
+}
+
 fn data_width(name: &str) -> Option<u8> {
     Some(match name {
         "db" => 1,
@@ -332,16 +346,12 @@ impl Assembler {
             self.nasm_data(width, &toks[1..], span, None);
             return;
         }
+        if let Some(width) = reserve_width(&word) {
+            self.nasm_reserve(width, &toks[1..], span, None);
+            return;
+        }
         match word.as_str() {
             "times" => self.nasm_times(&toks[1..], span),
-            "resb" => self.nasm_reserve(1, &toks[1..], span),
-            "resw" => self.nasm_reserve(2, &toks[1..], span),
-            "resd" => self.nasm_reserve(4, &toks[1..], span),
-            "resq" => self.nasm_reserve(8, &toks[1..], span),
-            "rest" => self.nasm_reserve(10, &toks[1..], span),
-            "reso" => self.nasm_reserve(16, &toks[1..], span),
-            "resy" => self.nasm_reserve(32, &toks[1..], span),
-            "resz" => self.nasm_reserve(64, &toks[1..], span),
             "incbin" => self.nasm_incbin(&toks[1..], span),
             "equ" => self.diags.error(span, "`equ` needs a label to define"),
             _ => self.nasm_instruction(toks, span, None),
@@ -425,111 +435,101 @@ impl Assembler {
             return;
         };
         let word = self.interner.get(mnemonic).to_ascii_lowercase();
-        let pattern = if let Some(width) = data_width(&word) {
-            // The data declaration appends its bytes and symbolic fields to
-            // one fragment. Isolate it from any preceding data.
-            self.cur_section().seal();
-            let index = self.cur_section().frags.len();
-            self.nasm_data(width, &rest[1..], span, here);
-            let section = self.cur_section();
-            section.seal();
-            if section.frags.len() == index {
-                return;
-            }
-            let frag = section.frags.pop().unwrap();
-            match frag.kind {
-                FragKind::Bytes { mut variants, .. } => variants.pop().unwrap(),
-                FragKind::Space { size, fill, .. } => {
-                    let size = self
-                        .exprs
-                        .alloc(ExprKind::Binary(BinOp::Mul, count, size), span);
-                    self.cur_section().push(Fragment::new(
-                        FragKind::Space {
-                            size,
-                            fill,
-                            resolved: 0,
-                        },
-                        span,
-                    ));
+        let patterns =
+            if data_width(&word).is_some() || word == "incbin" || reserve_width(&word).is_some() {
+                if self.nasm.absolute.is_some() {
+                    let Some(n) = known else {
+                        self.diags
+                            .error(span, "an absolute reservation needs a known count");
+                        return;
+                    };
+                    if let Some(width) = reserve_width(&word) {
+                        self.nasm_reserve(width, &rest[1..], span, Some(n));
+                    } else {
+                        self.nasm_body(rest, span);
+                    }
                     return;
                 }
-                _ => unreachable!(
-                    "data lists emit one fixed pattern or an uninitialized reservation"
-                ),
-            }
-        } else if PSEUDO.contains(&word.as_str()) {
-            let Some(n) = known else {
-                self.diags.error(
-                    span,
-                    "`times` with a deferred count needs data or a fixed-size instruction",
-                );
-                return;
-            };
-            for _ in 0..n {
-                self.nasm_body(rest, span);
-                if self.diags.saturated() || self.nasm.unwind == Some(Unwind::Macro) {
-                    break;
+                // The data declaration appends its bytes and symbolic fields to
+                // one fragment. Isolate it from any preceding data.
+                self.cur_section().seal();
+                let index = self.cur_section().frags.len();
+                if let Some(width) = data_width(&word) {
+                    self.nasm_data(width, &rest[1..], span, here);
+                } else {
+                    self.nasm_body(rest, span);
                 }
-            }
-            return;
-        } else {
-            if self.nasm_no_code_in_absolute(span) {
-                return;
-            }
-            let mark = self.exprs.len();
-            let Some(mut variants) = self.nasm_try_instruction(rest, span) else {
-                return;
-            };
-            self.nasm_bind_positional(mark, here);
-            // A deferred count needs one fixed pattern. Use the full
-            // immediate width when the other alternatives merely optimize
-            // a constant after layout. Branches can still vary per copy.
-            if known.is_none()
-                && variants.len() > 1
-                && variants[..variants.len() - 1].iter().all(|v| {
-                    v.fixups
-                        .iter()
-                        .any(|f| matches!(f.kind.link, crate::section::LinkValue::Constant))
-                })
-            {
-                let full = variants.pop().unwrap();
-                variants.clear();
-                variants.push(full);
-            }
-            if variants.len() != 1 || known.is_some() && !variants[0].fixups.is_empty() {
-                // Each instance of a branch may relax to a different size.
+                let section = self.cur_section();
+                section.seal();
+                if section.frags.len() == index {
+                    return;
+                }
+                let frag = section.frags.pop().unwrap();
+                match frag.kind {
+                    FragKind::Bytes { variants, .. } => variants,
+                    FragKind::Space { size, fill, .. } => {
+                        let size = self
+                            .exprs
+                            .alloc(ExprKind::Binary(BinOp::Mul, count, size), span);
+                        self.cur_section().push(Fragment::new(
+                            FragKind::Space {
+                                size,
+                                fill,
+                                resolved: 0,
+                            },
+                            span,
+                        ));
+                        return;
+                    }
+                    _ => unreachable!(
+                        "data lists emit one fixed pattern or an uninitialized reservation"
+                    ),
+                }
+            } else if PSEUDO.contains(&word.as_str()) {
                 let Some(n) = known else {
                     self.diags.error(
                         span,
-                        "`times` with a deferred count needs a fixed-size instruction",
+                        "`times` with a deferred count needs data or a fixed-size instruction",
                     );
                     return;
                 };
                 for _ in 0..n {
-                    self.nasm_instruction(rest, span, here);
-                    if self.diags.saturated() {
+                    self.nasm_body(rest, span);
+                    if self.diags.saturated() || self.nasm.unwind == Some(Unwind::Macro) {
                         break;
                     }
                 }
                 return;
-            }
-            variants.pop().unwrap()
-        };
+            } else {
+                if self.nasm_no_code_in_absolute(span) {
+                    return;
+                }
+                let mark = self.exprs.len();
+                let Some(variants) = self.nasm_try_instruction(rest, span) else {
+                    return;
+                };
+                self.nasm_bind_positional(mark, here);
+                variants
+            };
+        if patterns.is_empty() {
+            return;
+        }
         if let Some(n) = known
-            && pattern.fixups.is_empty()
+            && patterns.len() == 1
+            && patterns[0].fixups.is_empty()
         {
+            let pattern = patterns.into_iter().next().unwrap();
             match Self::nasm_repeat_size(n, pattern.bytes.len()) {
                 Ok(size) => self.emit_pattern(pattern.bytes, size, span),
                 Err(msg) => self.diags.error(span, msg),
             }
             return;
         }
-        // A preceding branch or alignment can change $-$$. Keep the entire
-        // pattern, including any fixups, until the count settles.
         self.cur_section().push(Fragment::new(
             FragKind::Repeat {
                 count,
-                pattern,
+                patterns,
+                runs: Vec::new(),
                 resolved: 0,
             },
             span,
@@ -819,7 +819,7 @@ impl Assembler {
         })
     }
 
-    fn nasm_reserve(&mut self, width: u64, toks: &[Token], span: Span) {
+    fn nasm_reserve(&mut self, width: u64, toks: &[Token], span: Span, times: Option<i64>) {
         let toks = self.nasm_rewrite_locals(toks);
         let here = self.nasm_here_for(&toks, span);
         let mut cur = Cursor::new(&toks);
@@ -835,7 +835,16 @@ impl Assembler {
                 return;
             };
             if let Some(abs) = self.nasm.absolute.as_mut() {
-                abs.here += n * width as i64;
+                if let Some(next) = n
+                    .checked_mul(width as i64)
+                    .and_then(|size| size.checked_mul(times.unwrap_or(1)))
+                    .and_then(|size| abs.here.checked_add(size))
+                {
+                    abs.here = next;
+                } else {
+                    self.diags
+                        .error(span, "absolute reservation exceeds the address range");
+                }
             }
             return;
         }
@@ -902,7 +911,7 @@ impl Assembler {
         };
         let skip = numbers.first().copied().unwrap_or(0).min(data.len());
         let end = match numbers.get(1) {
-            Some(&len) => (skip + len).min(data.len()),
+            Some(&len) => skip.saturating_add(len).min(data.len()),
             None => data.len(),
         };
         self.emit_bytes(&data[skip..end], span);

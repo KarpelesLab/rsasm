@@ -365,9 +365,13 @@ An out-of-range displacement is an error.
 ### Repeating data
 
 `times 8-($-$$) db 1,2` evaluates the count after layout. At offset
-three this emits five complete copies of the pair. Fixed-size instructions
-and symbolic fields can also repeat. For a variable-width branch in
-`times`, use a count known at assembly time.
+three this emits five complete copies of the pair. Instructions, symbolic
+fields, `incbin` and reservations can also repeat with a count that depends
+on preceding branches. Each branch uses its own address when choosing
+a short or near encoding. For example, `times 66 jmp $` in 32-bit mode
+produces 64 short jumps back to the start of the statement and two near
+jumps. Forward constants can still select shorter immediates. An address
+that needs a relocation keeps a field wide enough for the linker.
 
 `db 3 dup(0)` emits three zero bytes. The [NASM data declaration
 grammar](https://www.nasm.us/doc/nasm03.html) permits nested and typed

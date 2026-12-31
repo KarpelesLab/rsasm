@@ -12,6 +12,8 @@
 //! `.org` or `.space` whose size depends on a later symbol can be written to
 //! oscillate.
 
+mod repeat;
+
 use crate::arch::{FlatModifier, Interwork, InterworkTarget, Relaxation};
 use crate::assembler::{Assembler, Relocation};
 use crate::expr::{self, EvalError, ExprKind, ExprRef, Value};
@@ -43,10 +45,6 @@ enum Task {
     Align {
         align: u64,
         max_skip: Option<u64>,
-    },
-    Repeat {
-        count: ExprRef,
-        stride: usize,
     },
     Org {
         target: ExprRef,
@@ -651,13 +649,16 @@ impl Assembler {
     }
 
     fn assign_size(&mut self, si: usize, fi: usize, off: u64) -> u64 {
+        if matches!(self.sections[si].frags[fi].kind, FragKind::Repeat { .. }) {
+            return self.size_repeat(si, fi, off);
+        }
         let task = self.task_for(si, fi);
         let (size, encoded) = self.compute_size(si, off, task);
         // Cache the result on the fragment so `Fragment::size` stays
         // cheap and consistent between passes.
         match &mut self.sections[si].frags[fi].kind {
             FragKind::Align { pad, .. } => *pad = size,
-            FragKind::Repeat { resolved, .. } => *resolved = size,
+            FragKind::Repeat { .. } => unreachable!(),
             FragKind::Org { size: slot, .. } => *slot = size,
             FragKind::Space { resolved, .. } => *resolved = size,
             FragKind::Leb128 { encoded: slot, .. } => {
@@ -680,10 +681,7 @@ impl Assembler {
                 align: *align,
                 max_skip: *max_skip,
             },
-            FragKind::Repeat { count, pattern, .. } => Task::Repeat {
-                count: *count,
-                stride: pattern.bytes.len(),
-            },
+            FragKind::Repeat { .. } => unreachable!(),
             FragKind::Org { target, .. } => Task::Org {
                 target: *target,
                 span: f.span,
@@ -716,15 +714,6 @@ impl Assembler {
                     Some(m) if pad > m => (0, None),
                     _ => (pad, None),
                 }
-            }
-            Task::Repeat { count, stride } => {
-                // A count involving $ can be negative until a preceding
-                // branch widens. Recheck provisional zeros after relaxation.
-                let size = self
-                    .eval_absolute_quiet(count)
-                    .and_then(|n| Self::nasm_repeat_size(n, stride).ok())
-                    .unwrap_or(0);
-                (size as u64, None)
             }
             Task::Org { target, span } => {
                 let id = SectionId(si as u32);
@@ -2106,11 +2095,12 @@ impl Assembler {
                 // invalid. Report it once, with the final label positions.
                 if let FragKind::Repeat {
                     count,
-                    pattern,
+                    patterns,
                     resolved: 0,
+                    ..
                 } = &self.sections[si].frags[fi].kind
                 {
-                    let (count, stride) = (*count, pattern.bytes.len());
+                    let (count, stride) = (*count, patterns.last().unwrap().bytes.len());
                     let span = self.sections[si].frags[fi].span;
                     let result = self
                         .eval_absolute_quiet(count)
@@ -2121,8 +2111,6 @@ impl Assembler {
                     }
                     continue;
                 }
-                let mut repeat = 1;
-                let mut stride = 1;
                 // Keep normal fixups in place. Some paired relocations
                 // look up the original fields of an earlier instruction.
                 // TIMES and .space with symbolic fields need writable bytes
@@ -2133,36 +2121,57 @@ impl Assembler {
                         (*chosen, variants[*chosen].fixups.len())
                     }
                     FragKind::Repeat {
-                        pattern, resolved, ..
+                        patterns,
+                        runs,
+                        resolved,
+                        ..
                     } => {
-                        if pattern.fixups.is_empty() {
+                        if runs.iter().all(|&(i, _)| patterns[i].fixups.is_empty()) {
                             continue;
                         }
                         // Each copy gets its own relocation site. The
                         // expressions still refer to the start of TIMES.
-                        stride = pattern.bytes.len() as u32;
-                        repeat = *resolved as u32 / stride;
-                        pattern_fields.extend_from_slice(&pattern.fixups);
-                        let bytes = pattern.bytes.repeat(repeat as usize);
+                        let mut bytes = Vec::with_capacity(*resolved as usize);
+                        for &(i, copies) in runs {
+                            let pattern = &patterns[i];
+                            let stride = pattern.bytes.len();
+                            if !pattern.fixups.is_empty() {
+                                pattern_fields.push(repeat::Fields {
+                                    start: bytes.len() as u32,
+                                    copies,
+                                    stride: stride as u32,
+                                    fixups: pattern.fixups.clone(),
+                                });
+                            }
+                            crate::section::append_pattern(
+                                &mut bytes,
+                                &pattern.bytes,
+                                stride * copies as usize,
+                            );
+                        }
                         self.sections[si].frags[fi].kind = FragKind::Bytes {
                             variants: vec![crate::section::Variant::new(bytes)],
                             chosen: 0,
                         };
-                        (0, pattern_fields.len())
+                        (0, 0)
                     }
                     FragKind::Space { fill, resolved, .. } => {
                         let fill = *fill;
                         let Some((n, kind)) = self.space_fixup(si, fi, fill, *resolved) else {
                             continue;
                         };
-                        repeat = n;
-                        pattern_fields.push(Fixup {
-                            offset: 0,
-                            expr: fill,
-                            kind,
-                            span: self.exprs.span(fill),
+                        pattern_fields.push(repeat::Fields {
+                            start: 0,
+                            copies: n,
+                            stride: 1,
+                            fixups: vec![Fixup {
+                                offset: 0,
+                                expr: fill,
+                                kind,
+                                span: self.exprs.span(fill),
+                            }],
                         });
-                        (0, 1)
+                        (0, 0)
                     }
                     FragKind::Leb128 {
                         value,
@@ -2184,21 +2193,22 @@ impl Assembler {
                     }
                     _ => continue,
                 };
-                if count == 0 {
-                    continue;
-                }
-                for (base, i) in (0..repeat).flat_map(|n| (0..count).map(move |i| (n * stride, i)))
-                {
+                let mut repeated = pattern_fields.iter().flat_map(repeat::Fields::sites);
+                let mut original = 0..count;
+                loop {
+                    let (base, field) = if let Some(i) = original.next() {
+                        (0, self.sections[si].frags[fi].fixups(variant)[i])
+                    } else if let Some(site) = repeated.next() {
+                        site
+                    } else {
+                        break;
+                    };
                     let Fixup {
                         offset,
                         expr: e,
                         mut kind,
                         span,
-                    } = if pattern_fields.is_empty() {
-                        self.sections[si].frags[fi].fixups(variant)[i]
-                    } else {
-                        pattern_fields[i]
-                    };
+                    } = field;
                     let off = offset + base;
                     let at = frag_off + off as u64;
                     // A branch that becomes another instruction is rewritten
@@ -3540,10 +3550,11 @@ impl Assembler {
             } => {
                 crate::section::append_pattern(out, pattern, *size as usize);
             }
-            FragKind::Repeat {
-                pattern, resolved, ..
-            } => {
-                crate::section::append_pattern(out, &pattern.bytes, *resolved as usize);
+            FragKind::Repeat { patterns, runs, .. } => {
+                for &(i, n) in runs {
+                    let pattern = &patterns[i].bytes;
+                    crate::section::append_pattern(out, pattern, pattern.len() * n as usize);
+                }
             }
             FragKind::Org { fill, size, .. } => out.resize(out.len() + *size as usize, *fill),
             FragKind::Space { .. } | FragKind::Leb128 { .. } => {

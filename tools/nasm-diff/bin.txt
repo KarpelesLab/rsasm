@@ -316,3 +316,15 @@ mov rax,dword strict 1
 imul eax,strict 1
 push strict byte 1
 shl eax,strict byte 1
+=== deferred branch and immediate widths
+bits 16
+jmp done
+times 73-($-$$) jmp done
+done: ret
+bits 32
+times 66 jmp $
+start:
+jmp next
+times 5-($-start) add eax,n
+next: ret
+n equ 127

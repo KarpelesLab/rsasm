@@ -682,11 +682,13 @@ pub enum FragKind {
         /// as one in x86 `.code32` keeps 32-bit ones.
         nop_state: Option<crate::arch::ArchState>,
     },
-    /// NASM TIMES with a layout-dependent count. Keep one copy of the
-    /// complete data or fixed-width instruction until the count settles.
+    /// NASM TIMES with a layout-dependent count or symbolic fields.
+    /// Each run records the encoding index and number of copies. A
+    /// repeated branch can cross the signed displacement limit partway.
     Repeat {
         count: ExprRef,
-        pattern: Variant,
+        patterns: Vec<Variant>,
+        runs: Vec<(usize, u32)>,
         resolved: u64,
     },
     /// Advance the location counter to an absolute offset within the section.

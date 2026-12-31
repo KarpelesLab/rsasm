@@ -500,6 +500,68 @@ mod nasm {
         assert_eq!(fields, [(2, 10, 1), (6, 10, -2), (10, 10, 1), (14, 10, -2)]);
     }
 
+    #[test]
+    fn times_relaxes_each_branch_at_its_own_address() {
+        // $ stays at the start of TIMES. The 64th short backward jump
+        // reaches exactly -128. The next needs a 32-bit displacement.
+        let back = text_dialect("x86-64", Nasm, "times 66 jmp $");
+        assert_eq!(back.len(), 138);
+        assert_eq!(
+            &back[126..],
+            &[
+                0xeb, 0x80, 0xe9, 0x7b, 0xff, 0xff, 0xff, 0xe9, 0x76, 0xff, 0xff, 0xff
+            ]
+        );
+        // The initial jump grows from 2 to 3 bytes. This leaves 70 copies,
+        // of which the final 64 have a short form.
+        let fwd = text_dialect(
+            "x86-64",
+            Nasm,
+            "bits 16\njmp done\ntimes 73-($-$$) jmp done\ndone: ret",
+        );
+        assert_eq!(fwd.len(), 150);
+        assert_eq!(&fwd[..6], &[0xe9, 146, 0, 0xe9, 143, 0]);
+        assert_eq!(&fwd[18..23], &[0xe9, 128, 0, 0xeb, 126]);
+        assert_eq!(&fwd[147..], &[0xeb, 0, 0xc3]);
+        let asm = assemble_dialect(
+            "x86-64",
+            Nasm,
+            "extern dest\njmp done\ntimes 5-($-$$) jmp dest\ndone: ret",
+        );
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(
+            asm.relocs
+                .iter()
+                .map(|r| (r.offset, r.addend))
+                .collect::<Vec<_>>(),
+            [(3, -4), (8, -4), (13, -4)]
+        );
+    }
+
+    #[test]
+    fn times_can_defer_immediate_widths_and_reservations() {
+        assert_eq!(
+            flat("jmp done\ntimes 4-($-$$) add eax,n\ndone: ret\nn equ 127"),
+            "eb 06 83 c0 7f 83 c0 7f c3"
+        );
+        assert_eq!(
+            flat("jmp done\ntimes 4-($-$$) mov rax,n\ndone: ret\nn equ 42"),
+            "eb 0a b8 2a 00 00 00 b8 2a 00 00 00 c3"
+        );
+        assert_eq!(
+            flat("jmp done\ntimes 4-($-$$) resw 2\ndone: ret"),
+            "eb 08 00 00 00 00 00 00 00 00 c3"
+        );
+        assert_eq!(
+            flat("absolute 4\ntimes 3 resw 2\nend1: resb 1\nsection .text\ndb end1"),
+            "10"
+        );
+    }
+
     /// NASM manual §3.2.1 allows a type and another list inside DUP.
     #[test]
     fn dup_repeats_nested_data_and_typed_elements() {
