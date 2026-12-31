@@ -1528,6 +1528,11 @@ impl Assembler {
         let Some(body) = self.capture_block(reader, opens, closes, stmt.span) else {
             return;
         };
+        #[cfg(feature = "retro")]
+        if self.options.dialect == Dialect::Macro11 {
+            self.macro11_define(stmt, body);
+            return;
+        }
         if name_text.is_empty() {
             self.diags.error(stmt.span, "`.macro` needs a name");
             return;
@@ -1597,6 +1602,14 @@ impl Assembler {
                     }
                     text.push('\n');
                 }
+            }
+            #[cfg(feature = "retro")]
+            RepeatKind::Irp | RepeatKind::Irpc if self.options.dialect == Dialect::Macro11 => {
+                let Some(expansion) = self.macro11_irp(stmt, kind == RepeatKind::Irpc, &body)
+                else {
+                    return;
+                };
+                text = expansion;
             }
             RepeatKind::Irp | RepeatKind::Irpc => {
                 let (var, rest) = macros::split_macro_header(&header);
@@ -1735,6 +1748,16 @@ impl Assembler {
             {
                 let name = self.interner.get(def.name).to_string();
                 self.expand(&format!("macro {name}"), text, span, None);
+            }
+            return true;
+        }
+        #[cfg(feature = "retro")]
+        if self.options.dialect == Dialect::Macro11 {
+            if let Some((narg, text)) = self.macro11_call(&def, stmt, &args) {
+                let saved = self.macro11.narg.replace(narg);
+                let name = self.interner.get(def.name).to_string();
+                self.expand(&format!("macro {name}"), text, span, None);
+                self.macro11.narg = saved;
             }
             return true;
         }
@@ -1913,9 +1936,13 @@ impl Assembler {
         if self.options.debug_source() {
             self.dwarf_expansion(file, span, copy_lines);
         }
+        let cond_depth = self.cond.len();
         self.macro_depth += 1;
         self.assemble_file(file);
         self.macro_depth -= 1;
+        if self.exiting_macro && self.options.dialect == Dialect::Macro11 {
+            self.cond.truncate(cond_depth);
+        }
         // `.exitm` unwinds exactly one expansion.
         self.exiting_macro = false;
     }
@@ -2145,11 +2172,13 @@ impl Assembler {
                             | ".else"
                             | ".elseif"
                             | ".endif"
-                    ) || (self.options.dialect.renesas_cc()
-                        && dialect::is_conditional(
-                            self.options.dialect,
-                            text.strip_prefix('.').unwrap_or(text),
-                        ))
+                    ) || (self.options.dialect == Dialect::Macro11
+                        && matches!(text, ".iff" | ".ift" | ".iftf"))
+                        || (self.options.dialect.renesas_cc()
+                            && dialect::is_conditional(
+                                self.options.dialect,
+                                text.strip_prefix('.').unwrap_or(text),
+                            ))
                     {
                         self.directive(stmt, *name);
                     }

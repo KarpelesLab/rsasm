@@ -188,3 +188,136 @@ fn implicit_word_and_repeat_count() {
         &[5, 0, 0x707, 0x707, 0x707, 0x707],
     );
 }
+
+#[test]
+fn repeated_and_nested_conditional_branches() {
+    words(
+        "A=1\n.IF DF A\n.IF DF B\n.bad syntax\n.IFF\n.word 1\n.IFT\n.word 8\n.IFTF\n.word 2\n.ENDC\n\
+            .IFF\n.IF EQ junk+?\n.IFTF\n.word 8\n.ENDC\n.IFT\n.word 3\n.ENDC\n\
+            .IF NDF B\n.word 4\n.ENDC\n.IF DF A & R0 ! UNDEF\n.word 5\n.ENDC\n",
+        &[1, 2, 3, 4, 5],
+    );
+}
+
+#[test]
+fn immediate_and_text_conditions() {
+    words(
+        ".IIF EQ,0, .word 1\n.IIF LE,-2,.word 2\n.IIF GT 0, invalid '?\n.IIF LT 177777,.word 3\n\
+           .IIF GE,0,.word 4\n.IIF NE,1,.word 5\n.IIF B <>, .word 6\n.IIF NB ^/A,B/, .word 7\n\
+           .iif idn <Hi,A>,^!hi,a!, .word 10\n.enabl LCM\n.iif dif <a>,<A>,.word 11\n\
+           .iif p1,.word 12\n.iif p2,.word 13\n.iif eq,1-1,.iif ne,1, .word 14",
+        &[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12],
+    );
+    for s in [
+        ".ift",
+        ".if df,1\n.endc",
+        ".iif eq,0",
+        ".iif bad,2,halt",
+        ".if idn <a>,<b\n.endc",
+    ] {
+        errors_dialect("pdp11", Macro11, s);
+    }
+}
+
+#[test]
+fn macro_arguments_locals_and_early_exit() {
+    words(
+        r#"
+        .MACRO alpha a,?b,step=5
+        TST A
+        BEQ B
+        ADD #step,A
+B:
+        .ENDM alpha
+        .macro maybe arg
+        .NARG N
+        .IF EQ N
+        .MEXIT
+        .ENDC
+        .WORD Arg
+        .endm
+        alpha R1
+        alpha R2,step=7
+        Maybe
+        maybe 4
+        .mdelete maybe
+        .macro maybe
+        .word 1
+        .endm
+        maybe
+    "#,
+        &[
+            0o005701, 0o001402, 0o062701, 5, 0o005702, 0o001402, 0o062702, 7, 4, 1,
+        ],
+    );
+}
+
+#[test]
+fn macro_modes_numeric_substitution_and_concatenation() {
+    words(
+        r#"
+        .macro def a,b
+A'B:    .word 4
+        .endm
+        .macro emit ptr,v=2
+        .ntype MODE,ptr
+        .narg N
+        .word MODE,N,v
+        .endm
+        c=10
+        DEF X,\C
+        DEF X,\C+1
+        .word X10,X11
+        emit (R2)+,v=3
+        emit @4(r1)
+        emit #7
+    "#,
+        &[4, 4, 0, 2, 0o22, 1, 3, 0o71, 1, 2, 0o27, 1, 2],
+    );
+}
+
+#[test]
+fn delimited_arguments_and_repeats() {
+    assert_eq!(
+        assemble(
+            r#"
+        .MACRO out text
+        .nchr count,<text>
+        .byte count
+        .ascii /text/
+        .endm
+        out <A, B>
+        out ^!C;D!
+        .irp number,<1,2,3>
+        .byte number
+        .endr
+        .irpc c,<ABC>
+        .byte ''c
+        .endr
+        .rept 2
+        .irp N,<5 6>
+        .byte n
+        .endr
+        .endr
+    "#
+        ),
+        b"\x04A, B\x03C;D\x01\x02\x03ABC\x05\x06\x05\x06"
+    );
+}
+
+#[test]
+fn malformed_macros_report_errors() {
+    for src in [
+        ".macro outer a,A\n.endm",
+        ".macro xxx a\n.endm\nxxx 1,2",
+        ".macro foo a\n.endm\nfoo <unclosed",
+        ".narg X",
+        ".ntype typ,r1",
+        ".nchr n,<a",
+        ".irp v,<1\n.endr",
+        ".mcall missing",
+        ".error 1 ; deliberate",
+    ] {
+        errors_dialect("pdp11", Macro11, src);
+    }
+}

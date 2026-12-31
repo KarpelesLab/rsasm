@@ -70,6 +70,42 @@ optional entry point has no representation in a raw binary.
 Listing controls `.TITLE`, `.SBTTL`, `.IDENT`, `.LIST`, `.NLIST`, `.PAGE`
 and the cross-reference switch `CRF` have no effect on the emitted image.
 
+## Macros and conditional assembly
+
+Define macros with `.MACRO` and `.ENDM`. Parameter names in the body are
+case-insensitive. A leading `?` requests a fresh local symbol when an
+argument is missing. The following example branches around the addition
+for a zero operand. Each call gets its own branch target.
+
+```asm
+        .MACRO  INCN REG,?DONE,STEP=1
+        TST     REG
+        BEQ     DONE
+        ADD     #STEP,REG
+DONE:
+        .ENDM   INCN
+
+        INCN    R0
+        INCN    R1,STEP=4
+```
+
+- Supply arguments by position or by keyword. Protect spaces and commas
+  with `<...>` or a delimited form such as `^/A,B/`. A backslash on a
+  numeric argument passes its value in the current radix. An apostrophe
+  beside a formal joins text during substitution.
+- `.NARG` counts positional arguments, `.NCHR` measures text and `.NTYPE`
+  reports the six-bit operand mode. `.MEXIT` leaves an expansion.
+  `.MDELETE` removes a definition. `.MCALL` can check macros already in
+  the source. `.ERROR` and `.PRINT` produce diagnostics.
+- Use `.REPT n`, `.IRP item,<a,b,c>` or `.IRPC letter,<ABC>` through
+  `.ENDR` to repeat a block.
+- `.IF` through `.ENDC` selects a block. `.IFT`, `.IFF` and `.IFTF` select
+  its true, false and unconditional parts. Use `.IIF NE,N,DEC R0` for a
+  single statement. Tests include signed `EQ`, `NE`, `LT`, `LE`, `GT`, `GE`
+  against zero, `DF` and `NDF` for defined symbols, `B` and `NB` for blank
+  arguments, and `IDN` and `DIF` for text. `.ENABL LCM` makes text comparisons
+  case-sensitive. rsasm reads each source once and selects `P2` for output.
+
 ## Scope and references
 
 This is a source dialect for the [PDP-11 backend](classic.md#dec-pdp-11).
@@ -78,4 +114,4 @@ and DEC listings are outside its scope. The input is UTF-8. Use numeric
 codes for bytes from the DEC Multinational Character Set.
 
 The syntax follows the [PDP-11 MACRO-11 Language Reference Manual](https://bitsavers.trailing-edge.com/pdf/dec/pdp11/ias/v3.4/AA-KX10A-TC_PDP-11_MACRO-11_Language_Reference_Manual_198805.pdf),
-DEC order AA-KX10A-TC, May 1988, chapters 2, 3 and 6.
+DEC order AA-KX10A-TC, May 1988, chapters 2, 3, 6 and 7.

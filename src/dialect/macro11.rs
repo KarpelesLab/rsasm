@@ -13,7 +13,9 @@ use crate::source::Span;
 use crate::symbol::Binding;
 use std::collections::HashMap;
 
+mod condition;
 mod data;
+mod macros;
 use data::{rad50_code, rad50_word};
 
 #[derive(Default)]
@@ -23,6 +25,9 @@ pub(crate) struct State {
     lsb: bool,
     uppercase: bool,
     card: bool,
+    lcm: bool,
+    pub(crate) narg: Option<usize>,
+    generated: u32,
     registers: HashMap<Name, u8>,
 }
 
@@ -97,9 +102,14 @@ impl<'a> Line<'a> {
         Some((word, span, global))
     }
 
-    fn raw(&mut self) -> Vec<Token> {
+    fn raw(&mut self, comments: bool) -> Vec<Token> {
         let start = self.pos;
-        let text = self.rest.split(';').next().unwrap_or("").trim_end();
+        let text = if comments {
+            self.rest.split(';').next().unwrap_or("")
+        } else {
+            self.rest
+        }
+        .trim_end();
         if text.is_empty() {
             return vec![];
         }
@@ -197,23 +207,35 @@ impl Assembler {
         let start = line.pos;
         let mut labels = vec![];
         let active = self.cond_active();
-        while let Some((word, span, global)) = line.label() {
-            if !active {
-                continue;
-            }
-            let local = word.as_bytes()[0].is_ascii_digit();
-            if !local && !self.macro11.lsb {
-                self.macro11.block += 1;
-            }
-            let name = self.macro11_symbol(word, span);
-            if global {
-                if local {
-                    self.diags.error(span, "a local symbol cannot be global");
+        loop {
+            while let Some((word, span, global)) = line.label() {
+                if !active {
+                    continue;
                 }
-                let id = self.symbols.intern(name, span);
-                self.symbols.get_mut(id).binding = Binding::Global;
+                let local = word.as_bytes()[0].is_ascii_digit();
+                if !local && !self.macro11.lsb {
+                    self.macro11.block += 1;
+                    self.macro11.generated = 0;
+                }
+                let name = self.macro11_symbol(word, span);
+                if global {
+                    if local {
+                        self.diags.error(span, "a local symbol cannot be global");
+                    }
+                    let id = self.symbols.intern(name, span);
+                    self.symbols.get_mut(id).binding = Binding::Global;
+                }
+                labels.push(LabelDef::Named(name, span));
             }
-            labels.push(LabelDef::Named(name, span));
+            let mut test = line;
+            if !active || !test.word().eq_ignore_ascii_case(".iif") {
+                break;
+            }
+            if !self.macro11_condition(&mut test, true) {
+                line.rest = "";
+                break;
+            }
+            line = test;
         }
         let head = line;
         let word = line.word();
@@ -221,7 +243,11 @@ impl Assembler {
         let mut op = word.to_ascii_lowercase();
         line.skip();
         let mut raw = false;
-        let body = if !active && !matches!(op.as_str(), ".if" | ".endc" | ".endif" | ".else") {
+        let body = if !active
+            && !matches!(
+                op.as_str(),
+                ".if" | ".endc" | ".endif" | ".else" | ".iff" | ".ift" | ".iftf"
+            ) {
             return None;
         } else if head.done() {
             None
@@ -272,7 +298,14 @@ impl Assembler {
             if op == ".mexit" {
                 op = ".exitm".into();
             }
-            let name = self.interner.intern(&op);
+            let short = &op[..op.len().min(6)];
+            let name = if let Some(n) = self.interner.lookup(short)
+                && self.macros.contains_key(&n)
+            {
+                n
+            } else {
+                self.interner.intern(&op)
+            };
             raw = matches!(op.as_str(), ".macro" | ".endm" | ".irp" | ".irpc")
                 || self.macros.contains_key(&name);
             if op.starts_with('.') && !self.macros.contains_key(&name) {
@@ -286,6 +319,12 @@ impl Assembler {
         };
         let mut toks = match op.as_str() {
             _ if !active => vec![],
+            _ if raw => line.raw(false),
+            ".if" => {
+                let start = line.pos;
+                let condition = self.macro11_condition(&mut line, false);
+                vec![line.token(start, TokKind::Int(u64::from(condition)), true)]
+            }
             ".title" | ".sbttl" | ".ident" | ".list" | ".nlist" | ".page" | ".end" => vec![],
             ".ascii" | ".asciz" | ".rad50" => self.macro11_strings(&mut line)?,
             ".include" => {
@@ -306,9 +345,13 @@ impl Assembler {
                     true,
                 )]
             }
-            _ if raw || matches!(op.as_str(), ".packed" | ".radix") => line.raw(),
+            ".nchr" => self.macro11_nchr(&mut line)?,
+            ".packed" | ".radix" => line.raw(true),
             _ => self.macro11_tokens(&mut line, matches!(op.as_str(), ".word" | ".byte"), false)?,
         };
+        if matches!(op.as_str(), ".error" | ".print") {
+            line.take(line.rest.len());
+        }
         if !raw && let Some(ref b) = body {
             self.macro11_registers(b, &mut toks)?;
         }
@@ -326,7 +369,8 @@ impl Assembler {
     // such as INDEX=%2. Collapse each such operand into a single register
     // before the PDP-11 encoder recognizes (Rn)+, -(Rn) and n(Rn).
     fn macro11_registers(&mut self, body: &Body, toks: &mut Vec<Token>) -> Option<()> {
-        let instruction = matches!(body, Body::Insn { .. });
+        let instruction = matches!(body, Body::Insn { .. })
+            || matches!(body,Body::Directive{name,..} if self.interner.get(*name)==".ntype");
         let mut alias = None;
         let mut i = 0;
         while i < toks.len() {

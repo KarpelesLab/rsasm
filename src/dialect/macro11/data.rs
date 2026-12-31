@@ -192,6 +192,49 @@ impl Assembler {
         match op {
             ".title" | ".sbttl" | ".ident" | ".page" | ".list" | ".nlist" => {}
             ".end" => self.end_of_source = true,
+            ".nchr" | ".ntype" | ".narg" => self.macro11_attr(stmt, op),
+            ".mdelete" | ".mcall" => loop {
+                let Some((name, at)) = self.expect_name(&mut cur) else {
+                    return true;
+                };
+                let word = self.interner.get(name).to_ascii_lowercase();
+                let name = self.interner.intern(&word);
+                if op == ".mdelete" {
+                    self.macros.remove(&name);
+                } else if !self.macros.contains_key(&name) {
+                    self.diags
+                        .error(at, format!("macro {word} is unavailable in this source"));
+                }
+                if cur.at_end() {
+                    break;
+                }
+                cur.eat_punct(Punct::Comma);
+            },
+            ".error" | ".print" => {
+                let mut msg = self.sm.span_text(span).to_string();
+                if !cur.at_end()
+                    && let Some(expr) = self.parse_expr(&mut cur)
+                    && let Some(n) = self.eval_absolute(expr, "a message value")
+                {
+                    msg.push_str(&format!(" ({:06o})", n as u16));
+                }
+                let severity = if op == ".error" {
+                    crate::diag::Severity::Error
+                } else {
+                    crate::diag::Severity::Note
+                };
+                self.diags
+                    .emit(crate::diag::Diagnostic::new(severity, span, msg));
+            }
+            ".ift" | ".iff" | ".iftf" => {
+                self.expect_end(&mut cur);
+                let Some(test) = self.cond_top().map(|c| c.taken) else {
+                    self.diags.error(span, format!("{op} without .IF"));
+                    return true;
+                };
+                let select = op == ".iftf" || (op == ".ift") == test;
+                self.set_cond_active(self.enclosing_cond_active() && select);
+            }
             ".radix" => {
                 let text = self.arg_text(stmt);
                 self.macro11.radix = match text.parse::<u32>() {
@@ -242,10 +285,12 @@ impl Assembler {
                         "LSB" => {
                             if enable {
                                 self.macro11.block += 1;
+                                self.macro11.generated = 0;
                             }
                             self.macro11.lsb = enable;
                         }
                         "LC" => self.macro11.uppercase = !enable,
+                        "LCM" => self.macro11.lcm = enable,
                         "CDR" => self.macro11.card = enable,
                         "AMA" => self.arch_state.private = u64::from(enable),
                         "CRF" => {}
