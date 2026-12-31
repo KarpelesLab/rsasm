@@ -34,6 +34,7 @@ pub(crate) struct State {
     eeprom: u64,
     aliases: HashMap<Name, Name>,
     defines: HashMap<Name, preprocessor::Define>,
+    part: preprocessor::Part,
 }
 
 impl State {
@@ -256,6 +257,10 @@ impl Assembler {
             self.avrasm_define(args, directive == ".undefine", span);
             return;
         }
+        if directive == ".pragma" {
+            self.avrasm_pragma(args, span);
+            return;
+        }
         if directive == ".include"
             && let [open, inner @ .., close] = args
             && open.is_punct(Punct::Lt)
@@ -271,7 +276,7 @@ impl Assembler {
             }
             return;
         }
-        let mut args = if matches!(directive.as_str(), ".ifdef" | ".ifndef" | ".pragma")
+        let mut args = if matches!(directive.as_str(), ".ifdef" | ".ifndef")
             || (!active && directive != ".elseif")
             || (directive == ".elseif" && self.cond_top().is_some_and(|c| c.taken))
         {
@@ -322,7 +327,7 @@ impl Assembler {
                     ".equ" | ".set" | ".define" | ".def" | ".undef" => {
                         self.avrasm_symbol(&mut cur, &directive, span)
                     }
-                    ".pragma" | ".list" | ".nolist" | ".listmac" | ".nolistmac" => return,
+                    ".list" | ".nolist" | ".listmac" | ".nolistmac" => return,
                     ".exit" | ".end" => self.end_of_source = true,
                     ".message" => {
                         if let TokKind::Str(index) = cur.advance().kind {
@@ -553,6 +558,37 @@ impl Assembler {
         self.symbols.mark_defined(id);
     }
 
+    fn avrasm_ram_start(&self) -> u64 {
+        self.avrasm
+            .part
+            .start
+            .or_else(|| {
+                self.interner
+                    .lookup("sram_start")
+                    .and_then(|name| self.symbols.lookup(name))
+                    .and_then(|id| self.symbol_number(id))
+                    .and_then(|n| u64::try_from(n).ok())
+                    .filter(|n| *n < 0x1000000)
+            })
+            .unwrap_or_else(|| isa::memory(self.arch.name()).0.into())
+    }
+
+    fn avrasm_check_storage(&mut self, size: u64, span: Span) {
+        let (name, start, bytes) = match self.avrasm.segment {
+            Segment::Data => ("SRAM", self.avrasm_ram_start(), self.avrasm.part.ram),
+            Segment::Eeprom => ("EEPROM", 0, self.avrasm.part.eeprom),
+            Segment::Code => return,
+        };
+        let pc = self.avrasm.pc();
+        let limit = bytes.map_or(0x1000000, |n| (start + n).min(0x1000000));
+        if pc + size > limit || (bytes.is_some() && pc < start && size > 0) {
+            self.diags.error(
+                span,
+                format!("allocation outside {name} address range {start:#x}..{limit:#x}"),
+            );
+        }
+    }
+
     fn avrasm_segment(&mut self, dir: &str) {
         let id = match dir {
             ".cseg" => {
@@ -561,17 +597,7 @@ impl Assembler {
             }
             ".dseg" => {
                 if self.avrasm.data.is_none() {
-                    // A device definition file may give the exact start of
-                    // SRAM. The ordinary, reduced and extended I/O spaces
-                    // have different ends.
-                    let base = self
-                        .interner
-                        .lookup("sram_start")
-                        .and_then(|name| self.symbols.lookup(name))
-                        .and_then(|id| self.symbol_number(id))
-                        .and_then(|n| u16::try_from(n).ok())
-                        .unwrap_or_else(|| isa::memory(self.arch.name()).0);
-                    self.avrasm.data = Some(base.into());
+                    self.avrasm.data = Some(self.avrasm_ram_start());
                 }
                 self.avrasm.segment = Segment::Data;
                 self.standard_section(".bss")
@@ -657,6 +683,7 @@ impl Assembler {
                 .error(span, "reservation outside the AVR address space");
             return;
         }
+        self.avrasm_check_storage(n as u64, span);
         self.avrasm_fill(n as u64, span);
         let next = self.avrasm.pc() + n as u64;
         match self.avrasm.segment {
@@ -667,9 +694,9 @@ impl Assembler {
     }
 
     fn avrasm_check_flash(&mut self, span: Span) {
-        if let Some(bytes) = isa::memory(self.arch.name()).1
-            && self.avrasm.code > u64::from(bytes) / 2
-        {
+        let device = isa::memory(self.arch.name()).1.map_or(0x800000, u64::from);
+        let bytes = self.avrasm.part.flash.map_or(device, |n| n.min(device));
+        if self.avrasm.code > bytes / 2 {
             self.diags.error(
                 span,
                 format!(
@@ -721,6 +748,7 @@ impl Assembler {
             self.avrasm.code += size.div_ceil(2) as u64;
             self.avrasm_check_flash(span);
         } else {
+            self.avrasm_check_storage(size as u64, span);
             self.avrasm.eeprom += size as u64;
         }
     }

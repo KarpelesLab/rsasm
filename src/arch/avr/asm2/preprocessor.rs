@@ -169,3 +169,100 @@ impl Assembler {
         None
     }
 }
+
+/// Device-file values from #pragma AVRPART, in bytes (manual §6.11).
+#[derive(Default)]
+pub(super) struct Part {
+    pub(super) start: Option<u64>,
+    pub(super) ram: Option<u64>,
+    pub(super) eeprom: Option<u64>,
+    pub(super) flash: Option<u64>,
+    part_symbol: Option<Name>,
+    core_symbol: Option<Name>,
+}
+
+impl Assembler {
+    pub(super) fn avrasm_pragma(&mut self, args: &[Token], span: Span) {
+        // The manual explicitly excludes preprocessor expansion and
+        // expressions here. Match keywords directly on normalized tokens.
+        let word = |i| {
+            args.get(i)
+                .and_then(Token::ident)
+                .map(|n| self.interner.get(n))
+        };
+        if word(0) != Some("avrpart") {
+            return;
+        }
+        match (word(1), word(2)) {
+            (Some("admin"), Some("part_name")) | (Some("core"), Some("core_version")) => {
+                if args.len() != 4 || word(3).is_none() {
+                    self.diags.error(span, "expected an unquoted AVRPART name");
+                    return;
+                }
+                let core = word(1) == Some("core");
+                let value = word(3).unwrap();
+                let (macro_name, marker, previous) = if core {
+                    (
+                        "__core_version__",
+                        format!("__core_{value}__"),
+                        &mut self.avrasm.part.core_symbol,
+                    )
+                } else {
+                    (
+                        "__part_name__",
+                        format!("__{value}__"),
+                        &mut self.avrasm.part.part_symbol,
+                    )
+                };
+                let marker = self.interner.intern(&marker);
+                if let Some(old) = previous.replace(marker) {
+                    self.avrasm.defines.remove(&old);
+                }
+                let text = self
+                    .pool
+                    .add(self.sm.span_text(args[3].span).as_bytes().to_vec());
+                for (n, kind) in [
+                    (marker, TokKind::Int(1)),
+                    (self.interner.intern(macro_name), TokKind::Str(text)),
+                ] {
+                    self.avrasm.defines.insert(
+                        n,
+                        Define {
+                            params: None,
+                            body: vec![Token {
+                                kind,
+                                span,
+                                preceded_by_space: true,
+                            }],
+                        },
+                    );
+                }
+            }
+            (Some("memory"), Some(kind)) => {
+                let part = &mut self.avrasm.part;
+                let (slot, index, max) = match kind {
+                    "prog_flash" => (&mut part.flash, 3, 0x800000),
+                    "eeprom" => (&mut part.eeprom, 3, 0x1000000),
+                    "int_sram" if word(3) == Some("size") => (&mut part.ram, 4, 0x1000000),
+                    "int_sram" if word(3) == Some("start_addr") => (&mut part.start, 4, 0xffffff),
+                    _ => {
+                        self.diags.error(span, "unknown AVRPART memory property");
+                        return;
+                    }
+                };
+                if args.len() == index + 1
+                    && let TokKind::Int(n) = args[index].kind
+                    && n <= max
+                {
+                    *slot = Some(n);
+                } else {
+                    self.diags.error(
+                        span,
+                        "AVRPART memory property requires one in-range integer literal",
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}

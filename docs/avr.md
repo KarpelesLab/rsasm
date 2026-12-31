@@ -171,6 +171,18 @@ LOAD(r16, SQR(EIGHT))
 The instruction loads 64 into r16. Nested calls and definitions that
 supply data directives are also supported. An omitted replacement is 1.
 
+### Device headers
+
+`#pragma AVRPART ADMIN PART_NAME ATtiny88` defines `__PART_NAME__` as the
+string `ATtiny88` and sets `__ATtiny88__` to 1. Likewise, `#pragma AVRPART
+CORE CORE_VERSION V2` sets `__CORE_VERSION__` and `__CORE_V2__`.
+
+`#pragma AVRPART MEMORY` accepts `PROG_FLASH`, `EEPROM`, `INT_SRAM SIZE`
+and `INT_SRAM START_ADDR`, each followed by an integer literal. These
+values are in bytes. The declared SRAM start takes precedence over
+`SRAM_START`. The assembler checks initialized values and reservations
+against the declared memory ranges, including code padding.
+
 The implementation follows chapters 3, 5, 6 and 7 of the
 [Microchip AVR Assembler manual](https://onlinedocs.microchip.com/oxy/GUID-E06F3258-483F-4A7B-B1F8-69933E029363-en-US-2/GUID-07212E91-A6EC-488C-9580-F8ECB5B2D350.html).
 The [AVRA assembler](https://github.com/Ro5bert/avra) provides an
@@ -179,6 +191,6 @@ names known to GNU as 2.47 and an additional 146 from GCC 16.1. See
 [device table generation](../tools/tables/README.md) for the source.
 
 The dialect is a subset. Floating-point expressions, overlapping origin
-ranges and the AT94K configurable
-memory partition are unsupported. Listing directives and `#pragma` are
-accepted without generating listings or changing the device configuration.
+ranges and the AT94K configurable memory partition are unsupported.
+Listing directives and other pragmas, including part-specific instruction
+lists, are accepted and ignored. Use `.device` to select the instruction set.

@@ -103,8 +103,9 @@ and the relevant format guide before using compiler-generated input.
   also accepts `db`, `dw` and `ds`.
 
 - The [AVRASM2 subset](avr.md#avrasm2) lacks floating-point expressions,
-  overlapping origin ranges and AT94K
-  memory partition selection. Listing directives and `#pragma` have no effect.
+  overlapping origin ranges and AT94K memory partition selection.
+  Listing directives and pragmas beyond the documented `AVRPART` fields
+  have no effect.
 
 ## Unwind data and linking
 

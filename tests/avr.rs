@@ -2320,6 +2320,60 @@ WORD(AlIaS(1 + (2 * 3)))
     }
 
     #[test]
+    fn part_pragmas_install_named_macros_and_bound_three_address_spaces() {
+        // AVR Assembler manual §6.11: memory sizes are bytes, including
+        // PROG_FLASH even though PC advances by program words.
+        let header = r#"
+#pragma AVRPART ADMIN PART_NAME ATtiny88
+#pragma AVRPART CORE CORE_VERSION V2
+#pragma AVRPART MEMORY PROG_FLASH 16
+#pragma AVRPART MEMORY EEPROM 4
+#pragma AVRPART MEMORY INT_SRAM START_ADDR 0x180
+#pragma AVRPART MEMORY INT_SRAM SIZE 2
+"#;
+        let body = r#"
+#if defined(__ATtiny88__) && defined(__CORE_V2__)
+.dseg
+buf: .byte 2
+.cseg
+.dw buf
+.db __PART_NAME__, __CORE_VERSION__
+.dw 1
+nop
+#else
+.error "lost part or core"
+#endif
+"#;
+        assert_eq!(
+            image(&format!("{header}{body}")),
+            b"\x80\x01ATtiny88V2\x01\0\0\0"
+        );
+        let eeprom = format!("{header}.eseg\n.db 1,2\n.byte 2\n");
+        assert_eq!(image(&eeprom), [1, 2, 0, 0]);
+        for extra in [
+            "nop",
+            ".dseg\n.byte 1",
+            ".eseg\n.org 3\n.dw 1",
+            ".eseg\n.byte 5",
+        ] {
+            let asm = assemble(&format!("{header}{body}{extra}"), Format::Binary);
+            assert!(asm.diags.has_errors(), "accepted {extra}");
+        }
+        for bad in [
+            "EEPROM -1",
+            "INT_SRAM SIZE 2+2",
+            "PROG_FLASH N",
+            "INT_SRAM START_ADDR 0x1000000",
+        ] {
+            let asm = assemble(
+                &format!("#define N 16\n#pragma AVRPART MEMORY {bad}"),
+                Format::Binary,
+            );
+            assert!(asm.diags.has_errors(), "accepted {bad}");
+        }
+    }
+
+    #[test]
     fn invalid_sources_are_diagnosed() {
         for src in [
             ".device unknown",
