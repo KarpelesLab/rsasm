@@ -2267,6 +2267,59 @@ table: .db "abc"
     }
 
     #[test]
+    fn parameterized_defines_expand_tokens_before_assembly() {
+        // Microchip AVR Assembler §6.1. EIGHT has a space before its
+        // opening parenthesis, so it is a constant, not a function.
+        let src = r#"#define EIGHT (1 << 3)
+#define SQR(X) ((X)*(X))
+#define ALIAS SQR
+#define WORD(x) .dw x
+#define LOAD(r,x) ldi r, x
+#define PASS(a,b) a,b
+#define ONE()
+#define LOC() __LINE__
+here: LOAD(r16, SQR(EIGHT))
+WORD(AlIaS(1 + (2 * 3)))
+.dw SQR(SQR(2)),PASS(ONE(),HIGH(0x1234)),LOC()
+.db "SQR",strlen(__FILE__)
+#if defined(SQR) && !MISSING
+  .dw here
+#elif SQR(1,2)
+  .error "skipped condition"
+#endif
+#undef SQR
+#if defined(SQR)
+  .error "unexpected macro"
+#endif
+"#;
+        assert_eq!(
+            image(src),
+            [
+                0x00, 0xe4, 49, 0, 16, 0, 1, 0, 0x12, 0, 11, 0, b'S', b'Q', b'R', 8, 0, 0,
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_preprocessor_calls_are_diagnosed() {
+        for src in [
+            "#define F(x,x) 1",
+            "#define F(x y) 1",
+            "#define F(x,y) x\n.dw F(1)",
+            "#define F(x,y) x\n.dw F(1,)",
+            "#define F(x) x\n.dw F((1)",
+            "#define F() 3\n.dw F(4)",
+            "#define F(x) F(x)\n.dw F(1)",
+            "#define F(x) F(x,x)\n.dw F(1)",
+            "#define D(x) x x\n#define A D(A)\n.dw A",
+            ".if missing\nnop\n.endif",
+        ] {
+            let asm = assemble(src, Format::Binary);
+            assert!(asm.diags.has_errors(), "accepted {src}");
+        }
+    }
+
+    #[test]
     fn invalid_sources_are_diagnosed() {
         for src in [
             ".device unknown",

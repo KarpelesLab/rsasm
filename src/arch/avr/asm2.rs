@@ -3,6 +3,7 @@
 //! three absolute location counters. Only instruction operands naming branch
 //! targets convert the program word address back to the encoder's bytes.
 
+mod preprocessor;
 use super::{AvrFlag, isa, operand};
 use crate::arch::TargetFlag;
 use crate::assembler::Assembler;
@@ -32,7 +33,7 @@ pub(crate) struct State {
     data: Option<u64>,
     eeprom: u64,
     aliases: HashMap<Name, Name>,
-    defines: HashMap<Name, Vec<Token>>,
+    defines: HashMap<Name, preprocessor::Define>,
 }
 
 impl State {
@@ -203,7 +204,33 @@ impl Assembler {
     }
 
     pub(crate) fn avrasm_process(&mut self, stmt: &Statement) {
+        if let [t] = stmt.toks.as_slice()
+            && t.is_punct(Punct::Hash)
+        {
+            return; // Empty preprocessor directive, manual section 6.12.
+        }
         let active = self.cond_active();
+        // A preprocessor macro may supply the instruction or a directive,
+        // e.g. #define WORD(x) .dw x. Keep any labels at the call site.
+        let expanded;
+        let stmt = if active
+            && let Some(Body::Insn { mnemonic, .. }) = stmt.body
+            && self.avrasm.defines.contains_key(&mnemonic)
+        {
+            let Some(mut toks) = self.avrasm_expand(&stmt.toks[stmt.args - 1..]) else {
+                return;
+            };
+            toks.splice(..0, stmt.toks[..stmt.args - 1].iter().copied());
+            expanded = crate::parser::build_statement(
+                toks,
+                self.options.dialect,
+                &mut self.interner,
+                &mut self.diags,
+            );
+            &expanded
+        } else {
+            stmt
+        };
         let directive = match stmt.body {
             Some(Body::Directive { name, .. }) => self.interner.get(name).to_string(),
             _ => String::new(),
@@ -244,15 +271,15 @@ impl Assembler {
             }
             return;
         }
-        let mut args = if matches!(directive.as_str(), ".ifdef" | ".ifndef")
+        let mut args = if matches!(directive.as_str(), ".ifdef" | ".ifndef" | ".pragma")
             || (!active && directive != ".elseif")
+            || (directive == ".elseif" && self.cond_top().is_some_and(|c| c.taken))
         {
             args.to_vec()
         } else {
-            let mut expanded = Vec::new();
-            if !self.avrasm_expand(args, &mut expanded, 0) {
+            let Some(expanded) = self.avrasm_expand(args) else {
                 return;
-            }
+            };
             self.avrasm_operands(&expanded, &directive)
         };
         let mut cur = Cursor::new(&args);
@@ -278,8 +305,15 @@ impl Assembler {
                 self.avrasm.code += bytes / 2;
                 self.avrasm_check_flash(span);
             }
-            Some(Body::Directive { name, .. }) => {
+            Some(Body::Directive { name, span: site }) => {
                 match directive.as_str() {
+                    ".if" | ".elseif" if self.sm.span_text(site).starts_with('#') => {
+                        if directive == ".if" {
+                            self.dir_if(&mut cur, "#if", span);
+                        } else {
+                            self.dir_elseif_kind(&mut cur, span, "#if");
+                        }
+                    }
                     ".cseg" | ".dseg" | ".eseg" => self.avrasm_segment(&directive),
                     ".device" => self.avrasm_device(&mut cur, span),
                     ".org" => self.avrasm_origin(&mut cur, span),
@@ -345,77 +379,13 @@ impl Assembler {
     }
 
     fn avrasm_defined(&self, name: Name) -> bool {
-        self.avrasm.aliases.contains_key(&name)
+        matches!(self.interner.get(name), "__file__" | "__line__")
+            || self.avrasm.aliases.contains_key(&name)
             || self.avrasm.defines.contains_key(&name)
             || self
                 .symbols
                 .lookup(name)
                 .is_some_and(|id| self.symbols.get(id).is_defined())
-    }
-
-    // Source-level #defines substitute tokens, preserving grouping exactly
-    // as written. A guard without a value counts as true.
-    fn avrasm_define(&mut self, args: &[Token], remove: bool, span: Span) {
-        let mut cur = Cursor::new(args);
-        let Some((name, _)) = self.expect_name(&mut cur) else {
-            return;
-        };
-        if remove {
-            self.avrasm.defines.remove(&name);
-            self.expect_end(&mut cur);
-            return;
-        }
-        if cur.check_punct(Punct::LParen) && !cur.peek().preceded_by_space {
-            self.diags.error(
-                span,
-                "function-like #defines are unsupported. Use `.macro` with positional arguments",
-            );
-            return;
-        }
-        let mut body = cur.rest().to_vec();
-        if body.is_empty() {
-            body.push(Token {
-                kind: TokKind::Int(1),
-                span,
-                preceded_by_space: true,
-            });
-        }
-        self.avrasm.defines.insert(name, body);
-    }
-
-    fn avrasm_expand(&mut self, args: &[Token], out: &mut Vec<Token>, depth: u32) -> bool {
-        let mut cur = Cursor::new(args);
-        while !cur.at_end() {
-            let t = cur.advance();
-            if depth >= 64 || out.len() >= 65536 {
-                self.diags
-                    .error(t.span, "#define expansion too large or recursive");
-                return false;
-            }
-            if let Some(n) = t.ident() {
-                if self.interner.get(n) == "defined" {
-                    out.push(t);
-                    if cur.check_punct(Punct::LParen) {
-                        out.push(cur.advance());
-                    }
-                    if !cur.at_end() {
-                        out.push(cur.advance());
-                    }
-                    continue;
-                }
-                if let Some(mut body) = self.avrasm.defines.get(&n).cloned() {
-                    for token in &mut body {
-                        token.span = t.span;
-                    }
-                    if !self.avrasm_expand(&body, out, depth + 1) {
-                        return false;
-                    }
-                    continue;
-                }
-            }
-            out.push(t);
-        }
-        true
     }
 
     // Replace only operands. The first token in an assignment or register

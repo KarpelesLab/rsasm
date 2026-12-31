@@ -149,17 +149,36 @@ Use `2 * label` for a flash byte address such as an `lpm` pointer.
 - `.macro name` through `.endmacro` or `.endm` defines a macro with
   `@0` through `@9` positional arguments. Conditions include `.if`, `.ifdef`,
   `.ifndef`, `.elif`, `.else` and `.endif`. Common header guards,
-  `#include`, object-like `#define` in operands and `#undef` work as well.
+  `#include`, `#define`, `-D` and `#undef` work as well. The preprocessor
+  supplies `__FILE__` and `__LINE__`. Undefined names in `#if` and `#elif`
+  evaluate to zero.
 - Use `.message`, `.warning` and `.error` with a quoted message.
 
-The implementation follows chapters 3, 5 and 7 of the
+### Preprocessor macros
+
+The opening parenthesis in a function-like definition must immediately
+follow the macro name. `EIGHT` below is an object-like constant. Each
+function-like call must supply exactly the declared number of arguments.
+Expansion preserves the grouping written in the definition.
+
+```asm
+#define EIGHT (1 << 3)
+#define SQR(x) ((x)*(x))
+#define LOAD(r,x) ldi r,x
+LOAD(r16, SQR(EIGHT))
+```
+
+The instruction loads 64 into r16. Nested calls and definitions that
+supply data directives are also supported. An omitted replacement is 1.
+
+The implementation follows chapters 3, 5, 6 and 7 of the
 [Microchip AVR Assembler manual](https://onlinedocs.microchip.com/oxy/GUID-E06F3258-483F-4A7B-B1F8-69933E029363-en-US-2/GUID-07212E91-A6EC-488C-9580-F8ECB5B2D350.html).
 The [AVRA assembler](https://github.com/Ro5bert/avra) provides an
 independent check of common source forms. The assembler accepts the device
 names known to GNU as 2.47 and an additional 146 from GCC 16.1. See
 [device table generation](../tools/tables/README.md) for the source.
 
-The dialect is a subset. Floating-point expressions, function-like
-preprocessor macros, overlapping origin ranges and the AT94K configurable
+The dialect is a subset. Floating-point expressions, overlapping origin
+ranges and the AT94K configurable
 memory partition are unsupported. Listing directives and `#pragma` are
 accepted without generating listings or changing the device configuration.

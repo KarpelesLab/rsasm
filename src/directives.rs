@@ -1842,7 +1842,7 @@ impl Assembler {
 
     // ---- conditionals -----------------------------------------------------
 
-    fn dir_if(&mut self, cur: &mut Cursor<'_>, kind: &str, span: Span) -> bool {
+    pub(crate) fn dir_if(&mut self, cur: &mut Cursor<'_>, kind: &str, span: Span) -> bool {
         // A conditional nested inside a false branch is pushed inactive
         // without evaluating its condition, which may not even be resolvable.
         if !self.cond_active() {
@@ -1887,10 +1887,10 @@ impl Assembler {
                 let Some(e) = self.parse_expr(cur) else {
                     return false;
                 };
-                // CC-RX takes a symbol not defined yet as 0 here
-                // (R20UT3248EJ0115 page 495).
-                if self.options.dialect == Dialect::CcRx {
-                    self.ccrx_undefined_as_zero(mark);
+                // CC-RX R20UT3248EJ0115 p. 495 and Microchip AVR
+                // Assembler §6.5. Only the preprocessor form on AVR.
+                if self.options.dialect == Dialect::CcRx || kind == "#if" {
+                    self.undefined_as_zero(mark);
                 }
                 let Some(v) = self.eval_absolute(e, "`.if` condition") else {
                     return false;

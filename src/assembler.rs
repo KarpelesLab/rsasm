@@ -2387,9 +2387,8 @@ impl Assembler {
     }
 
     /// Replaces each reference, among the expression nodes from `mark` on, to
-    /// a symbol not defined yet with 0, as CC-RX's `.IF` and `.ELIF` read one
-    /// (R20UT3248EJ0115 page 495).
-    pub(crate) fn ccrx_undefined_as_zero(&mut self, mark: usize) {
+    /// an undefined symbol with 0 for CC-RX and AVRASM2 conditions.
+    pub(crate) fn undefined_as_zero(&mut self, mark: usize) {
         for i in mark..self.exprs.len() {
             if let ExprKind::Sym(name) = self.exprs.nodes[i].kind
                 && !self

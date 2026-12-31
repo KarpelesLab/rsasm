@@ -605,6 +605,8 @@ fn run(args: Args) -> Result<ExitCode, String> {
             // NASM's `-D` defines a single-line macro.
             if asm.options.dialect() == Dialect::Nasm {
                 src.push_str(&format!("%define {k} {v}\n"));
+            } else if asm.options.dialect() == Dialect::AvrAsm2 {
+                src.push_str(&format!("#define {k} {v}\n"));
             } else {
                 src.push_str(&format!(".set {k}, {v}\n"));
             }
