@@ -191,11 +191,38 @@ impl Assembler {
         ));
     }
 
+    // DEC §6.10.2 defaults to .MAC. Resolve an include relative to
+    // its containing source and support the host's lowercase spelling.
+    fn macro11_include(&mut self, stmt: &Statement) {
+        let TokKind::Str(i) = stmt.arg_cursor().peek().kind else {
+            return;
+        };
+        let name = String::from_utf8_lossy(self.pool.get(i));
+        let dir = self.sm.lookup(stmt.span.lo).and_then(|f| f.name.parent());
+        let find = |name: &str| {
+            dir.map(|dir| dir.join(name))
+                .filter(|p| p.is_file())
+                .or_else(|| self.find_include(name).filter(|p| p.is_file()))
+        };
+        let mut path = find(&name);
+        if path.is_none() && std::path::Path::new(name.as_ref()).extension().is_none() {
+            path = find(&format!("{name}.MAC")).or_else(|| find(&format!("{name}.mac")));
+        }
+        if let Some(path) = path {
+            self.include(&path, stmt.span);
+        } else {
+            self.diags
+                .error(stmt.span, format!("cannot find include file {name}"));
+        }
+    }
+
     pub(crate) fn macro11_directive(&mut self, stmt: &Statement, op: &str) -> bool {
         let mut cur = stmt.arg_cursor();
         let span = stmt.span;
         match op {
-            ".title" | ".sbttl" | ".ident" | ".page" | ".list" | ".nlist" => {}
+            ".title" | ".sbttl" | ".ident" | ".page" | ".list" | ".nlist" | ".cross"
+            | ".nocross" => {}
+            ".include" => self.macro11_include(stmt),
             ".end" => {
                 if self.macro11.narg.is_some() || self.cond_top().is_some() {
                     self.diags

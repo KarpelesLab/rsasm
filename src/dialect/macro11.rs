@@ -380,7 +380,8 @@ impl Assembler {
                 let condition = self.macro11_condition(&mut line, false);
                 vec![line.token(start, TokKind::Int(u64::from(condition)), true)]
             }
-            ".title" | ".sbttl" | ".ident" | ".list" | ".nlist" | ".page" => vec![],
+            ".title" | ".sbttl" | ".ident" | ".list" | ".nlist" | ".page" | ".cross"
+            | ".nocross" => vec![],
             ".ascii" | ".asciz" | ".rad50" => self.macro11_strings(&mut line)?,
             ".include" => {
                 let start = line.pos;

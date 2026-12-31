@@ -74,10 +74,15 @@ The assembler diagnoses odd word addresses and sections that exceed the
 16-bit address space. `.REM &` opens a comment block that ends at the next
 `&`. Another character can be used as the delimiter.
 
+An include can nest five levels. Relative file names are searched beside
+the current source, then in the `-I` directories and the working directory.
+When the file has no extension, rsasm also tries `.MAC` and `.mac`.
+
 `.DSABL LC` folds input to uppercase, including strings, until
 `.ENABL LC`. `.ENABL CDR` ignores text after column 72 until `.DSABL CDR`.
 Listing controls `.TITLE`, `.SBTTL`, `.IDENT`, `.LIST`, `.NLIST`, `.PAGE`
-and the cross-reference switch `CRF` have no effect on the emitted image.
+and the cross-reference controls `.CROSS`, `.NOCROSS` and `CRF` have no
+effect on the emitted image.
 
 ## FP11 floating point
 

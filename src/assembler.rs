@@ -1990,7 +1990,9 @@ impl Assembler {
 
     /// Assembles another file in place, as `.include` does.
     pub(crate) fn include(&mut self, path: &std::path::Path, span: Span) {
-        if self.include_depth > 32 {
+        if self.include_depth > 32
+            || (self.options.dialect == Dialect::Macro11 && self.include_depth >= 5)
+        {
             self.diags.error(span, "`.include` nested too deeply");
             return;
         }
@@ -2326,11 +2328,15 @@ impl Assembler {
                 let mut cur = stmt.arg_cursor();
                 if let Some(e) = self.parse_expr(&mut cur) {
                     // `* = $1000` is `ORG $1000` to the 8-bit references.
-                    if self.options.dialect == Dialect::EightBit
-                        || (self.options.dialect == Dialect::Macro11
-                            && self.eval_ref(e).is_ok_and(|v| v.as_abs().is_some()))
-                    {
+                    if self.options.dialect == Dialect::EightBit {
                         self.origin(e, *span);
+                    } else if self.options.dialect == Dialect::Macro11
+                        && let Some(addr) = self.eval_ref(e).ok().and_then(|v| v.as_abs())
+                    {
+                        // MACRO-11 arithmetic is signed, but the location
+                        // counter is an unsigned address in the same word.
+                        let addr = self.exprs.int(u64::from(addr as u16), self.exprs.span(e));
+                        self.origin(addr, *span);
                     } else {
                         self.emit_org(e, 0, *span);
                     }

@@ -474,3 +474,43 @@ fn address_and_assignment_boundaries() {
         errors_dialect("pdp11", Macro11, src);
     }
 }
+
+#[test]
+fn address_arithmetic_preserves_the_high_bit() {
+    words(".=177776+0\n.word .", &[65534]);
+    words(".=^C3\n.word .,.", &[65532, 65534]);
+}
+
+#[test]
+fn nested_includes_share_radix_and_source_directory() {
+    use rsasm::assembler::{Assembler, Options};
+    let dir = std::env::temp_dir().join(format!("rsasm-macro11-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    std::fs::write(dir.join("lib/outer.MAC"), ".include /inner/\n.word 10\n").unwrap();
+    std::fs::write(dir.join("lib/inner.mac"), ".radix 10\n.word 13\n").unwrap();
+    std::fs::write(dir.join("loop.mac"), ".include /loop/\n").unwrap();
+    let run = |src: &str| {
+        let mut asm = Assembler::new(
+            rsasm::arch::lookup("pdp11").unwrap(),
+            Options::new().with_dialect(Macro11).with_relocatable(false),
+        );
+        asm.assemble_str(&dir.join("main.mac").to_string_lossy(), src);
+        asm.finish();
+        asm
+    };
+    let asm = run(".cross\n.include ?lib/outer?\n.word 14\n.nocross");
+    let nested = run(".include /loop/");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".text"), [13, 0, 10, 0, 14, 0]);
+    assert!(
+        nested
+            .diags
+            .render(&nested.sm, false)
+            .contains("nested too deeply")
+    );
+}
