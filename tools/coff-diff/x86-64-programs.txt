@@ -141,3 +141,16 @@ f:      ret
         movl    $0, c(%rip)
         leaq    d+100(%rip), %r8
         .quad   a, b, c, d
+=== Windows TLS access through the module index
+        .text
+        movl _tls_index(%rip), %eax
+        movq %gs:88, %rcx
+        movq (%rcx,%rax,8), %rax
+        movl counter@SECREL32(%rax), %edx
+        movl %edx, array@SECREL32+4(%rax)
+        leaq counter@SECREL32(%rax), %rax
+        ret
+        .section .tls$,"dw"
+        .globl counter
+        .p2align 2
+counter: .long 5

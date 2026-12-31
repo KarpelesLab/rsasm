@@ -55,6 +55,9 @@ const ARM64_REL21: u16 = 0x0005;
 const ARM64_PAGEOFFSET_12A: u16 = 0x0006;
 const ARM64_PAGEOFFSET_12L: u16 = 0x0007;
 const ARM64_SECREL: u16 = 0x0008;
+const ARM64_SECREL_LOW12A: u16 = 0x0009;
+const ARM64_SECREL_HIGH12A: u16 = 0x000a;
+const ARM64_SECREL_LOW12L: u16 = 0x000b;
 const ARM64_SECTION: u16 = 0x000d;
 const ARM64_ADDR64: u16 = 0x000e;
 const ARM64_BRANCH19: u16 = 0x000f;
@@ -63,7 +66,8 @@ const ARM64_REL32: u16 = 0x0011;
 
 /// The COFF relocation a reference becomes, or `None` where COFF has none: a
 /// byte or word PC-relative field, or anything naming a GOT, a PLT entry or a
-/// thread-local block, which a Windows object cannot describe.
+/// ELF thread-local block. Windows TLS uses the image's index and
+/// section-relative relocations within the per-thread allocation.
 ///
 /// The three meanings only COFF has come through as a [`RelocClass`], which
 /// is where a format names what a relocation computes without a number; for
@@ -101,6 +105,10 @@ pub(crate) fn map(machine: u16, class: RelocClass, elf: u32) -> Option<u16> {
         MACHINE_ARM64 => Some(match (class, elf) {
             (RelocClass::ImageRelative, _) => ARM64_ADDR32NB,
             (RelocClass::SectionRelative, _) => ARM64_SECREL,
+            (RelocClass::SectionRelativeHi12, 277) => ARM64_SECREL_HIGH12A,
+            (RelocClass::SectionRelativeLo12, 277) => ARM64_SECREL_LOW12A,
+            (RelocClass::SectionRelativeLo12, 278 | 284 | 285 | 286 | 299) => ARM64_SECREL_LOW12L,
+            (RelocClass::SectionRelativeHi12 | RelocClass::SectionRelativeLo12, _) => return None,
             (RelocClass::SectionIndex, _) => ARM64_SECTION,
             // R_AARCH64_ABS64 / ABS32 / PREL32
             (_, 257) => ARM64_ADDR64,

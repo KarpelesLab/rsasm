@@ -428,6 +428,74 @@ fn a_thread_local_common_block_is_an_elf_directive() {
 
 #[cfg(feature = "aarch64")]
 #[test]
+fn arm64_windows_tls_relocations_keep_the_shift_and_scaled_addends() {
+    let b = coff(
+        "aarch64",
+        "add x0,x1,:secrel_hi12:sym+8\n\
+         add x0,x1,:secrel_lo12:sym+8\n\
+         ldr x0,[x1,:secrel_lo12:sym+8]\n\
+         str w0,[x1,:secrel_lo12:sym+4]\n\
+         ldrb w0,[x1,:secrel_lo12:sym+1]\n\
+         ldr q0,[x1,:secrel_lo12:sym+16]\n\
+         .section .tls$,\"dw\"\n.globl sym\nsym: .space 32\n",
+    );
+    assert_eq!(named_section(&b, ".tls$").0, 0xc010_0040);
+    let (_, code) = named_section(&b, ".text");
+    let relocs = u32at(&b, 20 + 24) as usize;
+    assert_eq!(u16at(&b, 20 + 32), 6);
+    let sym = u32at(&b, relocs + 4);
+    let name = u32at(&b, 8) as usize + 18 * sym as usize;
+    assert_eq!(&b[name..name + 4], b"sym\0");
+    // PE/COFF ARM64 table. 10 = HIGH12A, 9 = LOW12A, 11 = LOW12L.
+    // Each memory offset advances by one unit of its own access size.
+    for (i, (word, kind)) in [
+        (0x9140_2020, 10),
+        (0x9100_2020, 9),
+        (0xf940_0420, 11),
+        (0xb900_0420, 11),
+        (0x3940_0420, 11),
+        (0x3dc0_0420, 11),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(u32at(&code, 4 * i), word);
+        assert_eq!(u32at(&b, relocs + 10 * i), 4 * i as u32);
+        assert_eq!(u32at(&b, relocs + 10 * i + 4), sym);
+        assert_eq!(u16at(&b, relocs + 10 * i + 8), kind);
+    }
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
+fn arm64_section_offsets_need_coff_and_a_compatible_field() {
+    for format in [Format::Elf, Format::MachO, Format::Binary] {
+        for src in ["add x0,x1,:secrel_hi12:sym", "ldr w0,[x1,:secrel_lo12:sym]"] {
+            assert!(errors("aarch64", format, src).contains("COFF"));
+        }
+    }
+    for src in [
+        "add x0,x1,:secrel_hi12:sym,lsl #12",
+        "add x0,x1,:secrel_lo12:sym,lsl #0",
+        "add x0,x1,:secrel_lo12:sym@IMGREL",
+        "sub x0,x1,:secrel_lo12:sym",
+        "adrp x0,:secrel_hi12:sym",
+        "ldr x0,[x1,:secrel_hi12:sym]",
+        "ldur x0,[x1,:secrel_lo12:sym]",
+    ] {
+        errors("aarch64", Format::Coff, src);
+    }
+    for src in [
+        "ldr x0,[x1,:secrel_lo12:sym+4]",
+        "str q0,[x1,:secrel_lo12:sym-8]",
+        "ldr w0,[x1,:lo12:sym+2]",
+    ] {
+        assert!(errors("aarch64", Format::Coff, src).contains("aligned"));
+    }
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
 fn aarch64_thread_local_operators_are_elf_relocations() {
     // llvm-mc refuses each of these for `aarch64-windows-msvc` ("relocation
     // specifier ... unsupported on COFF targets") and for `arm64-apple-macos`

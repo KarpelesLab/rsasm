@@ -309,6 +309,78 @@ fn links_a_pe32_plus_image() {
     assert_ne!(u32at(&image, optional + 16), 0, "AddressOfEntryPoint");
 }
 
+/// Check the decoded offsets in the linked instructions against the
+/// template the Windows loader copies for each thread.
+#[cfg(feature = "aarch64")]
+#[test]
+fn arm64_tls_access_reaches_the_variable_in_the_linked_template() {
+    let arch = rsasm::arch::lookup("aarch64").unwrap();
+    let options = rsasm::assembler::Options::new().with_format(Format::Coff);
+    let mut asm = rsasm::assembler::Assembler::new(arch, options);
+    asm.assemble_str(
+        "tls.s",
+        r#"
+        .text
+        .globl mainCRTStartup
+mainCRTStartup:
+        add x1, x0, :secrel_hi12:counter
+        add x2, x1, :secrel_lo12:counter
+        ldr w0, [x1, :secrel_lo12:counter]
+        ret
+        .data
+_tls_index: .long 0
+        .section .tls,"dw"
+begin:  .space 0x1010
+        .section .tls$,"dw"
+counter: .long 0x12345678
+        .section .tls$ZZZ,"dw"
+end:    .byte 0
+        .section .rdata,"dr"
+        .globl _tls_used
+_tls_used:
+        .quad begin, end, _tls_index, callbacks
+        .long 0, 0
+callbacks: .quad 0
+"#,
+    );
+    assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+    let image = link::link(
+        vec![("tls.obj".to_string(), output::coff::build(&asm).unwrap())],
+        &Options::new().with_target(Format::Coff, 183),
+        &mut DiagBag::new(),
+    )
+    .expect("ARM64 TLS link");
+    let pe = u32at(&image, 0x3c) as usize;
+    let optional = pe + 24;
+    let base = u64at(&image, optional + 24);
+    let headers = optional + u16at(&image, pe + 20) as usize;
+    let file_offset = |rva: u32| {
+        for i in 0..u16at(&image, pe + 6) as usize {
+            let sh = headers + 40 * i;
+            if let Some(offset) = rva.checked_sub(u32at(&image, sh + 12))
+                && offset < u32at(&image, sh + 16)
+            {
+                return (u32at(&image, sh + 20) + offset) as usize;
+            }
+        }
+        panic!("unmapped PE RVA {rva:#x}");
+    };
+    let code = file_offset(u32at(&image, optional + 16));
+    let imm = |at| (u32at(&image, code + at) >> 10) & 0xfff;
+    assert_ne!(u32at(&image, code) & (1 << 22), 0);
+    let offset = (imm(0) << 12) + imm(4);
+    assert_eq!(offset, 0x1010);
+    assert_eq!(imm(4), imm(8) * 4);
+    // PE32+ directory index 9 points to IMAGE_TLS_DIRECTORY64.
+    let tls = file_offset(u32at(&image, optional + 112 + 8 * 9));
+    let start = u64at(&image, tls);
+    assert_eq!(u64at(&image, tls + 8) - start, 0x1014);
+    assert_eq!(
+        u32at(&image, file_offset((start - base) as u32 + offset)),
+        0x12345678
+    );
+}
+
 /// Writes `image` somewhere runnable and makes it executable.
 #[cfg(all(unix, target_os = "linux", target_arch = "x86_64"))]
 fn runnable(name: &str, image: &[u8]) -> std::path::PathBuf {

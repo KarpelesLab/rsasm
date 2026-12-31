@@ -165,6 +165,9 @@ pub enum MemKind {
 pub enum RelocOp {
     /// The low 12 bits of the address.
     Lo12,
+    /// A split section-relative offset, used by Windows TLS accesses.
+    SecRelHi12,
+    SecRelLo12,
     /// The page of the symbol's GOT entry.
     Got,
     /// The low 12 bits of the symbol's GOT entry.
@@ -179,6 +182,8 @@ impl RelocOp {
     pub fn name(self) -> &'static str {
         match self {
             RelocOp::Lo12 => ":lo12:",
+            RelocOp::SecRelHi12 => ":secrel_hi12:",
+            RelocOp::SecRelLo12 => ":secrel_lo12:",
             RelocOp::Got => ":got:",
             RelocOp::GotLo12 => ":got_lo12:",
             RelocOp::Movw(g) => g.op,
@@ -942,6 +947,15 @@ fn immediate(cx: &mut AsmCtx<'_>, toks: &[Token]) -> Option<(Option<RelocOp>, Ex
         let text = name.ident().map(|n| cx.name(n).to_ascii_lowercase());
         op = match text.as_deref() {
             Some("lo12") => Some(RelocOp::Lo12),
+            Some("secrel_hi12" | "secrel_lo12") if !cx.format.is_coff() => {
+                cx.error(
+                    colon.span.to(name.span),
+                    "section-relative offsets require COFF output",
+                );
+                return None;
+            }
+            Some("secrel_hi12") => Some(RelocOp::SecRelHi12),
+            Some("secrel_lo12") => Some(RelocOp::SecRelLo12),
             Some("got") => Some(RelocOp::Got),
             Some("got_lo12") => Some(RelocOp::GotLo12),
             Some(other) => match (movw_group(other), tls_op(other)) {
@@ -973,6 +987,15 @@ fn immediate(cx: &mut AsmCtx<'_>, toks: &[Token]) -> Option<(Option<RelocOp>, Ex
         }
     }
     let e = cx.expr_parser().parse(&mut cur)?;
+    if matches!(op, Some(RelocOp::SecRelHi12 | RelocOp::SecRelLo12))
+        && cx.find_modifier_for(e).is_some()
+    {
+        cx.error(
+            cx.exprs.span(e),
+            "a section-relative offset cannot take another relocation modifier",
+        );
+        return None;
+    }
     if !cur.at_end() {
         cx.error(cur.peek().span, "unexpected token after an operand");
         return None;

@@ -38,8 +38,11 @@ What the source can say:
   `DIR32NB`, `REL32`, `SECTION` and `SECREL`; and `IMAGE_REL_ARM64_BRANCH26`,
   `BRANCH19`, `BRANCH14`, `PAGEBASE_REL21`, `REL21`, `PAGEOFFSET_12A`,
   `PAGEOFFSET_12L`, `ADDR64`, `ADDR32`, `ADDR32NB`, `REL32`, `SECTION` and
-  `SECREL`; `.rva`, `@IMGREL` and NASM's `wrt ..imagebase` for image-relative
+  `SECREL`, `SECREL_HIGH12A`, `SECREL_LOW12A` and `SECREL_LOW12L`.
+  Use `.rva`, `@IMGREL` and NASM's `wrt ..imagebase` for image-relative
   addresses, `.secrel32` and `@SECREL32`, and `.secidx`
+- [Windows thread-local storage](#windows-thread-local-storage) with
+  `.tls$`, x86 `@SECREL32` and ARM64 `:secrel_hi12:` and `:secrel_lo12:`
 - [i386 SafeSEH](#i386-safeseh) registrations with `.safeseh` and
   four-byte COFF symbol indices with `.symidx` on all three machines
 - Extended relocation counts on sections with 65,535 or more relocations.
@@ -65,14 +68,12 @@ What the source can say:
 - [CodeView](#codeview) source mappings, inline call sites and variable
   locations, plus i386 frame data for MSVC-compatible tools.
 
-Backends choose relocations as ELF numbers, the one numbering all of them
-share, and name in a `reloc::RelocClass` what a number cannot say;
-`src/output/coff/reloc.rs` translates both into COFF's numbering, and says
-where each COFF relocation measures its PC from, which is what the addend in
-the field has to make up for. Nothing in a backend knows COFF exists, and ELF
-output does not go through the translation. `@IMGREL`, `.rva`, `.secrel32`
-and `.secidx` name something no psABI has a number for, so they travel as
-classes of their own; they are refused outside COFF output.
+Backends describe each field with an ELF relocation number and a
+`reloc::RelocClass`. The latter records computations specific to COFF,
+including image-relative addresses and section offsets.
+`src/output/coff/reloc.rs` translates the pair into COFF's numbering
+and accounts for where each relocation measures its PC. ELF output
+skips this translation.
 
 llvm-mc is the reference: it writes COFF for all three machines, and it is
 the assembler of the LLVM Windows toolchains. GNU as for mingw agrees with it
@@ -123,6 +124,61 @@ its section words (`code`, `data`, `rdata`, `bss`, `info`, `align=`) and
 characteristics, only the sections the source named or filled, no
 checksums, its `.file`, `.absolut` and (for i386) `@feat.00` symbols, and
 relocations against a defined symbol's section.
+
+## Windows thread-local storage
+
+On Windows, the loader copies the image's TLS template into a block for
+each thread. Put initialized bytes in `.section .tls$,"dw"` and use
+`.zero` for zero-initialized variables. The linker combines the
+`.tls$*` contributions. The image's runtime normally provides the TLS
+directory (`_tls_used`), index (`_tls_index`) and any initialization
+callbacks. An assembly-only program must provide these definitions itself.
+
+Use the image's TLS index to select the current thread's block, then add
+the variable's section-relative offset. For example, this AMD64 function
+returns a thread-local integer.
+
+```asm
+.section .tls$,"dw"
+.p2align 2
+counter:
+    .long 5
+.text
+.globl read_counter
+read_counter:
+    movl _tls_index(%rip), %eax
+    movq %gs:88, %rcx
+    movq (%rcx,%rax,8), %rax
+    movl counter@SECREL32(%rax), %eax
+    ret
+```
+
+On i386, load `__tls_index` and `%fs:__tls_array`, index the array
+with a scale of four, and use `_counter@SECREL32(%eax)` for a C symbol.
+The extra leading underscore is the i386 C naming convention.
+
+On ARM64, x18 points to the thread environment block. This sequence
+reads the same `counter` declaration.
+
+```asm
+    adrp x8, _tls_index
+    ldr x9, [x18, #88]
+    ldr w8, [x8, :lo12:_tls_index]
+    ldr x8, [x9, x8, lsl #3]
+    add x8, x8, :secrel_hi12:counter
+    ldr w0, [x8, :secrel_lo12:counter]
+    ret
+```
+
+The high part selects ADD with a twelve-bit shift. The low part can
+complete the address with another ADD or supply the scaled offset of
+a load or store. For example, `add x0,x8,:secrel_lo12:counter` returns
+the address. Both operators supply the shift themselves. A load or store
+requires an addend aligned to its access size. These are general COFF
+section offsets, so they also work for symbols outside TLS sections.
+
+See the [PE TLS directory](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-tls-section)
+for the loader's fields. ELF thread-local operators require ELF output.
 
 ## i386 SafeSEH
 

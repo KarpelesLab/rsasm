@@ -77,6 +77,12 @@ pub enum RelocClass {
     ImageRelative,
     /// The target's offset within its own section: COFF's `.secrel32`.
     SectionRelative,
+    /// Bits 12 through 23 of a section-relative offset, in an AArch64
+    /// shifted ADD. Used for the high part of a Windows TLS access.
+    SectionRelativeHi12,
+    /// Bits 0 through 11 of the same offset in ADD or a scaled memory
+    /// access. The instruction field determines the scale.
+    SectionRelativeLo12,
     /// The one-based index of the target's section: COFF's `.secidx`.
     SectionIndex,
     /// A symbol an FDE points at: the function it describes, or its

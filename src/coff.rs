@@ -529,8 +529,26 @@ impl Assembler {
         let addend = if r.desc.class == crate::reloc::RelocClass::SectionIndex {
             0
         } else {
-            r.addend + coff::reloc::pc_base(machine, ty)
+            r.addend.wrapping_add(coff::reloc::pc_base(machine, ty))
         };
+        // COFF puts the addend directly in the scaled load/store field.
+        // Discarding a nonzero low bit would change the referenced byte.
+        if machine == coff::MACHINE_ARM64
+            && matches!(
+                r.desc.class,
+                RelocClass::PageOff | RelocClass::SectionRelativeLo12
+            )
+            && addend % i64::from(kind.value_align) != 0
+        {
+            self.diags.error(
+                span,
+                format!(
+                    "load/store addend {addend} must be aligned to {} bytes",
+                    kind.value_align
+                ),
+            );
+            return false;
+        }
         if addend != 0 {
             let endian = self.frag_arch(si, fi).0.endian();
             if let crate::section::FragKind::Bytes { variants, chosen } =

@@ -29,6 +29,7 @@ use crate::arch::{AsmCtx, InsnRequest};
 use crate::cursor::Cursor;
 use crate::expr::{ExprKind, ExprRef};
 use crate::lexer::{Punct, TokKind, Token};
+use crate::reloc::RelocClass;
 use crate::section::{LinkValue, Variant};
 use crate::source::Span;
 
@@ -782,6 +783,24 @@ fn encode_addsub(
     if let OperandKind::Reloc(rop, e) = src.kind {
         let (kind, hi12) = match rop {
             RelocOp::Lo12 => (encode::fixup_lo12_add(), false),
+            RelocOp::SecRelHi12 | RelocOp::SecRelLo12 => {
+                if let Some(shift) = i.op(at + 1) {
+                    cx.error(
+                        shift.span,
+                        "the section-relative operator already specifies the shift",
+                    );
+                    return None;
+                }
+                // Both COFF relocations store an unshifted 12-bit in-place
+                // addend. ADD's shift bit selects the high part at run time.
+                let high = rop == RelocOp::SecRelHi12;
+                let class = if high {
+                    RelocClass::SectionRelativeHi12
+                } else {
+                    RelocClass::SectionRelativeLo12
+                };
+                (encode::fixup_lo12_add().with_class(class), high)
+            }
             RelocOp::Tls(t) if t.add != 0 => (encode::fixup_tls(t.add), t.hi12),
             _ => {
                 cx.error(
@@ -2114,6 +2133,9 @@ fn ldst(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
             }
             let kind = match rop {
                 RelocOp::Lo12 => encode::fixup_lo12_ldst(form.scale),
+                RelocOp::SecRelLo12 => {
+                    encode::fixup_lo12_ldst(form.scale).with_class(RelocClass::SectionRelativeLo12)
+                }
                 RelocOp::Tls(t) => match t.ldst {
                     TlsLdst::Scaled(r) if form.scale < 4 => {
                         encode::fixup_tls(r[form.scale as usize])

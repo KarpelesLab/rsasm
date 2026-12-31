@@ -47,3 +47,16 @@ _thing: .long   _code, _helper, _stuff
         .section .rdata,"dr"
 _stuff: .long   _thing - _stuff
         .long   _code - .
+=== Windows TLS access through the module index
+        .text
+        movl __tls_index, %eax
+        movl %fs:__tls_array, %ecx
+        movl (%ecx,%eax,4), %eax
+        movl _counter@SECREL32(%eax), %edx
+        movl %edx, _array@SECREL32+4(%eax)
+        leal _counter@SECREL32(%eax), %eax
+        ret
+        .section .tls$,"dw"
+        .globl _counter
+        .p2align 2
+_counter: .long 5

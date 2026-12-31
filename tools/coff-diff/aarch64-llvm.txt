@@ -125,3 +125,31 @@ f:
         .symidx external
         .text
 target: ret
+=== Windows TLS with a local and an external variable
+        .text
+        adrp x8, _tls_index
+        ldr x9, [x18, #88]
+        ldr w8, [x8, :lo12:_tls_index]
+        ldr x8, [x9, x8, lsl #3]
+        add x9, x8, :secrel_hi12:counter
+        ldr w0, [x9, :secrel_lo12:counter]
+        add x10, x8, :secrel_hi12:array
+        add x1, x10, :secrel_lo12:array
+        str w0, [x10, :secrel_lo12:array+4]
+        ret
+        .section .tls$,"dw"
+        .globl counter
+        .p2align 2
+counter: .long 5
+=== Windows TLS addends and access widths
+        .text
+        add w0,w1,:secrel_hi12:foo+4
+        add w0,w1,:secrel_lo12:foo+4
+        add x0,x1,:secrel_hi12:foo+0x1008
+        add x0,x1,:secrel_lo12:foo-8
+        ldrb w0,[x1,:secrel_lo12:foo+1]
+        strh w0,[x1,:secrel_lo12:foo+2]
+        ldr w0,[x1,:secrel_lo12:foo+4]
+        str x0,[x1,:secrel_lo12:foo+8]
+        ldr q0,[x1,:secrel_lo12:foo+16]
+        str d0,[x1,:secrel_lo12:foo-8]

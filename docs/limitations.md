@@ -30,7 +30,7 @@ and the relevant format guide before using compiler-generated input.
   implied by the instruction itself.
 - ELF thread-local relocation operators require ELF output.
   [Mach-O](macho.md) uses a descriptor for each thread-local variable.
-  PE/COFF lacks dedicated thread-local storage syntax.
+  [PE/COFF](coff.md#windows-thread-local-storage) uses the image’s TLS index and section-relative offsets.
 - [MIPS](mips.md) supports standard 32-bit instruction words. MIPS16 and
   microMIPS are unsupported. ISA selection covers the implemented
   instructions. Several extension declarations, including MSA and DSP,
