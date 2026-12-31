@@ -42,6 +42,8 @@ pub(crate) mod mips;
 pub(crate) mod motorola;
 #[cfg(feature = "msp430")]
 pub(crate) mod msp430;
+#[cfg(feature = "msp430")]
+pub use msp430::option::Msp430Flag;
 #[cfg(feature = "powerpc")]
 pub(crate) mod powerpc;
 #[cfg(feature = "riscv")]
@@ -148,6 +150,9 @@ pub enum TargetFlag {
     Relax(bool),
     /// Select position-independent addressing for RISC-V `la`.
     Pic(bool),
+    /// MSP430 memory model and device options.
+    #[cfg(feature = "msp430")]
+    Msp430(Msp430Flag),
 }
 
 impl TargetFlag {
@@ -158,6 +163,8 @@ impl TargetFlag {
             Self::Relax(false) => "-mno-relax",
             Self::Pic(true) => "-fpic",
             Self::Pic(false) => "-fno-pic",
+            #[cfg(feature = "msp430")]
+            Self::Msp430(flag) => flag.flag(),
         }
     }
 }
@@ -1645,6 +1652,12 @@ pub trait Architecture {
     /// `.section` directive names the section, and again at the end for each
     /// section with contents.
     fn section_symbols(&self, _name: &str) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Runtime symbols needed even if the source contains no data sections.
+    /// The MSP430 linker may place data in high memory on its own.
+    fn runtime_symbols(&self, _state: &ArchState) -> &'static [&'static str] {
         &[]
     }
 

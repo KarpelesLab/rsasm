@@ -306,7 +306,14 @@ impl Assembler {
             // which on PowerPC record the floating-point and vector ABIs a
             // linker refuses to mix. A target's own directive
             // (`.eabi_attribute`, `.attribute`) is the backend's.
-            ".gnu_attribute" => self.dir_gnu_attribute(&mut cur, span),
+            // MSP430 validates GNU data-region attributes against the model
+            // selected on the command line, then emits its own attributes.
+            ".gnu_attribute" => {
+                if self.arch_directive(stmt, &text) {
+                    return;
+                }
+                self.dir_gnu_attribute(&mut cur, span)
+            }
 
             // Recognised and ignored: they carry no information this assembler
             // acts on yet, and rejecting them would break real-world input.
@@ -1943,9 +1950,7 @@ impl Assembler {
     /// They land beside the processor's where the target has a
     /// build-attributes section of its own, as they do in GNU as for ARM and
     /// RISC-V, and in a `.gnu.attributes` where it has none, as on MIPS and
-    /// PowerPC; see `Assembler::attribute_sections`. GNU as for MSP430 drops
-    /// them instead, which looks like an oversight rather than a rule, so
-    /// rsasm writes them there too.
+    /// PowerPC. See `Assembler::attribute_sections`.
     ///
     /// The tag is a number, and the value a number or a string.
     fn dir_gnu_attribute(&mut self, cur: &mut Cursor<'_>, span: Span) -> bool {

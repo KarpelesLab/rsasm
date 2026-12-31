@@ -44,6 +44,8 @@ options:
                      RISC-V: enable (default) or disable linker relaxation
   -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
                      addresses (default). -fPIC is also accepted
+  -ml                MSP430: large code and data models (default small)
+  -mdata-region=<r>  MSP430: lower (default), upper, either or none
   -I <dir>           add <dir> to the .include search path
   -D <sym>[=<val>]   define <sym> before assembling (default value 1)
       --base <addr>  base address for `bin` and `ihex` output (default 0)
@@ -186,6 +188,14 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
         // written against `arm-none-eabi-as` or `aarch64-elf-as` passes.
         if let Some((opt, name)) = cpu_option(arg) {
             edit(&mut a.options, |o| o.with_cpu_option(opt, name));
+            i += 1;
+            continue;
+        }
+        #[cfg(feature = "msp430")]
+        if let Some(flag) = arch::Msp430Flag::parse(arg)? {
+            edit(&mut a.options, |o| {
+                o.with_target_flag(TargetFlag::Msp430(flag))
+            });
             i += 1;
             continue;
         }

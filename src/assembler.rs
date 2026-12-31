@@ -1944,9 +1944,8 @@ impl Assembler {
         if !self.attr_overrides.iter().any(|&(v, _, _)| v == "gnu") {
             return sections;
         }
-        // `.gnu_attribute` is every ELF target's, and none of them writes the
-        // vendor-neutral tags of its own accord, so the directive is what
-        // brings them into being. GNU as puts them beside the processor's
+        // Apart from large-model MSP430, the directive introduces the
+        // vendor-neutral tags. GNU as puts them beside the processor's
         // where the target has a build-attributes section — ARM's and
         // RISC-V's hold an `aeabi` or `riscv` vendor section and then a
         // `gnu` one — and in a `.gnu.attributes` of its own where it has

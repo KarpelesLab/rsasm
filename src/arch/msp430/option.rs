@@ -1,0 +1,63 @@
+//! GNU MSP430 command-line options, kept in the target state so each
+//! assembler instance has its own settings.
+
+use crate::arch::ArchState;
+
+/// A GNU MSP430 option for [`crate::arch::TargetFlag::Msp430`].
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[non_exhaustive]
+pub enum Msp430Flag {
+    /// `-ml`, use large code and data models.
+    Large,
+    /// `-mdata-region=lower`, all data fits in the low 64 KiB.
+    Lower,
+    /// `-mdata-region=upper`, enable high-memory startup routines.
+    Upper,
+    /// `-mdata-region=either`, the linker can place data in either region.
+    Either,
+    /// `-mdata-region=none`, allow high data without requesting its startup routines.
+    Unplaced,
+}
+
+pub(super) const LARGE: u64 = 1;
+pub(super) const ANY_REGION: u64 = 2;
+pub(super) const HIGH_STARTUP: u64 = 4;
+
+impl Msp430Flag {
+    /// Parse a command-line argument, returning `None` for an unrelated flag.
+    pub fn parse(arg: &str) -> Result<Option<Self>, String> {
+        let arg = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'));
+        Ok(Some(match arg {
+            Some("ml") => Self::Large,
+            Some("mdata-region=lower") => Self::Lower,
+            Some("mdata-region=upper") => Self::Upper,
+            Some("mdata-region=either") => Self::Either,
+            Some("mdata-region=none") => Self::Unplaced,
+            Some(s) if s.starts_with("mdata-region=") => {
+                return Err("`-mdata-region=` expects lower, upper, either or none".into());
+            }
+            _ => return Ok(None),
+        }))
+    }
+
+    pub(super) fn apply(self, state: &mut ArchState) {
+        // Every object must satisfy all of its input data-region assumptions.
+        // GNU as accumulates these, including when the flag appears twice.
+        state.features |= match self {
+            Self::Large => LARGE,
+            Self::Lower => 0,
+            Self::Upper | Self::Either => ANY_REGION | HIGH_STARTUP,
+            Self::Unplaced => ANY_REGION,
+        };
+    }
+
+    pub(crate) fn flag(self) -> &'static str {
+        match self {
+            Self::Large => "-ml",
+            Self::Lower => "-mdata-region=lower",
+            Self::Upper => "-mdata-region=upper",
+            Self::Either => "-mdata-region=either",
+            Self::Unplaced => "-mdata-region=none",
+        }
+    }
+}

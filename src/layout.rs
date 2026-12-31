@@ -471,6 +471,10 @@ impl Assembler {
                 self.refer_to_symbol(sym, Span::default());
             }
         }
+        let (arch, state) = self.target_state();
+        for sym in arch.runtime_symbols(state) {
+            self.refer_to_symbol(sym, Span::default());
+        }
     }
 
     /// Makes `name` a symbol the object refers to, undefined unless the

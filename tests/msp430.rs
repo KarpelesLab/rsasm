@@ -13,6 +13,90 @@
 mod common;
 use common::*;
 
+use rsasm::arch::{Msp430Flag, TargetFlag};
+use rsasm::assembler::{Assembler, Options};
+
+fn with_options(arch: &str, flags: &[&str], src: &str) -> Assembler {
+    let mut options = Options::new();
+    for arg in flags {
+        let flag = Msp430Flag::parse(arg).unwrap().unwrap();
+        assert_eq!(TargetFlag::Msp430(flag).flag(), *arg);
+        options = options.with_target_flag(TargetFlag::Msp430(flag));
+    }
+    let mut asm = Assembler::new(rsasm::arch::lookup(arch).unwrap(), options);
+    asm.assemble_str("test.s", src);
+    asm.finish();
+    asm
+}
+
+#[test]
+fn data_regions_select_the_gnu_attributes_and_high_startup_code() {
+    for (region, tag, startup) in [
+        ("lower", 1, false),
+        ("none", 2, false),
+        ("upper", 2, true),
+        ("either", 2, true),
+    ] {
+        let arg = format!("-mdata-region={region}");
+        let source = format!(
+            ".mspabi_attribute 6, 2\n.mspabi_attribute 8, 2\n.gnu_attribute 4, {tag}\nnop\n"
+        );
+        let asm = with_options("msp430x", &["-ml", &arg], &source);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        // GNU as emits both vendor sections in the same ELF section.
+        assert_eq!(
+            hex(&section(&asm, ".MSP430.attributes")),
+            format!(
+                "41 16 00 00 00 6d 73 70 61 62 69 00 01 0b 00 00 00 04 02 06 02 08 02 0f 00 00 00 67 6e 75 00 01 07 00 00 00 04 0{tag}"
+            )
+        );
+        for name in ["__crt0_move_highdata", "__crt0_init_highbss"] {
+            assert_eq!(
+                asm.symbols
+                    .iter()
+                    .any(|(_, s)| s.used && !s.is_defined() && asm.interner.get(s.name) == name),
+                startup,
+                "{region} {name}"
+            );
+        }
+        let src = format!(".gnu_attribute 4, {}\n", 3 - tag);
+        assert!(
+            with_options("msp430x", &["-ml", &arg], &src)
+                .diags
+                .has_errors()
+        );
+    }
+    // A small-model file ignores data-region declarations and writes no
+    // GNU tags, even if the source spells them out.
+    let asm = with_options("msp430", &[], ".gnu_attribute 4, 2\n.gnu_attribute 5, 1\n");
+    assert!(!asm.diags.has_errors());
+    assert_eq!(section(&asm, ".MSP430.attributes").len(), 23);
+}
+
+#[test]
+fn msp430_rejects_conflicting_attributes_and_bad_flags() {
+    assert!(Msp430Flag::parse("-mdata-region=uppr").is_err());
+    for src in [
+        ".mspabi_attribute 6, 1\n",
+        ".mspabi_attribute 8, 1\n",
+        ".gnu_attribute 4, 0\n",
+        ".gnu_attribute 4, 3\n",
+        ".gnu_attribute 4, 2\n",
+        ".gnu_attribute 4, \"upper\"\n",
+    ] {
+        assert!(
+            with_options("msp430x", &["-ml"], src).diags.has_errors(),
+            "{src}"
+        );
+    }
+    errors_for("msp430x", ".mspabi_attribute 6, 2\n");
+    errors_for("msp430", ".gnu_attribute 0, 2\n");
+}
+
 /// Checks a whole table, reporting every mismatch rather than the first.
 #[track_caller]
 fn check(arch: &str, cases: &[(&str, &str)]) {

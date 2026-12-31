@@ -33,7 +33,7 @@
 //! `R_MSP430_SYM_DIFF` pair. rsasm writes the same.
 //!
 //! Every object also gets a `.MSP430.attributes` section recording the ISA
-//! and the small code and data model, and, for a non-empty `.data` or `.bss`
+//! and the selected code and data models, and, for a non-empty `.data` or `.bss`
 //! (and some other names), an undefined reference to the C runtime's
 //! `__crt0_*` routine that initialises it, which is how GNU as keeps unused
 //! startup code out of a link.
@@ -76,14 +76,14 @@
 //!
 //! # Not implemented
 //!
-//! `-ml` (the large memory model, which only changes the attributes), the
-//! interrupt-state `NOP` warnings and insertion (`-mn`, `-my`), the silicon
+//! The interrupt-state `NOP` warnings and insertion (`-mn`, `-my`), the silicon
 //! errata options, `-mQ` assembly-time relaxation, and the `.profiler`,
 //! `.refsym` and `.cpu` directives.
 
 pub(crate) mod encode;
 pub(crate) mod insn;
 pub(crate) mod operand;
+pub(crate) mod option;
 pub(crate) mod reg;
 pub(crate) mod reloc;
 
@@ -199,16 +199,49 @@ impl Architecture for Msp430 {
         if self.isa.is_430x() { 45 } else { 11 }
     }
 
-    fn elf_attributes(&self, _state: &ArchState) -> Vec<crate::arch::AttrSection> {
-        // What `msp430_md_finish` adds with `bfd_elf_add_proc_attr_int`:
-        // `OFBA_MSPABI_Tag_ISA`, and the small code and data models.
-        use crate::arch::AttrValue::Int;
+    fn select_flag(&self, state: &mut ArchState, flag: crate::arch::TargetFlag) -> bool {
+        let crate::arch::TargetFlag::Msp430(flag) = flag else {
+            return false;
+        };
+        flag.apply(state);
+        true
+    }
+
+    fn elf_attributes(&self, state: &ArchState) -> Vec<crate::arch::AttrSection> {
+        use crate::arch::{AttrBody, AttrSection, AttrValue::Int, AttrVendor};
         let isa = if self.isa.is_430x() { 2 } else { 1 };
-        vec![crate::arch::AttrSection::attributes(
+        let model = if state.features & option::LARGE != 0 {
+            2
+        } else {
+            1
+        };
+        let mut section = AttrSection::attributes(
             ".MSP430.attributes",
             "mspabi",
-            vec![(4, Int(isa)), (6, Int(1)), (8, Int(1))],
-        )]
+            vec![(4, Int(isa)), (6, Int(model)), (8, Int(model))],
+        );
+        if model == 2
+            && let AttrBody::Tags(vendors) = &mut section.body
+        {
+            let region = if state.features & option::ANY_REGION != 0 {
+                2
+            } else {
+                1
+            };
+            vendors.push(AttrVendor {
+                name: "gnu",
+                tags: vec![(4, Int(region))],
+            });
+        }
+        vec![section]
+    }
+
+    fn runtime_symbols(&self, state: &ArchState) -> &'static [&'static str] {
+        if state.features & option::HIGH_STARTUP != 0 {
+            &["__crt0_move_highdata", "__crt0_init_highbss"]
+        } else {
+            &[]
+        }
     }
 
     fn section_symbols(&self, name: &str) -> &'static [&'static str] {
@@ -375,7 +408,7 @@ impl Architecture for Msp430 {
 }
 
 /// Checks an attribute directive, `msp430_object_attribute` in the reference,
-/// against the ISA and the small memory model rsasm assembles for.
+/// against the selected ISA and memory model.
 fn attribute(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>, isa: Isa, gnu: bool) {
     let span = cur.remaining_span();
     let number = |cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>| {
@@ -397,7 +430,7 @@ fn attribute(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>, isa: Isa, gnu: bool) {
     } else {
         ".mspabi_attribute"
     };
-    if tag == 0 || value == 0 {
+    if tag <= 0 || value <= 0 {
         cx.error(
             span,
             format!("`{directive}` needs a tag and a value that are not zero"),
@@ -407,8 +440,21 @@ fn attribute(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>, isa: Isa, gnu: bool) {
     if gnu {
         // `Tag_GNU_MSP430_Data_Region` only means something in the large
         // model, and any other tag passes unchecked.
+        if tag == 4 && cx.state.features & option::LARGE != 0 {
+            let any = cx.state.features & option::ANY_REGION != 0;
+            match value {
+                1 if !any => {}
+                2 if any => {}
+                1 | 2 => cx.error(
+                    span,
+                    "GNU data region attribute conflicts with the selected data region",
+                ),
+                _ => cx.error(span, "unknown GNU data region attribute value (tag 4)"),
+            }
+        }
         return;
     }
+    let large = cx.state.features & option::LARGE != 0;
     let msg = match (tag, value) {
         // `OFBA_MSPABI_Tag_ISA`
         (4, 1) if isa.is_430x() => {
@@ -420,10 +466,9 @@ fn attribute(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>, isa: Isa, gnu: bool) {
         (4, 1 | 2) => return,
         (4, _) => "unknown value for the ISA attribute (tag 4)",
         // `OFBA_MSPABI_Tag_Code_Model` and `OFBA_MSPABI_Tag_Data_Model`
-        (6 | 8, 1) => return,
-        (6 | 8, 2) => {
-            "the file was compiled for the large memory model, which rsasm does not assemble for"
-        }
+        (6 | 8, 1) if !large => return,
+        (6 | 8, 2) if large => return,
+        (6 | 8, 1 | 2) => "MSPABI memory model attribute conflicts with the selected memory model",
         (6 | 8, _) => "unknown value for a memory model attribute (tag 6 or 8)",
         _ => "unknown MSPABI attribute tag",
     };
