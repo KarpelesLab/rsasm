@@ -118,6 +118,18 @@ impl Architecture for X86 {
                         | ".apx_f"
                         | ".user_msr"
                         | ".msr_imm"
+                        | ".se1"
+                        | ".vmx"
+                        | ".vmfunc"
+                        | ".ept"
+                        | ".svme"
+                        | ".snp"
+                        | ".sev_es"
+                        | ".invlpgb"
+                        | ".tlbsync"
+                        | ".tdx"
+                        | ".rmpquery"
+                        | ".rmpread"
                 ));
         }
         let Some(level) = classic::model(name) else {
@@ -1025,10 +1037,36 @@ fn assemble_inner(
     };
     let implicit = matches!(
         mnemonic,
-        "monitor" | "monitorx" | "mwait" | "mwaitx" | "tpause" | "umwait"
-    );
+        "monitor"
+            | "monitorx"
+            | "mwait"
+            | "mwaitx"
+            | "tpause"
+            | "umwait"
+            | "invlpga"
+            | "invlpgb"
+            | "pvalidate"
+            | "rmpadjust"
+            | "rmpquery"
+    ) || mnemonic == "rmpupdate" && !ops.iter().any(Operand::is_mem);
     if syntax == Syntax::Att && !named("enter") && !named("bound") && !implicit {
         ops.reverse();
+    }
+    // The RMP memory spelling only supplies a segment and address size.
+    // Warn about components the processor cannot use instead of silently
+    // discarding the source address.
+    if matches!(mnemonic, "rmpread" | "rmpupdate") {
+        for op in &ops {
+            if let OperandKind::Mem(m) = &op.kind {
+                let expected = if m.addr_size == 4 { "ecx" } else { "rcx" };
+                if m.base != reg::lookup(expected) || m.index.is_some() || m.disp.is_some() {
+                    cx.diags.warning(
+                        m.span,
+                        format!("`{mnemonic}` implicitly uses the address in `{expected}`"),
+                    );
+                }
+            }
+        }
     }
     // `imul $imm, %reg` multiplies the register in place: it is the
     // three-operand form with the register as both source and destination.

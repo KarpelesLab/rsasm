@@ -33,3 +33,49 @@ v4fnmaddps 2048(%r8),%zmm20,%zmm2
 v4fnmaddss 15(%rax),%xmm4,%xmm1
 vp4dpwssd (%rax),%zmm28,%zmm4
 vp4dpwssds (%r8),%zmm16,%zmm4
+
+# Intel VMX, SGX, TDX
+vmcall
+vmlaunch
+vmresume
+vmxoff
+vmclear 8(%r11)
+vmptrld (%rcx)
+vmptrst (%r12)
+vmxon (%r17)
+vmfunc
+vmreadq %r17,%r18
+vmread %rbx,16(%rax)
+vmwrite (%r11),%r15
+vmwriteq %r8,%rbx
+invept (%r11),%rax
+invvpid 16(%r9),%r31
+{evex} invept 64(%r31,%r18,4),%r26
+{evex} invvpid 8(%rax),%r9
+encls
+enclu
+enclv
+tdcall
+seamcall
+seamops
+seamret
+
+# AMD SVM, SEV-ES and SEV-SNP
+vmrun
+vmrun %eax
+vmload %rax
+vmsave %eax
+stgi
+clgi
+vmmcall
+skinit %eax
+invlpga %rax,%ecx
+invlpgb %eax,%ecx,%edx
+tlbsync
+vmgexit
+psmash %rax
+pvalidate %eax,%ecx,%edx
+rmpadjust %eax,%rcx,%rdx
+rmpupdate (%ecx),%rax
+rmpread %rax,(%rcx)
+rmpquery %rax,%rcx,%rdx

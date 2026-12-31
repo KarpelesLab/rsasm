@@ -112,7 +112,9 @@ const PROMOTED: &[(&str, u8, u8, u8, u32)] = &[
     ("aand",      0xfc, 0xfc, 0x66, 0),
     ("aor",       0xfc, 0xfc, 0xf2, 0),
     ("axor",      0xfc, 0xfc, 0xf3, 0),
-    // `invpcid` is the one that swapped prefixes: `66` legacy, `F3` promoted.
+    // Descriptor invalidations switch from legacy `66` to promoted `F3`.
+    ("invept",    0x80, 0xf0, 0xf3, 0),
+    ("invvpid",   0x81, 0xf1, 0xf3, 0),
     ("invpcid",   0x82, 0xf2, 0xf3, 0),
     ("urdmsr",    0xf8, 0xf8, 0xf2, 0),
     ("uwrmsr",    0xf8, 0xf8, 0xf3, 0),

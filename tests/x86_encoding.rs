@@ -688,3 +688,84 @@ fn simd_in_32_and_16_bit_mode() {
     enc16("cvtsi2sd %edi, %xmm2", "f2 0f 2a d7");
     enc16("crc32l %ecx, %ebp", "66 f2 0f 38 f1 e9");
 }
+
+/// Intel SDM Vol. 2, VMREAD and VMWRITE. The register holding the
+/// field index is always the reg field, including for the write form.
+#[test]
+fn vmx_descriptor_widths_and_vmcs_field_order() {
+    enc("vmclear 8(%r11)", "66 41 0f c7 73 08");
+    enc("vmxon (%r17)", "f3 d5 90 c7 31");
+    enc("vmreadq %r17,%r18", "d5 d0 78 ca");
+    enc("vmwrite %r17,%r18", "d5 d0 79 d1");
+    enc("vmread %rbx,16(%rax)", "0f 78 58 10");
+    enc("vmwrite (%r11),%r15", "45 0f 79 3b");
+    enc16("vmreadl %ebx,8(%eax)", "67 0f 78 58 08");
+    enc32("vmwritel (%eax),%ecx", "0f 79 08");
+    enc32("invept (%ebp),%edx", "66 0f 38 80 55 00");
+    enc("invept (%r11),%rax", "66 41 0f 38 80 03");
+    enc("invvpid 16(%r9),%r31", "62 44 7e 08 f1 79 10");
+    enc(
+        "{evex} invept 64(%r31,%r18,4),%r26",
+        "62 4c 7a 08 f0 54 97 40",
+    );
+    enc(
+        ".intel_syntax noprefix\n{evex} invvpid r9,oword ptr [rax+8]",
+        "62 74 7e 08 f1 48 08",
+    );
+    for bad in [
+        "vmxon %rax",
+        "vmread %eax,%ebx",
+        "vmwrite %rbx,(%rax)",
+        "invept %rax,%rbx",
+        "invept (%rax),%ebx",
+        ".intel_syntax noprefix\ninvvpid rax,qword ptr [rdi]",
+        ".intel_syntax noprefix\nvmclear dword ptr [rax]",
+    ] {
+        errors(bad);
+    }
+    errors_for("i386", "vmreadq %rax,%rbx");
+    errors_for("i686", "vmcall");
+}
+
+#[test]
+fn virtualization_implicit_registers_supply_only_address_size() {
+    enc("vmrun", "0f 01 d8");
+    enc("vmrun %eax", "67 0f 01 d8");
+    enc16("vmload %eax", "67 0f 01 da");
+    enc32("vmload %eax", "0f 01 da");
+    enc32("invlpga %ax,%ecx", "67 0f 01 df");
+    enc("invlpga %rax,%ecx", "0f 01 df");
+    enc(".intel_syntax noprefix\ninvlpgb eax,ecx,edx", "67 0f 01 fe");
+    enc("pvalidate %eax,%ecx,%edx", "67 f2 0f 01 ff");
+    enc("rmpadjust %eax,%rcx,%rdx", "67 f3 0f 01 fe");
+    enc("rmpupdate %rax,%rcx", "f2 0f 01 fe");
+    enc("rmpupdate (%ecx),%rax", "67 f2 0f 01 fe");
+    enc("rmpread %rax,%fs:(%rcx)", "64 f2 0f 01 fd");
+    let asm = assemble("rmpread %rax,8(%rsi)");
+    assert!(!asm.diags.has_errors());
+    assert!(asm.diags.render(&asm.sm, false).contains("implicitly uses"));
+    for bad in [
+        "vmrun %ax",
+        "vmload %rbx",
+        "skinit %rax",
+        "invlpga %ecx,%rax",
+        "invlpgb %rax,%rcx,%rdx",
+        "rmpread (%rcx),%rax",
+        "rmpupdate (%rcx),%eax",
+    ] {
+        errors(bad);
+    }
+    errors_for("i386", "rmpadjust");
+    errors_for("i386", "seamcall");
+}
+
+#[test]
+fn enclave_instructions_and_trust_domains_keep_mandatory_prefixes() {
+    enc("encls", "0f 01 cf");
+    enc("enclu", "0f 01 d7");
+    enc("enclv", "0f 01 c0");
+    enc("seamcall", "66 0f 01 cf");
+    enc("tdcall", "66 0f 01 cc");
+    enc("vmmcall", "0f 01 d9");
+    enc("vmgexit", "f3 0f 01 d9");
+}

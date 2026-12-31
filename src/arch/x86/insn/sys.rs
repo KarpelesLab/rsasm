@@ -35,7 +35,6 @@ fn install_fixed(t: &mut Tbl) {
         ("wrmsrns", &[0x0f, 0x01, 0xc6]),
         ("rdmsrlist", &[0xf2, 0x0f, 0x01, 0xc6]),
         ("wrmsrlist", &[0xf3, 0x0f, 0x01, 0xc6]),
-        ("vmfunc", &[0x0f, 0x01, 0xd4]),
         ("xend", &[0x0f, 0x01, 0xd5]),
         ("xtest", &[0x0f, 0x01, 0xd6]),
         ("serialize", &[0x0f, 0x01, 0xe8]),
@@ -203,31 +202,6 @@ fn install_registers(t: &mut Tbl) {
             ],
         );
     }
-    // The PCID invalidation, whose descriptor is 128 bits of memory and whose
-    // type register is the mode's word.
-    add(
-        t,
-        "invpcid",
-        vec![
-            pre(
-                vec![Op::R(4), Op::M(16)],
-                0x66,
-                &[0x0f, 0x38, 0x82],
-                ModRm::Reg,
-                0,
-            )
-            .flags(NO64),
-            pre(
-                vec![Op::R(8), Op::M(16)],
-                0x66,
-                &[0x0f, 0x38, 0x82],
-                ModRm::Reg,
-                0,
-            )
-            .flags(ONLY64),
-        ],
-    );
-
     // CET shadow stacks.
     for (stem, opcode, ext) in [
         ("incssp", &[0x0fu8, 0xae] as &[u8], 5u8),

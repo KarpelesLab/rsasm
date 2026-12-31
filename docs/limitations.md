@@ -20,7 +20,7 @@ and the relevant format guide before using compiler-generated input.
 
 ## ISA extensions and debugging
 
-- x86 support for SGX, VMX, SVM, MPX and VIA PadLock is incomplete.
+- x86 support for MPX and VIA PadLock is incomplete.
 - DWARF lacks 64-bit section offsets, compressed debug sections,
   and `.debug_macro` and `.debug_names` generation.
 - ARM defaults to unified syntax. [`.syntax divided`](classic-variants.md#armv1-through-armv4t)

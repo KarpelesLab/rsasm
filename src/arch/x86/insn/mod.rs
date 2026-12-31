@@ -25,6 +25,7 @@ pub mod mmx;
 pub mod sse;
 pub(crate) mod sys;
 pub(crate) mod vexext;
+pub(crate) mod virt;
 pub mod x87;
 pub(crate) mod xop;
 
@@ -662,6 +663,7 @@ fn build() -> Tbl {
     vexext::install(&mut t);
     bmi::install(&mut t);
     sys::install(&mut t);
+    virt::install(&mut t);
     amx::install(&mut t);
     xop::install(&mut t);
     avx512::install(&mut t);

@@ -928,3 +928,15 @@ stmxcsr -8(%ebp)
 {load} pushl %ebp
 {store} popl %eax
 {disp32} data16 jmp .
+
+# VMCS fields are 32 bits outside long mode.
+vmreadl %ebx,8(%eax)
+vmwritel (%eax),%ecx
+vmxon (%edi)
+invept (%ebp),%edx
+invvpid (%ebx),%edi
+vmrun %ax
+vmload %eax
+invlpga %ax,%ecx
+invlpgb %eax,%ecx,%edx
+pvalidate %ax,%ecx,%edx
