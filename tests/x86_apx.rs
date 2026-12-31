@@ -408,3 +408,69 @@ fn apx_imm32_has_signed_overflow_rules_in_64_bit_operations() {
     let kinds: Vec<_> = asm.relocs.iter().map(|r| r.kind).collect();
     assert_eq!(kinds, [11, 11, 10, 11]);
 }
+
+/// Intel APX specification §§6.49 and 6.69–6.71. The register naming
+/// the MSR always occupies ModRM.reg and the data register uses r/m.
+/// Decode the fields independently across all four banks of GPRs.
+#[test]
+fn user_msr_registers_keep_their_roles_in_both_directions() {
+    enc("urdmsr %r14,%r12", "f2 45 0f 38 f8 f4");
+    enc("uwrmsr %r14,%r12", "f3 45 0f 38 f8 e6");
+    intel("urdmsr r12,r14", "f2 45 0f 38 f8 f4");
+    intel("uwrmsr r12,r14", "f3 45 0f 38 f8 e6");
+    for (number, n) in [("rdx", 2), ("r9", 9), ("r18", 18), ("r31", 31)] {
+        for (data, d) in [("rbx", 3), ("r14", 14), ("r17", 17), ("r24", 24)] {
+            for (instruction, pp) in [
+                (format!("urdmsr %{number},%{data}"), 3),
+                (format!("uwrmsr %{data},%{number}"), 2),
+            ] {
+                let bytes = text(&format!("{{evex}} {instruction}"));
+                let [0x62, p0, p1, 8, 0xf8, rm] = bytes[..] else {
+                    panic!("{instruction} emitted {}", hex(&bytes))
+                };
+                assert_eq!(p0 & 7, 4);
+                assert_eq!(p1, 0x7c | pp);
+                assert_eq!(rm >> 6, 3);
+                let reg = ((!p0 >> 4) & 8) | (!p0 & 16) | ((rm >> 3) & 7);
+                let rm = ((!p0 >> 2) & 8) | ((p0 << 1) & 16) | (rm & 7);
+                assert_eq!((reg, rm), (n, d), "{instruction}");
+                if n >= 16 || d >= 16 {
+                    assert_eq!(bytes, text(&instruction));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn map_7_msr_numbers_are_unsigned_dwords() {
+    enc("rdmsr", "0f 32");
+    enc("wrmsrns", "0f 01 c6");
+    enc("rdmsr $0x80000000,%r12", "c4 c7 7b f6 c4 00 00 00 80");
+    enc("wrmsrns %r12,$0x12345678", "c4 c7 7a f6 c4 78 56 34 12");
+    enc("urdmsr $0xffffffff,%r16", "62 ff 7f 08 f8 c0 ff ff ff ff");
+    enc("uwrmsr %r31,$0x80000000", "62 df 7e 08 f8 c7 00 00 00 80");
+    intel("uwrmsr 9,r15", "c4 c7 7a f8 c7 09 00 00 00");
+    for (src, field) in [("rdmsr $number,%rdx", 5), ("uwrmsr %r24,$number", 6)] {
+        let asm = assemble(src);
+        assert_eq!(asm.relocs.len(), 1);
+        let rel = &asm.relocs[0];
+        assert_eq!((rel.kind, rel.offset), (10, field)); // R_X86_64_32
+    }
+    for bad in [
+        "rdmsr $-1,%rax",
+        "wrmsrns %r10,$0x100000000",
+        "urdmsr $-1,%r22",
+        "uwrmsr %r22,$-1",
+        "urdmsr (%rax),%rdx",
+        "uwrmsr %rdx,(%rax)",
+        "rdmsr $0,%edi",
+        "wrmsrns $0,%rdi",
+        "{vex} rdmsr $0,%r16",
+        "{nf} uwrmsr %r31,%rbx",
+    ] {
+        errors(bad);
+    }
+    rejects("rdmsr $n,%rax\n.set n,-1", "out of range");
+    errors_for("i386", "rdmsr $1,%eax");
+}

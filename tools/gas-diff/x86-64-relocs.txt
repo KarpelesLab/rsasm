@@ -358,3 +358,9 @@ gfunc:  .space  4
         .set    n, 7
         .data
         .long   n@SIZE
+
+=== MSR numbers use unsigned 32-bit relocations
+rdmsr $control,%rdx
+wrmsrns %r31,$control+1
+urdmsr $control,%r18
+uwrmsr %r14,$control+2

@@ -114,6 +114,8 @@ const PROMOTED: &[(&str, u8, u8, u8, u32)] = &[
     ("axor",      0xfc, 0xfc, 0xf3, 0),
     // `invpcid` is the one that swapped prefixes: `66` legacy, `F3` promoted.
     ("invpcid",   0x82, 0xf2, 0xf3, 0),
+    ("urdmsr",    0xf8, 0xf8, 0xf2, 0),
+    ("uwrmsr",    0xf8, 0xf8, 0xf3, 0),
     // The CRC and the three bit counts drop their `F2`/`F3`, which in map 4
     // would name an operand size the row does not have.
     ("crc32",     0xf0, 0xf0, 0x00, 0),
@@ -136,6 +138,8 @@ const PROMOTED_VEX: &[(&str, bool)] = &[
     ("mulx", false), ("pdep", false), ("pext", false), ("rorx", false),
     ("sarx", false), ("shlx", false), ("shrx", false),
     ("kmovb", false), ("kmovw", false), ("kmovd", false), ("kmovq", false),
+    ("rdmsr", false), ("wrmsrns", false),
+    ("urdmsr", false), ("uwrmsr", false),
     ("ldtilecfg", false), ("sttilecfg", false),
     ("tileloadd", false), ("tileloaddt1", false), ("tilestored", false),
 ];
@@ -584,7 +588,7 @@ fn install_promoted_vex(t: &mut Tbl) {
         let nf = if nf { APX_NF } else { 0 };
         let promoted: Vec<Def> = rows
             .iter()
-            .filter(|x| x.enc == Enc::Vex && x.vlen == 128 && x.map <= 3)
+            .filter(|x| x.enc == Enc::Vex && x.vlen == 128 && x.map < 8)
             .map(|x| {
                 let mut y = x.clone();
                 // The extended EVEX prefix has no vector length and no

@@ -83,12 +83,16 @@ pub enum Op {
     Rm(u8),
     /// Register only.
     R(u8),
+    /// Register-only GPR in ModRM.rm when another GPR occupies ModRM.reg.
+    GprRm(u8),
     /// Memory only; width 0 means "any, size irrelevant" (as for `lea`).
     M(u8),
     /// Immediate encoded in this many bytes.
     Imm(u8),
     /// One immediate byte, sign-extended to the operation width.
     Imm8s,
+    /// A strictly unsigned immediate such as an MSR number (1 to 4 bytes).
+    UImm(u8),
     /// Branch displacement of this many bytes.
     Rel(u8),
     /// A specific register, by name.
@@ -160,7 +164,14 @@ pub enum Op {
 impl Op {
     pub fn width(self) -> u8 {
         match self {
-            Op::Rm(w) | Op::R(w) | Op::M(w) | Op::Imm(w) | Op::IndirectRm(w) | Op::NdsR(w) => w,
+            Op::Rm(w)
+            | Op::R(w)
+            | Op::GprRm(w)
+            | Op::M(w)
+            | Op::Imm(w)
+            | Op::UImm(w)
+            | Op::IndirectRm(w)
+            | Op::NdsR(w) => w,
             Op::Imm8s => 1,
             Op::Rel(w) => w,
             Op::One | Op::Three => 0,
@@ -451,7 +462,7 @@ pub struct Def {
     pub flags: u32,
     pub enc: Enc,
     /// VEX/EVEX opcode map: 1 = `0F`, 2 = `0F 38`, 3 = `0F 3A`, and the
-    /// EVEX-only 5 and 6. Maps 8 to 10 are AMD's XOP space: a VEX row there
+    /// newer maps 4 through 7. Maps 8 to 10 are AMD's XOP space: a VEX row there
     /// is written with XOP's `8F` escape in place of VEX's `C4`.
     pub map: u8,
     /// Vector length in bits: 128, 256 or 512, for the VEX/EVEX `L` bits.

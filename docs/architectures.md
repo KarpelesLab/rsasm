@@ -36,7 +36,7 @@ for the ISA and ABI checks and [limitations](limitations.md) for known gaps.
 
 | Target | Names | Checked against | Cases |
 |---|---|---|---|
-| x86-64, i386, i8086, with x87, MMX, 3DNow!, SSE–SSE4.2, AVX, AVX2, AVX-512 with every subset and FP16, AVX10.2, FMA4, XOP, BMI, AMX, CET, Key Locker, APX | `x86-64` `i386` `i8086` | GNU as, llvm-mc | 24911 |
+| x86-64, i386, i8086, with x87, MMX, 3DNow!, SSE–SSE4.2, AVX, AVX2, AVX-512 with every subset and FP16, AVX10.2, FMA4, XOP, BMI, AMX, CET, Key Locker, APX | `x86-64` `i386` `i8086` | GNU as, llvm-mc | 24922 |
 | AArch64, with AdvSIMD (NEON), the cryptographic extensions, SVE and SVE2 up to SVE2.3, [SME and predicate counters](aarch64-sme.md), the exclusives and the LSE atomics, the floating-point atomics, pointer authentication, memory tagging, the CRC32 checksums, the unprivileged and unscaled accesses, the acquire-release pair, the condition-flag instructions, the memory copies and sets, compare-and-branch, the 64-byte accesses, the guarded call stack, transactional memory, the system instructions and literal pools | `aarch64` | llvm-mc, GNU as | 24822 |
 | ARM A32 / Thumb, with VFPv4, NEON and [ARMv8 extensions](#armv8-extensions) | `arm` `thumb` | llvm-mc, GNU as | 3252 |
 | RISC-V RV32/RV64 IMAFDC | `riscv32` `riscv64` | llvm-mc | 582 |
@@ -212,7 +212,7 @@ form by form and in random whole programs as well.
   and disp8\*N at every tuple type, AVX10.2, the VEX additions (F16C, FMA,
   GFNI, VAES, VPCLMULQDQ, SHA, SHA512, SM3, SM4, AVX-VNNI, AVX-IFMA,
   AVX-NE-CONVERT, AVX-VNNI-INT8/16), FMA4 and XOP, BMI1/2, TBM, LWP, AMX, CET,
-  Key Locker, and the newer system instructions; APX -- `r16`-`r31` under the
+  Key Locker, [MSR instructions](x86.md#model-specific-registers) and APX with `r16`-`r31` under the
   REX2 prefix, the new destination register, `{nf}`, `ccmp`/`ctest` with their
   `{dfv=...}` mask, `cfcmov`, `setzu`/`imulzu`, the paired and hinted pushes
   and `jmpabs`; the named compare predicates (`vcmpneq_oqps`, `vpcmpnltuq`),

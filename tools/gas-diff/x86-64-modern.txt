@@ -1,0 +1,11 @@
+# Intel USER_MSR, MSR_IMM and their APX forms.
+urdmsr %r14,%r12
+uwrmsr %r14,%r12
+{evex} urdmsr %r14,%r12
+{evex} uwrmsr %r14,%r12
+urdmsr %r16,%r31
+uwrmsr %r16,%r31
+rdmsr $0x80000000,%r12
+wrmsrns %r12,$0x12345678
+urdmsr $0xffffffff,%r16
+uwrmsr %r31,$0x80000000

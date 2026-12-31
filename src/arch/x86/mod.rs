@@ -1562,7 +1562,7 @@ fn prefer_direction(matches: &mut [&Def], ops: &[Operand], direction: Direction)
     }
     let row_direction = |d: &Def| {
         d.ops.iter().find_map(|op| match op {
-            Op::Rm(_) | Op::Vm(..) | Op::Vr(_) => Some(Store),
+            Op::Rm(_) | Op::GprRm(_) | Op::Vm(..) | Op::Vr(_) => Some(Store),
             Op::R(_) if d.flags & insn::R_IN_RM != 0 => Some(Store),
             Op::R(_) | Op::V(_) => Some(Load),
             _ => None,
@@ -1933,7 +1933,7 @@ fn fits_unsigned_or_signed(v: i64, width: u8) -> bool {
 
 fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -> bool {
     match *pat {
-        Op::R(w) => o.reg().is_some_and(|r| r.is_gpr() && r.size == w),
+        Op::R(w) | Op::GprRm(w) => o.reg().is_some_and(|r| r.is_gpr() && r.size == w),
         Op::Rm(w) => match &o.kind {
             OperandKind::Reg(r) => r.is_gpr() && r.size == w,
             OperandKind::Mem(_) => o.size_hint.is_none_or(|h| h == w),
@@ -1942,7 +1942,7 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
         Op::M(w) => {
             matches!(o.kind, OperandKind::Mem(_)) && (w == 0 || o.size_hint.is_none_or(|h| h == w))
         }
-        Op::Imm(w) => {
+        Op::Imm(w) | Op::UImm(w) => {
             let OperandKind::Imm(e) = &o.kind else {
                 return false;
             };
@@ -1953,6 +1953,7 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
                 return false;
             }
             match cx.constant(*e) {
+                Some(v) if matches!(pat, Op::UImm(_)) => (0..1_i64 << (8 * w)).contains(&v),
                 Some(v) => {
                     if w == 4 && def.opsize == 64 {
                         // A 32-bit immediate in a 64-bit operation is

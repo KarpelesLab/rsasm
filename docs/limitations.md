@@ -20,9 +20,7 @@ and the relevant format guide before using compiler-generated input.
 
 ## ISA extensions and debugging
 
-- x86: of APX, the parts whose base instruction is itself missing — the
-  user-mode MSR accesses (`urdmsr`, `uwrmsr`), the map-7 register forms of
-  `rdmsr` and `wrmsrns`, AMX-TRANSPOSE's `t2rpntlvwz*` and AMX-MOVRS's
+- x86: AMX-TRANSPOSE's `t2rpntlvwz*` and AMX-MOVRS's
   `tileloaddrs*`, and VMX's `invept`/`invvpid`; the Xeon Phi 4FMAPS and
   4VNNIW register-group instructions, SGX, VMX, SVM, MPX and VIA PadLock
 - DWARF lacks 64-bit section offsets, compressed debug sections,

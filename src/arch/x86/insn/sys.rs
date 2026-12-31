@@ -506,6 +506,34 @@ fn install_memory(t: &mut Tbl) {
     }
 }
 
+/// Intel ISA Extensions, "URDMSR", "UWRMSR", "RDMSR" and "WRMSRNS".
+/// The MSR number goes in ModRM.reg or the trailing unsigned imm32.
+/// The data register always uses ModRM.rm, including on a read. These
+/// 64-bit-only instructions have W=0 regardless of register width.
+fn install_msr(t: &mut Tbl) {
+    for (name, opcode, pfx, read) in [
+        ("rdmsr", 0xf6, 0xf2, true),
+        ("wrmsrns", 0xf6, 0xf3, false),
+        ("urdmsr", 0xf8, 0xf2, true),
+        ("uwrmsr", 0xf8, 0xf3, false),
+    ] {
+        let ops = |number| {
+            let data = Op::GprRm(8);
+            if read {
+                vec![data, number]
+            } else {
+                vec![number, data]
+            }
+        };
+        if opcode == 0xf8 {
+            let reg = pre(ops(Op::R(8)), pfx, &[0x0f, 0x38, opcode], ModRm::Reg, 0);
+            add(t, name, vec![reg.flags(ONLY64)]);
+        }
+        let imm = pre(ops(Op::UImm(4)), pfx, &[opcode], ModRm::Ext(0), 0);
+        add(t, name, vec![imm.vex(128).map(7).flags(ONLY64)]);
+    }
+}
+
 fn install_amx(t: &mut Tbl) {
     let tmm = Vk::Tmm;
     for (mnem, pfx) in [("ldtilecfg", 0x00u8), ("sttilecfg", 0x66)] {
@@ -564,5 +592,6 @@ pub fn install(t: &mut Tbl) {
     install_fixed(t);
     install_registers(t);
     install_memory(t);
+    install_msr(t);
     install_amx(t);
 }

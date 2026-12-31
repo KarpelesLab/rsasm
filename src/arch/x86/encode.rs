@@ -201,7 +201,13 @@ fn assign_roles<'o>(def: &Def, ops: &'o [Operand]) -> Roles<'o> {
             };
         }
         match *pat {
-            Op::Rm(_) | Op::M(_) | Op::IndirectRm(_) | Op::FarM | Op::Fword | Op::FarDword
+            Op::Rm(_)
+            | Op::GprRm(_)
+            | Op::M(_)
+            | Op::IndirectRm(_)
+            | Op::FarM
+            | Op::Fword
+            | Op::FarDword
                 if roles.rm.is_none() =>
             {
                 roles.rm = Some(o)
@@ -238,7 +244,7 @@ fn assign_roles<'o>(def: &Def, ops: &'o [Operand]) -> Roles<'o> {
             // An encoding with no reg field puts its register in r/m instead.
             Op::R(_) if roles.rm.is_none() => roles.rm = Some(o),
             // `enter` has two immediates, written in the order they are encoded.
-            Op::Imm(w) => {
+            Op::Imm(w) | Op::UImm(w) => {
                 if let OperandKind::Imm(e) = &o.kind {
                     match roles.imm {
                         None => roles.imm = Some((*e, w)),
@@ -1050,6 +1056,9 @@ pub fn encode(
                 };
                 let mut kind = FixupKind::data(width).with_reloc(r);
                 kind.signed = sign_extended;
+                if def.ops.contains(&Op::UImm(width)) {
+                    kind = kind.with_limits(0, (1_i64 << (8 * width)) - 1);
+                }
                 if sign_extended {
                     kind.class = RelocClass::SignExtended;
                 }
