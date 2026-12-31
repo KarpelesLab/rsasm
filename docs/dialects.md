@@ -195,6 +195,8 @@ requires a byte, while `MOV C,led` reads the declared bit. An immediate
 can load an address in any space if the value fits. An `EQU` alias or
 an offset such as `buffer+3` keeps the address space. A difference within
 one space is a number. Numeric literals remain valid in any space.
+The byte in a `byte.bit` selector must be a direct address, even when
+the result is used in an immediate or data list.
 
 #### ASM51 absolute segments
 
@@ -202,7 +204,9 @@ Assembly begins in `CSEG`, the code segment. Use `DSEG`, `ISEG` and `XSEG`
 for direct, indirect and external byte addresses. Use `BSEG` for bit
 addresses. These segments each have their own counter starting at zero.
 `AT` gives a starting address. Omitting `AT` resumes the selected segment.
-`ORG` changes the current counter and `$` reads it.
+`ORG` changes the current counter and `$` reads it. In code, `ORG $+5`
+skips five bytes after the preceding instruction, even when its length
+changes during layout. The code image must fit in 64 KiB.
 
 ```asm
         DSEG AT 30H

@@ -7,6 +7,7 @@ use super::AddressSpace;
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
 use crate::dialect;
+use crate::expr::ExprKind;
 use crate::lexer::{Dialect, Punct, TokKind};
 use crate::parser::{Body, Statement};
 use crate::section::SectionId;
@@ -106,6 +107,18 @@ impl Assembler {
             _ => return false,
         };
         let mut cur = stmt.arg_cursor();
+        // A program need not spell out its initial CSEG. The same
+        // address-space checks apply to plain ORG and emitted bytes.
+        if self.asm51.segments.active.is_none()
+            && self.cur == SectionId(0)
+            && !self.asm51.predefined(stmt.span)
+        {
+            self.asm51.segments.code = Some((self.cur, stmt.span));
+            if word == "org" && !self.options.relocatable {
+                self.asm51_origin(AddressSpace::Code, &mut cur, stmt.span);
+                return true;
+            }
+        }
         if let Some(space) = segment(word) {
             if cur.is_empty() {
                 self.asm51_select(space, None, stmt.span);
@@ -180,6 +193,7 @@ impl Assembler {
                 .error(span, "expected an absolute segment address");
             return;
         }
+        let mark = self.exprs.len();
         let Some(e) = self.parse_expr(cur) else {
             return;
         };
@@ -194,6 +208,16 @@ impl Assembler {
                     found.name()
                 ),
             ),
+            // ORG $+n moves relative to a code position that can change
+            // as the assembler shortens jumps. Keep the expression live.
+            _ if space == AddressSpace::Code
+                && self.exprs.nodes[mark..]
+                    .iter()
+                    .any(|node| matches!(node.kind, ExprKind::Here)) =>
+            {
+                self.asm51_select(space, None, span);
+                self.emit_org(e, 0, span);
+            }
             _ => {
                 let Some(addr) = self.eval_absolute(e, "a segment origin") else {
                     return;
@@ -214,7 +238,9 @@ impl Assembler {
         if space == AddressSpace::Code {
             self.asm51.segments.active = None;
             let section = self.standard_section(".text");
-            self.set_section(section);
+            if self.cur != section {
+                self.set_section(section);
+            }
             self.asm51.segments.code = Some((section, span));
             if let Some(addr) = addr {
                 let e = self.exprs.int(u64::from(addr), span);
@@ -232,6 +258,12 @@ impl Assembler {
         if let Some((section, span)) = self.asm51.segments.code {
             let text = self.section(section);
             if text.addr.saturating_add(text.size) > 0x10000 {
+                let limit = 0x10000_u64.saturating_sub(text.addr);
+                let span = text
+                    .frags
+                    .iter()
+                    .find(|f| f.offset.saturating_add(f.size()) > limit)
+                    .map_or(span, |f| f.span);
                 self.diags
                     .error(span, "CSEG extends beyond the 64 KiB code space");
             }

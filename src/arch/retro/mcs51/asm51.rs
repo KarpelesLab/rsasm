@@ -92,6 +92,8 @@ pub(crate) struct State {
     // have a different type from the declaration that uses it.
     bound: HashMap<ExprRef, Result<AddressSpace, &'static str>>,
     checks: Vec<Check>,
+    selectors: Vec<(ExprRef, ExprRef)>,
+    scanned: usize,
     segments: segments::Segments,
 }
 
@@ -285,15 +287,7 @@ impl Assembler {
             ExprKind::Sym(n) => self.symbols.lookup(n).map_or(Ok(None), symbol),
             ExprKind::SymId(id) => symbol(id),
             ExprKind::Unary(UnOp::Plus, a) => space(a),
-            ExprKind::Binary(BinOp::BitAddr, base, bit) => {
-                if space(base)?.is_some_and(|s| s != AddressSpace::Data) {
-                    return Err("a bit selector requires a DATA byte");
-                }
-                if space(bit)?.is_some() {
-                    return Err("a bit number must be an absolute number");
-                }
-                Ok(Some(AddressSpace::Bit))
-            }
+            ExprKind::Binary(BinOp::BitAddr, _, _) => Ok(Some(AddressSpace::Bit)),
             ExprKind::Binary(BinOp::Add, a, b) => match (space(a)?, space(b)?) {
                 (Some(_), Some(_)) => Err("cannot add two MCS-51 addresses"),
                 (left, right) => Ok(left.or(right)),
@@ -307,8 +301,35 @@ impl Assembler {
         }
     }
 
+    /// A byte.bit selector needs a DATA byte even in an immediate, a
+    /// data list, or an EQU. Scan each expression once across includes.
+    pub(crate) fn asm51_selectors(&mut self, mark: usize) {
+        let start = self.asm51.scanned.max(mark);
+        self.asm51.scanned = self.exprs.len();
+        for node in &self.exprs.nodes[start..] {
+            if let ExprKind::Binary(BinOp::BitAddr, byte, bit) = node.kind {
+                self.asm51.selectors.push((byte, bit));
+            }
+        }
+    }
+
     pub(crate) fn check_asm51_addresses(&mut self) {
         self.asm51_check_code();
+        for (byte, bit) in std::mem::take(&mut self.asm51.selectors) {
+            match self.asm51_space(byte, 0) {
+                Err(msg) => self.diags.error(self.exprs.span(byte), msg),
+                Ok(Some(space)) if space != AddressSpace::Data => self
+                    .diags
+                    .error(self.exprs.span(byte), "a bit selector requires a DATA byte"),
+                _ => {}
+            }
+            if !matches!(self.asm51_space(bit, 0), Ok(None)) {
+                self.diags.error(
+                    self.exprs.span(bit),
+                    "a bit number must be an absolute number",
+                );
+            }
+        }
         for Check {
             expr,
             space,

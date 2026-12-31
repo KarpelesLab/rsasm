@@ -263,6 +263,11 @@ VEC:    DW      MSG
         MOVC    A,@A+PC
         RET
         DB      3FH,06H,5BH,4FH
+=== a relative ORG follows the selected jump size
+        ORG     0100H
+        JMP     next
+        ORG     $+5
+next:   SJMP    $
 === USING and the AR names
         USING   0
         PUSH    AR0

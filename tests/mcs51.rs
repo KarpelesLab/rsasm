@@ -513,6 +513,26 @@ fn asm51_operands_check_aliases_and_forward_references() {
 }
 
 #[test]
+fn asm51_bit_selectors_check_the_byte_even_outside_bit_instructions() {
+    for src in [
+        "buf XDATA 20H\n MOV A,#buf.3\n",
+        " DB buf.3\nbuf IDATA 20H\n",
+        "buf XDATA 20H\nnumber EQU buf.3\n DB number\n",
+        "buf XDATA 20H\n BSEG AT buf.3\n DBIT 1\n",
+    ] {
+        refused(src, "a bit selector requires a DATA byte");
+    }
+    refused(
+        "num DATA 1\n SETB P1.(num)\n",
+        "a bit number must be an absolute number",
+    );
+    check(
+        "port DATA 20H\n DB port.3,21H.4\n MOV A,#P1.2\n",
+        "03 0c 74 92",
+    );
+}
+
+#[test]
 fn cy_is_the_carry_where_c_could_stand() {
     check(
         "\tCLR CY\n\tSETB CY\n\tCPL CY\n\tMOV CY,21H.0\n\tMOV 21H.1,CY\n\tANL CY,/CY\n\tJNB CY,$\n",
@@ -630,6 +650,20 @@ cseg
     check(
         "CSEG AT 1234H\n MOV A,val\nDSEG AT 22H\nval: DS 2\n",
         "e5 22",
+    );
+}
+
+#[test]
+fn asm51_implicit_code_origins_check_the_address_space_and_final_size() {
+    refused(" ORG 10000H\n NOP\n", "CODE origin is out of range");
+    refused(" ORG 0FFFFH\n DW 1\n", "64 KiB code space");
+    refused(" DS 65537\n", "64 KiB code space");
+    refused("buf XDATA 20H\n ORG buf\n NOP\n", "found XDATA");
+    refused(" NOP\n ORG $-1\n", "cannot move backwards");
+    // The location follows the final length of the generic JMP.
+    check(
+        " ORG 0100H\n JMP next\n ORG $+5\nnext: SJMP $\n",
+        "80 05 00 00 00 00 00 80 fe",
     );
 }
 

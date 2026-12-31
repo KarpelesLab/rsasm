@@ -2205,11 +2205,6 @@ impl Assembler {
                 self.stmt_labels.push(id);
             }
         }
-        #[cfg(feature = "retro")]
-        if self.asm51_active() && self.asm51_segment(stmt) {
-            return;
-        }
-
         // `.` refers to where the statement starts, so the anonymous label
         // standing in for it has to exist before anything is emitted.
         // Every spelling of the location counter the dialect has counts, not
@@ -2228,6 +2223,13 @@ impl Assembler {
             self.here_sym = Some(self.anon_label(stmt.span));
         }
         let mark = self.exprs.len();
+
+        #[cfg(feature = "retro")]
+        if self.asm51_active() && self.asm51_segment(stmt) {
+            self.bind_positional(mark);
+            self.here_sym = None;
+            return;
+        }
 
         match &stmt.body {
             None => {}
@@ -2433,6 +2435,10 @@ impl Assembler {
     pub(crate) fn bind_positional(&mut self, mark: usize) {
         if self.exprs.len() == mark {
             return;
+        }
+        #[cfg(feature = "retro")]
+        if self.asm51_active() {
+            self.asm51_selectors(mark);
         }
         // LLVM creates a symbol at its first mention, even for a forward
         // reference whose expression will only be evaluated after layout.
