@@ -45,6 +45,10 @@ and checked against it.
   extension form with GNU as and checks the register and immediate fields.
   `upstream` additionally compares these forms, alternative extension
   names, aliases and atomic ordering suffixes with the built rsasm.
+- `riscv-float.py` generates the scalar FP rows in `riscv/insn.rs`.
+  It combines the GNU operand patterns for explicit and default rounding
+  and supplies LLVM's reversed quiet comparisons. Run `upstream` to
+  compare the GNU FP, Zfa, Zfbfmin and integer-register FP tests.
 - `riscv-vector.py` reads the fixed vector encodings, operand fields and
   extension classes from binutils 2.47. Use `upstream` with a RISC-V
   build to compare the GNU vector and Zv tests on both widths. The

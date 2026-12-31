@@ -57,8 +57,18 @@ pub enum Kind {
     F4,
     /// `rd, frs1, frs2`
     FCmp,
+    /// Compare with the sources in reverse order (fgt, fge).
+    FCmpRev,
     /// `rd, frs1`
     FToX,
+    /// `rd, frs1, rtz`
+    FCvtMod,
+    /// Sign injection using one register in both source fields.
+    FSign,
+    /// `frd, literal`
+    FImm,
+    /// `frd, rs1, rs2`
+    XPairToF,
     /// `frd, rs1`
     XToF,
     /// `rd, csr, rs1`
@@ -78,7 +88,9 @@ pub const RM: u8 = 1 << 1;
 pub(super) const RV32: u8 = 1 << 2;
 const OR_ZBKB: u8 = 1 << 3;
 const OR_ZBKC: u8 = 1 << 4;
-pub(super) const AND_ZACAS: u8 = 1 << 5;
+const AND_ZACAS: u8 = 1 << 5;
+/// A Z*inx extension supplies the integer-register form.
+const INX: u8 = 1 << 6;
 
 pub struct Def {
     pub name: &'static str,
@@ -86,6 +98,7 @@ pub struct Def {
     pub base: u32,
     pub flags: u8,
     pub(super) extension: Option<Ext>,
+    additional: Option<Ext>,
 }
 
 impl Def {
@@ -96,7 +109,31 @@ impl Def {
         {
             None
         } else {
-            self.extension
+            self.extension.map(|e| self.bank(state, e))
+        }
+    }
+
+    pub(super) fn additional(&self, state: &crate::arch::ArchState) -> Option<Ext> {
+        self.additional.map(|e| self.bank(state, e))
+    }
+
+    /// Zfinx and the F register file are mutually exclusive. Keep the
+    /// ordinary and integer-register forms on the same instruction row.
+    fn bank(&self, state: &crate::arch::ArchState, ext: Ext) -> Ext {
+        use Ext::*;
+        if self.kind == FImm && ext == Zfh && super::isa::has(state, Zvfh) {
+            return Zvfh;
+        }
+        if self.flags & INX == 0 || !super::isa::has(state, Zfinx) {
+            return ext;
+        }
+        match ext {
+            F => Zfinx,
+            D => Zdinx,
+            Q => Zqinx,
+            Zfh => Zhinx,
+            Zfhmin => Zhinxmin,
+            _ => ext,
         }
     }
 }
@@ -108,6 +145,7 @@ const fn d(name: &'static str, kind: Kind, base: u32) -> Def {
         base,
         flags: 0,
         extension: None,
+        additional: None,
     }
 }
 
@@ -127,6 +165,25 @@ const fn ext(name: &'static str, kind: Kind, base: u32, extension: Ext, flags: u
         base,
         flags,
         extension: Some(extension),
+        additional: if flags & AND_ZACAS != 0 {
+            Some(Ext::Zacas)
+        } else {
+            None
+        },
+    }
+}
+
+const fn fp(
+    name: &'static str,
+    kind: Kind,
+    base: u32,
+    extension: Ext,
+    additional: Option<Ext>,
+    flags: u8,
+) -> Def {
+    Def {
+        additional,
+        ..ext(name, kind, base, extension, flags)
     }
 }
 
@@ -238,73 +295,200 @@ pub static TABLE: &[Def] = &[
     ext("amominu.d", Amo,     0xc000_302f, Ext::Zaamo, RV64),
     ext("amomaxu.d", Amo,     0xe000_302f, Ext::Zaamo, RV64),
 
-    // ---- F ----
-    // The default rounding mode `dyn` is `funct3 = 7`, so it is part of the
-    // base word and an explicit mode overwrites it.
-    ext("flw",       FLoad, 0x0000_2007, Ext::F, 0),
-    ext("fsw",       FStore, 0x0000_2027, Ext::F, 0),
-    ext("fadd.s",    F3,    0x0000_7053, Ext::F, RM),
-    ext("fsub.s",    F3,    0x0800_7053, Ext::F, RM),
-    ext("fmul.s",    F3,    0x1000_7053, Ext::F, RM),
-    ext("fdiv.s",    F3,    0x1800_7053, Ext::F, RM),
-    ext("fsqrt.s",   F2,    0x5800_7053, Ext::F, RM),
-    ext("fsgnj.s",   F3,    0x2000_0053, Ext::F, 0),
-    ext("fsgnjn.s",  F3,    0x2000_1053, Ext::F, 0),
-    ext("fsgnjx.s",  F3,    0x2000_2053, Ext::F, 0),
-    ext("fmin.s",    F3,    0x2800_0053, Ext::F, 0),
-    ext("fmax.s",    F3,    0x2800_1053, Ext::F, 0),
-    ext("fmadd.s",   F4,    0x0000_7043, Ext::F, RM),
-    ext("fmsub.s",   F4,    0x0000_7047, Ext::F, RM),
-    ext("fnmsub.s",  F4,    0x0000_704b, Ext::F, RM),
-    ext("fnmadd.s",  F4,    0x0000_704f, Ext::F, RM),
-    ext("feq.s",     FCmp,  0xa000_2053, Ext::F, 0),
-    ext("flt.s",     FCmp,  0xa000_1053, Ext::F, 0),
-    ext("fle.s",     FCmp,  0xa000_0053, Ext::F, 0),
-    ext("fclass.s",  FToX,  0xe000_1053, Ext::F, 0),
-    ext("fmv.x.w",   FToX,  0xe000_0053, Ext::F, 0),
-    ext("fmv.w.x",   XToF,  0xf000_0053, Ext::F, 0),
-    ext("fcvt.w.s",  FToX,  0xc000_7053, Ext::F, RM),
-    ext("fcvt.wu.s", FToX,  0xc010_7053, Ext::F, RM),
-    ext("fcvt.s.w",  XToF,  0xd000_7053, Ext::F, RM),
-    ext("fcvt.s.wu", XToF,  0xd010_7053, Ext::F, RM),
-    ext("fcvt.l.s",  FToX,  0xc020_7053, Ext::F, RM | RV64),
-    ext("fcvt.lu.s", FToX,  0xc030_7053, Ext::F, RM | RV64),
-    ext("fcvt.s.l",  XToF,  0xd020_7053, Ext::F, RM | RV64),
-    ext("fcvt.s.lu", XToF,  0xd030_7053, Ext::F, RM | RV64),
-
-    // ---- D ----
-    ext("fld",       FLoad,  0x0000_3007, Ext::D, 0),
-    ext("fsd",       FStore, 0x0000_3027, Ext::D, 0),
-    ext("fadd.d",    F3,    0x0200_7053, Ext::D, RM),
-    ext("fsub.d",    F3,    0x0a00_7053, Ext::D, RM),
-    ext("fmul.d",    F3,    0x1200_7053, Ext::D, RM),
-    ext("fdiv.d",    F3,    0x1a00_7053, Ext::D, RM),
-    ext("fsqrt.d",   F2,    0x5a00_7053, Ext::D, RM),
-    ext("fsgnj.d",   F3,    0x2200_0053, Ext::D, 0),
-    ext("fsgnjn.d",  F3,    0x2200_1053, Ext::D, 0),
-    ext("fsgnjx.d",  F3,    0x2200_2053, Ext::D, 0),
-    ext("fmin.d",    F3,    0x2a00_0053, Ext::D, 0),
-    ext("fmax.d",    F3,    0x2a00_1053, Ext::D, 0),
-    ext("fmadd.d",   F4,    0x0200_7043, Ext::D, RM),
-    ext("fmsub.d",   F4,    0x0200_7047, Ext::D, RM),
-    ext("fnmsub.d",  F4,    0x0200_704b, Ext::D, RM),
-    ext("fnmadd.d",  F4,    0x0200_704f, Ext::D, RM),
-    ext("feq.d",     FCmp,  0xa200_2053, Ext::D, 0),
-    ext("flt.d",     FCmp,  0xa200_1053, Ext::D, 0),
-    ext("fle.d",     FCmp,  0xa200_0053, Ext::D, 0),
-    ext("fclass.d",  FToX,  0xe200_1053, Ext::D, 0),
-    ext("fcvt.s.d",  F2,    0x4010_7053, Ext::D, RM),
-    ext("fcvt.d.s",  F2,    0x4200_0053, Ext::D, 0),
-    ext("fcvt.w.d",  FToX,  0xc200_7053, Ext::D, RM),
-    ext("fcvt.wu.d", FToX,  0xc210_7053, Ext::D, RM),
-    ext("fcvt.d.w",  XToF,  0xd200_0053, Ext::D, 0),
-    ext("fcvt.d.wu", XToF,  0xd210_0053, Ext::D, 0),
-    ext("fcvt.l.d",  FToX,  0xc220_7053, Ext::D, RM | RV64),
-    ext("fcvt.lu.d", FToX,  0xc230_7053, Ext::D, RM | RV64),
-    ext("fcvt.d.l",  XToF,  0xd220_7053, Ext::D, RM | RV64),
-    ext("fcvt.d.lu", XToF,  0xd230_7053, Ext::D, RM | RV64),
-    ext("fmv.x.d",   FToX,  0xe200_0053, Ext::D, RV64),
-    ext("fmv.d.x",   XToF,  0xf200_0053, Ext::D, RV64),
+    // Generated by tools/tables/riscv-float.py from binutils 2.47.
+    fp("fabs.d", FSign, 0x2200_2053, Ext::D, None, INX),
+    fp("fabs.h", FSign, 0x2400_2053, Ext::Zfh, None, INX),
+    fp("fabs.q", FSign, 0x2600_2053, Ext::Q, None, INX),
+    fp("fabs.s", FSign, 0x2000_2053, Ext::F, None, INX),
+    fp("fadd.d", F3, 0x0200_7053, Ext::D, None, INX | RM),
+    fp("fadd.h", F3, 0x0400_7053, Ext::Zfh, None, INX | RM),
+    fp("fadd.q", F3, 0x0600_7053, Ext::Q, None, INX | RM),
+    fp("fadd.s", F3, 0x0000_7053, Ext::F, None, INX | RM),
+    fp("fclass.d", FToX, 0xe200_1053, Ext::D, None, INX),
+    fp("fclass.h", FToX, 0xe400_1053, Ext::Zfh, None, INX),
+    fp("fclass.q", FToX, 0xe600_1053, Ext::Q, None, INX),
+    fp("fclass.s", FToX, 0xe000_1053, Ext::F, None, INX),
+    fp("fcvt.bf16.s", F2, 0x4480_7053, Ext::Zfbfmin, None, RM),
+    fp("fcvt.d.h", F2, 0x4220_0053, Ext::Zfhmin, Some(Ext::D), INX | RM),
+    fp("fcvt.d.l", XToF, 0xd220_7053, Ext::D, None, RV64 | INX | RM),
+    fp("fcvt.d.lu", XToF, 0xd230_7053, Ext::D, None, RV64 | INX | RM),
+    fp("fcvt.d.q", F2, 0x4230_7053, Ext::Q, None, INX | RM),
+    fp("fcvt.d.s", F2, 0x4200_0053, Ext::D, None, INX | RM),
+    fp("fcvt.d.w", XToF, 0xd200_0053, Ext::D, None, INX | RM),
+    fp("fcvt.d.wu", XToF, 0xd210_0053, Ext::D, None, INX | RM),
+    fp("fcvt.h.d", F2, 0x4410_7053, Ext::Zfhmin, Some(Ext::D), INX | RM),
+    fp("fcvt.h.l", XToF, 0xd420_7053, Ext::Zfh, None, RV64 | INX | RM),
+    fp("fcvt.h.lu", XToF, 0xd430_7053, Ext::Zfh, None, RV64 | INX | RM),
+    fp("fcvt.h.q", F2, 0x4430_7053, Ext::Zfhmin, Some(Ext::Q), INX | RM),
+    fp("fcvt.h.s", F2, 0x4400_7053, Ext::Zfhmin, None, INX | RM),
+    fp("fcvt.h.w", XToF, 0xd400_7053, Ext::Zfh, None, INX | RM),
+    fp("fcvt.h.wu", XToF, 0xd410_7053, Ext::Zfh, None, INX | RM),
+    fp("fcvt.l.d", FToX, 0xc220_7053, Ext::D, None, RV64 | INX | RM),
+    fp("fcvt.l.h", FToX, 0xc420_7053, Ext::Zfh, None, RV64 | INX | RM),
+    fp("fcvt.l.q", FToX, 0xc620_7053, Ext::Q, None, RV64 | INX | RM),
+    fp("fcvt.l.s", FToX, 0xc020_7053, Ext::F, None, RV64 | INX | RM),
+    fp("fcvt.lu.d", FToX, 0xc230_7053, Ext::D, None, RV64 | INX | RM),
+    fp("fcvt.lu.h", FToX, 0xc430_7053, Ext::Zfh, None, RV64 | INX | RM),
+    fp("fcvt.lu.q", FToX, 0xc630_7053, Ext::Q, None, RV64 | INX | RM),
+    fp("fcvt.lu.s", FToX, 0xc030_7053, Ext::F, None, RV64 | INX | RM),
+    fp("fcvt.q.d", F2, 0x4610_0053, Ext::Q, None, INX | RM),
+    fp("fcvt.q.h", F2, 0x4620_0053, Ext::Zfhmin, Some(Ext::Q), INX | RM),
+    fp("fcvt.q.l", XToF, 0xd620_0053, Ext::Q, None, RV64 | INX | RM),
+    fp("fcvt.q.lu", XToF, 0xd630_0053, Ext::Q, None, RV64 | INX | RM),
+    fp("fcvt.q.s", F2, 0x4600_0053, Ext::Q, None, INX | RM),
+    fp("fcvt.q.w", XToF, 0xd600_0053, Ext::Q, None, INX | RM),
+    fp("fcvt.q.wu", XToF, 0xd610_0053, Ext::Q, None, INX | RM),
+    fp("fcvt.s.bf16", F2, 0x4060_0053, Ext::Zfbfmin, None, RM),
+    fp("fcvt.s.d", F2, 0x4010_7053, Ext::D, None, INX | RM),
+    fp("fcvt.s.h", F2, 0x4020_0053, Ext::Zfhmin, None, INX | RM),
+    fp("fcvt.s.l", XToF, 0xd020_7053, Ext::F, None, RV64 | INX | RM),
+    fp("fcvt.s.lu", XToF, 0xd030_7053, Ext::F, None, RV64 | INX | RM),
+    fp("fcvt.s.q", F2, 0x4030_7053, Ext::Q, None, INX | RM),
+    fp("fcvt.s.w", XToF, 0xd000_7053, Ext::F, None, INX | RM),
+    fp("fcvt.s.wu", XToF, 0xd010_7053, Ext::F, None, INX | RM),
+    fp("fcvt.w.d", FToX, 0xc200_7053, Ext::D, None, INX | RM),
+    fp("fcvt.w.h", FToX, 0xc400_7053, Ext::Zfh, None, INX | RM),
+    fp("fcvt.w.q", FToX, 0xc600_7053, Ext::Q, None, INX | RM),
+    fp("fcvt.w.s", FToX, 0xc000_7053, Ext::F, None, INX | RM),
+    fp("fcvt.wu.d", FToX, 0xc210_7053, Ext::D, None, INX | RM),
+    fp("fcvt.wu.h", FToX, 0xc410_7053, Ext::Zfh, None, INX | RM),
+    fp("fcvt.wu.q", FToX, 0xc610_7053, Ext::Q, None, INX | RM),
+    fp("fcvt.wu.s", FToX, 0xc010_7053, Ext::F, None, INX | RM),
+    fp("fcvtmod.w.d", FCvtMod, 0xc280_1053, Ext::D, Some(Ext::Zfa), 0),
+    fp("fdiv.d", F3, 0x1a00_7053, Ext::D, None, INX | RM),
+    fp("fdiv.h", F3, 0x1c00_7053, Ext::Zfh, None, INX | RM),
+    fp("fdiv.q", F3, 0x1e00_7053, Ext::Q, None, INX | RM),
+    fp("fdiv.s", F3, 0x1800_7053, Ext::F, None, INX | RM),
+    fp("feq.d", FCmp, 0xa200_2053, Ext::D, None, INX),
+    fp("feq.h", FCmp, 0xa400_2053, Ext::Zfh, None, INX),
+    fp("feq.q", FCmp, 0xa600_2053, Ext::Q, None, INX),
+    fp("feq.s", FCmp, 0xa000_2053, Ext::F, None, INX),
+    fp("fge.d", FCmpRev, 0xa200_0053, Ext::D, None, INX),
+    fp("fge.h", FCmpRev, 0xa400_0053, Ext::Zfh, None, INX),
+    fp("fge.q", FCmpRev, 0xa600_0053, Ext::Q, None, INX),
+    fp("fge.s", FCmpRev, 0xa000_0053, Ext::F, None, INX),
+    fp("fgeq.d", FCmpRev, 0xa200_4053, Ext::D, Some(Ext::Zfa), 0),
+    fp("fgeq.h", FCmpRev, 0xa400_4053, Ext::Zfh, Some(Ext::Zfa), 0),
+    fp("fgeq.q", FCmpRev, 0xa600_4053, Ext::Q, Some(Ext::Zfa), 0),
+    fp("fgeq.s", FCmpRev, 0xa000_4053, Ext::Zfa, None, 0),
+    fp("fgt.d", FCmpRev, 0xa200_1053, Ext::D, None, INX),
+    fp("fgt.h", FCmpRev, 0xa400_1053, Ext::Zfh, None, INX),
+    fp("fgt.q", FCmpRev, 0xa600_1053, Ext::Q, None, INX),
+    fp("fgt.s", FCmpRev, 0xa000_1053, Ext::F, None, INX),
+    fp("fgtq.d", FCmpRev, 0xa200_5053, Ext::D, Some(Ext::Zfa), 0),
+    fp("fgtq.h", FCmpRev, 0xa400_5053, Ext::Zfh, Some(Ext::Zfa), 0),
+    fp("fgtq.q", FCmpRev, 0xa600_5053, Ext::Q, Some(Ext::Zfa), 0),
+    fp("fgtq.s", FCmpRev, 0xa000_5053, Ext::Zfa, None, 0),
+    fp("fld", FLoad, 0x0000_3007, Ext::D, None, 0),
+    fp("fle.d", FCmp, 0xa200_0053, Ext::D, None, INX),
+    fp("fle.h", FCmp, 0xa400_0053, Ext::Zfh, None, INX),
+    fp("fle.q", FCmp, 0xa600_0053, Ext::Q, None, INX),
+    fp("fle.s", FCmp, 0xa000_0053, Ext::F, None, INX),
+    fp("fleq.d", FCmp, 0xa200_4053, Ext::D, Some(Ext::Zfa), 0),
+    fp("fleq.h", FCmp, 0xa400_4053, Ext::Zfh, Some(Ext::Zfa), 0),
+    fp("fleq.q", FCmp, 0xa600_4053, Ext::Q, Some(Ext::Zfa), 0),
+    fp("fleq.s", FCmp, 0xa000_4053, Ext::Zfa, None, 0),
+    fp("flh", FLoad, 0x0000_1007, Ext::Zfhmin, None, 0),
+    fp("fli.d", FImm, 0xf210_0053, Ext::D, Some(Ext::Zfa), 0),
+    fp("fli.h", FImm, 0xf410_0053, Ext::Zfh, Some(Ext::Zfa), 0),
+    fp("fli.q", FImm, 0xf610_0053, Ext::Q, Some(Ext::Zfa), 0),
+    fp("fli.s", FImm, 0xf010_0053, Ext::Zfa, None, 0),
+    fp("flq", FLoad, 0x0000_4007, Ext::Q, None, 0),
+    fp("flt.d", FCmp, 0xa200_1053, Ext::D, None, INX),
+    fp("flt.h", FCmp, 0xa400_1053, Ext::Zfh, None, INX),
+    fp("flt.q", FCmp, 0xa600_1053, Ext::Q, None, INX),
+    fp("flt.s", FCmp, 0xa000_1053, Ext::F, None, INX),
+    fp("fltq.d", FCmp, 0xa200_5053, Ext::D, Some(Ext::Zfa), 0),
+    fp("fltq.h", FCmp, 0xa400_5053, Ext::Zfh, Some(Ext::Zfa), 0),
+    fp("fltq.q", FCmp, 0xa600_5053, Ext::Q, Some(Ext::Zfa), 0),
+    fp("fltq.s", FCmp, 0xa000_5053, Ext::Zfa, None, 0),
+    fp("flw", FLoad, 0x0000_2007, Ext::F, None, 0),
+    fp("fmadd.d", F4, 0x0200_7043, Ext::D, None, INX | RM),
+    fp("fmadd.h", F4, 0x0400_7043, Ext::Zfh, None, INX | RM),
+    fp("fmadd.q", F4, 0x0600_7043, Ext::Q, None, INX | RM),
+    fp("fmadd.s", F4, 0x0000_7043, Ext::F, None, INX | RM),
+    fp("fmax.d", F3, 0x2a00_1053, Ext::D, None, INX),
+    fp("fmax.h", F3, 0x2c00_1053, Ext::Zfh, None, INX),
+    fp("fmax.q", F3, 0x2e00_1053, Ext::Q, None, INX),
+    fp("fmax.s", F3, 0x2800_1053, Ext::F, None, INX),
+    fp("fmaxm.d", F3, 0x2a00_3053, Ext::D, Some(Ext::Zfa), 0),
+    fp("fmaxm.h", F3, 0x2c00_3053, Ext::Zfh, Some(Ext::Zfa), 0),
+    fp("fmaxm.q", F3, 0x2e00_3053, Ext::Q, Some(Ext::Zfa), 0),
+    fp("fmaxm.s", F3, 0x2800_3053, Ext::Zfa, None, 0),
+    fp("fmin.d", F3, 0x2a00_0053, Ext::D, None, INX),
+    fp("fmin.h", F3, 0x2c00_0053, Ext::Zfh, None, INX),
+    fp("fmin.q", F3, 0x2e00_0053, Ext::Q, None, INX),
+    fp("fmin.s", F3, 0x2800_0053, Ext::F, None, INX),
+    fp("fminm.d", F3, 0x2a00_2053, Ext::D, Some(Ext::Zfa), 0),
+    fp("fminm.h", F3, 0x2c00_2053, Ext::Zfh, Some(Ext::Zfa), 0),
+    fp("fminm.q", F3, 0x2e00_2053, Ext::Q, Some(Ext::Zfa), 0),
+    fp("fminm.s", F3, 0x2800_2053, Ext::Zfa, None, 0),
+    fp("fmsub.d", F4, 0x0200_7047, Ext::D, None, INX | RM),
+    fp("fmsub.h", F4, 0x0400_7047, Ext::Zfh, None, INX | RM),
+    fp("fmsub.q", F4, 0x0600_7047, Ext::Q, None, INX | RM),
+    fp("fmsub.s", F4, 0x0000_7047, Ext::F, None, INX | RM),
+    fp("fmul.d", F3, 0x1200_7053, Ext::D, None, INX | RM),
+    fp("fmul.h", F3, 0x1400_7053, Ext::Zfh, None, INX | RM),
+    fp("fmul.q", F3, 0x1600_7053, Ext::Q, None, INX | RM),
+    fp("fmul.s", F3, 0x1000_7053, Ext::F, None, INX | RM),
+    fp("fmv.d", FSign, 0x2200_0053, Ext::D, None, INX),
+    fp("fmv.d.x", XToF, 0xf200_0053, Ext::D, None, RV64),
+    fp("fmv.h", FSign, 0x2400_0053, Ext::Zfh, None, INX),
+    fp("fmv.h.x", XToF, 0xf400_0053, Ext::Zfhmin, None, 0),
+    fp("fmv.q", FSign, 0x2600_0053, Ext::Q, None, INX),
+    fp("fmv.s", FSign, 0x2000_0053, Ext::F, None, INX),
+    fp("fmv.w.x", XToF, 0xf000_0053, Ext::F, None, 0),
+    fp("fmv.x.d", FToX, 0xe200_0053, Ext::D, None, RV64),
+    fp("fmv.x.h", FToX, 0xe400_0053, Ext::Zfhmin, None, 0),
+    fp("fmv.x.w", FToX, 0xe000_0053, Ext::F, None, 0),
+    fp("fmvh.x.d", FToX, 0xe210_0053, Ext::D, Some(Ext::Zfa), RV32),
+    fp("fmvh.x.q", FToX, 0xe610_0053, Ext::Q, Some(Ext::Zfa), RV64),
+    fp("fmvp.d.x", XPairToF, 0xb200_0053, Ext::D, Some(Ext::Zfa), RV32),
+    fp("fmvp.q.x", XPairToF, 0xb600_0053, Ext::Q, Some(Ext::Zfa), RV64),
+    fp("fneg.d", FSign, 0x2200_1053, Ext::D, None, INX),
+    fp("fneg.h", FSign, 0x2400_1053, Ext::Zfh, None, INX),
+    fp("fneg.q", FSign, 0x2600_1053, Ext::Q, None, INX),
+    fp("fneg.s", FSign, 0x2000_1053, Ext::F, None, INX),
+    fp("fnmadd.d", F4, 0x0200_704f, Ext::D, None, INX | RM),
+    fp("fnmadd.h", F4, 0x0400_704f, Ext::Zfh, None, INX | RM),
+    fp("fnmadd.q", F4, 0x0600_704f, Ext::Q, None, INX | RM),
+    fp("fnmadd.s", F4, 0x0000_704f, Ext::F, None, INX | RM),
+    fp("fnmsub.d", F4, 0x0200_704b, Ext::D, None, INX | RM),
+    fp("fnmsub.h", F4, 0x0400_704b, Ext::Zfh, None, INX | RM),
+    fp("fnmsub.q", F4, 0x0600_704b, Ext::Q, None, INX | RM),
+    fp("fnmsub.s", F4, 0x0000_704b, Ext::F, None, INX | RM),
+    fp("fround.d", F2, 0x4240_7053, Ext::D, Some(Ext::Zfa), RM),
+    fp("fround.h", F2, 0x4440_7053, Ext::Zfh, Some(Ext::Zfa), RM),
+    fp("fround.q", F2, 0x4640_7053, Ext::Q, Some(Ext::Zfa), RM),
+    fp("fround.s", F2, 0x4040_7053, Ext::Zfa, None, RM),
+    fp("froundnx.d", F2, 0x4250_7053, Ext::D, Some(Ext::Zfa), RM),
+    fp("froundnx.h", F2, 0x4450_7053, Ext::Zfh, Some(Ext::Zfa), RM),
+    fp("froundnx.q", F2, 0x4650_7053, Ext::Q, Some(Ext::Zfa), RM),
+    fp("froundnx.s", F2, 0x4050_7053, Ext::Zfa, None, RM),
+    fp("fsd", FStore, 0x0000_3027, Ext::D, None, 0),
+    fp("fsgnj.d", F3, 0x2200_0053, Ext::D, None, INX),
+    fp("fsgnj.h", F3, 0x2400_0053, Ext::Zfh, None, INX),
+    fp("fsgnj.q", F3, 0x2600_0053, Ext::Q, None, INX),
+    fp("fsgnj.s", F3, 0x2000_0053, Ext::F, None, INX),
+    fp("fsgnjn.d", F3, 0x2200_1053, Ext::D, None, INX),
+    fp("fsgnjn.h", F3, 0x2400_1053, Ext::Zfh, None, INX),
+    fp("fsgnjn.q", F3, 0x2600_1053, Ext::Q, None, INX),
+    fp("fsgnjn.s", F3, 0x2000_1053, Ext::F, None, INX),
+    fp("fsgnjx.d", F3, 0x2200_2053, Ext::D, None, INX),
+    fp("fsgnjx.h", F3, 0x2400_2053, Ext::Zfh, None, INX),
+    fp("fsgnjx.q", F3, 0x2600_2053, Ext::Q, None, INX),
+    fp("fsgnjx.s", F3, 0x2000_2053, Ext::F, None, INX),
+    fp("fsh", FStore, 0x0000_1027, Ext::Zfhmin, None, 0),
+    fp("fsq", FStore, 0x0000_4027, Ext::Q, None, 0),
+    fp("fsqrt.d", F2, 0x5a00_7053, Ext::D, None, INX | RM),
+    fp("fsqrt.h", F2, 0x5c00_7053, Ext::Zfh, None, INX | RM),
+    fp("fsqrt.q", F2, 0x5e00_7053, Ext::Q, None, INX | RM),
+    fp("fsqrt.s", F2, 0x5800_7053, Ext::F, None, INX | RM),
+    fp("fsub.d", F3, 0x0a00_7053, Ext::D, None, INX | RM),
+    fp("fsub.h", F3, 0x0c00_7053, Ext::Zfh, None, INX | RM),
+    fp("fsub.q", F3, 0x0e00_7053, Ext::Q, None, INX | RM),
+    fp("fsub.s", F3, 0x0800_7053, Ext::F, None, INX | RM),
+    fp("fsw", FStore, 0x0000_2027, Ext::F, None, 0),
 
     // ---- Zicsr ----
     ext("csrrw",  Csr,  0x0000_1073, Ext::Zicsr, 0),

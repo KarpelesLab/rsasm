@@ -23,6 +23,7 @@ pub mod asm;
 pub mod compress;
 mod csr;
 pub mod encode;
+mod float;
 pub mod insn;
 mod isa;
 mod isa_data;

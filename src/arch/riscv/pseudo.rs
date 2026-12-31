@@ -44,12 +44,6 @@ const CSRRC: u32 = 0x0000_3073;
 const CSRRWI: u32 = 0x0000_5073;
 const CSRRSI: u32 = 0x0000_6073;
 const CSRRCI: u32 = 0x0000_7073;
-const FSGNJ_S: u32 = 0x2000_0053;
-const FSGNJN_S: u32 = 0x2000_1053;
-const FSGNJX_S: u32 = 0x2000_2053;
-const FSGNJ_D: u32 = 0x2200_0053;
-const FSGNJN_D: u32 = 0x2200_1053;
-const FSGNJX_D: u32 = 0x2200_2053;
 
 pub enum Handled {
     /// Not a pseudo-instruction; try the table.
@@ -94,9 +88,6 @@ enum P {
     LoadAddress(Addr),
     /// `la.tls.ie` and, with the flag set, `la.tls.gd`.
     LoadTls(bool),
-    /// `fmv`, `fneg` and `fabs`, all of which are a sign-injection with the
-    /// source used twice.
-    FloatSign(u32),
     /// Read or exchange a floating-point control register.
     FloatRead(u32),
     FloatWrite(u32, bool),
@@ -172,20 +163,14 @@ fn classify(name: &str) -> Option<P> {
         "lga" => P::LoadAddress(Addr::Lga),
         "la.tls.ie" => P::LoadTls(false),
         "la.tls.gd" => P::LoadTls(true),
-        "fmv.s" => P::FloatSign(FSGNJ_S),
-        "fneg.s" => P::FloatSign(FSGNJN_S),
-        "fabs.s" => P::FloatSign(FSGNJX_S),
-        "fmv.d" => P::FloatSign(FSGNJ_D),
-        "fneg.d" => P::FloatSign(FSGNJN_D),
-        "fabs.d" => P::FloatSign(FSGNJX_D),
         "frflags" => P::FloatRead(1),
         "frrm" => P::FloatRead(2),
-        "frcsr" => P::FloatRead(3),
+        "frcsr" | "frsr" => P::FloatRead(3),
         "fsflags" => P::FloatWrite(1, false),
         "fsflagsi" => P::FloatWrite(1, true),
         "fsrm" => P::FloatWrite(2, false),
         "fsrmi" => P::FloatWrite(2, true),
-        "fscsr" => P::FloatWrite(3, false),
+        "fscsr" | "fssr" => P::FloatWrite(3, false),
         "csrr" => P::CsrRead,
         "csrw" => P::CsrWrite(CSRRW, CSRRWI),
         "csrs" => P::CsrWrite(CSRRS, CSRRSI),
@@ -227,7 +212,6 @@ pub fn expand(a: &mut Asm<'_, '_>, name: &str, ops: &Operands<'_>) -> Handled {
 fn emit(a: &mut Asm<'_, '_>, p: P, name: &str, ops: &Operands<'_>) -> Option<()> {
     use super::isa_data::Ext;
     match p {
-        P::FloatSign(_) => a.require(if name.ends_with(".d") { Ext::D } else { Ext::F }, name)?,
         P::FloatRead(_) | P::FloatWrite(..) if !super::isa::has(a.cx.state, Ext::Zfinx) => {
             a.require(Ext::F, name)?
         }
@@ -461,15 +445,6 @@ fn emit(a: &mut Asm<'_, '_>, p: P, name: &str, ops: &Operands<'_>) -> Option<()>
                 encode::kind_tls_hi20(hi),
                 encode::kind_got_lo12(),
             );
-        }
-        P::FloatSign(base) => {
-            ops.arity(a.cx, name, &[2])?;
-            let (rd, rs) = (ops.freg(a.cx, 0)?, ops.freg(a.cx, 1)?);
-            let w = encode::rs2(
-                encode::rs1(encode::rd(base, rd.bits()), rs.bits()),
-                rs.bits(),
-            );
-            a.emit(w);
         }
         P::CsrRead => {
             ops.arity(a.cx, name, &[2])?;

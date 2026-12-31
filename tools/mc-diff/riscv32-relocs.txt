@@ -486,3 +486,41 @@ tv:     .word   0
         vfwcvt.f.f.v v4,v8
         vfncvt.rod.f.f.w v1,v1,v0.t
         .option pop
+
+=== Minimal half and bfloat conversions
+        .option push
+        .option arch, rv32i_zfbfmin_zfhmin
+        fmv.h.x ft3,a0
+        fmv.x.h a1,ft4
+        fcvt.s.h fa0,fa1
+        fcvt.h.s fa0,fa1,rdn
+        fcvt.bf16.s fa1,fa2,rne
+        fcvt.s.bf16 fa2,fa3
+        .option pop
+
+=== Rounding, comparisons and pair moves under Zfa
+        .option push
+        .option arch, rv32id_zfh_zfa
+        fround.h fa1,fa2
+        froundnx.s fa2,fa3,rtz
+        fminm.d fa1,fa3,fa2
+        fltq.h a0,fa2,fa3
+        fleq.s a1,fa1,fa2
+        fcvtmod.w.d a2,fa1,rtz
+        fmvp.d.x fa0,a1,a2
+        fmvh.x.d a3,fa1
+        .option pop
+
+=== Double-precision operand pairs on RV32
+        .option push
+        .option arch, rv32i_zdinx_zhinxmin
+        fadd.d a0,a2,a4
+        fmadd.d x30,x2,x4,x6
+        fcvt.s.d a1,a2
+        fcvt.d.s a2,a1
+        fcvt.d.w a0,a1
+        fcvt.w.d a1,a2,rtz
+        fcvt.d.h a4,a5
+        fcvt.h.d a5,a4
+        fge.d a1,a2,a4
+        .option pop

@@ -665,3 +665,78 @@ tv:     .dword  0
         vfncvtbf16.f.f.w v3,v4
         vfwmaccbf16.vf v3,fa0,v8
         .option pop
+
+=== Half-precision transfers and arithmetic
+        .option push
+        .option arch, rv64id_zfh
+        flh fa0,-8(a1)
+        fsh fa1,4(a2)
+        fadd.h fa0,fa1,fa2
+        fmadd.h fa3,fa4,fa5,fa6,rtz
+        fneg.h fa7,fa0
+        fgt.h a0,fa0,fa1
+        fcvt.d.h fa1,fa2
+        fcvt.h.d fa2,fa1,rup
+        fcvt.lu.h a1,fa1,rmm
+        .option pop
+
+=== Quad precision and sign injection
+        .option push
+        .option arch, rv64iq
+        flq f31,(a0)
+        fsq ft0,2032(sp)
+        fsgnjn.q ft3,ft2,ft1
+        fnmadd.q fa0,fa1,fa2,fa3,rup
+        fabs.q f31,f1
+        fge.q t0,ft1,ft2
+        fcvt.q.lu ft1,a2
+        fcvt.d.q ft3,ft4,rmm
+        fcvt.q.d ft1,ft2
+        .option pop
+
+=== Quad-precision pair transfers
+        .option push
+        .option arch, rv64iq_zfa
+        fmvp.q.x ft0,t0,t1
+        fmvh.x.q t2,ft0
+        fround.q ft2,ft1,rne
+        .option pop
+
+=== Floating-point literal table
+        .option push
+        .option arch, rv64if_zfa_zfh
+        fli.s fa0,-1.0
+        fli.h ft1,min
+        fli.s ft2,0x1p-16
+        fli.s ft3,0x1.4p-2
+        fli.s ft4,0.875
+        fli.h ft5,0x1.cp+0
+        fli.s ft6,1.28e2
+        fli.h ft7,inf
+        fli.h fa1,nan
+        .option pop
+
+=== Single and half precision in integer registers
+        .option push
+        .option arch, rv64i_zhinx
+        fadd.s a0,a1,a2
+        fmadd.h x31,t1,t2,t3,rne
+        fcvt.h.s a1,a2,rdn
+        fcvt.s.h a2,a1
+        fabs.h a3,a4
+        fclass.h t0,a1
+        frsr a0
+        fssr a0,a1
+        .option pop
+
+=== Quiet comparison aliases and explicit exact conversion rounding
+        .option push
+        .option arch, rv64iq_zfh_zfa
+        fgtq.h a0,fa1,fa2
+        fgeq.s a1,fa2,fa3
+        fgtq.d a2,fa3,fa4
+        fgeq.q a3,fa4,fa5
+        fcvt.d.w fa2,a0,rup
+        fcvt.s.h fa1,fa0,rtz
+        fcvt.q.d fa0,fa1,dyn
+        .option pop

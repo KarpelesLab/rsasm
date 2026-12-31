@@ -430,6 +430,13 @@ impl<'c, 'a> Asm<'c, 'a> {
             self.error(target.span, "expected an address of the form `offset(reg)`");
             return None;
         }
+        if base.num == 0 {
+            self.error(
+                self.span,
+                "a symbolic address requires a nonzero scratch register",
+            );
+            return None;
+        }
         let auipc = encode::rd(AUIPC, base.bits());
         let second = encode::rs1(word, base.bits());
         self.auipc_split(
@@ -503,8 +510,8 @@ impl<'c, 'a> Asm<'c, 'a> {
         if let Some(extension) = def.requirement(self.cx.state) {
             self.require(extension, name)?;
         }
-        if def.flags & insn::AND_ZACAS != 0 {
-            self.require(Ext::Zacas, name)?;
+        if let Some(extension) = def.additional(self.cx.state) {
+            self.require(extension, name)?;
         }
         if pair_transfer {
             let reg = ops.xreg(self.cx, 0)?;
@@ -512,15 +519,6 @@ impl<'c, 'a> Asm<'c, 'a> {
                 self.error(
                     self.span,
                     "a Zilsd register pair must start at an even register",
-                );
-                return None;
-            }
-            if name == "ld" && !ops.ends_in_group(1) && reg.num == 0
-                || name == "sd" && ops.len() == 3 && ops.xreg(self.cx, 2)?.num == 0
-            {
-                self.error(
-                    self.span,
-                    "a symbolic Zilsd address requires a nonzero scratch register",
                 );
                 return None;
             }
@@ -562,7 +560,7 @@ impl<'c, 'a> Asm<'c, 'a> {
         let want: &[usize] = match def.kind {
             Kind::Nullary => &[0],
             Kind::Cache | Kind::Prefetch => &[1],
-            Kind::Unary | Kind::AmoStore => &[2],
+            Kind::Unary | Kind::AmoStore | Kind::FSign | Kind::FImm => &[2],
             Kind::Fence => &[0, 2],
             Kind::U | Kind::F2 | Kind::FToX | Kind::XToF | Kind::Load | Kind::AmoLoad => &[2],
             // The third operand is the scratch register of the symbol form.
@@ -758,58 +756,17 @@ impl<'c, 'a> Asm<'c, 'a> {
                 );
                 self.emit(w);
             }
-            Kind::F3 => {
-                let (rd, rs1, rs2) = (
-                    ops.freg(self.cx, 0)?,
-                    ops.freg(self.cx, 1)?,
-                    ops.freg(self.cx, 2)?,
-                );
-                let w = encode::rs2(
-                    encode::rs1(encode::rd(base, rd.bits()), rs1.bits()),
-                    rs2.bits(),
-                );
-                self.emit(w);
-            }
-            Kind::F2 => {
-                let (rd, rs1) = (ops.freg(self.cx, 0)?, ops.freg(self.cx, 1)?);
-                self.emit(encode::rs1(encode::rd(base, rd.bits()), rs1.bits()));
-            }
-            Kind::F4 => {
-                let (rd, rs1, rs2, rs3) = (
-                    ops.freg(self.cx, 0)?,
-                    ops.freg(self.cx, 1)?,
-                    ops.freg(self.cx, 2)?,
-                    ops.freg(self.cx, 3)?,
-                );
-                let w = encode::rs3(
-                    encode::rs2(
-                        encode::rs1(encode::rd(base, rd.bits()), rs1.bits()),
-                        rs2.bits(),
-                    ),
-                    rs3.bits(),
-                );
-                self.emit(w);
-            }
-            Kind::FCmp => {
-                let (rd, rs1, rs2) = (
-                    ops.xreg(self.cx, 0)?,
-                    ops.freg(self.cx, 1)?,
-                    ops.freg(self.cx, 2)?,
-                );
-                let w = encode::rs2(
-                    encode::rs1(encode::rd(base, rd.bits()), rs1.bits()),
-                    rs2.bits(),
-                );
-                self.emit(w);
-            }
-            Kind::FToX => {
-                let (rd, rs1) = (ops.xreg(self.cx, 0)?, ops.freg(self.cx, 1)?);
-                self.emit(encode::rs1(encode::rd(base, rd.bits()), rs1.bits()));
-            }
-            Kind::XToF => {
-                let (rd, rs1) = (ops.freg(self.cx, 0)?, ops.xreg(self.cx, 1)?);
-                self.emit(encode::rs1(encode::rd(base, rd.bits()), rs1.bits()));
-            }
+            Kind::F2
+            | Kind::F3
+            | Kind::F4
+            | Kind::FCmp
+            | Kind::FCmpRev
+            | Kind::FToX
+            | Kind::XToF
+            | Kind::XPairToF
+            | Kind::FSign
+            | Kind::FImm
+            | Kind::FCvtMod => super::float::encode(self, def.kind, base, ops)?,
             Kind::Csr | Kind::CsrI => {
                 let rd = ops.xreg(self.cx, 0)?;
                 let csr = self.csr(ops, 1)?;

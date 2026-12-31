@@ -32,7 +32,7 @@ The versions and profiles follow binutils 2.47's default ISA specification.
 | I, E | Integer base. E limits integer operands and address bases to x0 through x15. |
 | M, Zmmul | Zmmul enables multiplication. M also enables division and remainder. |
 | A, Zaamo, Zalrsc | A includes atomic memory operations and load-reserved/store-conditional. The two subsets work independently. |
-| F, D | D implies F. F implies Zicsr. |
+| F, D, Q | Q implies D. D implies F. F implies Zicsr. |
 | V | Vector extension 1.0, including Zve64d and Zvl128b. |
 | C, Zca | Zca enables integer compression. C additionally enables Zcd with D and Zcf with F on RV32. |
 | Zcd, Zcf | Compressed floating-point loads and stores. Zcf requires RV32. |
@@ -43,9 +43,9 @@ The ISA parser also recognizes standard extension names and the RVI20,
 RVA20, RVA22, RVA23 and RVB23 profiles listed in
 [the generated table](../src/arch/riscv/isa_data.rs). For example,
 `rva23u64` enables V and its scalar dependencies.
-Some instruction families, including Q, still lack encoders.
-Custom vendor extensions are unsupported. Use
-lowercase letters, underscores between multi-letter extensions and
+Profile names describe the selected ISA. Some instruction families still
+lack encoders. Custom vendor extensions are unsupported. Use lowercase
+letters, underscores between multi-letter extensions and
 `major` or `majorpminor` for an explicit version.
 
 ## Additional scalar instructions
@@ -69,6 +69,43 @@ use a single instruction when available. Otherwise they expand to shifts.
 Zilsd register pairs, RV32 `amocas.d` and RV64 `amocas.q` require even
 register numbers. The byte and halfword forms of compare-and-swap require
 both Zabha and Zacas.
+
+## Floating-point instructions
+
+F, D and Q select single, double and quad precision. Zfhmin adds
+half-precision memory transfers, moves to and from integer registers
+and conversions to and from other supported formats. Zfh adds half
+arithmetic, fused operations and comparisons. Zfbfmin supports
+`fcvt.bf16.s` and `fcvt.s.bf16`. A symbolic FP load or store takes an
+integer scratch register other than x0, as in `flh fa0, value, t0`.
+
+Arithmetic with a rounding mode defaults to `dyn`. An explicit last
+operand may be `rne`, `rtz`, `rdn`, `rup`, `rmm` or `dyn`. Exact conversions
+such as `fcvt.d.s` default to `rne`. rsasm also accepts LLVM's explicit
+rounding operands for these conversions.
+
+Zfa adds `fli`, rounding, quiet comparisons, additional minimum and
+maximum operations and pair transfers. Use a decimal or hexadecimal
+floating-point literal from the [FLI table](../src/arch/riscv/float.rs)
+or one of `min`, `inf` and `nan`. `fli.h` requires Zfa with Zfh or Zvfh.
+`fcvtmod.w.d` requires an explicit `rtz`.
+
+```asm
+.option push
+.option arch, rv64id_zfa_zfh
+fli.h fa0, 0x1.4p-2
+fcvt.d.h fa1, fa0
+fround.d fa2, fa1, rne
+fcvtmod.w.d a0, fa2, rtz
+.option pop
+```
+
+Zfinx switches floating-point arithmetic to the integer register file.
+It excludes F and its dependents. Zdinx, Zhinxmin and Zhinx provide
+the corresponding double and half forms. Use integer loads and stores
+with these extensions. On RV32 only double-precision operands need
+even register numbers, so `fcvt.d.s a0, a1` is valid. GNU's Zqinx
+spelling is also recognized for quad operations in integer registers.
 
 ## Vector instructions
 
@@ -113,7 +150,8 @@ CSR operands accept numbers from 0 to 4095 or [named registers and
 aliases](../src/arch/riscv/csr_data.rs). Use `frcsr`, `frrm` or `frflags`
 to read the floating-point controls. `fscsr`, `fsrm` and `fsflags` write
 from an integer register. `fsrmi` and `fsflagsi` take five-bit immediates.
-An optional first operand on a write receives the old value.
+An optional first operand on a write receives the old value. Older
+source can use `frsr` and `fssr` in place of `frcsr` and `fscsr`.
 
 Use `-mcsr-check` or `.option csr-check` for warnings about register width,
 required extensions, the privileged specification and writes to read-only
