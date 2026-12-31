@@ -18,6 +18,9 @@ use crate::section::Variant;
 
 // Prefer the core 12898 MOVE and MOVEX register fields over BANK.
 pub(super) const NEA: u32 = 1 << 30;
+// PRM p. 92 warns of a Line-F exception on current cores. Keep these
+// experimental ID-6 opcodes separate from the ordinary 6888x FPU.
+pub(super) const APOLLO_FPU: u32 = 1 << 29;
 
 // Both late 68k instruction sets and the 6888x math operations. Use the
 // 68060 control register set for the common MOVEC controls.
@@ -40,6 +43,15 @@ fn vector_reg(cx: &AsmCtx<'_>, piece: &[Token]) -> Option<u16> {
     number(&text, 'd')
         .filter(|&n| n < 8)
         .or_else(|| number(&text, 'e').filter(|&n| n < 24).map(|n| n + 8))
+}
+
+// AMMX (ID 7) and ApolloFPU (ID 6) split both register numbers between
+// high bits in the opcode and the top nibbles of the extension word.
+fn vector_words(id: u16, x: u16, y: u16, code: u16) -> (u16, u16) {
+    (
+        0xf000 | id << 9 | ((x >> 4) << 7) | ((y >> 4) << 6),
+        ((x & 15) << 12) | ((y & 15) << 8) | code,
+    )
 }
 
 fn immediate(op: &Operand) -> Option<crate::expr::ExprRef> {
@@ -477,7 +489,11 @@ pub(super) fn assemble(
     let (op, size) = name.split_once('.').unwrap_or((name, ""));
     let parts = req.cursor().split_commas();
     let before = cx.diags.error_count();
-    let result = if matches!(op, "floadi" | "fstorei" | "fmoverz" | "fmoveurz") {
+    let result = if cpu.has(APOLLO_FPU)
+        && let Some(code) = fpu::native_opcode(op, parts.len())
+    {
+        fpu::native(cx, cpu, code, size, &parts)
+    } else if matches!(op, "floadi" | "fstorei" | "fmoverz" | "fmoveurz") {
         fpu::transfer(cx, cpu, op, size, &parts)
     } else if op == "fmove"
         && matches!(size, "d" | "x")

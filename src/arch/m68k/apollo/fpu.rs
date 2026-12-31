@@ -229,3 +229,77 @@ pub(super) fn transfer(
     }
     Some(out)
 }
+
+// Apollo PRM pp. 92–100. The unary operations select their function in
+// the field that would otherwise name the second input.
+pub(super) fn native_opcode(op: &str, operands: usize) -> Option<u16> {
+    Some(match (op, operands) {
+        ("fadd", 3) => 0x08,
+        ("fsub", 3) => 0x09,
+        ("fmul", 3) => 0x0b,
+        ("fdiv", 3) => 0x0c,
+        ("fsqrt", 2) => 0x000f,
+        ("fneg", 2) => 0x100f,
+        ("fabs", 2) => 0x200f,
+        ("fcmp", 2) => 0x300f,
+        _ => return None,
+    })
+}
+
+pub(super) fn native(
+    cx: &mut AsmCtx<'_>,
+    cpu: Cpu,
+    code: u16,
+    size: &str,
+    parts: &[&[Token]],
+) -> Option<Vec<Variant>> {
+    use super::super::float::Float;
+    let (src, b, d) = match parts {
+        [src, dst] => (src, 0, fp_number(cx, dst)?),
+        [src, b, dst] => (src, fp_number(cx, b)?, fp_number(cx, dst)?),
+        _ => return None,
+    };
+    let (mut first, second) = super::vector_words(6, b, d, code);
+    if matches!(size, "" | "x") {
+        // R=1. The mode/register field names an FP or E register.
+        first |= fp_number(cx, src)?;
+        return Some(build(
+            first,
+            vec![Part::fixed((second | 0x80).to_be_bytes().to_vec())],
+        ));
+    }
+    // R=0. The source is a vector EA, using bit 8 for a B base or
+    // the high bit of the data register number.
+    let (format, float) = match size {
+        "l" => (0, None),
+        "s" => (1, Some(Float::Single)),
+        "d" => (2, Some(Float::Double)),
+        _ => return None,
+    };
+    let ext = Part::fixed((second | format << 5).to_be_bytes().to_vec());
+    if let Some(n) = vector_reg(cx, src) {
+        first |= (n >> 4) << 8 | (n & 15);
+        return Some(build(first, vec![ext]));
+    }
+    if register_text(cx, src)
+        .is_some_and(|s| ['e', 'd', 'b'].iter().any(|p| number(&s, *p).is_some()))
+    {
+        return None;
+    }
+    let (ea, bank) = operand::apollo(cx, src)?;
+    if !ea.brace.is_empty()
+        || (encode::class(&ea) & encode::DATA == 0 && !matches!(ea.mode, super::Mode::FImm(..)))
+    {
+        return None;
+    }
+    first |= u16::from(bank) << 8;
+    let ctx = EaCtx {
+        cpu,
+        size: Sz::L,
+        float,
+    };
+    Some(build(
+        first,
+        vec![ext, Part::low(encode::ea(cx, &ea, ctx)?)],
+    ))
+}

@@ -790,3 +790,55 @@ fn apollo_three_operand_integer_shorthand_matches_fusion_pairs() {
     }
     errors_dialect("68060", Motorola, " add.l d0,d1,d2");
 }
+
+#[test]
+fn apollo_id_six_floating_point_encodings_are_opt_in() {
+    // The experimental ID-6 format, PRM pp. 92–100, has no BANK prefix.
+    let cpu = "68080,apollo-fpu";
+    for (src, expected) in [
+        (" fadd fp1,fp2,fp3", "fc 01 23 88"),
+        (" fsub e18,e14,e23", "fc da 6f 89"),
+        (" fmul.d (b2)+,fp1,e11", "fd 5a 13 4b"),
+        (" fdiv.s e8,e1,e2", "fd 00 9a 2c"),
+        (" fsqrt.s #1.5,fp2", "fc 3c 02 2f 3f c0 00 00"),
+        (" fneg.l d1,fp0", "fc 01 10 0f"),
+        (" fabs.d (a2),e13", "fc 52 25 4f"),
+        (" fcmp e20,e19", "fc 5c 3b 8f"),
+        (" fadd.l 8(b1,d2.l*2),e8,fp3", "fd b1 03 08 2a 08"),
+        // Two-operand FADD stays a normal 6888x operation.
+        (" fadd.x fp1,fp2", "f2 00 05 22"),
+    ] {
+        assert_eq!(hex(&text_dialect(cpu, Motorola, src)), expected, "{src}");
+    }
+    assert_eq!(
+        hex(&text_dialect(
+            "68080",
+            Gas,
+            ".arch 68080,apollo-fpu\nfadd %fp1,%fp2,%fp3\n.arch 68080,no-apollo-fpu\nfadd %fp1,%fp2,%fp3"
+        )),
+        "fc 01 23 88 73 00 f2 00 05 22"
+    );
+    let a = assemble_dialect(
+        cpu,
+        Motorola,
+        " fmul.l #coef,e7,e3\n fdiv.d external_data,e23,fp0",
+    );
+    assert!(!a.diags.has_errors(), "{}", a.diags.render(&a.sm, false));
+    assert_eq!(
+        a.relocs.iter().map(|r| r.offset).collect::<Vec<_>>(),
+        [4, 12]
+    );
+    for src in [
+        " fadd.w (a1),fp1,fp2",
+        " fmul.l a1,e0,e1",
+        " fsub.s e24,e0,e1",
+        " fdiv.d (b0),e24,fp1",
+        " fabs (a1),fp1",
+        " fcmp.d (a1),d1",
+        " fsqrt.s fp0,e2",
+        " fneg.d b0,e1",
+    ] {
+        errors_dialect(cpu, Motorola, src);
+    }
+    assert!(rsasm::arch::lookup("68060,apollo-fpu").is_none());
+}

@@ -85,10 +85,7 @@ pub(super) fn lookup(op: &str) -> Option<Form> {
 }
 
 fn words(x: u16, y: u16, code: u16) -> (u16, u16) {
-    (
-        0xfe00 | ((x >> 4) << 7) | ((y >> 4) << 6),
-        ((x & 15) << 12) | ((y & 15) << 8) | code,
-    )
+    super::vector_words(7, x, y, code)
 }
 
 fn regs(a: u16, b: u16, d: u16, code: u16) -> Vec<Variant> {

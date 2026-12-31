@@ -256,6 +256,8 @@ vasm 2.0f accepts dual accumulation on earlier EMAC profiles as well.
   for `fmove.d`, `fmove.x`, `floadi`, `fstorei`, `fmoverz` and `fmoveurz`.
   A separate result register is available for `fadd`, `fsub`, `fmul` and
   `fdiv`, their `fs` and `fd` variants, `fsglmul` and `fsgldiv`.
+  [Experimental ApolloFPU encodings](apollo.md#experimental-apollofpu-encodings)
+  require an explicit option because the manual warns of a Line-F exception.
 
 ```asm
         move.l d1,e3

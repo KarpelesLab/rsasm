@@ -316,3 +316,26 @@ register. `FSTOREI` converts a floating-point register to data.
 rounding toward zero. Use a byte, word or long destination in a data
 register or writable memory. These operations require a V4 core. The
 extended floating-point representation also differs between V2 and V4.
+
+### Experimental ApolloFPU encodings
+
+**The manual warns that these opcodes can cause a Line-F exception.**
+Use `-a 68080,apollo-fpu` only for the experimental coprocessor ID 6
+format on pages 92–100. The default target uses the normal floating-point
+instructions and BANK. Use `.arch 68080,no-apollo-fpu` to switch back.
+
+The option selects ID 6 for three-operand `FADD`, `FSUB`, `FMUL` and
+`FDIV` and two-operand `FSQRT`, `FNEG`, `FABS` and `FCMP`. Omit the
+size or use `.x` to read an FP or E register as a floating-point value.
+Use `.l`, `.s` or `.d` for a long integer, single or double source in a
+D or E register, memory or an immediate. Memory operands support A or B
+base registers. Binary inputs after the source and all results must be
+FP or E registers.
+
+```asm
+        .arch 68080,apollo-fpu
+        fadd   fp1,fp2,fp3
+        fmul.d (b2)+,fp1,e11
+        fneg.l d1,fp0
+        .arch 68080,no-apollo-fpu
+```

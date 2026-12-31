@@ -260,6 +260,7 @@ fn resolve_cpu(name: &str) -> Option<Cpu> {
         // `tc-m68k.c`'s `m68k_extensions`.
         let bits = match ext {
             "nea" if def_name == apollo::MODEL.name => apollo::NEA,
+            "apollo-fpu" if def_name == apollo::MODEL.name => apollo::APOLLO_FPU,
             "68851" => f::M68851,
             "68881" | "68882" => f::M68881,
             "float" => f::CFLOAT | f::M68881,
