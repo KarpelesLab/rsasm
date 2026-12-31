@@ -9,3 +9,27 @@ rdmsr $0x80000000,%r12
 wrmsrns %r12,$0x12345678
 urdmsr $0xffffffff,%r16
 uwrmsr %r31,$0x80000000
+
+# AMX-MOVRS, AMX-FP8 and transfers from a tile row.
+tileloaddrs (%r9),%tmm6
+tileloaddrst1 (%r9,%r31,8),%tmm5
+{evex} tileloaddrs 64(%rax,%rbx),%tmm2
+tileloaddrs 0x1234,%tmm7
+tdpbf8ps %tmm3,%tmm4,%tmm7
+tdpbhf8ps %tmm1,%tmm2,%tmm3
+tdphbf8ps %tmm7,%tmm0,%tmm2
+tdphf8ps %tmm1,%tmm6,%tmm2
+tilemovrow %r16d,%tmm5,%zmm30
+tcvtrowd2ps %r31d,%tmm5,%zmm30
+tcvtrowps2phl $255,%tmm5,%zmm31
+tcvtrowps2phh %eax,%tmm0,%zmm1
+tcvtrowps2bf16h %r13d,%tmm5,%zmm31
+tcvtrowps2bf16l $8,%tmm5,%zmm31
+
+# Xeon Phi memory operands are always 16 bytes.
+v4fmaddps 2032(%rcx),%zmm8,%zmm1{%k7}{z}
+v4fmaddss -2048(%rax),%xmm12,%xmm31
+v4fnmaddps 2048(%r8),%zmm20,%zmm2
+v4fnmaddss 15(%rax),%xmm4,%xmm1
+vp4dpwssd (%rax),%zmm28,%zmm4
+vp4dpwssds (%r8),%zmm16,%zmm4

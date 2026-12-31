@@ -9,6 +9,7 @@
 //! keeps any one file readable: the SIMD families alone outnumber the base
 //! integer instruction set several times over.
 
+pub(crate) mod amx;
 pub(crate) mod apx;
 pub mod avx;
 pub(crate) mod avx10;
@@ -87,6 +88,9 @@ pub enum Op {
     GprRm(u8),
     /// Memory only; width 0 means "any, size irrelevant" (as for `lea`).
     M(u8),
+    /// Memory with no explicit width. Tile operations obtain the layout
+    /// from the tile configuration, so a scalar size keyword is invalid.
+    UnsizedMem,
     /// Immediate encoded in this many bytes.
     Imm(u8),
     /// One immediate byte, sign-extended to the operation width.
@@ -174,7 +178,7 @@ impl Op {
             | Op::NdsR(w) => w,
             Op::Imm8s => 1,
             Op::Rel(w) => w,
-            Op::One | Op::Three => 0,
+            Op::One | Op::Three | Op::UnsizedMem => 0,
             Op::Fixed(_) => 0,
             Op::V(k) | Op::Vr(k) | Op::Nds(k) | Op::Is4(k) | Op::Vsib(k) => k.width(),
             Op::Vm(k, 0) => k.width(),
@@ -476,6 +480,9 @@ pub struct Def {
     /// and the named compare predicates (`cmpeqps`) fold their immediate into
     /// the mnemonic the same way.
     pub suffix: Option<u8>,
+    /// An operand that implicitly names an aligned register block.
+    /// Stored as (operand position, number of registers).
+    pub(crate) group: Option<(u8, u8)>,
 }
 
 impl Def {
@@ -493,7 +500,13 @@ impl Def {
             tuple: Tuple::None,
             scc: None,
             suffix: None,
+            group: None,
         }
+    }
+
+    pub(crate) fn group(mut self, operand: u8, count: u8) -> Def {
+        self.group = Some((operand, count));
+        self
     }
 
     pub fn flags(mut self, f: u32) -> Def {
@@ -649,6 +662,7 @@ fn build() -> Tbl {
     vexext::install(&mut t);
     bmi::install(&mut t);
     sys::install(&mut t);
+    amx::install(&mut t);
     xop::install(&mut t);
     avx512::install(&mut t);
     avx512x::install(&mut t);
@@ -752,6 +766,18 @@ mod tests {
                 );
                 continue;
             }
+            if let Some((slot, count)) = d.group {
+                assert!(
+                    matches!(
+                        (d.ops[slot as usize], count),
+                        (Op::V(Vk::Tmm), 2) | (Op::Nds(Vk::Zmm | Vk::Xmm), 4)
+                    ),
+                    "`{m}`: {d:?}"
+                );
+            }
+            if d.map == 5 && d.enc != Enc::Evex {
+                assert!(d.ops.contains(&Op::V(Vk::Tmm)), "`{m}`: {d:?}");
+            }
             if d.map == 7 {
                 assert!(matches!(d.enc, Enc::Apx | Enc::Vex), "`{m}`: {d:?}");
                 assert!(d.ops.contains(&Op::UImm(4)), "`{m}`: {d:?}");
@@ -762,7 +788,7 @@ mod tests {
             // compressed displacement, and its maps are the promoted VEX ones
             // and map 4.
             if d.enc == Enc::Apx {
-                assert!(matches!(d.map, 1..=4 | 7), "`{m}`: bad map in {d:?}");
+                assert!(matches!(d.map, 1..=5 | 7), "`{m}`: bad map in {d:?}");
                 assert_eq!(d.opcode.len(), 1, "`{m}`: APX opcode is one byte");
                 assert!(
                     d.vlen == 0 && d.tuple == Tuple::None && d.suffix.is_none(),
@@ -774,7 +800,7 @@ mod tests {
             // immediates and maps 8 to 10 are XOP's.
             let map_ok = match d.enc {
                 Enc::Evex => matches!(d.map, 1..=3 | 5 | 6),
-                _ => matches!(d.map, 1..=3 | 7..=10),
+                _ => matches!(d.map, 1..=3 | 5 | 7..=10),
             };
             assert!(map_ok, "`{m}`: bad map in {d:?}");
             assert_eq!(d.opcode.len(), 1, "`{m}`: VEX/EVEX opcode is one byte");
@@ -801,10 +827,12 @@ mod tests {
         // Without one the displacement cannot be compressed correctly, so the
         // encoder would refuse the instruction at the first memory operand.
         for (m, d) in all_rows() {
-            let takes_mem = d
-                .ops
-                .iter()
-                .any(|o| matches!(o, Op::Vm(..) | Op::M(_) | Op::Rm(_) | Op::Vsib(_)));
+            let takes_mem = d.ops.iter().any(|o| {
+                matches!(
+                    o,
+                    Op::Vm(..) | Op::M(_) | Op::UnsizedMem | Op::Rm(_) | Op::Vsib(_)
+                )
+            });
             if d.enc == Enc::Evex && takes_mem {
                 assert_ne!(d.tuple, Tuple::None, "`{m}`: {d:?}");
             }

@@ -97,7 +97,28 @@ impl Architecture for X86 {
         // .arch i386 etc. already changes both object target and mode.
         // .cpu and the options constrain instruction selection in this target.
         if !cpu {
-            return Ok(false);
+            // GNU as requires an explicit enable for withdrawn extensions
+            // such as AMX-TRANSPOSE. Unrestricted profiles already expose
+            // these rows. An enable never widens a classic CPU profile.
+            return Ok(state.cpu_features[0] == 0
+                && matches!(
+                    name,
+                    ".amx_tile"
+                        | ".amx_int8"
+                        | ".amx_bf16"
+                        | ".amx_fp16"
+                        | ".amx_complex"
+                        | ".amx_transpose"
+                        | ".amx_tf32"
+                        | ".amx_fp8"
+                        | ".amx_movrs"
+                        | ".amx_avx512"
+                        | ".avx512_4fmaps"
+                        | ".avx512_4vnniw"
+                        | ".apx_f"
+                        | ".user_msr"
+                        | ".msr_imm"
+                ));
         }
         let Some(level) = classic::model(name) else {
             return Ok(false);
@@ -1939,6 +1960,7 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
             OperandKind::Mem(_) => o.size_hint.is_none_or(|h| h == w),
             _ => false,
         },
+        Op::UnsizedMem => o.is_mem() && o.size_hint.is_none(),
         Op::M(w) => {
             matches!(o.kind, OperandKind::Mem(_)) && (w == 0 || o.size_hint.is_none_or(|h| h == w))
         }

@@ -1540,7 +1540,26 @@ fn install_f_rest(t: &mut Tbl) {
     }
 }
 
+/// Intel SDM Vol. 2D, ch. 8. Each source block comprises four adjacent
+/// SIMD registers. All six forms read m128, including the scalar operations.
+fn install_xeon_phi(t: &mut Tbl) {
+    for (name, op, k) in [
+        ("v4fmaddps", 0x9a, Vk::Zmm),
+        ("v4fnmaddps", 0xaa, Vk::Zmm),
+        ("v4fmaddss", 0x9b, Vk::Xmm),
+        ("v4fnmaddss", 0xab, Vk::Xmm),
+        ("vp4dpwssd", 0x52, Vk::Zmm),
+        ("vp4dpwssds", 0x53, Vk::Zmm),
+    ] {
+        let ops = vec![Op::V(k), Op::Nds(k), Op::M(16)];
+        let bits = u16::from(k.width()) * 8;
+        let row = ev(ops, 0xf2, &[0x0f, 0x38, op], bits, false, Tuple::M128);
+        add(t, name, vec![row.group(1, 4)]);
+    }
+}
+
 pub fn install(t: &mut Tbl) {
+    install_xeon_phi(t);
     install_bw(t);
     install_dq(t);
     install_cd(t);

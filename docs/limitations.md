@@ -20,9 +20,7 @@ and the relevant format guide before using compiler-generated input.
 
 ## ISA extensions and debugging
 
-- x86: AMX-TRANSPOSE's `t2rpntlvwz*` and AMX-MOVRS's
-  `tileloaddrs*`, and VMX's `invept`/`invvpid`; the Xeon Phi 4FMAPS and
-  4VNNIW register-group instructions, SGX, VMX, SVM, MPX and VIA PadLock
+- x86 support for SGX, VMX, SVM, MPX and VIA PadLock is incomplete.
 - DWARF lacks 64-bit section offsets, compressed debug sections,
   the compact MIPS exception table directives `.cfi_inline_lsda` and
   `.cfi_fde_data`, and `.debug_macro` and `.debug_names` generation.

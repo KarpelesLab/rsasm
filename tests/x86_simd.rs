@@ -1255,3 +1255,110 @@ fn avx10_2_rows_share_the_avx512_shapes() {
     // After the immediate, not before it.
     rejects("vminmaxpd {sae}, $3, %zmm1, %zmm2, %zmm3", "misplaced");
 }
+
+/// GNU as 2.47, including the TRANSPOSE encodings in Intel ISA Extensions
+/// 319433-057. T2RPNTLVWZ* ignores the low bit of the destination number.
+#[test]
+fn tile_pair_loads_keep_the_sib_and_group_across_maps() {
+    enc("tileloaddrs (%r9),%tmm6", "c4 c2 7b 4a 34 21");
+    enc("tileloaddrst1 (%r9,%r31,8),%tmm5", "62 92 79 08 4a 2c f9");
+    enc(
+        "{evex} tileloaddrs 64(%rax,%rbx),%tmm2",
+        "62 f2 7f 08 4a 54 18 40",
+    );
+    enc(
+        ".arch .amx_transpose\nt2rpntlvwz0 (%r9),%tmm6",
+        "c4 c2 78 6e 34 21",
+    );
+    intel("t2rpntlvwz1rst1 tmm6,[r31]", "62 dd 7d 08 f9 34 27");
+    let odd = assemble("t2rpntlvwz0 (%rax),%tmm1");
+    assert!(!odd.diags.has_errors());
+    assert!(
+        odd.diags
+            .render(&odd.sm, false)
+            .contains("`tmm0` through `tmm1`")
+    );
+    enc("t2rpntlvwz0 (%rax),%tmm1", "c4 e2 78 6e 0c 20");
+    for bad in [
+        "tileloaddrs (%rip),%tmm0",
+        "t2rpntlvwz1 (%rip),%tmm4",
+        "t2rpntlvwz0rs %tmm0,%tmm2",
+        ".intel_syntax noprefix\ntileloaddrs tmm1,qword ptr [rax]",
+        ".intel_syntax noprefix\nldtilecfg qword ptr [rax]",
+    ] {
+        errors(bad);
+    }
+    errors_for("i386", "tileloaddrs (%eax),%tmm6");
+    errors_for("80386", ".arch .amx_transpose\nt2rpntlvwz0 (%eax),%tmm0");
+}
+
+/// The row selector can use all five bits of EVEX.vvvv/V', including
+/// APX r16d–r31d, or a full unsigned byte after the map 3 opcode.
+#[test]
+fn tile_arithmetic_and_row_conversions() {
+    enc("tdpbhf8ps %tmm1,%tmm2,%tmm3", "c4 e5 73 fd da");
+    enc(
+        ".arch .amx_tf32\nttmmultf32ps %tmm1,%tmm2,%tmm3",
+        "c4 e2 70 48 da",
+    );
+    enc("ttransposed %tmm7,%tmm0", "c4 e2 7a 5f c7");
+    enc("tilemovrow %r16d,%tmm5,%zmm30", "62 62 7d 40 4a f5");
+    enc("tcvtrowd2ps %r31d,%tmm5,%zmm30", "62 62 06 40 4a f5");
+    enc("tcvtrowps2phl $255,%tmm5,%zmm31", "62 63 7f 48 77 fd ff");
+    for bad in [
+        "tdpbf8ps %tmm1,%tmm1,%tmm3",
+        "ttcmmimfp16ps %tmm2,%tmm0,%tmm2",
+        "tilemovrow $-1,%tmm5,%zmm1",
+        "tilemovrow $256,%tmm5,%zmm1",
+        "tilemovrow $1,%tmm5,%zmm1{%k1}",
+        "tcvtrowps2phl %rax,%tmm0,%zmm1",
+        "tcvtrowd2ps $1,%tmm0,%xmm1",
+    ] {
+        errors(bad);
+    }
+}
+
+/// Intel SDM Vol. 2D ch. 8. GNU as 2.47 preserves a non-aligned
+/// source register number and warns about the implied four registers.
+#[test]
+fn xeon_phi_groups_and_m128_displacements() {
+    enc(
+        "v4fmaddps 2032(%rcx),%zmm8,%zmm1{%k7}{z}",
+        "62 f2 3f cf 9a 49 7f",
+    );
+    enc(
+        "v4fmaddss -2048(%rax),%xmm12,%xmm31",
+        "62 62 1f 08 9b 78 80",
+    );
+    enc(
+        "v4fnmaddps 2048(%r8),%zmm20,%zmm2",
+        "62 d2 5f 40 aa 90 00 08 00 00",
+    );
+    enc(
+        "v4fnmaddss 15(%rax),%xmm4,%xmm1",
+        "62 f2 5f 08 ab 88 0f 00 00 00",
+    );
+    intel(
+        "vp4dpwssds zmm4,zmm28,xmmword ptr [rcx]",
+        "62 f2 1f 40 53 21",
+    );
+    enc("vp4dpwssd (%rax),%zmm29,%zmm4", "62 f2 17 40 52 20");
+    for i in 0..32 {
+        let asm = assemble(&format!("vp4dpwssd (%rax),%zmm{i},%zmm4"));
+        assert!(!asm.diags.has_errors());
+        let base = i & !3;
+        let group = format!("`zmm{base}` through `zmm{}`", base + 3);
+        assert_eq!(
+            asm.diags.render(&asm.sm, false).contains(&group),
+            i % 4 != 0
+        );
+    }
+    for bad in [
+        "v4fmaddps %zmm1,%zmm4,%zmm2",
+        "v4fmaddps (%rax),%ymm4,%ymm2",
+        "vp4dpwssds (%rax){1to16},%zmm4,%zmm2",
+        ".intel_syntax noprefix\nv4fmaddss xmm3,xmm4,dword ptr [rax]",
+    ] {
+        errors(bad);
+    }
+}

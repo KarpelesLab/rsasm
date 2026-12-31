@@ -1,8 +1,8 @@
-//! The newer system and utility instructions: CET, AMX, Key Locker, TSX,
+//! The newer system and utility instructions: CET, Key Locker, TSX,
 //! user interrupts, the `0F 01` group's later additions, and the handful of
 //! one-off extensions each processor generation brought.
 //!
-//! Most are legacy-encoded with a mandatory prefix; AMX is VEX. Their shapes
+//! Most are legacy-encoded with a mandatory prefix. Their shapes
 //! are the base set's, and so are the conventions, with a few specific to
 //! this group:
 //!
@@ -14,10 +14,8 @@
 //!   separate mnemonics (`incsspq`, `xsave64`), each with `REX.W`;
 //! - `rdpid` and `senduipi` take a 64-bit register without `REX.W`.
 
-use super::avx::split_escape;
 use super::{
-    ADDR16, ADDR32, CONDITIONS, Def, ModRm, NO_REX2, NO64, NO66, ONLY64, Op, SIBMEM, Tbl, Vk, add,
-    d,
+    ADDR16, ADDR32, CONDITIONS, Def, ModRm, NO_REX2, NO64, NO66, ONLY64, Op, Tbl, Vk, add, d,
 };
 
 fn leak(s: String) -> &'static str {
@@ -27,16 +25,6 @@ fn leak(s: String) -> &'static str {
 /// A legacy row with a mandatory prefix.
 fn pre(ops: Vec<Op>, pfx: u8, opcode: &[u8], modrm: ModRm, opsize: u8) -> Def {
     d(ops, opcode, modrm, opsize).pfx(pfx)
-}
-
-/// An AMX row: VEX, 128 bits, `W0`, 64-bit mode only.
-fn amx(ops: Vec<Op>, pfx: u8, op: u8, modrm: ModRm) -> Def {
-    let (map, op) = split_escape(&[0x0f, 0x38, op]);
-    d(ops, &[op], modrm, 0)
-        .pfx(pfx)
-        .map(map)
-        .vex(128)
-        .flags(ONLY64)
 }
 
 fn install_fixed(t: &mut Tbl) {
@@ -534,64 +522,9 @@ fn install_msr(t: &mut Tbl) {
     }
 }
 
-fn install_amx(t: &mut Tbl) {
-    let tmm = Vk::Tmm;
-    for (mnem, pfx) in [("ldtilecfg", 0x00u8), ("sttilecfg", 0x66)] {
-        add(t, mnem, vec![amx(vec![Op::M(0)], pfx, 0x49, ModRm::Ext(0))]);
-    }
-    // `tilerelease` has a fixed ModRM byte, and `tilezero` a register in
-    // ModRM.reg with nothing in r/m; the suffix byte and a register-only
-    // ModRM say both.
-    add(
-        t,
-        "tilerelease",
-        vec![amx(vec![], 0x00, 0x49, ModRm::None).suffix(0xc0)],
-    );
-    add(
-        t,
-        "tilezero",
-        vec![amx(vec![Op::V(tmm)], 0xf2, 0x49, ModRm::Reg)],
-    );
-    for (mnem, pfx) in [("tileloadd", 0xf2u8), ("tileloaddt1", 0x66)] {
-        add(
-            t,
-            mnem,
-            vec![amx(vec![Op::V(tmm), Op::M(0)], pfx, 0x4b, ModRm::Reg).flags(SIBMEM)],
-        );
-    }
-    add(
-        t,
-        "tilestored",
-        vec![amx(vec![Op::M(0), Op::V(tmm)], 0xf3, 0x4b, ModRm::Reg).flags(SIBMEM)],
-    );
-    // Tile arithmetic: `op dst, src1, src2`, with `src2` in `vvvv`.
-    for (mnem, pfx, op) in [
-        ("tdpbssd", 0xf2u8, 0x5eu8),
-        ("tdpbsud", 0xf3, 0x5e),
-        ("tdpbusd", 0x66, 0x5e),
-        ("tdpbuud", 0x00, 0x5e),
-        ("tdpbf16ps", 0xf3, 0x5c),
-        ("tdpfp16ps", 0xf2, 0x5c),
-        ("tcmmimfp16ps", 0x66, 0x6c),
-        ("tcmmrlfp16ps", 0x00, 0x6c),
-    ] {
-        add(
-            t,
-            mnem,
-            vec![amx(
-                vec![Op::V(tmm), Op::V(tmm), Op::Nds(tmm)],
-                pfx,
-                op,
-                ModRm::Reg,
-            )],
-        );
-    }
-}
-
 pub fn install(t: &mut Tbl) {
     install_fixed(t);
     install_registers(t);
     install_memory(t);
     install_msr(t);
-    install_amx(t);
 }

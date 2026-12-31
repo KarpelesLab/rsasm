@@ -180,3 +180,25 @@ msg:
     .code64
     callq 1b
     callq *%rax
+
+=== AMX transpose, TF32 and APX tile pair loads
+.arch .amx_transpose
+.arch .amx_tf32
+t2rpntlvwz0 (%r9),%tmm6
+t2rpntlvwz0t1 (%r9),%tmm4
+t2rpntlvwz1 (%r9),%tmm2
+t2rpntlvwz1t1 8(%r9,%r10),%tmm0
+t2rpntlvwz0rs (%r9,%r31),%tmm2
+t2rpntlvwz0rst1 (%r9),%tmm4
+t2rpntlvwz1rs (%r9),%tmm6
+ttdpbf16ps %tmm1,%tmm2,%tmm3
+ttdpfp16ps %tmm7,%tmm3,%tmm5
+ttmmultf32ps %tmm1,%tmm2,%tmm3
+tmmultf32ps %tmm3,%tmm7,%tmm0
+ttransposed %tmm7,%tmm0
+.intel_syntax noprefix
+t2rpntlvwz1rst1 tmm6,[r31]
+tconjtfp16 tmm2,tmm1
+tconjtcmmimfp16ps tmm2,tmm1,tmm0
+ttcmmimfp16ps tmm2,tmm1,tmm0
+ttcmmrlfp16ps tmm2,tmm1,tmm0

@@ -141,7 +141,7 @@ const PROMOTED_VEX: &[(&str, bool)] = &[
     ("rdmsr", false), ("wrmsrns", false),
     ("urdmsr", false), ("uwrmsr", false),
     ("ldtilecfg", false), ("sttilecfg", false),
-    ("tileloadd", false), ("tileloaddt1", false), ("tilestored", false),
+    ("tilestored", false),
 ];
 
 pub fn install(t: &mut Tbl) {
@@ -581,7 +581,13 @@ fn install_promoted_vex(t: &mut Tbl) {
         .iter()
         .map(|&(cc, _)| (leak(format!("cmp{cc}xadd")), false))
         .collect();
-    for &(mnem, nf) in PROMOTED_VEX.iter().chain(&conditional) {
+    let tile_loads = super::amx::LOADS.iter().map(|&(name, ..)| (name, false));
+    for (mnem, nf) in PROMOTED_VEX
+        .iter()
+        .copied()
+        .chain(conditional)
+        .chain(tile_loads)
+    {
         let Some(rows) = t.get(mnem).cloned() else {
             continue;
         };

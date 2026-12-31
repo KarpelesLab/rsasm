@@ -204,6 +204,7 @@ fn assign_roles<'o>(def: &Def, ops: &'o [Operand]) -> Roles<'o> {
             Op::Rm(_)
             | Op::GprRm(_)
             | Op::M(_)
+            | Op::UnsizedMem
             | Op::IndirectRm(_)
             | Op::FarM
             | Op::Fword
@@ -315,6 +316,26 @@ pub fn encode(
         return None;
     }
 
+    // Intel defines the base of a tile pair or Xeon Phi source block by
+    // ignoring the low register bits. Preserve the spelling in the field,
+    // and warn when the actual block starts at an earlier register.
+    if let Some((slot, count)) = def.group
+        && let Some(operand) = ops.get(slot as usize)
+        && let Some(reg) = operand.reg()
+        && reg.num % count != 0
+    {
+        let first = reg.num & !(count - 1);
+        let name = |num| reg::name_of(Reg { num, ..reg });
+        cx.diags.warning(
+            operand.span,
+            format!(
+                "`{}` implicitly names the group `{}` through `{}`",
+                name(reg.num),
+                name(first),
+                name(first + count - 1)
+            ),
+        );
+    }
     let roles = assign_roles(def, ops);
     let mut bytes: Vec<u8> = Vec::with_capacity(8);
     let mut fixups: Vec<Fixup> = Vec::new();
