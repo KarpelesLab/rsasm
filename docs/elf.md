@@ -103,11 +103,29 @@ f:
 .size f, .-f
 ```
 
-Use `.vsave` for a contiguous list of up to 16 D registers. Use
-`.setfp fp,sp,#offset` to describe a frame pointer set relative to SP.
-Use `.cantunwind` before `.fnend` when the unwinder must stop at that
-function. The annotations describe the stack changes made by the
-instructions. The assembler does not infer a prologue from the code.
+The annotations describe the stack changes made by the instructions.
+The assembler does not infer a prologue from the code.
+
+- Use `.vsave {d8-d11}` for VFP saves such as `vpush`. A contiguous
+  range can cross d15/d16, in which case there are two unwind opcodes.
+  Q-register names also work. The older `.save {d8-d11}` describes
+  FSTMFDX, which saves an extra word and supports d0 through d15.
+- Use `.setfp fp,sp,#offset` to record a frame pointer set relative to
+  SP. For an intermediate copy of SP, use `.movsp r7,#offset` before
+  `.setfp fp,r7`. The base for `.setfp` is SP or the register named by
+  the last `.movsp` or `.setfp`. Each offset defaults to zero and must
+  be a multiple of four.
+- For return-address authentication, place `ra_auth_code` in the saved
+  register list at its position on the stack, as in
+  `.save {r4-r7,ra_auth_code,lr}`. Use `.pacspval` to record the SP value
+  for authentication.
+- Use `.unwind_raw 8,0xb1,3` for a group of literal unwind bytes. Here
+  the stack depth increases by eight bytes and `0xb1,3` restores r0
+  and r1. Groups unwind in reverse prologue order, keeping the byte
+  order within each group. The assembler checks the byte range and
+  table capacity. The author is responsible for the opcode semantics.
+- Use `.cantunwind` before `.fnend` when the unwinder must stop at that
+  function.
 
 Check the result with `readelf -SWru file.o`. Each `.ARM.exidx*`
 section has type `SHT_ARM_EXIDX`, carries `SHF_LINK_ORDER` and links

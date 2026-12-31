@@ -1398,3 +1398,24 @@ shared:
         .handlerdata
         .word 0
         .fnend
+=== EHABI FSTMFDX saves, PAC annotations and raw opcode groups
+        .syntax unified
+        .text
+        .fnstart
+        .setfp fp,sp
+        .save {d4-d7}
+        .save {d8-d15}
+        .unwind_raw 8, 0xb1, 3
+        bx lr
+        .personality custom
+        .handlerdata
+        .word 0
+        .fnend
+        .fnstart
+        .pacspval
+        .save {r4-r8,ra_auth_code,lr}
+        bx lr
+        .personality custom
+        .handlerdata
+        .word 0
+        .fnend

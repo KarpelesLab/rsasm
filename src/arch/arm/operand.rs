@@ -683,6 +683,50 @@ impl Parser<'_, '_> {
         Some(Some(half))
     }
 
+    /// A core register or inclusive range in a list. Shared by instruction
+    /// operands and the register groups around EHABI's `ra_auth_code`.
+    pub(super) fn register_range(&mut self, cur: &mut Cursor<'_>) -> Option<u16> {
+        let span = cur.peek().span;
+        let Some(lo) = self.eat_register(cur) else {
+            self.cx.error(span, "expected a register in the list");
+            return None;
+        };
+        let mut ranged = false;
+        let hi = if cur.eat_punct(Punct::Minus).is_some() {
+            let span = cur.peek().span;
+            ranged = true;
+            match self.eat_register(cur) {
+                Some(r) => r,
+                None => {
+                    self.cx.error(span, "expected a register after `-`");
+                    return None;
+                }
+            }
+        } else {
+            lo
+        };
+        if ranged && hi == lo {
+            self.cx.error(span, "bad range in register list");
+            return None;
+        }
+        if hi < lo {
+            self.cx.error(
+                span,
+                format!(
+                    "register range `{}-{}` runs backwards",
+                    reg::name_of(lo),
+                    reg::name_of(hi)
+                ),
+            );
+            return None;
+        }
+        let mut mask = 0u16;
+        for r in lo..=hi {
+            mask |= 1 << r;
+        }
+        Some(mask)
+    }
+
     fn parse_reglist(&mut self, cur: &mut Cursor<'_>) -> Option<Operand> {
         let start = cur.advance().span; // `{`
         let mut mask = 0u16;
@@ -712,43 +756,7 @@ impl Parser<'_, '_> {
             });
         }
         loop {
-            let span = cur.peek().span;
-            let Some(lo) = self.eat_register(cur) else {
-                self.cx.error(span, "expected a register in the list");
-                return None;
-            };
-            let mut ranged = false;
-            let hi = if cur.eat_punct(Punct::Minus).is_some() {
-                let span = cur.peek().span;
-                ranged = true;
-                match self.eat_register(cur) {
-                    Some(r) => r,
-                    None => {
-                        self.cx.error(span, "expected a register after `-`");
-                        return None;
-                    }
-                }
-            } else {
-                lo
-            };
-            if ranged && hi == lo {
-                self.cx.error(span, "bad range in register list");
-                return None;
-            }
-            if hi < lo {
-                self.cx.error(
-                    span,
-                    format!(
-                        "register range `{}-{}` runs backwards",
-                        reg::name_of(lo),
-                        reg::name_of(hi)
-                    ),
-                );
-                return None;
-            }
-            for r in lo..=hi {
-                mask |= 1 << r;
-            }
+            mask |= self.register_range(cur)?;
             if cur.eat_punct(Punct::Comma).is_some() {
                 continue;
             }

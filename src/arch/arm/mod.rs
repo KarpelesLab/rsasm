@@ -1067,7 +1067,8 @@ impl Architecture for Arm {
     fn directive(&self, cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -> bool {
         match name {
             ".fnstart" | ".fnend" | ".cantunwind" | ".save" | ".vsave" | ".pad" | ".setfp"
-            | ".personality" | ".personalityindex" | ".handlerdata" => {
+            | ".personality" | ".personalityindex" | ".handlerdata" | ".movsp" | ".unwind_raw"
+            | ".pacspval" => {
                 if let Some(op) = ehabi::parse(cx, name, cur) {
                     cx.requests.push(Request::ArmUnwind(op));
                 }

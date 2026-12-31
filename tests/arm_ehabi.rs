@@ -214,6 +214,79 @@ fn tables_inherit_the_code_group_or_gnu_linkonce_key() {
 }
 
 #[test]
+fn saved_stack_pointers_track_intermediate_offsets_and_later_saves() {
+    let asm = object(
+        ".fnstart\n.movsp r7,#8\n.pad #4\n.setfp fp,r7,#4\nbx lr\n.fnend\n\
+         .fnstart\n.setfp r7,sp,#4\n.setfp r8,r7,#4\nbx lr\n.fnend\n\
+         .fnstart\n.save {r4,lr}\n.movsp r7,#8\n.save {r7,lr}\n.setfp fp,r7,#4\nbx lr\n.fnend\n",
+    );
+    assert_eq!(
+        words(&section(&asm, ".ARM.exidx")),
+        [0, 0x809b_4297, 4, 0x8098_41b0, 8, 0]
+    );
+    // Set vsp from fp and subtract 20 to recover the later r7/LR save.
+    // The restored r7 supplies vsp for the earlier r4/LR save.
+    assert_eq!(
+        words(&section(&asm, ".ARM.extab")),
+        [0x8101_9b44, 0x8408_97a8, 0]
+    );
+}
+
+#[test]
+fn vector_banks_legacy_saves_and_return_address_authentication() {
+    for (prologue, first, second) in [
+        // D15 and D16 live in separate unwind opcode ranges.
+        (".vsave {d12-d17}", 0x8101_c9c3, 0xc801_b0b0),
+        (".vsave {d0-d31}", 0x8101_c90f, 0xc80f_b0b0),
+        (".vsave {q0-q15}", 0x8101_c90f, 0xc80f_b0b0),
+        // FSTMFDX contributes an extra word to the saved stack depth.
+        (".setfp fp,sp\n.save {d4-d7}", 0x8101_9b48, 0xb343_b0b0),
+        (".setfp fp,sp\n.vsave {d4-d7}", 0x8101_9b47, 0xc943_b0b0),
+        // Restore r4-r7, the authentication code, then LR, and record SP.
+        (
+            ".pacspval\n.save {r4-r7,ra_auth_code,lr}",
+            0x8101_a3b4,
+            0x8400_b5b0,
+        ),
+    ] {
+        let asm = object(&format!(".fnstart\n{prologue}\nbx lr\n.fnend\n"));
+        assert_eq!(
+            words(&section(&asm, ".ARM.extab")),
+            [first, second, 0],
+            "{prologue}"
+        );
+    }
+}
+
+#[test]
+fn raw_unwind_groups_keep_their_byte_order_and_account_for_stack_depth() {
+    let asm = object(
+        ".fnstart\n.unwind_raw 0,1,2,3,4\n.unwind_raw 0,5,6\nbx lr\n.fnend\n\
+         .fnstart\n.setfp fp,sp\n.unwind_raw 8,0xb1,3\nbx lr\n.fnend\n",
+    );
+    assert_eq!(
+        words(&section(&asm, ".ARM.extab")),
+        [0x8101_0506, 0x0102_0304, 0, 0x8101_9b41, 0xb103_b0b0, 0,]
+    );
+}
+
+#[test]
+fn raw_program_limits_include_the_personality_specific_header() {
+    let source = |personality: &str, n| {
+        format!(
+            ".fnstart\n{personality}\n.unwind_raw 0{}\nbx lr\n.fnend\n",
+            ",0xb0".repeat(n)
+        )
+    };
+    let compact = object(&source(".personalityindex 1", 1022));
+    let generic = object(&source(".personality custom", 1023));
+    assert_eq!(words(&section(&compact, ".ARM.extab"))[0], 0x81ff_b0b0);
+    assert_eq!(words(&section(&generic, ".ARM.extab"))[1], 0xffb0_b0b0);
+    errors_for("arm", &source(".personalityindex 2", 1023));
+    errors_for("arm", &source(".personality custom", 1024));
+}
+
+#[test]
 fn malformed_or_unrepresentable_annotations_are_errors() {
     for src in [
         ".fnend",
@@ -227,6 +300,25 @@ fn malformed_or_unrepresentable_annotations_are_errors() {
         ".fnstart\n.pad #unknown\n.fnend",
         ".fnstart\n.setfp pc,sp\n.fnend",
         ".fnstart\n.setfp r4,r5\n.fnend",
+        ".fnstart\n.movsp sp\n.fnend",
+        ".fnstart\n.movsp pc\n.fnend",
+        ".fnstart\n.movsp r7,#2\n.fnend",
+        ".fnstart\n.movsp r7\n.movsp r8\n.fnend",
+        ".fnstart\n.setfp r7,sp\n.movsp r8\n.fnend",
+        ".fnstart\n.movsp r7\n.setfp r8,r6\n.cantunwind\n.fnend",
+        ".fnstart\n.movsp r7\n.setfp r8,r7\n.setfp r9,r7\n.fnend",
+        ".fnstart\n.unwind_raw 0\n.fnend",
+        ".fnstart\n.unwind_raw sym,1\n.fnend",
+        ".fnstart\n.unwind_raw 0,sym\n.fnend",
+        ".fnstart\n.unwind_raw 0,-1\n.fnend",
+        ".fnstart\n.unwind_raw 0,256\n.fnend",
+        ".fnstart\n.setfp r7,sp\n.unwind_raw 1,1\n.fnend",
+        ".fnstart\n.save {ra_auth_code,ra_auth_code}\n.fnend",
+        ".fnstart\n.save {ra_auth_code-r7}\n.fnend",
+        ".fnstart\n.save {r4-r7,ra_auth_code,r5}\n.fnend",
+        ".fnstart\n.save {d8-d16}\n.fnend",
+        ".fnstart\n.vsave {d1,d3}\n.fnend",
+        ".fnstart\n.vsave {q1[0]}\n.fnend",
         ".fnstart\n.vsave {s0-s3}\n.fnend",
         ".fnstart\n.pad #-300000\n.fnend",
         ".personality f",

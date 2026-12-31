@@ -237,3 +237,34 @@ f:
         .cantunwind
         .handlerdata
         .fnend
+=== EHABI frame from saved SP, raw opcode groups and both vector banks
+        .text
+        .fnstart
+        .movsp r7,#8
+        .pad #4
+        .setfp fp,r7,#4
+        bx lr
+        .fnend
+        .fnstart
+        .unwind_raw 0, 0xb1, 3
+        .unwind_raw 8, 1
+        .vsave {d12-d17}
+        bx lr
+        .fnend
+        .fnstart
+        .vsave {q0-q15}
+        bx lr
+        .fnend
+        .fnstart
+        .save {r4-r7,ra_auth_code,lr}
+        bx lr
+        .fnend
+=== refused: EHABI frame from unrelated register
+        .fnstart
+        .movsp r5
+        .setfp fp,r6
+        .fnend
+=== refused: EHABI opcode out of byte range
+        .fnstart
+        .unwind_raw 0, 256
+        .fnend
