@@ -2036,6 +2036,7 @@ def render_cpu(forms):
     out.append("\n// M-profile special registers and their architecture levels.\n")
     for name, bit in (("V6M", "ARM_EXT_V6M"), ("V7M", "ARM_EXT_V7M"),
                       ("V8M", "ARM_EXT2_V8M"), ("V8M_MAIN", "ARM_EXT2_V8M_MAIN"),
+                      ("V8_1M_MAIN", "ARM_EXT2_V8_1M_MAIN"),
                       ("PACBTI", "ARM_EXT3_PACBTI"),
                       ("MVE", "ARM_EXT2_MVE"), ("MVE_FP", "ARM_EXT2_MVE_FP")):
         out.append("pub const %s: Set = %s;\n" % (name, rust_set(feats.of_names([bit]))))

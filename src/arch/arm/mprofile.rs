@@ -2,6 +2,7 @@
 //! supplies the feature tests, including MVE for tail predication.
 
 mod cde;
+pub(super) mod context;
 
 use super::encode::{arity, imm_of, odd_addend, reg_of};
 use super::insn::{AL, condition};
@@ -17,7 +18,7 @@ pub(super) const NAMES: &[&str] = &[
     "cinv", "cneg", "bf", "bfl", "bfx", "bflx", "bfcsel", "cx1", "cx1a", "cx1d", "cx1da", "cx2",
     "cx2a", "cx2d", "cx2da", "cx3", "cx3a", "cx3d", "cx3da", "vcx1", "vcx1a", "vcx2", "vcx2a",
     "vcx3", "vcx3a", "asrl", "lsll", "lsrl", "sqrshrl", "uqrshll", "uqshll", "urshrl", "srshrl",
-    "sqshll", "uqrshl", "sqrshr", "uqshl", "urshr", "srshr", "sqshl",
+    "sqshll", "uqrshl", "sqrshr", "uqshl", "urshr", "srshr", "sqshl", "clrm", "vscclrm",
 ];
 
 /// A 32-bit Thumb opcode in manual order, emitted high halfword first.
@@ -27,6 +28,9 @@ pub(super) fn instruction(word: u32) -> Variant {
 
 pub(super) fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<Vec<Variant>> {
     let name = NAMES[at as usize];
+    if matches!(name, "clrm" | "vscclrm") {
+        return Some(vec![instruction(context::clear(ins))]);
+    }
     if name.starts_with("cx") || name.starts_with("vcx") {
         return Some(vec![instruction(cde::assemble(cx, ins, name)?)]);
     }

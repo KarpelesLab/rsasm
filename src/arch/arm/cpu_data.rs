@@ -4026,6 +4026,7 @@ pub const V6M: Set = [0x800000, 0x0];
 pub const V7M: Set = [0x400000, 0x0];
 pub const V8M: Set = [0x400000000, 0x0];
 pub const V8M_MAIN: Set = [0x4000000000, 0x0];
+pub const V8_1M_MAIN: Set = [0x800000000000, 0x0];
 pub const PACBTI: Set = [0x0, 0x1];
 pub const MVE: Set = [0x10000000000000, 0x0];
 pub const MVE_FP: Set = [0x20000000000000, 0x0];

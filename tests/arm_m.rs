@@ -581,3 +581,91 @@ fn thumb_nop_hints_and_m_profile_interrupt_masks() {
         errors_for("thumb", src);
     }
 }
+
+#[test]
+fn clear_core_vector_and_status_registers() {
+    let arch = ".arch armv8.1-m.main";
+    for (src, expected) in [
+        ("clrm {r0,r2}", "9f e8 05 00"),
+        ("clrm {apsr}", "9f e8 00 80"),
+        ("clrm {r0-r12,lr,apsr}", "9f e8 ff df"),
+        ("clrm {APSR,r0}", "9f e8 01 80"),
+        ("it eq\nclrmeq {r4}", "08 bf 9f e8 10 00"),
+        ("vscclrm {vpr}", "9f ec 00 0b"),
+        ("vscclrm {s1-s4,VPR}", "df ec 04 0a"),
+        ("vscclrm {s2-s3,s4-s6,vpr}", "9f ec 05 1a"),
+        ("vscclrm {d1-d4,vpr}", "9f ec 08 1b"),
+        ("vscclrm {d0-d15,vpr}", "9f ec 20 0b"),
+        ("vscclrm {s0-s31,vpr}", "9f ec 20 0a"),
+        ("it ne\nvscclrmne {s3,vpr}", "18 bf df ec 01 1a"),
+    ] {
+        assert_eq!(
+            hex(&text_for("thumb", &format!("{arch}\n{src}"))),
+            expected,
+            "{src}"
+        );
+    }
+    for src in [
+        "clrm {}",
+        "clrm {sp}",
+        "clrm {pc}",
+        "clrm {r12-lr}",
+        "clrm {r2-r1}",
+        "clrm {vpr}",
+        "clrm.n {apsr}",
+        "clrm {r0!}",
+        "clrm {r1}^",
+        "vscclrm {}",
+        "vscclrm {s0}",
+        "vscclrm {s0,d1,vpr}",
+        "vscclrm {s0-d1,vpr}",
+        "vscclrm {s0,s2,vpr}",
+        "vscclrm {d16,vpr}",
+        "vscclrm {s0[0],vpr}",
+        "vscclrm {vpr,s0}",
+        "vscclrm {s0,vpr,}",
+    ] {
+        errors_for("thumb", &format!("{arch}\n{src}"));
+    }
+    errors_for("thumb", ".arch armv8-m.main\nclrm {r0}");
+    errors_for("thumb", ".arch armv8-m.main\nvscclrm {vpr}");
+}
+
+#[test]
+fn context_register_loads_and_stores_use_seven_scaled_bits() {
+    let arch = ".arch armv8.1-m.main";
+    for (src, expected) in [
+        ("vldr fpscr,[r2,#128]", "92 ed a0 2f"),
+        ("vstr fpscr_nzcvqc,[sp,#-508]!", "2d ed ff 4f"),
+        ("vldr VPR,[r3,#4]", "d3 ed 81 8f"),
+        ("vstr p0,[r0],#8", "e0 ec 82 af"),
+        ("vstr FPCXT_NS,[sp,#-4]!", "6d ed 81 cf"),
+        ("vldr fpcxt_s,[sp],#4", "fd ec 81 ef"),
+        ("it ge\nvldrge fpcxts,[r3]", "a8 bf d3 ed 80 ef"),
+    ] {
+        assert_eq!(
+            hex(&text_for("thumb", &format!("{arch}\n{src}"))),
+            expected,
+            "{src}"
+        );
+    }
+    for src in [
+        "vldr apsr,[r2]",
+        "vstr fpscr,[r2,#2]",
+        "vldr p0,[r2],#-512",
+        "vldr vpr,[r2,#512]!",
+        "vstr vpr,[pc,#8]",
+        "vstr vpr,[r0,r1]",
+        "vldr fpcxtns,[r1:64]",
+        "vldr fpcxtns,label",
+        "vldr.n fpcxts,[r3]",
+        "vldr.32 fpscr,[r2]",
+    ] {
+        errors_for("thumb", &format!("{arch}\n{src}"));
+    }
+    errors_for(
+        "thumb",
+        ".arch armv8-m.main\n.arch_extension fp\nvstr fpscr,[r2]",
+    );
+    errors_for("arm", "vldr fpscr,[r2]");
+}

@@ -92,6 +92,12 @@ pub fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<Vec<Vari
     };
     let literal = matches!(name, "vldr" | "vldr.16") && super::vfp::is_literal_load(ins);
     let thumb = cx.state.bits == THUMB_BITS;
+    if thumb
+        && matches!(name, "vldr" | "vstr")
+        && ins.ops.first().is_some_and(|op| op.word.is_some())
+    {
+        return super::mprofile::context::transfer(cx, ins, name == "vldr");
+    }
     let mve = thumb && super::cpu::has(cx.state, super::cpu_data::MVE);
     if mve
         && name == "vmov"

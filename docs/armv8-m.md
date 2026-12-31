@@ -38,6 +38,27 @@ bytes from the PC.
 The M-profile `cpsie` and `cpsid` instructions take the `i` and `f`
 masks. The A-profile abort mask and mode argument are unavailable.
 
+## Register clearing and context transfers
+
+On ARMv8.1-M Mainline, `clrm` clears a nonempty set of registers from
+r0–r12, lr and APSR. `vscclrm` clears VPR and optionally a contiguous
+range within s0–s31 or d0–d15. Write VPR last. With VPR alone, rsasm
+uses GNU as's empty D range. LLVM writes an empty S range.
+
+```asm
+clrm {r0-r3, r12, apsr}
+vscclrm {s1-s4, vpr}
+vstr fpcxt_ns, [sp, #-4]!
+vldr fpcxt_ns, [sp], #4
+```
+
+System-register `vldr` and `vstr` take FPSCR, FPSCR_NZCVQC, VPR, P0,
+FPCXT_NS or FPCXT_S. The last two also accept the spellings FPCXTNS
+and FPCXTS. The address may use a constant byte offset from −508 to
+508 in steps of four, with optional pre- or post-indexed writeback.
+These instructions require ARMv8.1-M Mainline. GNU as 2.47 can silently
+wrap larger offsets. rsasm rejects them.
+
 ## Low-overhead loops
 
 ARMv8.1-M Mainline supports `dls`, `wls` and both forms of `le`. The count

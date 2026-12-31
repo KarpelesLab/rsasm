@@ -285,3 +285,19 @@ cpsie i
 cpsid if
 b.n external
 bne.n external
+=== ARMv8.1-M register clearing and context transfers
+.arch armv8.1-m.main
+clrm {r0-r12,lr,apsr}
+it eq
+clrmeq {r4}
+vscclrm {vpr}
+vscclrm {s1-s4,VPR}
+vscclrm {d1-d4,vpr}
+it ne
+vscclrmne {s3,vpr}
+vldr fpscr,[r2,#128]
+vstr fpscr_nzcvqc,[sp,#-508]!
+vldr VPR,[r3,#4]
+vstr p0,[r0],#8
+vstr FPCXT_NS,[sp,#-4]!
+vldr fpcxt_s,[sp],#4
