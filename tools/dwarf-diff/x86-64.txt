@@ -184,3 +184,18 @@ e:	.long 0
 	.text
 	.loc 2 5
 	nop
+=== labels and encoded register values
+        .text
+f:
+        .cfi_startproc
+        .cfi_label first_rule
+        .cfi_def_cfa_offset 24
+        nop
+        .cfi_label next_rule
+        .cfi_val_encoded_addr %rbx, 0x1b, counter+4
+        .cfi_val_encoded_addr %r12, 0, absolute
+        .cfi_val_encoded_addr 32, 0x83, slot
+        ret
+        .cfi_endproc
+        .data
+        .long first_rule, next_rule

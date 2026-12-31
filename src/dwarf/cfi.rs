@@ -29,6 +29,7 @@ use crate::output::macho;
 use crate::reloc::RelocClass;
 use crate::section::{SectionFlags, SectionId};
 use crate::source::Span;
+use crate::symbol::{SymbolId, SymbolValue};
 
 const DW_CFA_ADVANCE_LOC: u8 = 0x40;
 const DW_CFA_OFFSET: u8 = 0x80;
@@ -51,7 +52,12 @@ const DW_CFA_DEF_CFA_SF: u8 = 0x12;
 const DW_CFA_DEF_CFA_OFFSET_SF: u8 = 0x13;
 const DW_CFA_VAL_OFFSET: u8 = 0x14;
 const DW_CFA_VAL_OFFSET_SF: u8 = 0x15;
+const DW_CFA_VAL_EXPRESSION: u8 = 0x16;
+const DW_OP_ADDR: u8 = 0x03;
+const DW_OP_GNU_ENCODED_ADDR: u8 = 0xf1;
+const DW_CFA_AARCH64_NEGATE_RA_STATE_WITH_PC: u8 = 0x2c;
 const DW_CFA_GNU_WINDOW_SAVE: u8 = 0x2d;
+const DW_CFA_LLVM_DEF_ASPACE_CFA: u8 = 0x30;
 
 const DW_EH_PE_OMIT: u8 = 0xff;
 const DW_EH_PE_PCREL: u8 = 0x10;
@@ -60,6 +66,7 @@ const DW_EH_PE_PCREL: u8 = 0x10;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Insn {
     DefCfa(u32, i64),
+    DefAsCfa(u32, i64, u32),
     DefCfaRegister(u32),
     DefCfaOffset(i64),
     /// `.cfi_adjust_cfa_offset`: a `DefCfaOffset` relative to the current one.
@@ -68,6 +75,10 @@ pub enum Insn {
     /// `.cfi_rel_offset`: an `Offset` relative to the CFA offset.
     RelOffset(u32, i64),
     ValOffset(u32, i64),
+    /// `.cfi_val_encoded_addr`: a DW_CFA_val_expression with one address.
+    ValAddress(u32, u8, ExprRef),
+    /// A symbol at the next instruction of the frame table itself.
+    Label(SymbolId, Span),
     Register(u32, u32),
     Restore(u32),
     Undefined(u32),
@@ -78,6 +89,7 @@ pub enum Insn {
     /// `DW_CFA_GNU_window_save`, which AArch64 reads as
     /// `DW_CFA_AARCH64_negate_ra_state`.
     WindowSave,
+    NegateRaStateWithPc,
     /// No instruction: a directive GNU as still advances the location for.
     Mark,
     /// An address advance, between two positions; only in GNU as's lists.
@@ -92,6 +104,8 @@ pub struct Fde {
     pub span: Span,
     pub simple: bool,
     pub signal: bool,
+    pub b_key: bool,
+    pub mte_tagged: bool,
     pub ra_column: Option<u32>,
     pub personality: Option<(u8, ExprRef)>,
     pub lsda: Option<(u8, ExprRef)>,
@@ -146,6 +160,17 @@ impl Assembler {
         if self.dwarf_target().cfi.is_none() {
             self.diags
                 .error(span, "CFI is not supported for this target");
+            cur.set_pos(cur.all().len());
+            return true;
+        }
+        if let Some(i) = self.dwarf.cfi.open
+            && self.dwarf.cfi.fdes[i].start.0 != self.cur
+            && !matches!(name, ".cfi_sections" | ".cfi_startproc")
+        {
+            self.diags.error(
+                span,
+                "CFI directives must be in the same section as .cfi_startproc",
+            );
             cur.set_pos(cur.all().len());
             return true;
         }
@@ -233,6 +258,8 @@ impl Assembler {
             span,
             simple,
             signal: false,
+            b_key: false,
+            mte_tagged: false,
             ra_column: None,
             personality: None,
             lsda: None,
@@ -259,12 +286,28 @@ impl Assembler {
         };
         let insn = match name {
             ".cfi_def_cfa" => reg_off(self, cur).map(|(r, o)| Insn::DefCfa(r, o)),
+            ".cfi_llvm_def_aspace_cfa" => {
+                let (reg, offset) = reg_off(self, cur)?;
+                self.cfi_comma(cur)?;
+                let space = self.cfi_const(cur)?;
+                if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&space) {
+                    self.diags
+                        .error(span, "CFI address space number exceeds 32 bits");
+                    return None;
+                }
+                Some(Insn::DefAsCfa(reg, offset, space as u32))
+            }
             ".cfi_def_cfa_register" => self.cfi_register(cur).map(Insn::DefCfaRegister),
             ".cfi_def_cfa_offset" => self.cfi_const(cur).map(Insn::DefCfaOffset),
             ".cfi_adjust_cfa_offset" => self.cfi_const(cur).map(Insn::AdjustCfaOffset),
             ".cfi_offset" => reg_off(self, cur).map(|(r, o)| Insn::Offset(r, o)),
             ".cfi_rel_offset" => reg_off(self, cur).map(|(r, o)| Insn::RelOffset(r, o)),
             ".cfi_val_offset" => reg_off(self, cur).map(|(r, o)| Insn::ValOffset(r, o)),
+            ".cfi_label" => {
+                let (name, at) = self.expect_name(cur)?;
+                Some(Insn::Label(self.symbols.intern(name, at), at))
+            }
+            ".cfi_val_encoded_addr" => self.cfi_val_address(cur, span),
             ".cfi_register" => {
                 let a = self.cfi_register(cur)?;
                 self.cfi_comma(cur)?;
@@ -297,6 +340,18 @@ impl Assembler {
             ".cfi_remember_state" => Some(Insn::RememberState),
             ".cfi_restore_state" => Some(Insn::RestoreState),
             ".cfi_window_save" | ".cfi_negate_ra_state" => Some(Insn::WindowSave),
+            ".cfi_negate_ra_state_with_pc" => Some(Insn::NegateRaStateWithPc),
+            ".cfi_b_key_frame" | ".cfi_mte_tagged_frame" => {
+                if self.arch.elf_machine() != 183 {
+                    // EM_AARCH64
+                    self.diags.error(span, format!("`{name}` requires AArch64"));
+                } else if name == ".cfi_b_key_frame" {
+                    self.dwarf.cfi.fdes[fde].b_key = true;
+                } else {
+                    self.dwarf.cfi.fdes[fde].mte_tagged = true;
+                }
+                None
+            }
             ".cfi_escape" => {
                 let mut bytes = Vec::new();
                 loop {
@@ -411,6 +466,38 @@ impl Assembler {
                 None
             }
         }
+    }
+
+    /// `.cfi_val_encoded_addr register, encoding, address`. This describes
+    /// the register value itself. Its expression must have a known size,
+    /// and a PC-relative encoding requires a symbol to relocate.
+    fn cfi_val_address(&mut self, cur: &mut Cursor<'_>, span: Span) -> Option<Insn> {
+        let reg = self.cfi_register(cur)?;
+        self.cfi_comma(cur)?;
+        let enc = self.cfi_const(cur)?;
+        self.cfi_comma(cur)?;
+        let expr = self.parse_expr(cur)?;
+        if !(0..=0xff).contains(&enc)
+            || !matches!(enc & 0x0f, 0 | 2 | 3 | 4 | 8 | 0xa | 0xb | 0xc)
+            || !matches!(enc & 0x70, 0 | 0x10)
+        {
+            self.diags.error(
+                span,
+                "invalid or unsupported encoding in .cfi_val_encoded_addr",
+            );
+            return None;
+        }
+        let enc = enc as u8;
+        let value = self
+            .eval(expr)
+            .map_err(|e| self.diags.emit(e.into_diagnostic()))
+            .ok()?;
+        if value.minus.is_some() || (enc & DW_EH_PE_PCREL != 0 && value.plus.is_none()) {
+            self.diags
+                .error(span, "invalid address in .cfi_val_encoded_addr");
+            return None;
+        }
+        Some(Insn::ValAddress(reg, enc, expr))
     }
 
     /// The operands of `.cfi_personality` and `.cfi_lsda`: an encoding, and
@@ -676,10 +763,12 @@ impl Assembler {
         let map = |reg: u32| self.target().dwarf_debug_register(self.options.format, reg);
         match *insn {
             Insn::DefCfa(r, o) => Insn::DefCfa(map(r), o),
+            Insn::DefAsCfa(r, o, a) => Insn::DefAsCfa(map(r), o, a),
             Insn::DefCfaRegister(r) => Insn::DefCfaRegister(map(r)),
             Insn::Offset(r, o) => Insn::Offset(map(r), o),
             Insn::RelOffset(r, o) => Insn::RelOffset(map(r), o),
             Insn::ValOffset(r, o) => Insn::ValOffset(map(r), o),
+            Insn::ValAddress(r, enc, e) => Insn::ValAddress(map(r), enc, e),
             Insn::Register(a, b) => Insn::Register(map(a), map(b)),
             Insn::Restore(r) => Insn::Restore(map(r)),
             Insn::Undefined(r) => Insn::Undefined(map(r)),
@@ -689,8 +778,24 @@ impl Assembler {
     }
 
     /// Writes an instruction whose relative forms have been resolved.
-    fn write_insn(b: &mut Blob, insn: &Insn, flavor: Flavor, data_align: i64, unit: u64) {
-        let factored = |o: i64| o / data_align;
+    fn write_insn(
+        &mut self,
+        b: &mut Blob,
+        insn: &Insn,
+        base: Pos,
+        target: &super::DwarfTarget,
+        cfi: &super::CfiTarget,
+        ptr: u8,
+    ) {
+        let flavor = target.flavor;
+        let unit = u64::from(target.min_insn_length);
+        let mut factored = |o: i64| {
+            o.checked_div(i64::from(cfi.data_align)).unwrap_or_else(|| {
+                self.diags
+                    .error(Span::DUMMY, "factored CFI offset exceeds 64 bits");
+                0
+            })
+        };
         match *insn {
             Insn::Advance(delta) => Self::advance(b, delta, unit),
             Insn::DefCfa(r, o) => {
@@ -703,6 +808,12 @@ impl Assembler {
                     b.uleb(r as u64);
                     b.uleb(o as u64);
                 }
+            }
+            Insn::DefAsCfa(r, o, space) => {
+                b.u8(DW_CFA_LLVM_DEF_ASPACE_CFA);
+                b.uleb(u64::from(r));
+                b.uleb(o as u64);
+                b.uleb(u64::from(space));
             }
             Insn::DefCfaRegister(r) => {
                 b.u8(DW_CFA_DEF_CFA_REGISTER);
@@ -744,6 +855,37 @@ impl Assembler {
                     b.uleb(f as u64);
                 }
             }
+            Insn::ValAddress(reg, enc, e) => {
+                b.u8(DW_CFA_VAL_EXPRESSION);
+                b.uleb(u64::from(reg));
+                let size = u64::from(encoding_size(enc, ptr));
+                if enc == 0 {
+                    b.uleb(1 + size);
+                    b.u8(DW_OP_ADDR);
+                } else {
+                    b.uleb(2 + size);
+                    b.u8(DW_OP_GNU_ENCODED_ADDR);
+                    b.u8(enc);
+                }
+                self.encoded_pointer(b, enc, e, ptr, RelocClass::Plain);
+            }
+            Insn::Label(id, span) => {
+                if self.symbols.get(id).is_defined() {
+                    self.diags.error(
+                        span,
+                        format!("symbol `{}` is already defined", self.display_name(id)),
+                    );
+                    return;
+                }
+                // One fragment holds the entire table. Its start plus the
+                // current byte offset identifies the point just after the
+                // location advance, before the following CFA instruction.
+                let expr = self.pos_expr(base, b.len());
+                let sym = self.symbols.get_mut(id);
+                sym.value = SymbolValue::Expr(expr);
+                sym.def_span = span;
+                self.symbols.mark_defined(id);
+            }
             Insn::Register(r1, r2) => {
                 b.u8(DW_CFA_REGISTER);
                 b.uleb(r1 as u64);
@@ -768,6 +910,7 @@ impl Assembler {
             Insn::RememberState => b.u8(DW_CFA_REMEMBER_STATE),
             Insn::RestoreState => b.u8(DW_CFA_RESTORE_STATE),
             Insn::WindowSave => b.u8(DW_CFA_GNU_WINDOW_SAVE),
+            Insn::NegateRaStateWithPc => b.u8(DW_CFA_AARCH64_NEGATE_RA_STATE_WITH_PC),
             Insn::Escape(ref bytes) => b.bytes.extend_from_slice(bytes),
             Insn::AdjustCfaOffset(_) | Insn::RelOffset(..) | Insn::Mark => {}
         }
@@ -830,13 +973,36 @@ impl Assembler {
         b.fixup(size, e, kind.with_class(class));
     }
 
+    /// Resolve a relative directive against the CFA offset in effect at
+    /// this instruction. LLVM's address-space form also sets that offset.
+    fn resolve_cfa(&mut self, insn: &Insn, cfa: &mut i64, span: Span) -> Insn {
+        let mut checked = |n: Option<i64>| {
+            n.unwrap_or_else(|| {
+                self.diags.error(span, "CFI offset arithmetic overflow");
+                0
+            })
+        };
+        match *insn {
+            Insn::DefCfa(_, o) | Insn::DefAsCfa(_, o, _) | Insn::DefCfaOffset(o) => {
+                *cfa = o;
+                insn.clone()
+            }
+            Insn::AdjustCfaOffset(o) => {
+                *cfa = checked(cfa.checked_add(o));
+                Insn::DefCfaOffset(*cfa)
+            }
+            Insn::RelOffset(r, o) => Insn::Offset(r, checked(o.checked_sub(*cfa))),
+            _ => insn.clone(),
+        }
+    }
+
     // ---- GNU as ------------------------------------------------------------
 
     /// A frame's instructions as GNU as lists them: the initial instructions,
     /// then each directive, with an advance wherever the address moved, and
     /// the relative forms resolved against the CFA offset they were written
     /// at.
-    fn gnu_insns(&self, fde: &Fde, cfi: &super::CfiTarget) -> Vec<Insn> {
+    fn gnu_insns(&mut self, fde: &Fde, cfi: &super::CfiTarget) -> Vec<Insn> {
         let mut out = Vec::new();
         let mut cfa = 0i64;
         let mut stack = Vec::new();
@@ -856,19 +1022,6 @@ impl Assembler {
                 last = addr;
             }
             let insn = match *insn {
-                Insn::DefCfa(r, o) => {
-                    cfa = o;
-                    Insn::DefCfa(r, o)
-                }
-                Insn::DefCfaOffset(o) => {
-                    cfa = o;
-                    Insn::DefCfaOffset(o)
-                }
-                Insn::AdjustCfaOffset(o) => {
-                    cfa += o;
-                    Insn::DefCfaOffset(cfa)
-                }
-                Insn::RelOffset(r, o) => Insn::Offset(r, o - cfa),
                 Insn::RememberState => {
                     stack.push(cfa);
                     Insn::RememberState
@@ -876,12 +1029,24 @@ impl Assembler {
                 Insn::RestoreState => {
                     if let Some(c) = stack.pop() {
                         cfa = c;
+                    } else {
+                        self.diags
+                            .error(fde.span, "CFI state restore without previous remember");
                     }
                     Insn::RestoreState
                 }
                 Insn::Mark => continue,
-                ref other => other.clone(),
+                _ => self.resolve_cfa(insn, &mut cfa, fde.span),
             };
+            if let Insn::Offset(_, off) | Insn::ValOffset(_, off) = insn {
+                let align = i64::from(cfi.data_align).unsigned_abs();
+                if !off.unsigned_abs().is_multiple_of(align) {
+                    self.diags.error(
+                        fde.span,
+                        format!("register save offset not a multiple of {align}"),
+                    );
+                }
+            }
             out.push(insn);
         }
         out
@@ -895,8 +1060,6 @@ impl Assembler {
         ptr: u8,
     ) {
         let endian = self.target().endian();
-        let unit = target.min_insn_length as u64;
-        let data_align = cfi.data_align as i64;
         let align = if eh { cfi.eh_frame_align } else { ptr as u64 };
         let sec = self.frame_section(eh, align);
         let base = self.next_pos(sec);
@@ -953,7 +1116,8 @@ impl Assembler {
                         offset,
                     };
                     self.gnu_cie(
-                        &mut b, eh, &cie.insns, cie.ra, cie.signal, cie.per, lsda, cfi, target, ptr,
+                        &mut b, base, eh, &cie.insns, cie.ra, cie.signal, cie.per, lsda, cfi,
+                        target, ptr,
                     );
                     b.align(0, if eh { 4 } else { ptr as u64 }, 0);
                     cies.push(cie);
@@ -997,7 +1161,7 @@ impl Assembler {
                 b.int(end - start, ptr as usize);
             }
             for insn in &insns[first..] {
-                Self::write_insn(&mut b, insn, Flavor::Gnu, data_align, unit);
+                self.write_insn(&mut b, insn, base, target, cfi, ptr);
             }
             let fde_align = match (eh, n + 1 == count) {
                 (true, true) => cfi.eh_frame_align,
@@ -1024,6 +1188,7 @@ impl Assembler {
     fn gnu_cie(
         &mut self,
         b: &mut Blob,
+        base: Pos,
         eh: bool,
         insns: &[Insn],
         ra: u32,
@@ -1078,13 +1243,7 @@ impl Assembler {
             b.u8(cfi.fde_encoding);
         }
         for insn in insns {
-            Self::write_insn(
-                b,
-                insn,
-                Flavor::Gnu,
-                cfi.data_align as i64,
-                target.min_insn_length as u64,
-            );
+            self.write_insn(b, insn, base, target, cfi, ptr);
         }
         b.align(0, if eh { 4 } else { ptr as u64 }, 0);
         let len = b.len() - after_len;
@@ -1105,7 +1264,6 @@ impl Assembler {
     ) {
         let endian = self.target().endian();
         let unit = target.min_insn_length as u64;
-        let data_align = cfi.data_align as i64;
         let align = if eh { cfi.eh_frame_align } else { ptr as u64 };
         let sec = self.frame_section(eh, align);
         let base = self.next_pos(sec);
@@ -1135,6 +1293,8 @@ impl Assembler {
                 f.signal,
                 f.simple,
                 f.ra_column.unwrap_or(cfi.ra_column),
+                f.b_key,
+                f.mte_tagged,
             )
         };
         let mut keyed: Vec<_> = fdes.drain(..).map(|f| (key(self, &f), f)).collect();
@@ -1180,6 +1340,12 @@ impl Assembler {
                         if fde.signal {
                             b.u8(b'S');
                         }
+                        if fde.b_key {
+                            b.u8(b'B');
+                        }
+                        if fde.mte_tagged {
+                            b.u8(b'G');
+                        }
                     }
                     b.u8(0);
                     if cie_version >= 4 {
@@ -1187,7 +1353,7 @@ impl Assembler {
                         b.u8(0);
                     }
                     b.uleb(target.min_insn_length as u64);
-                    b.sleb(data_align);
+                    b.sleb(i64::from(cfi.data_align));
                     let ra = fde.ra_column.unwrap_or(cfi.ra_column);
                     if cie_version == 1 {
                         b.u8(ra as u8);
@@ -1224,7 +1390,7 @@ impl Assembler {
                             } else {
                                 self.debug_frame_insn(insn)
                             };
-                            Self::write_insn(&mut b, &insn, Flavor::Llvm, data_align, unit);
+                            self.write_insn(&mut b, &insn, base, target, cfi, ptr);
                         }
                     }
                     b.align(0, if eh { 4 } else { ptr as u64 }, 0);
@@ -1288,28 +1454,13 @@ impl Assembler {
                 }
                 last = addr;
                 last_pos = *pos;
-                let insn = match *insn {
-                    Insn::DefCfa(r, o) => {
-                        cfa = o;
-                        Insn::DefCfa(r, o)
-                    }
-                    Insn::DefCfaOffset(o) => {
-                        cfa = o;
-                        Insn::DefCfaOffset(o)
-                    }
-                    Insn::AdjustCfaOffset(o) => {
-                        cfa += o;
-                        Insn::DefCfaOffset(cfa)
-                    }
-                    Insn::RelOffset(r, o) => Insn::Offset(r, o - cfa),
-                    ref other => other.clone(),
-                };
+                let insn = self.resolve_cfa(insn, &mut cfa, fde.span);
                 let insn = if eh {
                     insn
                 } else {
                     self.debug_frame_insn(&insn)
                 };
-                Self::write_insn(&mut b, &insn, Flavor::Llvm, data_align, unit);
+                self.write_insn(&mut b, &insn, base, target, cfi, ptr);
             }
             // To the width of the address fields, and the last FDE to a
             // pointer's.

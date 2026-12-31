@@ -164,3 +164,80 @@ fn cfi_is_an_error_where_the_reference_has_none() {
     let e = errors_for("v850", "\t.text\n\t.cfi_startproc\n\tnop\n\t.cfi_endproc\n");
     assert!(e.contains("CFI is not supported for this target"), "{e}");
 }
+
+#[cfg(feature = "x86")]
+#[test]
+fn cfi_labels_point_into_the_frame_and_encoded_values_relocate() {
+    let source = include_str!("../tools/dwarf-diff/x86-64.txt")
+        .split_once("=== labels and encoded register values\n")
+        .unwrap()
+        .1
+        .split("=== ")
+        .next()
+        .unwrap();
+    let asm = assemble_with("x86-64", source, false);
+    let eh = section(&asm, ".eh_frame");
+    assert_eq!(&eh[41..49], &[0x0e, 24, 0x41, 0x16, 3, 6, 0xf1, 0x1b]);
+    assert_eq!(&eh[53..57], &[0x16, 12, 9, 3]); // DW_OP_addr
+    assert_eq!(&eh[65..70], &[0x16, 32, 6, 0xf1, 0x83]);
+    assert_eq!(
+        relocs_in(&asm, ".eh_frame"),
+        [(32, 2), (49, 2), (57, 1), (70, 10)]
+    );
+    for (name, expected) in [("first_rule", 41), ("next_rule", 44)] {
+        let (id, _) = asm
+            .symbols
+            .iter()
+            .find(|(_, sym)| asm.interner.get(sym.name) == name)
+            .unwrap();
+        let (sec, offset) = asm.symbol_target_section(id).unwrap();
+        assert_eq!(asm.interner.get(asm.section(sec).name), ".eh_frame");
+        assert_eq!(offset, expected);
+    }
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
+fn cfi_address_spaces_and_aarch64_cie_augmentations_match_llvm() {
+    let source = include_str!("../tools/dwarf-diff/aarch64.txt")
+        .split_once("=== address spaces, signed return addresses and tagged frames\n")
+        .unwrap()
+        .1
+        .split("=== ")
+        .next()
+        .unwrap();
+    let asm = assemble_with("aarch64", source, false);
+    let eh = section(&asm, ".eh_frame");
+    assert_eq!(&eh[9..13], b"zRG\0");
+    assert_eq!(&eh[53..57], b"zRB\0");
+    assert_eq!(&eh[97..103], b"zRSBG\0");
+    // DW_CFA_AARCH64_negate_ra_state_with_pc, DW_CFA_LLVM_def_aspace_cfa
+    // with address space 128, and two rules relative to that new CFA.
+    assert_eq!(
+        &eh[130..140],
+        &[0x2c, 0x30, 3, 16, 0x80, 1, 0x0e, 24, 0x85, 6]
+    );
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn cfi_rejects_bad_encodings_labels_offsets_and_sections() {
+    for (directive, reason) in [
+        (".cfi_label same\n.cfi_label same", "already defined"),
+        (".cfi_b_key_frame", "requires AArch64"),
+        (".cfi_val_encoded_addr 1, 0xff, sym", "encoding"),
+        (".cfi_val_encoded_addr 1, 1, sym", "encoding"),
+        (".cfi_val_encoded_addr 1, 0x1b, 8", "invalid address"),
+        (".cfi_val_encoded_addr 1, 0, a-b", "invalid address"),
+        (".cfi_restore_state", "previous remember"),
+        (".cfi_offset %rbx,-3", "multiple of 8"),
+        (".cfi_rel_offset %rbx,3", "multiple of 8"),
+        (".cfi_adjust_cfa_offset 9223372036854775807", "overflow"),
+        (".cfi_rel_offset %rbx,-9223372036854775808", "overflow"),
+        (".data", "same section"),
+    ] {
+        let src = format!("nop\n.cfi_startproc\n{directive}\n.cfi_endproc\n");
+        let e = errors_for("x86-64", &src);
+        assert!(e.contains(reason), "{src}\n{e}");
+    }
+}

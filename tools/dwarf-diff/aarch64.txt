@@ -55,3 +55,30 @@ f:
 	.cfi_def_cfa_offset 0
 	ret
 	.cfi_endproc
+=== address spaces, signed return addresses and tagged frames
+        .text
+f:
+        .cfi_startproc
+        .cfi_b_key_frame
+        .cfi_mte_tagged_frame
+        .cfi_signal_frame
+        nop
+        .cfi_negate_ra_state_with_pc
+        .cfi_label address_rule
+        .cfi_llvm_def_aspace_cfa x3, 16, 128
+        .cfi_adjust_cfa_offset 8
+        .cfi_rel_offset x5, 0
+        ret
+        .cfi_endproc
+g:
+        .cfi_startproc
+        .cfi_mte_tagged_frame
+        nop
+        .cfi_negate_ra_state
+        ret
+        .cfi_endproc
+h:
+        .cfi_startproc
+        .cfi_b_key_frame
+        ret
+        .cfi_endproc

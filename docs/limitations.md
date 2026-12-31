@@ -25,10 +25,9 @@ and the relevant format guide before using compiler-generated input.
   `rdmsr` and `wrmsrns`, AMX-TRANSPOSE's `t2rpntlvwz*` and AMX-MOVRS's
   `tileloaddrs*`, and VMX's `invept`/`invvpid`; the Xeon Phi 4FMAPS and
   4VNNIW register-group instructions, SGX, VMX, SVM, MPX and VIA PadLock
-- DWARF: 64-bit DWARF, compressed debug sections, the `.cfi_*` directives
-  beyond the common set (`.cfi_label`, `.cfi_val_encoded_addr`,
-  `.cfi_inline_lsda`, `.cfi_fde_data` and llvm-mc's `.cfi_llvm_*`), and
-  `.debug_macro`/`.debug_names`
+- DWARF lacks 64-bit section offsets, compressed debug sections,
+  the compact MIPS exception table directives `.cfi_inline_lsda` and
+  `.cfi_fde_data`, and `.debug_macro` and `.debug_names` generation.
 - ARM defaults to unified syntax. [`.syntax divided`](classic-variants.md#armv1-through-armv4t)
   enables Thumb-1 shorthand but still accepts some unified suffixes.
   `-mimplicit-it=never` and `=thumb` can warn about a conditional ARM

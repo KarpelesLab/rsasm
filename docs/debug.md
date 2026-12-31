@@ -92,3 +92,24 @@ A Windows object can carry CodeView instead, which is the format MSVC's
 toolchain reads and not a dialect of DWARF: the `.cv_*` directives write
 subsections of a `.debug$S` stream, with a string table and file checksums of
 their own. See [PE/COFF](coff.md).
+
+## Call frame directives
+
+`.cfi_startproc` and `.cfi_endproc` delimit one procedure in one section.
+Use `.cfi_sections .eh_frame` for runtime unwind information or
+`.cfi_sections .debug_frame` for a debugger. Most directives describe a
+register rule or change the canonical frame address (CFA). A few describe
+the frame table itself.
+
+- `.cfi_label name` defines a symbol at the current frame instruction,
+  immediately after any advance to the current code location. Use this
+  with one frame section, since writing both would define the name twice.
+- `.cfi_val_encoded_addr register, encoding, address` emits a
+  `DW_CFA_val_expression`. An encoding of zero uses `DW_OP_addr`.
+  Other fixed-width absolute and PC-relative encodings use
+  `DW_OP_GNU_encoded_addr`. A PC-relative address needs a symbol.
+- `.cfi_llvm_def_aspace_cfa register, offset, space` specifies the LLVM
+  address space for a CFA rule. Relative rules follow the updated offset.
+- On AArch64, `.cfi_b_key_frame` and `.cfi_mte_tagged_frame` mark the
+  common information entry with `B` and `G`. Use
+  `.cfi_negate_ra_state_with_pc` for a return address signed with the PC.
