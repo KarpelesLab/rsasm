@@ -154,17 +154,7 @@ impl Mips {
             ".dtprelword" => tls_data(cx, cur, 4, reloc::TLS_DTPREL32),
             ".dtpreldword" => tls_data(cx, cur, 8, reloc::TLS_DTPREL64),
             ".tprelword" => tls_data(cx, cur, 4, reloc::TLS_TPREL32),
-            // `R_MIPS_TLS_TPREL64` is the one of the four GNU as 2.47
-            // cannot write: it stops with an internal error rather than
-            // assemble one, so nothing says what the eight bytes hold.
-            ".tpreldword" => {
-                cx.error(
-                    span,
-                    "`.tpreldword` is refused: GNU as 2.47 stops with an internal error \
-                     on it, so no reference says what the eight bytes should hold",
-                );
-                skip(cur);
-            }
+            ".tpreldword" => tls_data(cx, cur, 8, reloc::TLS_TPREL64),
             _ => return false,
         }
         true
@@ -486,7 +476,7 @@ fn option(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>) {
     }
 }
 
-/// `.dtprelword`, `.dtpreldword` and `.tprelword`: a variable's offset
+/// The four TLS data directives write a variable's offset
 /// within its module's thread-local block, or from the thread pointer, as a
 /// whole word. A `.word` cannot spell either, since both references refuse
 /// an access-model operator in one.

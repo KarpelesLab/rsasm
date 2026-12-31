@@ -80,15 +80,12 @@ pub const TLS_GOTTPREL: u32 = 46;
 pub const TLS_TPREL_HI16: u32 = 49;
 pub const TLS_TPREL_LO16: u32 = 50;
 
-/// The offsets `.dtprelword`, `.dtpreldword` and `.tprelword` write: a
-/// variable's place within its module's block, and its place relative to
-/// the thread pointer, as a whole word rather than as halves of an
-/// instruction field. `R_MIPS_TLS_TPREL64`, the fourth of the set, has no
-/// directive here: GNU as 2.47 aborts on `.tpreldword`, so there is nothing
-/// to check one against.
+/// Whole TLS offsets in data, relative to the module's block or the
+/// thread pointer. llvm-mc supports all four, including `.tpreldword`.
 pub const TLS_DTPREL32: u32 = 39;
 pub const TLS_DTPREL64: u32 = 41;
 pub const TLS_TPREL32: u32 = 47;
+pub const TLS_TPREL64: u32 = 48;
 
 /// Packs a chain of relocation types, innermost first, into the one number
 /// a fixup carries. Both n32 and n64 can represent all three.

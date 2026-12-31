@@ -24,5 +24,7 @@
         lw $2, %gottprel(var)($gp)
         lui $3, %tprel_hi(var)
         addiu $3, $3, %tprel_lo(var)
+        .data
+        .tpreldword var+12
         .section .tdata,"awT",@progbits
 var:    .word 42

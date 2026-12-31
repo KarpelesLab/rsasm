@@ -54,9 +54,9 @@ and the relevant format guide before using compiler-generated input.
   writes two relocation entries for the one field and no linker reads them;
   and an addend wider than a signed 16-bit field on a `%got` of a local
   symbol, which GNU as puts in the field as a high half and refuses for a
-  global symbol. `.tpreldword` is refused for the same kind of reason: GNU
-  as 2.47 stops with an internal error on it, so no reference says what its
-  eight bytes hold
+  global symbol. For `.tpreldword`, LLD links the eight-byte thread-pointer
+  offset on o32, n32 and n64. GNU ld 2.47 supports this relocation on n64
+  and reports it as unsupported on both ELF32 ABIs.
 
 ## Arm architecture selection
 

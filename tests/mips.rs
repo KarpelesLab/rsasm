@@ -1424,11 +1424,10 @@ fn gpword_measures_from_gp() {
 }
 
 /// The data directives that write a thread-local offset, which a `.word`
-/// cannot spell. `.tpreldword`, the fourth of the set, is refused: GNU as
-/// 2.47 stops with an internal error on it.
+/// cannot spell. llvm-mc 22 supplies all four reference relocations.
 #[test]
 fn thread_local_offsets_in_data() {
-    let src = ".data\n.dtprelword tv\n.tprelword tv\n.dtpreldword tv\n\
+    let src = ".data\n.dtprelword tv\n.tprelword tv\n.dtpreldword tv\n.tpreldword tv\n\
                .section .tdata,\"awT\",@progbits\n.globl tv\ntv: .word 1\n";
     assert_eq!(
         relocs("mips", src),
@@ -1436,13 +1435,20 @@ fn thread_local_offsets_in_data() {
             39, // TLS_DTPREL32
             47, // TLS_TPREL32
             41, // TLS_DTPREL64
+            48, // TLS_TPREL64
         ]
     );
     let asm = assemble_for("mips", src);
     let target = asm.relocs[0].symbol.expect("a symbol");
     assert_eq!(asm.symbols.get(target).ty, rsasm::symbol::SymType::Tls);
-    let e = errors_for("mips", ".data\n.tpreldword tv");
-    assert!(e.contains("internal error"), "{e}");
+    for name in ["mipsn32", "mips64"] {
+        let asm = assemble_for(name, ".data\n.tpreldword tv + 8");
+        assert_eq!(asm.relocs[0].kind, 48);
+        assert_eq!(asm.relocs[0].addend, 8);
+        assert_eq!(section(&asm, ".data"), [0; 8]);
+        let target = asm.relocs[0].symbol.expect("a symbol");
+        assert_eq!(asm.symbols.get(target).ty, rsasm::symbol::SymType::Tls);
+    }
     // A target that cannot be thread-local is refused, as it is for the
     // access models.
     let e = errors_for("mips", ".data\nd: .dtprelword d");

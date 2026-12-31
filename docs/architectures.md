@@ -174,10 +174,10 @@ form by form and in random whole programs as well.
   the one initial exec reads, `%dtprel_hi`/`%dtprel_lo` for an offset within
   a module's block and `%tprel_hi`/`%tprel_lo` for one from the thread
   pointer; an n64 `r_info` holds one of them and leaves its other two types
-  `R_MIPS_NONE`, which is what both references compose. Its three data
+  `R_MIPS_NONE`, which is what both references compose. Its four data
   directives are there too — `.dtprelword` and `.tprelword` for a four-byte
-  offset and `.dtpreldword` for an eight-byte one, which a `.word` cannot
-  spell since both references refuse an access-model operator in one.
+  offset, and `.dtpreldword` and `.tpreldword` for an eight-byte one.
+  llvm-mc provides the reference for `.tpreldword`.
   SPARC reads the eighteen operators its GNU as reads, the same in V8 and
   V9: the local-exec halves `%tle_hix22()` and `%tle_lox10()`, initial
   exec's `%tie_hi22()` and `%tie_lo10()`, general dynamic's `%tgd_hi22()`
