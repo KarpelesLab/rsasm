@@ -74,6 +74,10 @@ impl Assembler {
         self.finish_instructions();
         self.flush_all_literals();
         self.bind_ccrl_bits();
+        #[cfg(feature = "retro")]
+        if self.options.dialect == crate::lexer::Dialect::Macro11 {
+            self.macro11_finish_sections();
+        }
         // NASM uses a segment name as a selector, independently of the
         // offset of its first byte. GAS section references are offsets.
         if self.options.format != crate::output::Format::Omf
@@ -131,6 +135,10 @@ impl Assembler {
         self.check_asm51_addresses();
         #[cfg(feature = "aarch64")]
         self.check_movprfx();
+        #[cfg(feature = "retro")]
+        if self.options.dialect == crate::lexer::Dialect::Macro11 {
+            self.macro11_limits();
+        }
         self.report_misaligned_data();
         self.report_uncontained_marks();
         if self.options.relocatable && self.options.format == crate::output::Format::Elf {

@@ -70,6 +70,36 @@ optional entry point has no representation in a raw binary.
 Listing controls `.TITLE`, `.SBTTL`, `.IDENT`, `.LIST`, `.NLIST`, `.PAGE`
 and the cross-reference switch `CRF` have no effect on the emitted image.
 
+## Program sections
+
+`.PSECT` and `.CSECT` enter a named program section and resume its
+previous location counter. With no name they reenter the initial
+section. `.ASECT` selects the absolute section `.ABS.`. In flat output
+an absolute section defaults to address zero. An initial assignment
+such as `. = 1000` can choose its start. Avoid overlapping sections.
+
+```asm
+        .PSECT  CODE,I,RO
+        MOV     #BUF,R1
+        .SAVE
+        .PSECT  STORE,D,RW
+BUF:    .BLKB   80.
+        .RESTORE
+        RTS     PC
+```
+
+`I` and `D` select instructions or data. `RO` and `RW` set access,
+and `ABS` and `REL` select absolute or relocatable placement. The DEC
+linker options `GBL/LCL`, `OVR/CON` and `SAV/NOSAV` are checked across
+declarations. rsasm emits one flat layout and has no overlay linker.
+
+`.SAVE` and `.RESTORE` nest up to 16 levels. Use them as a pair when
+temporarily switching to a different section. Writing into a saved
+section before restoring it gives an error. A section directive or
+`.RESTORE` starts a fresh local symbol block unless `LSB` is enabled.
+For a flat image `.LIMIT` emits the lowest load address and the first
+free address rounded up to a four-byte boundary.
+
 ## Macros and conditional assembly
 
 Define macros with `.MACRO` and `.ENDM`. Parameter names in the body are

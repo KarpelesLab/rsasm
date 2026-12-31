@@ -16,6 +16,7 @@ use std::collections::HashMap;
 mod condition;
 mod data;
 mod macros;
+mod sections;
 use data::{rad50_code, rad50_word};
 
 #[derive(Default)]
@@ -28,7 +29,15 @@ pub(crate) struct State {
     lcm: bool,
     pub(crate) narg: Option<usize>,
     generated: u32,
+    sections: sections::Sections,
     registers: HashMap<Name, u8>,
+}
+
+impl State {
+    fn new_block(&mut self) {
+        self.block += 1;
+        self.generated = 0;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -214,8 +223,7 @@ impl Assembler {
                 }
                 let local = word.as_bytes()[0].is_ascii_digit();
                 if !local && !self.macro11.lsb {
-                    self.macro11.block += 1;
-                    self.macro11.generated = 0;
+                    self.macro11.new_block();
                 }
                 let name = self.macro11_symbol(word, span);
                 if global {
@@ -325,7 +333,7 @@ impl Assembler {
                 let condition = self.macro11_condition(&mut line, false);
                 vec![line.token(start, TokKind::Int(u64::from(condition)), true)]
             }
-            ".title" | ".sbttl" | ".ident" | ".list" | ".nlist" | ".page" | ".end" => vec![],
+            ".title" | ".sbttl" | ".ident" | ".list" | ".nlist" | ".page" => vec![],
             ".ascii" | ".asciz" | ".rad50" => self.macro11_strings(&mut line)?,
             ".include" => {
                 let start = line.pos;
@@ -351,6 +359,22 @@ impl Assembler {
         };
         if matches!(op.as_str(), ".error" | ".print") {
             line.take(line.rest.len());
+        }
+        if matches!(op.as_str(), ".globl" | ".weak" | ".enabl" | ".dsabl") {
+            let mut list = Vec::with_capacity(toks.len());
+            let mut after_name = false;
+            for t in toks {
+                let name = t.ident().is_some();
+                if name && after_name {
+                    list.push(Token {
+                        kind: TokKind::Punct(Punct::Comma),
+                        ..t
+                    });
+                }
+                list.push(t);
+                after_name = name;
+            }
+            toks = list;
         }
         if !raw && let Some(ref b) = body {
             self.macro11_registers(b, &mut toks)?;

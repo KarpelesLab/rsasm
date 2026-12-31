@@ -191,7 +191,20 @@ impl Assembler {
         let span = stmt.span;
         match op {
             ".title" | ".sbttl" | ".ident" | ".page" | ".list" | ".nlist" => {}
-            ".end" => self.end_of_source = true,
+            ".end" => {
+                if self.macro11.narg.is_some() || self.cond_top().is_some() {
+                    self.diags
+                        .error(span, ".END inside a macro or conditional block");
+                    return true;
+                }
+                if !cur.at_end() {
+                    self.parse_expr(&mut cur);
+                    self.expect_end(&mut cur);
+                }
+                self.end_of_source = true;
+            }
+            ".limit" => self.macro11_limit(stmt),
+            ".psect" | ".csect" | ".asect" | ".save" | ".restore" => self.macro11_section(stmt, op),
             ".nchr" | ".ntype" | ".narg" => self.macro11_attr(stmt, op),
             ".mdelete" | ".mcall" => loop {
                 let Some((name, at)) = self.expect_name(&mut cur) else {
@@ -284,8 +297,7 @@ impl Assembler {
                     match self.interner.get(name) {
                         "LSB" => {
                             if enable {
-                                self.macro11.block += 1;
-                                self.macro11.generated = 0;
+                                self.macro11.new_block();
                             }
                             self.macro11.lsb = enable;
                         }

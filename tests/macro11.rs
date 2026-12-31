@@ -321,3 +321,46 @@ fn malformed_macros_report_errors() {
         errors_dialect("pdp11", Macro11, src);
     }
 }
+
+#[test]
+fn program_sections_keep_their_counters() {
+    let src = ".word 1\n.psect code,ro,i,rel,con\n.one: .word 2\n.save\n.psect buf,d,rw,gbl\n\
+             data: .byte 3\n.restore\n.word .one,data\n.psect buf\n.byte 4\n.csect\n.word 5";
+    let asm = assemble_flat_dialect("pdp11", Macro11, src, 0);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".text"), [1, 0, 5, 0]);
+    assert_eq!(section(&asm, "CODE"), [2, 0, 4, 0, 10, 0]);
+    assert_eq!(section(&asm, "BUF"), [3, 4]);
+    assert!(asm.sections[1].flags.exec && !asm.sections[1].flags.write);
+    assert!(asm.sections[2].flags.write && !asm.sections[2].flags.exec);
+}
+
+#[test]
+fn absolute_origin_and_image_limits() {
+    let src = ".ASECT\n.=1000\nfirst: .limit\n.word first\n.psect data,D\n.byte 5\n.end first";
+    let asm = assemble_flat_dialect("pdp11", Macro11, src, 0);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".ABS."), [0, 2, 8, 2, 0, 2]);
+    assert_eq!(section(&asm, "DATA"), [5]);
+    assert_eq!(asm.sections[1].addr, 0o1000);
+    for input in [
+        ".restore",
+        ".psect a,ro,rw",
+        ".psect x,bad",
+        ".psect x,d\n.psect x,i",
+        ".save\n.word 1\n.restore",
+        ".limit",
+        ".if eq 0\n.end\n.endc",
+        ".end 1,2",
+    ] {
+        errors_dialect("pdp11", Macro11, input);
+    }
+}
