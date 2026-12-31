@@ -442,3 +442,152 @@ fn a_target_isa_matches_explicit_march_and_can_be_overridden() {
     assert_eq!(flags(&asm), 0);
     assert_eq!(arch_tag(&asm), "rv64i2p1");
 }
+
+#[test]
+fn privileged_shadow_stack_mop_and_scalar_crypto_encodings() {
+    // GNU as 2.47. The H loads must retain their fixed rs2 selector.
+    for (arch, src, expected) in [
+        (
+            "rv64i",
+            "hret\nuret\nsfence.vma\nsfence.vma a0\nsfence.vma a1,a2",
+            "73 00 20 20 73 00 20 00 73 00 00 12 73 00 05 12 73 80 c5 12",
+        ),
+        (
+            "rv64ih",
+            "hfence.vvma\nhfence.gvma a0\nhfence.vvma a1,a2\nhlv.bu a0,0(a1)\nhlvx.wu a5,(a7)\nhlv.d a5,(a1)\nhsv.d a2,(a4)",
+            "73 00 00 22 73 00 05 62 73 80 c5 22 73 c5 15 60 f3 c7 38 68 f3 c7 05 6c 73 40 c7 6e",
+        ),
+        (
+            "rv32i_svinval",
+            "hinval.gvma a3,a4\nhinval.vvma a4,a5\nsinval.vma a3,a6\nsfence.w.inval\nsfence.inval.ir",
+            "73 80 e6 66 73 00 f7 26 73 80 06 17 73 00 00 18 73 00 10 18",
+        ),
+        (
+            "rv32i_smrnmi_smctr",
+            "mnret\nsctrclr",
+            "73 00 20 70 73 00 40 10",
+        ),
+        ("rv64i_ssctr", "sctrclr", "73 00 40 10"),
+        (
+            "rv64i_zimop",
+            "mop.r.0 a0,a1\nmop.r.31 a7,t6\nmop.rr.0 a0,a1,a2\nmop.rr.7 a3,a4,a5",
+            "73 c5 c5 81 f3 c8 ff cd 73 c5 c5 82 f3 46 f7 ce",
+        ),
+        (
+            "rv64i_zicfilp",
+            "lpad 0\nlpad 0xfffff\ntail target",
+            "17 00 00 00 17 f0 ff ff 97 03 00 00 67 80 03 00",
+        ),
+        (
+            "rv32i_zicfiss",
+            "ssrdp a1\nsspush x1\nsspush x5\nsspopchk x1\nsspopchk x5\nssamoswap.w.aqrl a3,a2,(a1)",
+            "f3 45 c0 cd 73 40 10 ce 73 40 50 ce 73 c0 c0 cd 73 c0 c2 cd af a6 c5 4e",
+        ),
+        (
+            "rv64ic_zicfiss_zcmop",
+            "sspush ra\nsspush t0\nsspopchk ra\nsspopchk t0\nssamoswap.d.rl a3,a2,(a1)",
+            "81 60 73 40 50 ce 73 c0 c0 cd 81 62 af b6 c5 4a",
+        ),
+        (
+            "rv32i_zk",
+            "aes32dsi a0,a1,a2,3\naes32esmi a3,a4,a5,1\nsha512sig1l a7,a6,a5\nsha256sum1 a4,a3",
+            "33 85 c5 ea b3 06 f7 66 b3 08 f8 56 13 97 16 10",
+        ),
+        (
+            "rv64i_zk",
+            "aes64ds a1,a2,a3\naes64es a2,a3,a4\naes64ks1i a1,a0,10\naes64ks2 a3,a4,a5\nsha512sig0 a6,t0",
+            "b3 05 d6 3a 33 86 e6 32 93 15 a5 31 b3 06 f7 7e 13 98 62 10",
+        ),
+        (
+            "rv64i_zks",
+            "sm4ed a0,a1,a2,0\nsm4ks a7,a6,a5,3\nsm3p0 a3,a1\nsm3p1 a2,a6",
+            "33 85 c5 30 b3 08 f8 f4 93 96 85 10 13 16 98 10",
+        ),
+        (
+            "rv64i_zkne",
+            "aes64ks1i a1,a0,10\naes64ks2 a3,a4,a5",
+            "93 15 a5 31 b3 06 f7 7e",
+        ),
+        (
+            "rv64i_zknd",
+            "aes64ks1i a1,a0,10\naes64ks2 a3,a4,a5",
+            "93 15 a5 31 b3 06 f7 7e",
+        ),
+    ] {
+        let asm = object(arch, src);
+        assert_eq!(hex(&asm.section_bytes(SectionId(0))), expected, "{arch}");
+    }
+}
+
+#[test]
+fn landing_pad_relocations_and_tail_scratch_are_scoped_by_isa() {
+    let asm = object(
+        "rv64i",
+        "
+tail target
+.option push
+.option arch,+zicfilp
+lpad %hi(target)
+tail target
+.option pop
+tail target
+",
+    );
+    assert_eq!(
+        hex(&asm.section_bytes(SectionId(0))),
+        "17 03 00 00 67 00 03 00 17 00 00 00 97 03 00 00 67 80 03 00 17 03 00 00 67 00 03 00"
+    );
+    assert!(asm.relocs.iter().any(|r| r.offset == 8 && r.kind == 26));
+    let asm = object(
+        "rv64ic_zicfiss_zcmop",
+        ".option norvc\nsspush ra\nsspopchk t0",
+    );
+    assert_eq!(
+        hex(&asm.section_bytes(SectionId(0))),
+        "73 40 10 ce 73 c0 c2 cd"
+    );
+}
+
+#[test]
+fn privileged_and_scalar_operands_follow_the_selected_extension() {
+    for (arch, op) in [
+        ("rv64i", "hlv.b a0,(a1)"),
+        ("rv64ih", "hlv.h a0,2(a2)"),
+        ("rv64ih", "hlv.h.aq a0,(a2)"),
+        ("rv64ih", "hsv.w a0,%lo(x)(a2)"),
+        ("rv32ih", "hlv.wu a0,(a1)"),
+        ("rv32ih", "hsv.d a0,(a1)"),
+        ("rv64ih", "hfence.vvma a0,a1,a2"),
+        ("rv64ih", "hinval.vvma a2,a3"),
+        ("rv32i_svinval", "sinval.vma a0"),
+        ("rv32i_svinval", "sfence.w.inval a1"),
+        ("rv64i", "mnret"),
+        ("rv64i", "sctrclr"),
+        ("rv64i", "mop.r.0 a0,a1"),
+        ("rv64i_zimop", "mop.r.32 a0,a1"),
+        ("rv64i_zimop", "mop.rr.8 a0,a1,a2"),
+        ("rv64i_zimop", "ssrdp a0"),
+        ("rv64i_zicfiss", "sspush zero"),
+        ("rv64i_zicfiss", "sspopchk sp"),
+        ("rv64i_zicfiss", "ssamoswap.w a2,a3,4(a0)"),
+        ("rv32i_zicfiss", "ssamoswap.d a2,a3,(a0)"),
+        ("rv64i_zicfilp", "lpad -1"),
+        ("rv64i_zicfilp", "lpad 0x100000"),
+        ("rv64i_zicfilp", "lpad missing"),
+        ("rv64i_zkne", "aes64ks1i a0,a1,11"),
+        ("rv64i_zkne", "aes64im a0,a1"),
+        ("rv64i_zknd", "aes64es a0,a1,a2"),
+        ("rv32i_zkne", "aes32esi a0,a1,a2,4"),
+        ("rv32i_zkne", "aes32esi a0,a1,a2,-1"),
+        ("rv64i_zks", "sm4ed a0,a1,a2,4"),
+        ("rv32i_zknh", "sha512sig1 a0,a1"),
+        ("rv64i_zknh", "sha512sig1h a0,a1,a2"),
+    ] {
+        let target = if arch.starts_with("rv32") {
+            "riscv32"
+        } else {
+            "riscv64"
+        };
+        assert!(assemble(target, arch, op).diags.has_errors(), "{arch} {op}");
+    }
+}

@@ -17,6 +17,24 @@ pub enum Kind {
     R,
     /// `rd, rs1` with a fixed immediate or second register.
     Unary,
+    /// A single destination register.
+    Rd,
+    /// `rd, rs1, rs2, bs` with the byte index at bits 31:30.
+    ByteSelect,
+    /// `rd, rs1, rnum` with a round number in 0..=10.
+    RoundNumber,
+    /// SFENCE.VMA and HFENCE.* take zero, one or two source registers.
+    TranslationFence,
+    /// SINVAL.VMA and HINVAL.* require both source registers.
+    Invalidate,
+    /// Guest memory transfers with a zero displacement.
+    GuestLoad,
+    GuestStore,
+    /// LPAD has an unsigned 20-bit label or a high relocation.
+    LandingPad,
+    /// Shadow stack operations name a link register, x1 or x5.
+    ShadowPush,
+    ShadowPop,
     /// A cache block address with zero offset.
     Cache,
     /// A cache block address with a 32-byte-aligned offset.
@@ -86,11 +104,8 @@ pub const RV64: u8 = 1 << 0;
 /// Takes an optional trailing rounding mode.
 pub const RM: u8 = 1 << 1;
 pub(super) const RV32: u8 = 1 << 2;
-const OR_ZBKB: u8 = 1 << 3;
-const OR_ZBKC: u8 = 1 << 4;
-const AND_ZACAS: u8 = 1 << 5;
 /// A Z*inx extension supplies the integer-register form.
-const INX: u8 = 1 << 6;
+const INX: u8 = 1 << 3;
 
 pub struct Def {
     pub name: &'static str,
@@ -98,14 +113,16 @@ pub struct Def {
     pub base: u32,
     pub flags: u8,
     pub(super) extension: Option<Ext>,
+    alternative: Option<Ext>,
     additional: Option<Ext>,
 }
 
 impl Def {
     /// Shared instructions can be provided by either extension.
     pub(super) fn requirement(&self, state: &crate::arch::ArchState) -> Option<Ext> {
-        if self.flags & OR_ZBKB != 0 && super::isa::has(state, Ext::Zbkb)
-            || self.flags & OR_ZBKC != 0 && super::isa::has(state, Ext::Zbkc)
+        if self
+            .alternative
+            .is_some_and(|other| super::isa::has(state, other))
         {
             None
         } else {
@@ -145,6 +162,7 @@ const fn d(name: &'static str, kind: Kind, base: u32) -> Def {
         base,
         flags: 0,
         extension: None,
+        alternative: None,
         additional: None,
     }
 }
@@ -160,16 +178,23 @@ const fn d64(name: &'static str, kind: Kind, base: u32) -> Def {
 /// For instance, M implies Zmmul, but only M provides division.
 const fn ext(name: &'static str, kind: Kind, base: u32, extension: Ext, flags: u8) -> Def {
     Def {
-        name,
-        kind,
-        base,
         flags,
         extension: Some(extension),
-        additional: if flags & AND_ZACAS != 0 {
-            Some(Ext::Zacas)
-        } else {
-            None
-        },
+        ..d(name, kind, base)
+    }
+}
+
+const fn either(def: Def, other: Ext) -> Def {
+    Def {
+        alternative: Some(other),
+        ..def
+    }
+}
+
+const fn both(def: Def, other: Ext) -> Def {
+    Def {
+        additional: Some(other),
+        ..def
     }
 }
 
@@ -238,6 +263,10 @@ pub static TABLE: &[Def] = &[
     d("wfi",    Nullary, 0x1050_0073),
     d("mret",   Nullary, 0x3020_0073),
     d("sret",   Nullary, 0x1020_0073),
+    // Retained for the older privileged ISA revisions, as in GNU as.
+    d("uret",   Nullary, 0x0020_0073),
+    d("hret",   Nullary, 0x2020_0073),
+    d("sfence.vma", TranslationFence, 0x1200_0073),
     d("dret",   Nullary, 0x7b20_0073),
 
     // ---- RV64I ----

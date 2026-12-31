@@ -559,7 +559,14 @@ impl<'c, 'a> Asm<'c, 'a> {
     ) -> Option<()> {
         let want: &[usize] = match def.kind {
             Kind::Nullary => &[0],
-            Kind::Cache | Kind::Prefetch => &[1],
+            Kind::Cache
+            | Kind::Prefetch
+            | Kind::Rd
+            | Kind::LandingPad
+            | Kind::ShadowPush
+            | Kind::ShadowPop => &[1],
+            Kind::GuestLoad | Kind::GuestStore | Kind::Invalidate => &[2],
+            Kind::TranslationFence => &[0, 1, 2],
             Kind::Unary | Kind::AmoStore | Kind::FSign | Kind::FImm => &[2],
             Kind::Fence => &[0, 2],
             Kind::U | Kind::F2 | Kind::FToX | Kind::XToF | Kind::Load | Kind::AmoLoad => &[2],
@@ -567,7 +574,7 @@ impl<'c, 'a> Asm<'c, 'a> {
             Kind::Store | Kind::FLoad | Kind::FStore => &[2, 3],
             Kind::Jal => &[1, 2],
             Kind::Jalr => &[1, 2, 3],
-            Kind::F4 => &[4],
+            Kind::F4 | Kind::ByteSelect => &[4],
             // `add rd, rs1, tp, %tprel_add(sym)` carries the mark that ties
             // the add of the thread pointer to the rest of a local-exec
             // sequence. Only `add` takes it, as in GNU as.
@@ -587,6 +594,80 @@ impl<'c, 'a> Asm<'c, 'a> {
         }
 
         match def.kind {
+            Kind::Rd => {
+                let rd = ops.xreg(self.cx, 0)?;
+                self.emit(encode::rd(base, rd.bits()));
+            }
+            Kind::ByteSelect => {
+                let rd = ops.xreg(self.cx, 0)?;
+                let rs1 = ops.xreg(self.cx, 1)?;
+                let rs2 = ops.xreg(self.cx, 2)?;
+                let imm = ops.imm(self.cx, 3)?;
+                let n = self.constant(&imm, 0, 3, "a byte index")? as u32;
+                self.r_type(base | n << 30, rd, rs1, rs2);
+            }
+            Kind::RoundNumber => {
+                let rd = ops.xreg(self.cx, 0)?;
+                let rs1 = ops.xreg(self.cx, 1)?;
+                let imm = ops.imm(self.cx, 2)?;
+                let n = self.constant(&imm, 0, 10, "a round number")? as u32;
+                self.emit(encode::rs1(encode::rd(base, rd.bits()), rs1.bits()) | n << 20);
+            }
+            Kind::TranslationFence | Kind::Invalidate => {
+                let rs1 = if count == 0 {
+                    reg::ZERO
+                } else {
+                    ops.xreg(self.cx, 0)?
+                };
+                let rs2 = if count < 2 {
+                    reg::ZERO
+                } else {
+                    ops.xreg(self.cx, 1)?
+                };
+                self.r_type(base, reg::ZERO, rs1, rs2);
+            }
+            Kind::GuestLoad | Kind::GuestStore => {
+                let data = ops.xreg(self.cx, 0)?;
+                let mem = ops.mem(self.cx, 1)?;
+                if let Some(off) = &mem.off {
+                    self.constant(off, 0, 0, "a guest memory offset")?;
+                }
+                // HLV and HLVX use the rs2 field for the operation.
+                let word = encode::rs1(base, mem.base.bits());
+                self.emit(if def.kind == Kind::GuestLoad {
+                    encode::rd(word, data.bits())
+                } else {
+                    encode::rs2(word, data.bits())
+                });
+            }
+            Kind::LandingPad => {
+                let label = ops.imm(self.cx, 0)?;
+                if label.modifier.is_none() {
+                    self.constant(&label, 0, 0xfffff, "a landing pad label")?;
+                }
+                let insn = self.imm20(base, &label)?;
+                self.emit_fixed(insn);
+            }
+            Kind::ShadowPush | Kind::ShadowPop => {
+                let link = ops.xreg(self.cx, 0)?;
+                if !matches!(link.num, 1 | 5) {
+                    self.error(ops.span, format!("`{name}` requires x1 or x5"));
+                    return None;
+                }
+                let push = def.kind == Kind::ShadowPush;
+                if self.rvc
+                    && isa::has(self.cx.state, Ext::Zcmop)
+                    && link.num == if push { 1 } else { 5 }
+                {
+                    self.emit_fixed(Insn::short(0x6001 | (u16::from(link.num) << 7)));
+                } else {
+                    self.emit(if push {
+                        encode::rs2(base, link.bits())
+                    } else {
+                        encode::rs1(base, link.bits())
+                    });
+                }
+            }
             Kind::Unary => {
                 let rd = ops.xreg(self.cx, 0)?;
                 let rs1 = ops.xreg(self.cx, 1)?;

@@ -43,8 +43,8 @@ The ISA parser also recognizes standard extension names and the RVI20,
 RVA20, RVA22, RVA23 and RVB23 profiles listed in
 [the generated table](../src/arch/riscv/isa_data.rs). For example,
 `rva23u64` enables V and its scalar dependencies.
-Profile names describe the selected ISA. Some instruction families still
-lack encoders. Custom vendor extensions are unsupported. Use lowercase
+An ISA profile selects instruction sets and their implied dependencies.
+Custom vendor extensions are unsupported. Use lowercase
 letters, underscores between multi-letter extensions and
 `major` or `majorpminor` for an explicit version.
 
@@ -63,12 +63,35 @@ letters, underscores between multi-letter extensions and
 | Zabha, Zacas | Byte and halfword atomics, compare-and-swap, and their ordering suffixes |
 | Zalasr | Load-acquire and store-release with a zero displacement |
 | Zilsd | RV32 integer register-pair loads and stores with `ld` and `sd` |
+| H | Hypervisor guest memory transfers (`hlv`, `hlvx`, `hsv`) and translation fences |
+| Svinval | `sinval.vma`, `hinval.vvma`, `hinval.gvma`, `sfence.w.inval` and `sfence.inval.ir` |
+| Smrnmi, Smctr, Ssctr | `mnret` requires Smrnmi. Either Smctr or Ssctr provides `sctrclr`. |
+| Zimop | `mop.r.0` through `mop.r.31` and `mop.rr.0` through `mop.rr.7` |
+| Zicfilp, Zicfiss | Landing pads and shadow stacks |
+| Zkne, Zknd, Zknh, Zksed, Zksh | Scalar AES, SHA-2, SM4 and SM3 instructions |
 
 The widening pseudo-instructions `sext.b`, `sext.h`, `zext.h` and `zext.w`
 use a single instruction when available. Otherwise they expand to shifts.
 Zilsd register pairs, RV32 `amocas.d` and RV64 `amocas.q` require even
 register numbers. The byte and halfword forms of compare-and-swap require
 both Zabha and Zacas.
+
+Guest loads and stores use `(rs1)` or `0(rs1)`. An omitted register
+of `sfence.vma`, `hfence.vvma` or `hfence.gvma` defaults to x0.
+The invalidation forms require both registers. GNU as's legacy
+`uret` and `hret` spellings are also available.
+
+With Zicfilp, `lpad` takes an unsigned 20-bit label or a high relocation.
+The `tail` pseudo-instruction uses t2 so that t1 can hold the expected
+label. Zicfiss enables `ssrdp`, `sspush`, `sspopchk` and `ssamoswap.w`
+(`ssamoswap.d` on RV64 as well). Push and pop-check accept ra or t0.
+With Zcmop and compression enabled, `sspush ra` and `sspopchk t0` use
+their 16-bit forms.
+
+Scalar AES uses the RV32 or RV64 instructions appropriate to XLEN.
+Zkne and Zknd both provide `aes64ks1i` and `aes64ks2`. The round
+number in `aes64ks1i` ranges from 0 through 10. The byte index of an
+RV32 AES or SM4 instruction ranges from 0 through 3.
 
 ## Floating-point instructions
 

@@ -14,6 +14,7 @@ OBJCOPY and RSASM to specify non-default tool paths.
 
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -60,6 +61,35 @@ GROUPS = [
     ("Zacas", 0, "Amo", "amocas.w amocas.d"),
     ("Zacas", 64, "Amo", "amocas.q"),
     ("Zabha&Zacas", 0, "Amo", "amocas.b amocas.h"),
+    ("H", 0, "TranslationFence", "hfence.vvma hfence.gvma"),
+    ("H", 0, "GuestLoad", "hlv.b hlv.bu hlv.h hlv.hu hlv.w hlvx.hu hlvx.wu"),
+    ("H", 64, "GuestLoad", "hlv.wu hlv.d"),
+    ("H", 0, "GuestStore", "hsv.b hsv.h hsv.w"),
+    ("H", 64, "GuestStore", "hsv.d"),
+    ("Svinval", 0, "Invalidate", "sinval.vma hinval.vvma hinval.gvma"),
+    ("Svinval", 0, "Nullary", "sfence.w.inval sfence.inval.ir"),
+    ("Smrnmi", 0, "Nullary", "mnret"),
+    ("Smctr|Ssctr", 0, "Nullary", "sctrclr"),
+    ("Zicfilp", 0, "LandingPad", "lpad"),
+    ("Zicfiss", 0, "ShadowPush", "sspush"),
+    ("Zicfiss", 0, "ShadowPop", "sspopchk"),
+    ("Zicfiss", 0, "Rd", "ssrdp"),
+    ("Zicfiss", 0, "Amo", "ssamoswap.w"),
+    ("Zicfiss", 64, "Amo", "ssamoswap.d"),
+    ("Zimop", 0, "Unary", " ".join(f"mop.r.{i}" for i in range(32))),
+    ("Zimop", 0, "R", " ".join(f"mop.rr.{i}" for i in range(8))),
+    ("Zknd", 32, "ByteSelect", "aes32dsi aes32dsmi"),
+    ("Zkne", 32, "ByteSelect", "aes32esi aes32esmi"),
+    ("Zknd", 64, "R", "aes64ds aes64dsm"),
+    ("Zkne", 64, "R", "aes64es aes64esm"),
+    ("Zknd", 64, "Unary", "aes64im"),
+    ("Zknd|Zkne", 64, "RoundNumber", "aes64ks1i"),
+    ("Zknd|Zkne", 64, "R", "aes64ks2"),
+    ("Zknh", 0, "Unary", "sha256sig0 sha256sig1 sha256sum0 sha256sum1"),
+    ("Zknh", 32, "R", "sha512sig0h sha512sig0l sha512sig1h sha512sig1l sha512sum0r sha512sum1r"),
+    ("Zknh", 64, "Unary", "sha512sig0 sha512sig1 sha512sum0 sha512sum1"),
+    ("Zksed", 0, "ByteSelect", "sm4ed sm4ks"),
+    ("Zksh", 0, "Unary", "sm3p0 sm3p1"),
 ]
 for size in ("b", "h"):
     GROUPS.append(("Zabha", 0, "Amo", " ".join(
@@ -75,10 +105,25 @@ def examples(kind, bits):
         rd = d << 7
         rs1 = a << 15
         rs2 = b << 20
-        shift = (0, 31 if kind == "ShiftW" else bits - 1, 17)[(2, 30, 8).index(d)]
-        offset = (0, -2048, 2016)[(2, 30, 8).index(d)]
+        i = (2, 30, 8).index(d)
+        shift = (0, 31 if kind == "ShiftW" else bits - 1, 17)[i]
+        offset = (0, -2048, 2016)[i]
+        byte = (0, 3, 1)[i]
+        round_number = (0, 10, 7)[i]
+        label = (0, 1048575, 0x23456)[i]
+        link = (1, 5, 1)[i]
         yield {
             "Nullary": ("", 0),
+            "TranslationFence": [("", 0), (f"x{a}", rs1), (f"x{a},x{b}", rs1 | rs2)][i],
+            "Invalidate": (f"x{a},x{b}", rs1 | rs2),
+            "GuestLoad": (f"x{d},(x{a})", rd | rs1),
+            "GuestStore": (f"x{b},(x{a})", rs1 | rs2),
+            "Rd": (f"x{d}", rd),
+            "ShadowPush": (f"x{link}", link << 20),
+            "ShadowPop": (f"x{link}", link << 15),
+            "LandingPad": (str(label), label << 12),
+            "ByteSelect": (f"x{d},x{a},x{b},{byte}", rd | rs1 | rs2 | byte << 30),
+            "RoundNumber": (f"x{d},x{a},{round_number}", rd | rs1 | round_number << 20),
             "R": (f"x{d},x{a},x{b}", rd | rs1 | rs2),
             "Unary": (f"x{d},x{a}", rd | rs1),
             "Shift": (f"x{d},x{a},{shift}", rd | rs1 | shift << 20),
@@ -91,15 +136,42 @@ def examples(kind, bits):
         }[kind]
 
 
-def assemble(tool, bits, arch, lines):
+def text_bytes(tool, bits, arch, source):
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
         src, obj, raw = (base / f"input.{s}" for s in ("s", "o", "bin"))
-        src.write_text("\n".join(lines) + "\n")
+        src.write_text(source)
         args = [tool] if tool == GAS else [tool, "-a", f"riscv{bits}"]
         subprocess.run([*args, "-march=" + arch, "-o", obj, src], check=True)
         subprocess.run([COPY, "-O", "binary", "-j", ".text", obj, raw], check=True)
-        return struct.unpack(f"<{len(lines)}I", raw.read_bytes())
+        return raw.read_bytes()
+
+
+def assemble(tool, bits, arch, lines):
+    raw = text_bytes(tool, bits, arch, "\n".join(lines) + "\n")
+    return struct.unpack(f"<{len(lines)}I", raw)
+
+
+def suites():
+    tests = Path(os.environ["BINUTILS"]) / "gas/testsuite/gas/riscv"
+    count = size = 0
+    for pattern in ("h-ext-*.d", "smctr-ssctr.d", "smrnmi.d", "svinval.d",
+                    "zicfisslp-*.d", "zimop.d", "zk*.d"):
+        for test in sorted(tests.glob(pattern)):
+            options = test.read_text()
+            if "#error_output" in options:
+                continue
+            arch = re.search(r"#as:.*-march=(\S+)", options)[1]
+            name = re.search(r"^#source:\s*(\S+)", options, re.M)
+            source = (tests / name[1] if name else test.with_suffix(".s")).read_text()
+            ref = text_bytes(GAS, arch[2:4], arch, source)
+            actual = text_bytes(RSASM, arch[2:4], arch, source)
+            if actual != ref:
+                sys.exit(f"{test.name} {arch} differs from GNU as")
+            count += 1
+            size += len(ref)
+    assert count >= 18
+    print(f"{count} GNU scalar tests, {size} .text bytes")
 
 
 def render(verify):
@@ -139,15 +211,13 @@ def render(verify):
     out = ["// Generated by tools/tables/riscv-scalar.py from GNU as 2.47.\n\n",
            "use super::*;\n\n#[rustfmt::skip]\npub(super) static SCALAR: &[Def] = &[\n"]
     for (name, width, kind, ext), base in words.items():
-        flags = [f"RV{width}"] if width else []
-        if "|" in ext:
-            ext, other = ext.split("|")
-            flags.append("OR_" + other.upper())
-        if "&" in ext:
-            ext, other = ext.split("&")
-            flags.append("AND_" + other.upper())
-        flag = " | ".join(flags) or "0"
-        out.append(f'    ext("{name}", {kind}, 0x{base >> 16:04x}_{base & 0xffff:04x}, Ext::{ext}, {flag}),\n')
+        flag = f"RV{width}" if width else "0"
+        pair = re.split(r"[|&]", ext)
+        row = f'ext("{name}", {kind}, 0x{base >> 16:04x}_{base & 0xffff:04x}, Ext::{pair[0]}, {flag})'
+        if len(pair) > 1:
+            join = "either" if "|" in ext else "both"
+            row = f"{join}({row}, Ext::{pair[1]})"
+        out.append(f"    {row},\n")
     out.append("];\n")
     return "".join(out)
 
@@ -160,3 +230,5 @@ if __name__ == "__main__":
         TABLE.write_text(result)
     elif result != TABLE.read_text():
         sys.exit(f"{TABLE} needs regenerating")
+    if sys.argv[1] == "upstream" and "BINUTILS" in os.environ:
+        suites()

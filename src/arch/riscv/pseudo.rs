@@ -38,7 +38,6 @@ const LUI: u32 = 0x0000_0037;
 const LW: u32 = 0x0000_2003;
 const LD: u32 = 0x0000_3003;
 const CSRRW: u32 = 0x0000_1073;
-const SFENCE_VMA: u32 = 0x1200_0073;
 const CSRRS: u32 = 0x0000_2073;
 const CSRRC: u32 = 0x0000_3073;
 const CSRRWI: u32 = 0x0000_5073;
@@ -80,7 +79,7 @@ enum P {
     Jump,
     JumpReg,
     /// `call` and, when the flag is set, `tail`, which links into `x0` and
-    /// scratches `t1` instead of `ra`.
+    /// uses `t1` as scratch, or `t2` with Zicfilp.
     Call(bool),
     /// `jump target, tmp`: a `tail` through a register of the source's choosing.
     JumpFar,
@@ -106,8 +105,6 @@ enum P {
     /// RV32-only spellings: the reads of a 64-bit counter's upper half,
     /// which on RV64 are one register wide and so do not exist.
     Rv32(&'static P),
-    /// `sfence.vma`, with both registers optional.
-    SfenceVma,
 }
 
 /// Which address the `la` family loads.
@@ -184,7 +181,6 @@ fn classify(name: &str) -> Option<P> {
         "rdcycleh" => P::Rv32(&P::ReadCounter(0xc80)),
         "rdtimeh" => P::Rv32(&P::ReadCounter(0xc81)),
         "rdinstreth" => P::Rv32(&P::ReadCounter(0xc82)),
-        "sfence.vma" => P::SfenceVma,
         _ => return None,
     })
 }
@@ -238,22 +234,6 @@ fn emit(a: &mut Asm<'_, '_>, p: P, name: &str, ops: &Operands<'_>) -> Option<()>
                 return None;
             }
             return emit(a, *inner, name, ops);
-        }
-        P::SfenceVma => {
-            // Both registers are optional, and so is the second on its own:
-            // binutils has a row for each of the three spellings.
-            ops.arity(a.cx, name, &[0, 1, 2])?;
-            let rs1 = if ops.is_empty() {
-                reg::ZERO
-            } else {
-                ops.xreg(a.cx, 0)?
-            };
-            let rs2 = if ops.len() == 2 {
-                ops.xreg(a.cx, 1)?
-            } else {
-                reg::ZERO
-            };
-            a.r_type(SFENCE_VMA, reg::ZERO, rs1, rs2);
         }
         P::Nop => {
             ops.arity(a.cx, name, &[0])?;
@@ -332,7 +312,13 @@ fn emit(a: &mut Asm<'_, '_>, p: P, name: &str, ops: &Operands<'_>) -> Option<()>
         P::Call(tail) => {
             let (link, target) = if tail {
                 ops.arity(a.cx, name, &[1])?;
-                (reg::T1, ops.imm(a.cx, 0)?)
+                // Zicfilp reserves x6 for the expected landing pad label.
+                let tmp = if super::isa::has(a.cx.state, super::isa_data::Ext::Zicfilp) {
+                    Reg::x(7)
+                } else {
+                    reg::T1
+                };
+                (tmp, ops.imm(a.cx, 0)?)
             } else {
                 ops.arity(a.cx, name, &[1, 2])?;
                 if ops.len() == 2 {
