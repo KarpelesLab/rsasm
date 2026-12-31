@@ -197,6 +197,16 @@ pub fn expand(a: &mut Asm<'_, '_>, name: &str, ops: &Operands<'_>) -> Handled {
     let Some(p) = classify(name) else {
         return Handled::No;
     };
+    // Prefer the one-instruction widening operations when available.
+    // Base I still has a two-shift sequence for all four spellings.
+    if matches!(name, "sext.b" | "sext.h" | "zext.h" | "zext.w")
+        && super::insn::lookup(name, a.xlen).is_some_and(|def| {
+            def.requirement(a.cx.state)
+                .is_none_or(|ext| super::isa::has(a.cx.state, ext))
+        })
+    {
+        return Handled::No;
+    }
     match emit(a, p, name, ops) {
         Some(()) => Handled::Done,
         None => Handled::Failed,

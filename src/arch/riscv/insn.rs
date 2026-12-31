@@ -7,11 +7,20 @@
 
 use super::isa_data::Ext;
 
+#[path = "scalar_data.rs"]
+mod scalar_data;
+
 /// How an instruction's operands are spelled and where they go.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Kind {
     /// `rd, rs1, rs2`
     R,
+    /// `rd, rs1` with a fixed immediate or second register.
+    Unary,
+    /// A cache block address with zero offset.
+    Cache,
+    /// A cache block address with a 32-byte-aligned offset.
+    Prefetch,
     /// `rd, rs1, simm12`
     I,
     /// `rd, rs1, shamt`
@@ -34,6 +43,8 @@ pub enum Kind {
     Amo,
     /// `rd, (rs1)` — the load half of a reservation pair
     AmoLoad,
+    /// A store-release, `rs2, (rs1)`.
+    AmoStore,
     /// `frd, off(rs1)`
     FLoad,
     /// `frs2, off(rs1)`
@@ -64,6 +75,10 @@ pub enum Kind {
 pub const RV64: u8 = 1 << 0;
 /// Takes an optional trailing rounding mode.
 pub const RM: u8 = 1 << 1;
+pub(super) const RV32: u8 = 1 << 2;
+const OR_ZBKB: u8 = 1 << 3;
+const OR_ZBKC: u8 = 1 << 4;
+pub(super) const AND_ZACAS: u8 = 1 << 5;
 
 pub struct Def {
     pub name: &'static str,
@@ -71,6 +86,19 @@ pub struct Def {
     pub base: u32,
     pub flags: u8,
     pub(super) extension: Option<Ext>,
+}
+
+impl Def {
+    /// Shared instructions can be provided by either extension.
+    pub(super) fn requirement(&self, state: &crate::arch::ArchState) -> Option<Ext> {
+        if self.flags & OR_ZBKB != 0 && super::isa::has(state, Ext::Zbkb)
+            || self.flags & OR_ZBKC != 0 && super::isa::has(state, Ext::Zbkc)
+        {
+            None
+        } else {
+            self.extension
+        }
+    }
 }
 
 const fn d(name: &'static str, kind: Kind, base: u32) -> Def {
@@ -287,8 +315,30 @@ pub static TABLE: &[Def] = &[
     ext("csrrci", CsrI, 0x0000_7073, Ext::Zicsr, 0),
 ];
 
-pub fn lookup(name: &str) -> Option<&'static Def> {
-    TABLE.iter().find(|d| d.name == deprecated(name))
+/// A handful of scalar forms put different fixed bits into the same
+/// spelling for RV32 and RV64. Fall back to the other width for an
+/// instruction-specific diagnostic if the mnemonic exists only there.
+pub fn lookup(name: &str, xlen: u8) -> Option<&'static Def> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    type Index = HashMap<&'static str, [Option<&'static Def>; 2]>;
+    static INDEX: OnceLock<Index> = OnceLock::new();
+    let by_name = INDEX.get_or_init(|| {
+        let mut index = Index::new();
+        for def in TABLE.iter().chain(scalar_data::SCALAR) {
+            let slots = index.entry(def.name).or_default();
+            for (slot, exclude) in slots.iter_mut().zip([RV64, RV32]) {
+                if def.flags & exclude == 0 {
+                    debug_assert!(slot.is_none(), "duplicate instruction `{}`", def.name);
+                    *slot = Some(def);
+                }
+            }
+        }
+        index
+    });
+    let both = by_name.get(deprecated(name))?;
+    let at = usize::from(xlen == 64);
+    both[at].or(both[1 - at])
 }
 
 /// Spellings binutils still reads for source written before an instruction
@@ -326,6 +376,12 @@ pub fn immediate_alias(name: &str) -> Option<&'static str> {
         "sllw" => "slliw",
         "srlw" => "srliw",
         "sraw" => "sraiw",
+        "ror" => "rori",
+        "rorw" => "roriw",
+        "bset" => "bseti",
+        "bclr" => "bclri",
+        "binv" => "binvi",
+        "bext" => "bexti",
         "csrrw" => "csrrwi",
         "csrrs" => "csrrsi",
         "csrrc" => "csrrci",
@@ -396,7 +452,7 @@ mod tests {
 
     #[test]
     fn every_base_word_has_a_plausible_opcode() {
-        for def in TABLE {
+        for def in TABLE.iter().chain(scalar_data::SCALAR) {
             // The low two bits of a 32-bit instruction are always set; a base
             // word with them clear means a typo in the opcode column.
             assert_eq!(def.base & 3, 3, "`{}` has a compressed opcode", def.name);

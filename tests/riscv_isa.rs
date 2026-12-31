@@ -287,3 +287,130 @@ fn invalid_architectures_and_partial_updates_are_rejected() {
     let asm = assemble("riscv64", "rv64i", ".option arch,+m,+unknown\nmul a0,a1,a2");
     assert_eq!(asm.diags.error_count(), 2);
 }
+
+/// Representative words assembled identically by GNU as and LLVM 22.
+#[test]
+fn scalar_extension_encodings() {
+    for (arch, source, expected) in [
+        (
+            "rv64ib_zbc",
+            "sh1add a0,a1,a2
+         add.uw a0,a1,a2
+         sext.b a0,a1
+         zext.h a0,a1
+         zext.w a0,a1
+         rev8 a0,a1
+         ror a0,a1,63
+         bclr a0,a1,4
+         clmulr a0,a1,a2",
+            "33 a5 c5 20 3b 85 c5 08 13 95 45 60 3b c5 05 08 3b 85 05 08 13 d5 85 6b 13 d5 f5 63 13 95 45 48 33 a5 c5 0a",
+        ),
+        (
+            "rv32ib",
+            "sh3add a0,a1,a2
+         zext.h a0,a1
+         rev8 a0,a1
+         bseti a0,a1,31",
+            "33 e5 c5 20 33 c5 05 08 13 d5 85 69 13 95 f5 29",
+        ),
+        (
+            "rv64i_zbkb_zbkc_zbkx",
+            "pack a0,a1,a2
+         rol a0,a1,a2
+         clmulh a0,a1,a2
+         xperm4 a0,a1,a2",
+            "33 c5 c5 08 33 95 c5 60 33 b5 c5 0a 33 a5 c5 28",
+        ),
+        (
+            "rv64i_zicond_zawrs_zihintpause_zihintntl",
+            "czero.eqz a0,a1,a2
+         czero.nez a0,a1,a2
+         wrs.nto
+         wrs.sto
+         pause
+         ntl.p1
+         ntl.all",
+            "33 d5 c5 0e 33 f5 c5 0e 73 00 d0 00 73 00 d0 01 0f 00 00 01 33 00 20 00 33 00 50 00",
+        ),
+        (
+            "rv64i_zicbom_zicboz_zicbop",
+            "cbo.inval (a0)
+         cbo.clean 0(sp)
+         cbo.flush (t1)
+         cbo.zero (a0)
+         prefetch.i 32(a0)
+         prefetch.r -2048(a0)
+         prefetch.w 2016(a1)",
+            "0f 20 05 00 0f 20 11 00 0f 20 23 00 0f 20 45 00 13 60 05 02 13 60 15 80 13 e0 35 7e",
+        ),
+        (
+            "rv64i_zalasr_zacas",
+            "lb.aq a0,(a1)
+         sw.rl a0,(a1)
+         ld.aqrl a0,(a1)
+         sd.aqrl a0,(a1)
+         amocas.q.aqrl a0,a2,(a3)",
+            "2f 85 05 34 2f a0 a5 3a 2f b5 05 36 2f b0 a5 3e 2f c5 c6 2e",
+        ),
+        (
+            "rv64i_zabha_zacas",
+            "amoadd.b.aq a0,a1,(a2)
+         amoswap.h.rl a0,a1,(a2)
+         amocas.h.aqrl a0,a1,(a2)",
+            "2f 05 b6 04 2f 15 b6 0a 2f 15 b6 2e",
+        ),
+        (
+            "rv32i_zilsd_zacas",
+            "ld a0,8(sp)
+         sd a0,8(sp)
+         amocas.d.aqrl a0,a2,(a3)",
+            "03 35 81 00 23 34 a1 00 2f b5 c6 2e",
+        ),
+    ] {
+        let asm = object(arch, source);
+        assert_eq!(hex(&asm.section_bytes(SectionId(0))), expected, "{arch}");
+    }
+}
+
+#[test]
+fn scalar_width_subset_and_immediate_checks() {
+    for (arch, op) in [
+        ("rv64i", "sh1add a0,a1,a2"),
+        ("rv32ib", "add.uw a0,a1,a2"),
+        ("rv32ib", "bexti a0,a1,32"),
+        ("rv64ib", "bset a0,a1,64"),
+        ("rv64ib", "roriw a0,a1,32"),
+        ("rv64ib", "binv a0,a1,-1"),
+        ("rv64ib", "clmul a0,a1,a2"),
+        ("rv64i_zbkc", "clmulr a0,a1,a2"),
+        ("rv64i_zbkb", "clz a0,a1"),
+        ("rv64i_zbkb", "zip a0,a1"),
+        ("rv64i_zicbom", "cbo.zero (a0)"),
+        ("rv64i_zicbom", "cbo.flush 4(a0)"),
+        ("rv64i_zicbop", "prefetch.w 1(a1)"),
+        ("rv64i_zicbop", "prefetch.i 2048(sp)"),
+        ("rv64i_zicbop", "prefetch.r -2080(sp)"),
+        ("rv64i_zabha", "amocas.b a0,a1,(a2)"),
+        ("rv64i_zacas", "amocas.h a0,a1,(a2)"),
+        ("rv64i_zacas", "amocas.q a1,a2,(a3)"),
+        ("rv32i_zacas", "amocas.d a0,a1,(a3)"),
+        ("rv32i_zacas", "amocas.q a0,a2,(a3)"),
+        ("rv64i_zalasr", "lb.rl a0,(a1)"),
+        ("rv64i_zalasr", "lb.aq.aq a0,(a1)"),
+        ("rv64i_zalasr", "sd.rl a0,8(a1)"),
+        ("rv64ia", "lr.w a0,%lo(0)(a1)"),
+        ("rv32i_zilsd", "ld a1,0(sp)"),
+        ("rv32i_zilsd", "sd a1,0(sp)"),
+        ("rv32i_zilsd", "ld zero,sym"),
+        ("rv32i_zilsd", "sd a0,sym,zero"),
+    ] {
+        let target = if arch.starts_with("rv32") {
+            "riscv32"
+        } else {
+            "riscv64"
+        };
+        assert!(assemble(target, arch, op).diags.has_errors(), "{arch} {op}");
+    }
+    let src = ".option arch,rv64i\nsext.h a0,a1\n.option arch,+zbb\nsext.h a0,a1";
+    assert_eq!(text_for("riscv64", src).len(), 12);
+}

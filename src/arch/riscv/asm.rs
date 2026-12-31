@@ -484,15 +484,46 @@ impl<'c, 'a> Asm<'c, 'a> {
         ops: &Operands<'_>,
         extra: u32,
     ) -> Option<()> {
-        if def.flags & RV64 != 0 && !self.rv64() {
+        let pair_transfer =
+            !self.rv64() && matches!(name, "ld" | "sd") && isa::has(self.cx.state, Ext::Zilsd);
+        if def.flags & insn::RV32 != 0 && self.rv64() {
+            self.error(
+                self.span,
+                format!("`{name}` is an RV32 instruction, but the target is RV64"),
+            );
+            return None;
+        }
+        if def.flags & RV64 != 0 && !self.rv64() && !pair_transfer {
             self.error(
                 self.span,
                 format!("`{name}` is an RV64 instruction, but the target is RV32"),
             );
             return None;
         }
-        if let Some(extension) = def.extension {
+        if let Some(extension) = def.requirement(self.cx.state) {
             self.require(extension, name)?;
+        }
+        if def.flags & insn::AND_ZACAS != 0 {
+            self.require(Ext::Zacas, name)?;
+        }
+        if pair_transfer {
+            let reg = ops.xreg(self.cx, 0)?;
+            if reg.num & 1 != 0 {
+                self.error(
+                    self.span,
+                    "a Zilsd register pair must start at an even register",
+                );
+                return None;
+            }
+            if name == "ld" && !ops.ends_in_group(1) && reg.num == 0
+                || name == "sd" && ops.len() == 3 && ops.xreg(self.cx, 2)?.num == 0
+            {
+                self.error(
+                    self.span,
+                    "a symbolic Zilsd address requires a nonzero scratch register",
+                );
+                return None;
+            }
         }
         // A rounding mode is an optional extra operand, so it is taken off the
         // end before the fixed operands are counted.
@@ -530,6 +561,8 @@ impl<'c, 'a> Asm<'c, 'a> {
     ) -> Option<()> {
         let want: &[usize] = match def.kind {
             Kind::Nullary => &[0],
+            Kind::Cache | Kind::Prefetch => &[1],
+            Kind::Unary | Kind::AmoStore => &[2],
             Kind::Fence => &[0, 2],
             Kind::U | Kind::F2 | Kind::FToX | Kind::XToF | Kind::Load | Kind::AmoLoad => &[2],
             // The third operand is the scratch register of the symbol form.
@@ -556,6 +589,29 @@ impl<'c, 'a> Asm<'c, 'a> {
         }
 
         match def.kind {
+            Kind::Unary => {
+                let rd = ops.xreg(self.cx, 0)?;
+                let rs1 = ops.xreg(self.cx, 1)?;
+                self.emit(encode::rs1(encode::rd(base, rd.bits()), rs1.bits()));
+            }
+            Kind::Cache | Kind::Prefetch => {
+                let mem = ops.mem(self.cx, 0)?;
+                let offset = if let Some(off) = &mem.off {
+                    if def.kind == Kind::Prefetch {
+                        self.constant(off, -2048, 2016, "a prefetch offset")?
+                    } else {
+                        self.constant(off, 0, 0, "a cache block offset")?
+                    }
+                } else {
+                    0
+                };
+                if offset % 32 != 0 {
+                    self.error(mem.span, "a prefetch offset must be a multiple of 32");
+                    return None;
+                }
+                let word = encode::rs1(base, mem.base.bits()) | ((offset as u32) << 20);
+                self.emit(word);
+            }
             Kind::R => {
                 let (rd, rs1, rs2) = (
                     ops.xreg(self.cx, 0)?,
@@ -668,16 +724,27 @@ impl<'c, 'a> Asm<'c, 'a> {
                 self.jal(rd, &target)?;
             }
             Kind::Jalr => self.jalr(base, ops, count)?,
-            Kind::Amo | Kind::AmoLoad => {
-                let rd = ops.xreg(self.cx, 0)?;
-                let (rs2, mem) = if def.kind == Kind::Amo {
-                    (ops.xreg(self.cx, 1)?, ops.mem(self.cx, 2)?)
+            Kind::Amo | Kind::AmoLoad | Kind::AmoStore => {
+                let first = ops.xreg(self.cx, 0)?;
+                let (rd, rs2, mem) = if def.kind == Kind::Amo {
+                    (first, ops.xreg(self.cx, 1)?, ops.mem(self.cx, 2)?)
+                } else if def.kind == Kind::AmoStore {
+                    (reg::ZERO, first, ops.mem(self.cx, 1)?)
                 } else {
-                    (reg::ZERO, ops.mem(self.cx, 1)?)
+                    (first, reg::ZERO, ops.mem(self.cx, 1)?)
                 };
+                if (name == "amocas.q" || name == "amocas.d" && !self.rv64())
+                    && (rd.num | rs2.num) & 1 != 0
+                {
+                    self.error(
+                        self.span,
+                        "a compare-and-swap register pair must start at an even register",
+                    );
+                    return None;
+                }
                 // The A extension has no displacement field at all.
                 if let Some(off) = &mem.off
-                    && self.cx.constant(off.expr) != Some(0)
+                    && (off.modifier.is_some() || self.cx.constant(off.expr) != Some(0))
                 {
                     self.error(
                         off.span,
@@ -770,6 +837,10 @@ impl<'c, 'a> Asm<'c, 'a> {
             // `csrrw x0, cycle, x0`, the same word written out, stays wide.
             Kind::Nullary if name == "unimp" && self.rvc => {
                 self.emit_fixed(Insn::short(compress::C_UNIMP));
+            }
+            Kind::Nullary if self.rvc && def.extension == Some(Ext::Zihintntl) => {
+                // The compressed NTL aliases are C.ADD x0,x2 through x5.
+                self.emit_fixed(Insn::short(0x9002 | (((base >> 20) & 31) as u16) << 2));
             }
             Kind::Nullary => self.emit(base),
         }

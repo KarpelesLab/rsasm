@@ -45,6 +45,28 @@ still lack encoders. Custom vendor extensions are unsupported. Use
 lowercase letters, underscores between multi-letter extensions and
 `major` or `majorpminor` for an explicit version.
 
+## Additional scalar instructions
+
+| Extension | Operations |
+|---|---|
+| B | Zba address generation, Zbb basic bit manipulation and Zbs single-bit operations |
+| Zbc | Carry-less multiplication, including `clmulr` |
+| Zbkb, Zbkc, Zbkx | Packing, rotation, permutation and carry-less multiplication |
+| Zicond | Conditional zero with `czero.eqz` and `czero.nez` |
+| Zicbom, Zicboz | Cache block management and zeroing at `(reg)` |
+| Zicbop | Instruction and data prefetch with a multiple-of-32 offset from −2048 to 2016 |
+| Zihintpause, Zihintntl | `pause` and non-temporal locality hints |
+| Zawrs | `wrs.nto` and `wrs.sto` |
+| Zabha, Zacas | Byte and halfword atomics, compare-and-swap, and their ordering suffixes |
+| Zalasr | Load-acquire and store-release with a zero displacement |
+| Zilsd | RV32 integer register-pair loads and stores with `ld` and `sd` |
+
+The widening pseudo-instructions `sext.b`, `sext.h`, `zext.h` and `zext.w`
+use a single instruction when available. Otherwise they expand to shifts.
+Zilsd register pairs, RV32 `amocas.d` and RV64 `amocas.q` require even
+register numbers. The byte and halfword forms of compare-and-swap require
+both Zabha and Zacas.
+
 ## Local changes
 
 `.option arch` changes the instructions accepted from that point on.

@@ -367,7 +367,7 @@ impl Architecture for Riscv {
             Handled::No => {}
         }
 
-        let (base, ordering) = split_ordering(&mnemonic);
+        let (base, ordering) = split_ordering(&mnemonic, self.xlen);
         // A three-operand mnemonic whose last operand is not a register is
         // the immediate form: `and a0, a1, 4` is `andi`, `csrrs a0, frm, 3`
         // is `csrrsi` (see `insn::immediate_alias`).
@@ -375,7 +375,7 @@ impl Architecture for Riscv {
             Some(alias) if ops.len() == 3 && !ops.is_reg(a.cx, 2) => alias,
             _ => base,
         };
-        let Some(def) = insn::lookup(base) else {
+        let Some(def) = insn::lookup(base, self.xlen) else {
             a.error(
                 req.mnemonic_span,
                 format!("unknown instruction `{mnemonic}`"),
@@ -557,10 +557,12 @@ fn attribute(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>) {
 ///
 /// The suffix is part of the mnemonic rather than an operand, and it sets two
 /// bits that sit immediately below the `funct5` already in the base word.
-fn split_ordering(mnemonic: &str) -> (&str, u32) {
+fn split_ordering(mnemonic: &str, xlen: u8) -> (&str, u32) {
     for (suffix, bits) in [(".aqrl", 3u32), (".aq", 2), (".rl", 1)] {
         if let Some(base) = mnemonic.strip_suffix(suffix)
-            && insn::lookup(base).is_some_and(|d| matches!(d.kind, Kind::Amo | Kind::AmoLoad))
+            && insn::lookup(base, xlen).is_some_and(|d| {
+                matches!(d.kind, Kind::Amo | Kind::AmoLoad) && d.extension != Some(Ext::Zalasr)
+            })
         {
             return (base, bits << 25);
         }

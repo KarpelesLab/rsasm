@@ -41,6 +41,10 @@ and checked against it.
   or use `table` to regenerate it. Set `BINUTILS` to the unpacked sources.
   With a RISC-V build, `upstream` compares all standard extensions and
   profiles with GNU as, including the ELF flags and attributes.
+- `riscv-scalar.py` assembles three operand sets per RISC-V scalar
+  extension form with GNU as and checks the register and immediate fields.
+  `upstream` additionally compares these forms, alternative extension
+  names, aliases and atomic ordering suffixes with the built rsasm.
 - `powerpc.py` reads binutils' `opcodes/ppc-opc.c` and writes
   `src/arch/powerpc/vector.rs` and the generated blocks of the PowerPC
   corpora; see its own `--help`.
