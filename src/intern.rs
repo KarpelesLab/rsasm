@@ -29,6 +29,19 @@ pub struct Interner {
     // interner Send + Sync for callers assembling in worker threads.
     map: HashMap<Arc<str>, Name>,
     strings: Vec<Arc<str>>,
+    recent: Recent,
+}
+
+// Most tokens in instructions repeat within a few lines. A small direct
+// mapped cache avoids hashing the same mnemonic and register spellings.
+// It contains only indices into the append-only table. Check every hit
+// against the original string, including case and any embedded NULs.
+struct Recent(Box<[Option<Name>; 256]>);
+
+impl Default for Recent {
+    fn default() -> Self {
+        Self(Box::new([None; 256]))
+    }
 }
 
 impl Interner {
@@ -36,7 +49,29 @@ impl Interner {
         Interner::default()
     }
 
+    #[inline]
     pub fn intern(&mut self, s: &str) -> Name {
+        let bytes = s.as_bytes();
+        if bytes.is_empty() || bytes.len() > 16 {
+            return self.intern_slow(s);
+        }
+        let last = bytes.len() - 1;
+        let hash = usize::from(bytes[0]) * 31
+            + usize::from(bytes[last]) * 17
+            + usize::from(bytes[last / 2]) * 7
+            + last;
+        let slot = hash & 255;
+        if let Some(n) = self.recent.0[slot]
+            && self.get(n) == s
+        {
+            return n;
+        }
+        let n = self.intern_slow(s);
+        self.recent.0[slot] = Some(n);
+        n
+    }
+
+    fn intern_slow(&mut self, s: &str) -> Name {
         if let Some(&n) = self.map.get(s) {
             return n;
         }
@@ -90,6 +125,29 @@ mod tests {
         assert_eq!(i.get(a), "mov");
         assert_eq!(i.get(c), "add");
         assert_eq!(i.len(), 2);
+    }
+
+    #[test]
+    fn cache_collisions_preserve_all_spellings() {
+        let mut i = Interner::default();
+        let words = [
+            "",
+            "x",
+            "x0",
+            "X0",
+            "abcde",
+            "adcde",
+            "a\0cde",
+            "aéce",
+            "very_long_symbol_name",
+        ];
+        let first = words.map(|s| i.intern(s));
+        for (s, n) in words.into_iter().zip(first).rev() {
+            assert_eq!(i.intern(s), n);
+            assert_eq!(i.lookup(s), Some(n));
+            assert_eq!(i.get(n), s);
+        }
+        assert_eq!(i.len(), words.len());
     }
 
     #[test]
