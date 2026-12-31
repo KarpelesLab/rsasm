@@ -38,7 +38,8 @@
 # written in ELF's section and symbol syntax, which the mingw assembler
 # refuses), <key>.txt for each target's own, and <key>-compiler.txt with whole
 # files from GCC (x86) and Clang (every target whose code it assembles), see
-# compiler.sh. A snippet using `.cfi_*` is skipped for a target whose
+# compiler.sh. compact.txt uses GNU as for MIPS compact exception tables.
+# A snippet using `.cfi_*` is skipped for a target whose
 # reference has no CFI, and one that aligns code for a target marked `relax`,
 # whose alignment in code is the linker's: RISC-V hands an alignment wider
 # than an instruction to the linker with an `R_RISCV_ALIGN`, as GNU as does,
@@ -109,6 +110,12 @@ COFF_TARGETS="
 coff-x86-64|x86-64|xas x86_64-w64-mingw32-as|coff|cfi
 coff-i386|i386|xas i686-w64-mingw32-as|coff|cfi
 coff-aarch64|aarch64|mc aarch64-windows-msvc|coff|cfi
+"
+COMPACT_TARGETS="
+compact-mips|mips|xas mips64-elf-as -32||cfi
+compact-mipsel|mipsel|xas mips64-elf-as -32 -EL||cfi
+compact-mips64|mips64|xas mips64-elf-as -64||cfi
+compact-mips64el|mips64el|xas mips64-elf-as -64 -EL||cfi
 "
 SECTIONS=".debug_line .debug_line_str .eh_frame .debug_frame .debug_info .debug_abbrev
 .debug_str .debug_aranges .debug_ranges .debug_rnglists"
@@ -294,12 +301,18 @@ while IFS='|' read -r key rs ref format quirks; do
     *) common="$here/common" ;;
   esac
   before=$((pass + fail))
-  for f in "$common"*.txt "$here/$key.txt" "$here/$key"-*.txt; do
-    run_file "$f" "$key" "$rs" "$ref" "$format" "$quirks"
-  done
+  if [[ $key == compact-* ]]; then
+    SECTIONS=".eh_frame .debug_frame .eh_frame_entry .gnu_extab .eh_frame_entry.foo .gnu_extab.foo" \
+      run_file "$here/compact.txt" "$key" "$rs" "$ref" "$format" "$quirks"
+  else
+    for f in "$common"*.txt "$here/$key.txt" "$here/$key"-*.txt; do
+      run_file "$f" "$key" "$rs" "$ref" "$format" "$quirks"
+    done
+  fi
   echo "[$key] $((pass + fail - before)) cases"
 done <<< "$TARGETS
-$COFF_TARGETS"
+$COFF_TARGETS
+$COMPACT_TARGETS"
 
 echo "--- $pass matched, $fail differed"
 [ "$fail" -eq 0 ]

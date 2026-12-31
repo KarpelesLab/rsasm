@@ -19,6 +19,8 @@
 //! - `.debug_frame`'s CIE is version 1 in GNU as and follows the DWARF
 //!   version in llvm-mc.
 
+mod compact;
+
 use super::emit::Blob;
 use super::{Flavor, Pos};
 use crate::assembler::Assembler;
@@ -110,6 +112,7 @@ pub struct Fde {
     pub personality: Option<(u8, ExprRef)>,
     pub lsda: Option<(u8, ExprRef)>,
     pub insns: Vec<(Pos, Insn)>,
+    compact: Option<Box<compact::Frame>>,
 }
 
 /// Frame state gathered while the source is read.
@@ -119,6 +122,7 @@ pub struct CfiState {
     pub open: Option<usize>,
     pub eh_frame: bool,
     pub debug_frame: bool,
+    compact: bool,
 }
 
 impl Default for CfiState {
@@ -128,6 +132,7 @@ impl Default for CfiState {
             open: None,
             eh_frame: true,
             debug_frame: false,
+            compact: false,
         }
     }
 }
@@ -175,7 +180,10 @@ impl Assembler {
             return true;
         }
         match name {
-            ".cfi_sections" => self.cfi_sections(cur),
+            ".cfi_sections" => self.cfi_sections(cur, span),
+            ".cfi_inline_lsda" | ".cfi_fde_data" | ".cfi_personality_id" => {
+                self.compact_directive(name, cur, span);
+            }
             ".cfi_startproc" => self.cfi_startproc(cur, span),
             ".cfi_endproc" => match self.dwarf.cfi.open.take() {
                 Some(i) => {
@@ -203,7 +211,8 @@ impl Assembler {
     }
 
     /// `.cfi_sections .eh_frame, .debug_frame`.
-    fn cfi_sections(&mut self, cur: &mut Cursor<'_>) {
+    fn cfi_sections(&mut self, cur: &mut Cursor<'_>, span: Span) {
+        let mut compact = false;
         let (mut eh, mut debug) = (false, false);
         while !cur.at_end() {
             let tok = cur.peek();
@@ -219,6 +228,16 @@ impl Assembler {
             cur.advance();
             match text.as_str() {
                 ".eh_frame" => eh = true,
+                ".eh_frame_entry" => {
+                    if self.arch.elf_machine() != 8
+                        || self.options.format != crate::output::Format::Elf
+                    {
+                        self.diags
+                            .error(tok.span, "`.eh_frame_entry` requires MIPS ELF");
+                        return;
+                    }
+                    compact = true;
+                }
                 ".debug_frame" => debug = true,
                 _ => {
                     self.diags
@@ -229,6 +248,14 @@ impl Assembler {
                 break;
             }
         }
+        if !self.dwarf.cfi.fdes.is_empty() && compact != self.dwarf.cfi.compact {
+            self.diags.error(
+                span,
+                "cannot change compact unwind mode after .cfi_startproc",
+            );
+            return;
+        }
+        self.dwarf.cfi.compact = compact;
         self.dwarf.cfi.eh_frame = eh;
         self.dwarf.cfi.debug_frame = debug;
     }
@@ -264,6 +291,7 @@ impl Assembler {
             personality: None,
             lsda: None,
             insns: Vec::new(),
+            compact: self.dwarf.cfi.compact.then(Box::default),
         });
         self.dwarf.cfi.open = Some(self.dwarf.cfi.fdes.len() - 1);
     }
@@ -513,8 +541,9 @@ impl Assembler {
             return Some(None);
         }
         let valid = (0..=0xff).contains(&enc)
-            && matches!(enc & 0x0f, 0 | 2 | 3 | 4 | 0xa | 0xb | 0xc)
-            && matches!(enc & 0x70, 0 | 0x10);
+            && matches!(enc & 0x0f, 0 | 2 | 3 | 4 | 8 | 0xa | 0xb | 0xc)
+            && matches!(enc & 0x70, 0 | 0x10)
+            && (!self.dwarf.cfi.compact || enc & 0x70 == 0 || enc == 0x1b);
         if !valid {
             self.diags
                 .error(span, format!("invalid or unsupported encoding in {name}"));
@@ -551,6 +580,21 @@ impl Assembler {
         };
         let (eh, debug) = (self.dwarf.cfi.eh_frame, self.dwarf.cfi.debug_frame);
         let ptr = self.target().pointer_bytes(&self.target().initial_state());
+        if self.dwarf.cfi.compact {
+            self.emit_mips_compact(&target, &cfi, ptr);
+            return;
+        }
+        if target.flavor == Flavor::Gnu {
+            let frames = std::mem::take(&mut self.dwarf.cfi.fdes);
+            if eh {
+                self.gnu_frames(&target, &cfi, true, ptr, frames.iter());
+            }
+            if debug {
+                self.gnu_frames(&target, &cfi, false, ptr, frames.iter());
+            }
+            self.dwarf.cfi.fdes = frames;
+            return;
+        }
         // Mach-O's compact unwind table, which stands where the frame table
         // would and comes before it in the object. Only `.eh_frame` has one:
         // it is the linker that reads it, and `.debug_frame` is for a
@@ -571,18 +615,12 @@ impl Assembler {
             }
         }
         if eh && in_eh_frame.contains(&true) {
-            match target.flavor {
-                Flavor::Gnu => self.gnu_frames(&target, &cfi, true, ptr),
-                Flavor::Llvm => self.llvm_frames(&target, &cfi, true, ptr, &in_eh_frame),
-            }
+            self.llvm_frames(&target, &cfi, true, ptr, &in_eh_frame);
         }
         if debug {
             // A compact word never keeps a frame out of `.debug_frame`.
             let all = vec![true; self.dwarf.cfi.fdes.len()];
-            match target.flavor {
-                Flavor::Gnu => self.gnu_frames(&target, &cfi, false, ptr),
-                Flavor::Llvm => self.llvm_frames(&target, &cfi, false, ptr, &all),
-            }
+            self.llvm_frames(&target, &cfi, false, ptr, &all);
         }
     }
 
@@ -699,7 +737,12 @@ impl Assembler {
             };
             self.dwarf_section(".eh_frame", flags, 0, align)
         } else {
-            self.dwarf_section(".debug_frame", SectionFlags::default(), 0, align)
+            let sec = self.dwarf_section(".debug_frame", SectionFlags::default(), 0, align);
+            if self.dwarf.cfi.compact {
+                // GNU as marks MIPS debug sections with SHF_MIPS_NOSTRIP.
+                self.section_mut(sec).elf_processor_flags |= 0x0800_0000;
+            }
+            sec
         }
     }
 
@@ -970,6 +1013,11 @@ impl Assembler {
         } else {
             self.abs_kind(size)
         };
+        let class = if self.dwarf.cfi.compact && kind.pcrel {
+            RelocClass::FrameSymbol
+        } else {
+            class
+        };
         b.fixup(size, e, kind.with_class(class));
     }
 
@@ -1052,13 +1100,20 @@ impl Assembler {
         out
     }
 
-    fn gnu_frames(
+    /// Return the FDE positions for a MIPS compact index when requested.
+    fn gnu_frames<'a>(
         &mut self,
         target: &super::DwarfTarget,
         cfi: &super::CfiTarget,
         eh: bool,
         ptr: u8,
-    ) {
+        fdes: impl ExactSizeIterator<Item = &'a Fde>,
+    ) -> Vec<(Pos, u64)> {
+        let count = fdes.len();
+        let mut offsets = Vec::new();
+        if count == 0 {
+            return offsets;
+        }
         let endian = self.target().endian();
         let align = if eh { cfi.eh_frame_align } else { ptr as u64 };
         let sec = self.frame_section(eh, align);
@@ -1076,9 +1131,7 @@ impl Assembler {
             offset: u64,
         }
         let mut cies: Vec<Cie> = Vec::new();
-        let fdes = self.dwarf.cfi.fdes.clone();
-        let count = fdes.len();
-        for (n, fde) in fdes.iter().enumerate() {
+        for (n, fde) in fdes.enumerate() {
             let insns = self.gnu_insns(fde, cfi);
             let ra = fde.ra_column.unwrap_or(cfi.ra_column);
             let (per, lsda) = if eh {
@@ -1126,6 +1179,9 @@ impl Assembler {
             };
 
             // The FDE.
+            if eh && self.dwarf.cfi.compact {
+                offsets.push((base, b.len()));
+            }
             let len_at = b.bytes.len();
             b.int(0, 4);
             let after_len = b.len();
@@ -1173,6 +1229,7 @@ impl Assembler {
             b.patch(len_at, len, 4);
         }
         self.push_blob(sec, b, Span::DUMMY);
+        offsets
     }
 
     /// What two personality pointers are compared by when GNU as decides

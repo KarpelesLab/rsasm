@@ -241,3 +241,106 @@ fn cfi_rejects_bad_encodings_labels_offsets_and_sections() {
         assert!(e.contains(reason), "{src}\n{e}");
     }
 }
+
+#[cfg(feature = "mips")]
+fn compact_example(arch: &str, title: &str) -> Assembler {
+    let src = include_str!("../tools/dwarf-diff/compact.txt")
+        .split("=== ")
+        .filter_map(|s| s.split_once('\n'))
+        .find(|(s, _)| s.starts_with(title))
+        .unwrap()
+        .1;
+    assemble_with(arch, src, false)
+}
+
+#[cfg(feature = "mips")]
+#[test]
+fn mips_compact_entries_distinguish_inline_extended_and_dwarf_forms() {
+    for arch in ["mips", "mipsel", "mips64", "mips64el"] {
+        let asm = compact_example(arch, "inline program");
+        let entries = section(&asm, ".eh_frame_entry");
+        assert_eq!(entries.len(), 24);
+        let word = |i| {
+            let b = entries[i..i + 4].try_into().unwrap();
+            if arch.ends_with("el") {
+                u32::from_le_bytes(b)
+            } else {
+                u32::from_be_bytes(b)
+            }
+        };
+        // The first low bit selects an out-of-line reference. The second
+        // one selects .eh_frame rather than .gnu_extab.
+        assert_eq!(word(0), 0);
+        assert_eq!(&entries[4..8], &[1, 1, 2, 0x5c]);
+        assert_eq!((word(8), word(12)), (5, 0));
+        assert_eq!((word(16), word(20)), (9, 21));
+        assert_eq!(
+            relocs_in(&asm, ".eh_frame_entry"),
+            [(0, 248), (8, 248), (12, 248), (16, 248), (20, 248)]
+        );
+        assert_eq!(section(&asm, ".gnu_extab"), [3, 1, 2, 3, 4, 5, 0x5f, 0x5c]);
+        assert_eq!(relocs_in(&asm, ".eh_frame"), [(28, 248)]);
+    }
+}
+
+#[cfg(feature = "mips")]
+#[test]
+fn mips_compact_lsda_follows_the_padded_program() {
+    let asm = compact_example("mips", "inline LSDA");
+    assert_eq!(
+        section(&asm, ".gnu_extab"),
+        [
+            1, 1, 0x5f, 0x5c, 7, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0x5f, 0x5c, 9
+        ]
+    );
+    assert_eq!(relocs_in(&asm, ".gnu_extab"), [(9, 248)]);
+    assert_eq!(
+        section(&asm, ".eh_frame_entry"),
+        unhex("00000001000000000000000500000008")
+    );
+
+    let asm = compact_example("mips", "compact frame with");
+    assert_eq!(section(&asm, ".eh_frame_entry"), unhex("00000000015c5c5c"));
+    assert_eq!(
+        section(&asm, ".debug_frame"),
+        unhex("00000010ffffffff0100017c1f0d1d0e1000000000000010000000000000000000000008449f0200")
+    );
+}
+
+#[cfg(feature = "mips")]
+#[test]
+fn compact_directives_check_the_selected_format_and_frame() {
+    for (src, want) in [
+        (
+            ".cfi_startproc\n.cfi_fde_data 1\n.cfi_endproc",
+            "requires MIPS",
+        ),
+        (
+            ".cfi_sections .eh_frame_entry\n.cfi_inline_lsda",
+            "completed frame",
+        ),
+        (
+            ".cfi_sections .eh_frame_entry\n.cfi_startproc\n.cfi_endproc\n.cfi_inline_lsda",
+            "preceding",
+        ),
+        (
+            ".cfi_sections .eh_frame_entry\n.cfi_startproc\n.cfi_fde_data 256\n.cfi_endproc",
+            "fit in a byte",
+        ),
+        (
+            ".cfi_sections .eh_frame_entry\n.cfi_startproc\n.cfi_personality_id 4\n.cfi_endproc",
+            "personality id",
+        ),
+        (
+            ".cfi_sections .eh_frame_entry\n.cfi_startproc\n.cfi_personality 0x9b,s\n.cfi_endproc",
+            "encoding",
+        ),
+        (
+            ".cfi_startproc\n.cfi_sections .eh_frame_entry\n.cfi_endproc",
+            "change compact",
+        ),
+    ] {
+        let msg = errors_for("mips", &format!("{src}\n"));
+        assert!(msg.contains(want), "{src}\n{msg}");
+    }
+}

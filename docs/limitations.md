@@ -22,8 +22,7 @@ and the relevant format guide before using compiler-generated input.
 
 - x86 support for SGX, VMX, SVM, MPX and VIA PadLock is incomplete.
 - DWARF lacks 64-bit section offsets, compressed debug sections,
-  the compact MIPS exception table directives `.cfi_inline_lsda` and
-  `.cfi_fde_data`, and `.debug_macro` and `.debug_names` generation.
+  and `.debug_macro` and `.debug_names` generation.
 - ARM defaults to unified syntax. [`.syntax divided`](classic-variants.md#armv1-through-armv4t)
   enables Thumb-1 shorthand but still accepts some unified suffixes.
   `-mimplicit-it=never` and `=thumb` can warn about a conditional ARM

@@ -2364,10 +2364,12 @@ impl Assembler {
                                         r.addend = 0;
                                     }
                                 } else if r.addend != 0
-                                    && arch.local_value_in_field(r.kind)
-                                    && r.symbol.is_some_and(|s| {
-                                        self.symbols.get(s).ty == crate::symbol::SymType::Section
-                                    })
+                                    && (self.compact_frame_addend(&kind)
+                                        || (arch.local_value_in_field(r.kind)
+                                            && r.symbol.is_some_and(|s| {
+                                                self.symbols.get(s).ty
+                                                    == crate::symbol::SymType::Section
+                                            })))
                                 {
                                     let endian = arch.endian();
                                     if let FragKind::Bytes { variants, chosen } =

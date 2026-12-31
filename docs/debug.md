@@ -113,3 +113,33 @@ the frame table itself.
 - On AArch64, `.cfi_b_key_frame` and `.cfi_mte_tagged_frame` mark the
   common information entry with `B` and `G`. Use
   `.cfi_negate_ra_state_with_pc` for a return address signed with the PC.
+
+### MIPS compact exception tables
+
+Select `.cfi_sections .eh_frame_entry` before the first procedure to emit
+GNU MIPS compact unwind records in ELF. Add `, .debug_frame` for a normal
+DWARF frame table as well.
+
+```asm
+        .cfi_sections .eh_frame_entry
+        .text
+f:
+        .cfi_startproc
+        .cfi_fde_data
+        nop
+        .cfi_endproc
+```
+
+`.cfi_fde_data` takes a comma-separated list of compact unwind opcode
+bytes. An empty list describes a procedure that requires no unwind steps.
+Up to three bytes fit directly in the index when there is no personality
+pointer or language-specific data area (LSDA). Longer programs go into
+`.gnu_extab`. The standard personality indices for extended programs
+are 1, 2 and 3, selected with `.cfi_personality_id`.
+
+To place an LSDA immediately after the program, declare `.cfi_lsda` in
+the procedure and write `.cfi_inline_lsda` after `.cfi_endproc`, followed
+by the LSDA label and data. An optional alignment exponent works like
+`.p2align`. Switch back to the code section after the data. Procedures
+without `.cfi_fde_data` or with a separate LSDA get a reference to a
+conventional `.eh_frame` entry.

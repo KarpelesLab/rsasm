@@ -1,0 +1,74 @@
+# GNU MIPS compact EH. LLVM's integrated assembler has no matching directives.
+=== inline program, extended program and fallback FDE
+        .cfi_sections .eh_frame_entry
+        .text
+f:
+        .cfi_startproc
+        .cfi_fde_data 1,2
+        nop
+        .cfi_endproc
+g:
+        .cfi_startproc
+        .cfi_personality_id 3
+        .cfi_fde_data 1,2,3,4,5
+        nop
+        .cfi_endproc
+h:
+        .cfi_startproc
+        nop
+        .cfi_endproc
+=== inline LSDA alignment and named personality
+        .cfi_sections .eh_frame_entry
+        .text
+f:
+        .cfi_startproc
+        .cfi_lsda 0x1b,table1
+        .cfi_fde_data 1
+        nop
+        .cfi_endproc
+        .cfi_inline_lsda 2
+table1:
+        .byte 7
+        .text
+g:
+        .cfi_startproc
+        .cfi_lsda 0x1b,table2
+        .cfi_personality 0x1b,handler
+        .cfi_fde_data 2
+        nop
+        .cfi_endproc
+        .cfi_inline_lsda 3
+table2:
+        .byte 9
+=== compact frame with separate debug frame
+        .cfi_sections .eh_frame_entry, .debug_frame
+        .text
+f:
+        .cfi_startproc
+        .cfi_fde_data
+        .cfi_def_cfa_offset 16
+        nop
+        .cfi_offset 31,-8
+        nop
+        .cfi_endproc
+=== unwind sections follow function sections
+        .cfi_sections .eh_frame_entry
+        .section .text.foo,"ax"
+foo:
+        .cfi_startproc
+        .cfi_fde_data 1,2,3,4
+        nop
+        .cfi_endproc
+=== a non-inline LSDA uses a fallback FDE
+        .cfi_sections .eh_frame_entry
+        .text
+f:
+        .cfi_startproc
+        .cfi_lsda 0x1b,table
+        .cfi_fde_data 1,2,3
+        nop
+        .cfi_endproc
+        .section .gcc_except_table,"a"
+        .p2align 2
+table:
+        .long 42
