@@ -137,6 +137,33 @@ pub fn number(isa: Isa, bfd: Bfd) -> Option<u32> {
     })
 }
 
+// A .cpu directive can switch ELF relocation tables *after* an instruction.
+// Carry both numbers until the object's final ISA is known. The marker
+// separates instruction fields from ordinary data directives, whose widths
+// can be recovered directly. Missing counterparts become the core's usual
+// "no relocation exists" error if the operand still needs a relocation.
+const INSN: u32 = 1 << 16;
+
+pub fn instruction(isa: Isa, bfd: Bfd) -> Option<u32> {
+    number(isa, bfd)?;
+    Some(
+        INSN | (number(Isa::Msp430X, bfd).unwrap_or(0) << 8)
+            | number(Isa::Msp430, bfd).unwrap_or(0),
+    )
+}
+
+pub fn resolve(isa: Isa, reloc: u32) -> u32 {
+    if reloc & INSN != 0 {
+        let shift = if isa.is_430x() { 8 } else { 0 };
+        return (reloc >> shift) & 0xff;
+    }
+    match reloc {
+        3 | 9 => number(isa, Bfd::Data8).unwrap(),
+        2 | 5 => number(isa, Bfd::Data16).unwrap(),
+        _ => reloc,
+    }
+}
+
 /// The relocation for a `size`-byte data directive.
 ///
 /// PC-relative data has none: GNU as writes `.word sym - .` in a code

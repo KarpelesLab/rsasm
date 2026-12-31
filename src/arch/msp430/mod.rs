@@ -20,8 +20,8 @@
 //! | `msp430x` | `-mcpu=430x` | adds the 20-bit MSP430X set | 45 (`MSP430X`) |
 //! | `msp430xv2` | `-mcpu=430xv2`, and GNU as's default | as `msp430x`, refusing what the CPUXV2 cores cannot do | 45 |
 //!
-//! GNU as picks the ISA from `-mmcu` too, by looking the device up in a table;
-//! the three names above are the three answers it can come to.
+//! `-mmcu=` and `.arch` pick one of these cores using the TI device
+//! table. `-mcpu=` and `.cpu` name the core directly.
 //!
 //! # Objects
 //!
@@ -77,18 +77,21 @@
 //! # Not implemented
 //!
 //! The interrupt-state `NOP` warnings and insertion (`-mn`, `-my`), the silicon
-//! errata options, `-mQ` assembly-time relaxation, and the `.profiler`,
-//! `.refsym` and `.cpu` directives.
+//! errata options, `-mQ` assembly-time relaxation and `.profiler`.
 
 pub(crate) mod encode;
 pub(crate) mod insn;
+mod mcu;
 pub(crate) mod operand;
 pub(crate) mod option;
 pub(crate) mod reg;
 pub(crate) mod reloc;
 
+use std::cell::Cell;
+
 use crate::arch::{
-    ArchState, Architecture, AsmCtx, CommentSyntax, Endian, InsnRequest, SameSectionRef, Syntax,
+    ArchState, Architecture, AsmCtx, CommentSyntax, CpuOption, Endian, InsnRequest, Request,
+    SameSectionRef, Syntax,
 };
 use crate::cursor::Cursor;
 use crate::lexer::Punct;
@@ -103,11 +106,14 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
         "msp430xv2" => Isa::Msp430Xv2,
         _ => return None,
     };
-    Some(Box::new(Msp430 { isa }))
+    Some(Box::new(Msp430 {
+        isa: Cell::new(isa),
+    }))
 }
 
 /// The instruction set, as GNU as's `-mcpu` selects it.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[non_exhaustive]
 pub enum Isa {
     /// The original MSP430.
     Msp430,
@@ -120,6 +126,19 @@ pub enum Isa {
 }
 
 impl Isa {
+    fn cpu(name: &str) -> Option<Self> {
+        match name {
+            "430" | "msp430" => Some(Self::Msp430),
+            "430x" | "msp430x" => Some(Self::Msp430X),
+            "430xv2" | "msp430xv2" => Some(Self::Msp430Xv2),
+            _ => None,
+        }
+    }
+
+    fn device(name: &str) -> Option<Self> {
+        Self::cpu(name).or_else(|| mcu::cpu(name))
+    }
+
     pub fn is_430x(self) -> bool {
         self != Isa::Msp430
     }
@@ -144,12 +163,15 @@ const LABEL_IN_CODE: u8 = 1;
 /// The MSP430 backend. The three ISAs share one encoder, which checks what
 /// each allows.
 pub struct Msp430 {
-    isa: Isa,
+    // This assembler owns the backend. The final ISA chooses the ELF
+    // relocation table, including for earlier fixups and DWARF records.
+    // The relocation hooks do not receive per-instruction ArchState.
+    isa: Cell<Isa>,
 }
 
 impl Architecture for Msp430 {
     fn name(&self) -> &'static str {
-        match self.isa {
+        match self.isa.get() {
             Isa::Msp430 => "msp430",
             Isa::Msp430X => "msp430x",
             Isa::Msp430Xv2 => "msp430xv2",
@@ -196,20 +218,52 @@ impl Architecture for Msp430 {
         // The BFD machine, which GNU as sets from the ISA alone:
         // `E_MSP430_MACH_MSP430x11` for the 430 and `E_MSP430_MACH_MSP430X`
         // for both 430X variants.
-        if self.isa.is_430x() { 45 } else { 11 }
+        if self.isa.get().is_430x() { 45 } else { 11 }
+    }
+
+    fn selects_cpu(&self, _state: &mut ArchState, name: &str, cpu: bool) -> Result<bool, String> {
+        let selected = if cpu {
+            Isa::cpu(name)
+        } else {
+            Isa::device(name)
+        };
+        match selected {
+            Some(isa) => {
+                self.isa.set(isa);
+                Ok(true)
+            }
+            None if cpu => Err(format!("unknown MSP430 CPU `{name}`")),
+            None => Ok(false),
+        }
+    }
+
+    fn select_option(
+        &self,
+        state: &mut ArchState,
+        opt: CpuOption,
+        name: &str,
+    ) -> Result<(), String> {
+        if opt == CpuOption::Fpu {
+            return Err("MSP430 has no `-mfpu=` option".into());
+        }
+        if self.selects_cpu(state, &name.to_ascii_lowercase(), opt == CpuOption::Cpu)? {
+            Ok(())
+        } else {
+            Err(format!("unknown MSP430 device `{name}`"))
+        }
     }
 
     fn select_flag(&self, state: &mut ArchState, flag: crate::arch::TargetFlag) -> bool {
         let crate::arch::TargetFlag::Msp430(flag) = flag else {
             return false;
         };
-        flag.apply(state);
+        flag.apply(state, self);
         true
     }
 
     fn elf_attributes(&self, state: &ArchState) -> Vec<crate::arch::AttrSection> {
         use crate::arch::{AttrBody, AttrSection, AttrValue::Int, AttrVendor};
-        let isa = if self.isa.is_430x() { 2 } else { 1 };
+        let isa = if self.isa.get().is_430x() { 2 } else { 1 };
         let model = if state.features & option::LARGE != 0 {
             2
         } else {
@@ -283,11 +337,15 @@ impl Architecture for Msp430 {
     }
 
     fn data_reloc(&self, size: u8, pcrel: bool) -> Option<u32> {
-        reloc::data(self.isa, size, pcrel)
+        reloc::data(self.isa.get(), size, pcrel)
+    }
+
+    fn reloc_at(&self, reloc: u32, _offset: u64) -> u32 {
+        reloc::resolve(self.isa.get(), reloc)
     }
 
     fn difference_relocs(&self, kind: &FixupKind) -> Option<(u32, u32)> {
-        reloc::difference(self.isa, kind.size)
+        reloc::difference(self.isa.get(), kind.size)
     }
 
     fn difference_subtrahend_first(&self) -> bool {
@@ -301,7 +359,9 @@ impl Architecture for Msp430 {
     /// exception: GNU as's test for its own labels (`S_IS_GAS_LOCAL`) looks
     /// for a name ending in `\001` or `\002`, and theirs end in a digit.
     fn defers_difference(&self, kind: &FixupKind, symbols_in: &SectionFlags, _moves: bool) -> bool {
-        symbols_in.exec && Some(kind.reloc) == reloc::data(self.isa, kind.size, false)
+        symbols_in.exec
+            && Some(reloc::resolve(self.isa.get(), kind.reloc))
+                == reloc::data(self.isa.get(), kind.size, false)
     }
 
     /// A number as the target of a jump or a symbolic operand is an address,
@@ -319,7 +379,7 @@ impl Architecture for Msp430 {
         symbols_in: &SectionFlags,
         _moves: bool,
     ) -> Option<(u32, u32)> {
-        symbols_in.exec.then(|| reloc::uleb128(self.isa))
+        symbols_in.exec.then(|| reloc::uleb128(self.isa.get()))
     }
 
     /// Every PC-relative fixup is left to the linker
@@ -389,13 +449,22 @@ impl Architecture for Msp430 {
         insn::is_mnemonic(name)
     }
 
-    /// `.mspabi_attribute` and `.gnu_attribute`, which GCC writes into its
-    /// output. GNU as only checks them against the options it was run with,
-    /// and writes its own attributes whatever they say; so does rsasm.
+    /// MSP430 directives include the build attributes that GCC writes into
+    /// its output. The assembler checks them against its selected options.
     fn directive(&self, cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -> bool {
         match name {
-            ".mspabi_attribute" => attribute(cx, cur, self.isa, false),
-            ".gnu_attribute" => attribute(cx, cur, self.isa, true),
+            ".refsym" => {
+                let tok = cur.advance();
+                match tok.ident() {
+                    Some(sym) if cx.name(sym).len() > 1023 => {
+                        cx.error(tok.span, "`.refsym` names must fit in 1023 bytes");
+                    }
+                    Some(sym) => cx.requests.push(Request::Reference(sym)),
+                    None => cx.error(tok.span, "`.refsym` expects a symbol name"),
+                }
+            }
+            ".mspabi_attribute" => attribute(cx, cur, self.isa.get(), false),
+            ".gnu_attribute" => attribute(cx, cur, self.isa.get(), true),
             _ => return false,
         }
         true
@@ -403,7 +472,7 @@ impl Architecture for Msp430 {
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
         let mnemonic = cx.name(req.mnemonic).to_ascii_lowercase();
-        insn::assemble(cx, req, &mnemonic, self.isa)
+        insn::assemble(cx, req, &mnemonic, self.isa.get())
     }
 }
 

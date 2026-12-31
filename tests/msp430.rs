@@ -97,6 +97,101 @@ fn msp430_rejects_conflicting_attributes_and_bad_flags() {
     errors_for("msp430", ".gnu_attribute 0, 2\n");
 }
 
+#[test]
+fn cpu_selects_instructions_and_the_final_object_relocation_table() {
+    let src = ".word first\n.byte byte\n.byte 0\nstart: jmp end\n.cpu 430x\n\
+        movx #field,r4\n.word second\nend: nop\n.word end-start\n";
+    let asm = assemble_for("msp430", src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        "00 00 00 00 00 3c 40 18 34 40 00 00 00 00 03 43 00 00"
+    );
+    assert_eq!(section(&asm, ".MSP430.attributes")[18], 2);
+    let elf = rsasm::output::elf::build(&asm).unwrap();
+    assert_eq!(elf[36], 45);
+    assert_eq!(
+        asm.relocs.iter().map(|r| r.kind).collect::<Vec<_>>(),
+        [2, 3, 19, 8, 2, 21, 2]
+    );
+    let src =
+        ".cpu 430X\n.word first\n.byte byte\n.byte 0\njmp destination\n.cpu 430\n.word second\n";
+    assert_eq!(
+        relocs("msp430x", src),
+        rows(&[
+            (0, 5, "first", 0),
+            (2, 9, "byte", 0),
+            (4, 2, "destination", 0),
+            (6, 5, "second", 0)
+        ])
+    );
+    // A 20-bit relocation has no representation in a 430 object's table.
+    errors_for("msp430x", "movx #ext,r5\n.cpu msp430\n");
+    errors_for("msp430", "mov sym,r4\n.cpu 430x\n");
+    errors_for("msp430", ".cpu 430xv2\nmov @pc,r5\n");
+    errors_for("msp430x", ".cpu 431\n");
+}
+
+#[test]
+fn mcu_selects_the_core_without_losing_the_memory_model() {
+    use rsasm::arch::{CpuOption, Msp430Cpu};
+    for (device, core) in [
+        ("MSP430G2553", Msp430Cpu::Msp430),
+        ("msp430f2618", Msp430Cpu::Msp430X),
+        ("cc430f5137", Msp430Cpu::Msp430Xv2),
+        ("msp430fr60471", Msp430Cpu::Msp430Xv2),
+    ] {
+        assert_eq!(
+            Msp430Flag::parse(&format!("-mmcu={device}")),
+            Ok(Some(Msp430Flag::Mcu(core)))
+        );
+        let asm = with_options("msp430", &["-ml"], &format!(".arch {device}\n.word ext\n"));
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(section(&asm, ".MSP430.attributes")[20], 2);
+        assert_eq!(asm.relocs[0].kind, if core.is_430x() { 2 } else { 5 });
+    }
+    assert!(Msp430Flag::parse("-mmcu=msp430xyz").is_err());
+    let options = Options::new().with_cpu_option(CpuOption::Cpu, "MSP430X");
+    let mut asm = Assembler::new(rsasm::arch::lookup("msp430").unwrap(), options);
+    asm.assemble_str("test.s", "movx #ext,r5\n");
+    assert!(asm.finish());
+    assert_eq!(asm.relocs[0].kind, 8);
+    errors_for("msp430x", ".arch msp430g2553\nmovx #1,r4\n");
+    errors_for("msp430x", ".arch msp430fr5994\nmov @pc,r5\n");
+}
+
+#[test]
+fn refsym_preserves_an_undefined_reference_without_a_relocation() {
+    let src = ".refsym archive_member\n.refsym archive_member\n.refsym local\nlocal: nop\n";
+    let asm = assemble_for("msp430", src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert!(asm.relocs.is_empty());
+    assert_eq!(hex(&section(&asm, ".text")), "03 43");
+    let refs = asm
+        .symbols
+        .iter()
+        .filter(|(_, s)| s.used && !s.is_defined())
+        .map(|(_, s)| asm.interner.get(s.name))
+        .collect::<Vec<_>>();
+    assert_eq!(refs, ["archive_member"]);
+    for src in [".refsym\n", ".refsym 12\n", ".refsym name + 1\n"] {
+        errors_for("msp430", src);
+    }
+    errors_for("msp430", &format!(".refsym {}\n", "x".repeat(1024)));
+}
+
 /// Checks a whole table, reporting every mismatch rather than the first.
 #[track_caller]
 fn check(arch: &str, cases: &[(&str, &str)]) {

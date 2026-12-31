@@ -43,7 +43,7 @@ pub(crate) mod motorola;
 #[cfg(feature = "msp430")]
 pub(crate) mod msp430;
 #[cfg(feature = "msp430")]
-pub use msp430::option::Msp430Flag;
+pub use msp430::{Isa as Msp430Cpu, option::Msp430Flag};
 #[cfg(feature = "powerpc")]
 pub(crate) mod powerpc;
 #[cfg(feature = "riscv")]
@@ -276,6 +276,9 @@ pub enum Request {
     /// Raises the section's alignment to at least this many bytes, without
     /// padding anything: GNU as's `record_alignment`.
     RecordAlign(u64),
+    /// Mention a symbol without emitting a relocation, as MSP430 `.refsym`
+    /// requests for an archive member the linker should pull in.
+    Reference(Name),
     /// Mark an instruction set that needs a section attribute in ELF.
     ElfProcessorFlags(u64),
     /// Save or restore the selected processor within the active backend.

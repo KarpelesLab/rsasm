@@ -177,6 +177,10 @@ impl Assembler {
                         ));
                     }
                 }
+                Request::Reference(name) => {
+                    let id = self.symbols.intern(name, span);
+                    self.symbols.get_mut(id).used = true;
+                }
                 Request::PushCpu(limit) => {
                     if self.cpu_stack.len() == limit {
                         self.diags.error(span, "`.machine` stack overflow");

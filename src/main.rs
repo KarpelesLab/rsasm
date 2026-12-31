@@ -44,6 +44,7 @@ options:
                      RISC-V: enable (default) or disable linker relaxation
   -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
                      addresses (default). -fPIC is also accepted
+  -mmcu=<device>     MSP430: select the processor by TI device name
   -ml                MSP430: large code and data models (default small)
   -mdata-region=<r>  MSP430: lower (default), upper, either or none
   -I <dir>           add <dir> to the .include search path

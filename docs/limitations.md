@@ -31,7 +31,7 @@ and the relevant format guide before using compiler-generated input.
   warns
 - MSP430: the interrupt-state `NOP`
   warnings and insertion, the silicon errata options, assembly-time
-  relaxation (`-mQ`), and `.profiler`, `.refsym` and `.cpu`
+  relaxation (`-mQ`) and `.profiler`
 
 ## RISC-V, TLS and MIPS
 

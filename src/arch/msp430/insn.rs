@@ -303,7 +303,7 @@ impl Ctx<'_, '_> {
     }
 
     fn reloc(&mut self, bfd: Bfd) -> Option<u32> {
-        match reloc::number(self.isa, bfd) {
+        match reloc::instruction(self.isa, bfd) {
             Some(n) => Some(n),
             None => {
                 self.cx.error(
