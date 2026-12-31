@@ -301,3 +301,18 @@ vldr VPR,[r3,#4]
 vstr p0,[r0],#8
 vstr FPCXT_NS,[sp,#-4]!
 vldr fpcxt_s,[sp],#4
+=== Divided Thumb syntax on a Thumb-2 CPU
+.syntax divided
+mov r0,#8
+add r0,r1,#4
+mov r0,r1
+stmia r0,{r1,r2}
+ldmia r0!,{r0,r1}
+nop
+it eq
+nop
+rsbs r1,r2,#0
+.syntax unified
+rsbs r1,r2,#0
+mov r0,r1
+nop

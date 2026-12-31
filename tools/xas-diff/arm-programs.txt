@@ -110,3 +110,13 @@ vstr.16 s31,[r0,#510]
 vldr.16 s0,=0x3c00
 vldr.f16 s1,=0x3f800000
 .ltorg
+=== Divided ARM conditions before suffixes
+.syntax divided
+addeqs r0,r1,#1
+ldreqb r0,[r1]
+streqh r0,[r1]
+ldmeqia r0!,{r1,r2}
+movnes r0,r1
+cmpeqs r1,#5
+.syntax unified
+addseq r0,r1,1

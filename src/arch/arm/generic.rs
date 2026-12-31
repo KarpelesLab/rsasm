@@ -164,6 +164,13 @@ pub fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>, at: u16) -> Option<Vec<Vari
                 return None;
             }
         }
+        "nop" if thumb && cx.state.private & super::DIVIDED != 0 && has_nop(cx, true) => {
+            if !ins.ops.is_empty() {
+                cx.error(ins.span, "Thumb NOP hints require unified syntax");
+                return None;
+            }
+            return Some(vec![Variant::new(0x46c0u16.to_le_bytes().to_vec())]);
+        }
         "nop" if thumb && !ins.ops.is_empty() && has_nop(cx, true) => {
             return thumb_hint(cx, ins);
         }

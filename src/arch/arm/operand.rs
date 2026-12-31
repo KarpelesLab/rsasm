@@ -7,7 +7,7 @@
 //! parsing the operand list as a whole with a little lookahead, rather than
 //! splitting on commas first the way the x86 backend can.
 //!
-//! ARM uses `@` for line comments. The immediate prefix `#` is optional.
+//! ARM uses `@` for line comments. Unified syntax allows bare immediates.
 
 use super::reg::{self, Reg};
 use crate::arch::AsmCtx;
@@ -327,6 +327,7 @@ impl Parser<'_, '_> {
             return Some(out);
         }
         loop {
+            let hash = cur.check_punct(Punct::Hash);
             let op = if out.len() == 1
                 && matches!(
                     stem,
@@ -349,6 +350,17 @@ impl Parser<'_, '_> {
             } else {
                 self.parse_one(cur)?
             };
+            if !hash
+                && self.cx.state.private & super::DIVIDED != 0
+                && op.imm().is_some()
+                && super::divided::needs_hash(stem)
+            {
+                self.cx.error(
+                    op.span,
+                    "immediate expression requires a # prefix in divided syntax",
+                );
+                return None;
+            }
             out.push(op);
             // A shift keyword after a comma continues the previous operand
             // rather than starting a new one.
@@ -410,6 +422,17 @@ impl Parser<'_, '_> {
         })
     }
 
+    fn immediate_prefix(&mut self, cur: &mut Cursor<'_>) -> Option<()> {
+        if cur.eat_punct(Punct::Hash).is_none() && self.cx.state.private & super::DIVIDED != 0 {
+            self.cx.error(
+                cur.peek().span,
+                "immediate expression requires a # prefix in divided syntax",
+            );
+            return None;
+        }
+        Some(())
+    }
+
     /// The shift keyword `n` tokens ahead, if there is one.
     fn peek_shift(&self, cur: &Cursor<'_>, n: usize) -> Option<Shift> {
         match cur.nth(n).kind {
@@ -438,7 +461,7 @@ impl Parser<'_, '_> {
         } else if let Some(r) = self.eat_register(cur) {
             ShiftAmt::Reg(r)
         } else {
-            cur.eat_punct(Punct::Hash);
+            self.immediate_prefix(cur)?;
             let e = self.cx.expr_parser().parse(cur)?;
             let Some(v) = self.cx.constant(e) else {
                 self.cx
@@ -926,7 +949,7 @@ impl Parser<'_, '_> {
                 cur.advance();
                 shift = s;
                 if s != Shift::Rrx {
-                    cur.eat_punct(Punct::Hash);
+                    self.immediate_prefix(cur)?;
                     let e = self.cx.expr_parser().parse(cur)?;
                     let Some(v) = self.cx.constant(e) else {
                         self.cx
@@ -958,7 +981,7 @@ impl Parser<'_, '_> {
         // Not a register after all; re-read the whole thing as an expression
         // so that `[r0, -4]` keeps its sign.
         cur.set_pos(save);
-        cur.eat_punct(Punct::Hash);
+        self.immediate_prefix(cur)?;
         let e = self.cx.expr_parser().parse(cur)?;
         let Some(v) = self.cx.constant(e) else {
             self.cx

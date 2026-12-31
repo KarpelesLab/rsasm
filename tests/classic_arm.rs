@@ -126,3 +126,69 @@ fn thumb1_divided_spelling_and_unified_switch() {
     errors_for("thumbv4t", ".syntax divided\n.syntax unified\nmov r0,#7");
     errors_for("thumbv4t", ".syntax bogus\nmovs r0,#7");
 }
+
+#[test]
+fn divided_arm_conditions_precede_suffixes() {
+    let src = ".syntax divided
+        addeqs r0,r1,#1
+        ldreqb r0,[r1]
+        streqh r0,[r1]
+        ldmeqia r0!,{r1,r2}
+        movnes r0,r1
+        cmpeqs r1,#5
+        .syntax unified
+        addseq r0,r1,1";
+    assert_eq!(
+        hex(&text_for("arm", src)),
+        "01 00 91 02 00 00 d1 05 b0 00 c1 01 06 00 b0 08 01 00 b0 11 05 00 51 03 01 00 91 02"
+    );
+    for insn in [
+        "addseq r0,r1,#1",
+        "ldrbeq r0,[r1]",
+        "ldmiaeq r0!,{r1,r2}",
+        "mov r0,42",
+        "ldr r0,[r1,4]",
+        "mov r0,r1,lsr 2",
+        "b.w .",
+    ] {
+        errors_for("arm", &format!(".syntax divided\n{insn}"));
+    }
+}
+
+#[test]
+fn divided_thumb_keeps_the_original_grammar_on_thumb2() {
+    let src = ".syntax divided
+        mov r0,#8
+        add r0,r1,#4
+        mov r0,r1
+        stmia r0,{r1,r2}
+        ldmia r0!,{r0,r1}
+        nop
+        it eq
+        nop
+        rsbs r1,r2,#0
+        .syntax unified
+        rsbs r1,r2,#0
+        mov r0,r1
+        nop";
+    assert_eq!(
+        hex(&text_for("thumb", src)),
+        "08 20 08 1d 08 1c 06 c0 03 c8 c0 46 08 bf c0 46 d2 f1 00 01 51 42 08 46 00 bf"
+    );
+    for insn in [
+        "mov r1,8",
+        "mov.w r0,#7",
+        "adds r0,r1,#1",
+        "ands r0,r1",
+        "mov r8,#7",
+        "ldr r8,=7",
+        "ldr r1,[r2,#128]",
+        "add r0,r1,r2,lsl #2",
+        "stmdb r1!,{r2,r3}",
+        "teq r1,r2",
+        "it eq\nmoveq r0,r1",
+        "nop {3}",
+    ] {
+        errors_for("thumb", &format!(".syntax divided\n{insn}"));
+    }
+}

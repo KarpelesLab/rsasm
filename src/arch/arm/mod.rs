@@ -136,6 +136,7 @@ pub(crate) mod attrs;
 pub(crate) mod cpu;
 #[doc(hidden)]
 pub mod cpu_data;
+mod divided;
 pub(crate) mod ehabi;
 pub mod encode;
 pub(crate) mod generic;
@@ -939,6 +940,16 @@ impl Architecture for Arm {
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
         let mut text = cx.name(req.mnemonic).to_ascii_lowercase();
+        let divided = cx.state.private & DIVIDED != 0;
+        if divided
+            && text
+                .split('.')
+                .skip(1)
+                .any(|part| matches!(part, "n" | "w"))
+        {
+            cx.error(req.mnemonic_span, "width suffixes require unified syntax");
+            return None;
+        }
         let mut lane = false;
         if cx.state.bits == THUMB_BITS {
             let predicated = mve::consume_predicate(cx, req, &mut text)?;
@@ -963,14 +974,13 @@ impl Architecture for Arm {
                 }
             }
         }
-        let divided = cx.state.bits == THUMB_BITS && cx.state.private & DIVIDED != 0;
-        let mnemonic = match (divided, text.as_str()) {
-            (true, "ldsb") => "ldrsb",
-            (true, "ldsh") => "ldrsh",
-            _ if lane => text.split('.').next()?,
-            _ => &text,
+        let mnemonic = if lane { text.split('.').next()? } else { &text };
+        let resolved = if divided {
+            divided::resolve(mnemonic)
+        } else {
+            insn::resolve(mnemonic)
         };
-        let Some(r) = insn::resolve(mnemonic) else {
+        let Some(r) = resolved else {
             cx.error(req.mnemonic_span, format!("unknown instruction `{text}`"));
             return None;
         };
@@ -1017,12 +1027,12 @@ impl Architecture for Arm {
             );
             return None;
         }
-        let ins = Insn {
+        let mut ins = Insn {
             in_it: false,
             mnem: r.mnem,
             cond: r.cond,
             cond_written: r.cond_written,
-            set_flags: r.set_flags || divided && thumb::implicit_flags(r.mnem, &ops),
+            set_flags: r.set_flags,
             compare_psr: r.mnem.is_compare() && r.stem.len() == 4,
             width: r.width,
             text: &text,
@@ -1030,6 +1040,9 @@ impl Architecture for Arm {
             span: req.span,
         };
         if cx.state.bits == THUMB_BITS {
+            if divided {
+                divided::thumb_options(cx, &mut ins)?;
+            }
             let mut out = thumb::assemble(cx, &ins)?;
             // A 32-bit Thumb encoding needs Thumb-2 unless the mnemonic has
             // never had a narrow one. Remove illegal alternatives before
@@ -1164,7 +1177,11 @@ fn arm_outside_it(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) {
         thumb::advance_itstate(cx);
         return;
     }
-    if ins.cond_written && ins.cond != AL && !cx.implicit_it.allows_arm() {
+    if ins.cond_written
+        && ins.cond != AL
+        && cx.state.private & DIVIDED == 0
+        && !cx.implicit_it.allows_arm()
+    {
         cx.diags.warning(
             ins.span,
             format!(

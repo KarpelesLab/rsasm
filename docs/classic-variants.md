@@ -73,12 +73,20 @@ These targets start with `softvfp`. The generic `arm` and `thumb` targets
 default to ARMv7VE with NEON and VFPv4. An in-source `.arch` changes the
 core independently of `.fpu`.
 
-Use unified Thumb syntax for flag-setting operations, for example
-`movs r0,#7` and `adds r0,r0,#1`. For old Thumb-1 sources, `.syntax divided`
-enables implicit flag updates on low-register arithmetic, the `ldsb` and
-`ldsh` aliases, and `mov r0,r1` as an add-by-zero on ARMv4T. Switch back
-with `.syntax unified`. A low-register `mov` that preserves
-the flags needs ARMv6. On ARMv4T, `b` and conditional branches stay narrow.
+ARM and Thumb default to unified syntax. Use `.syntax divided` for old
+sources and switch back with `.syntax unified`. In divided syntax give
+arithmetic immediates and address offsets a `#` prefix and omit width
+suffixes. ARM conditions go before flag, transfer size and addressing
+suffixes, as in `addeqs r0,r1,#1`, `ldreqb r0,[r1]` and `ldmeqia r0!,{r1,r2}`.
+
+In divided Thumb syntax, write `add r0,r0,#1` for the narrow flag-setting
+operation that unified syntax spells `adds r0,r0,#1`. A low-register copy
+such as `mov r0,r1` encodes as an add-by-zero even on newer CPUs. Use
+unified syntax on ARMv6 or later to preserve flags on low-register copies.
+Divided Thumb also accepts `ldsb` and `ldsh`, implies writeback on block
+transfers when the base is outside the list, and spells NOP as `mov r8,r8`.
+
+On ARMv4T, `b` and conditional branches stay narrow.
 The displacement ranges are −2048 to 2046 bytes for `b` and −256 to 254
 bytes for a conditional branch. `bl` has a signed 23-bit byte displacement.
 Place a literal pool with `.ltorg` within reach of `ldr r0,=value`.

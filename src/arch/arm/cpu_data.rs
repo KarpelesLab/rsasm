@@ -4021,6 +4021,16 @@ pub const V6_DSP: Set = [0x4000000, 0x0];
 pub const V8: Set = [0x4000, 0x0];
 pub const VIRT: Set = [0x80000000, 0x0];
 
+/// Conditions after the third letter in divided syntax.
+pub static DIVIDED_INFIX: &[&str] = &[
+    "adcs", "adds", "adrl", "ands", "asrs", "bics", "cmns", "cmps", "eors", "ldcl", "ldmda",
+    "ldmdb", "ldmea", "ldmed", "ldmfa", "ldmfd", "ldmia", "ldmib", "ldrb", "ldrbt", "ldrd", "ldrh",
+    "ldrht", "ldrsb", "ldrsbt", "ldrsh", "ldrsht", "ldrt", "ldsb", "ldsh", "lsls", "lsrs", "mlas",
+    "movs", "muls", "mvns", "negs", "orrs", "rors", "rrx", "rrxs", "rsbs", "rscs", "sbcs", "stcl",
+    "stmda", "stmdb", "stmea", "stmed", "stmfa", "stmfd", "stmia", "stmib", "strb", "strbt",
+    "strd", "strh", "strht", "strt", "subs", "swpb", "teqs", "tsts",
+];
+
 // M-profile special registers and their architecture levels.
 pub const V6M: Set = [0x800000, 0x0];
 pub const V7M: Set = [0x400000, 0x0];

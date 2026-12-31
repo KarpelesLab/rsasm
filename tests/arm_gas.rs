@@ -701,6 +701,9 @@ fn the_implicit_it_modes() {
         let (b, e) = implicit_it("arm", mode, "addeq r0, r1, r2\n");
         assert_eq!(b, "02 00 81 00");
         assert!(e.contains("conditional outside an `it` block"), "{e}");
+        let (b, e) = implicit_it("arm", mode, ".syntax divided\naddeq r0, r1, r2\n");
+        assert_eq!(b, "02 00 81 00");
+        assert_eq!(e, "");
     }
     for mode in [ImplicitIt::Arm, ImplicitIt::Always] {
         let (b, e) = implicit_it("arm", mode, "addeq r0, r1, r2\n");

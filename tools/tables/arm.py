@@ -2033,6 +2033,14 @@ def render_cpu(forms):
     for name in ("V1", "V4T", "V5", "V6", "V6K", "V6T2", "V6_DSP", "V8", "VIRT"):
         out.append("pub const %s: Set = %s;\n"
                    % (name, rust_set(feats.of_names(["ARM_EXT_" + name]))))
+    # C3 rows take the legacy ARM condition after the third letter.
+    infix = sorted(set(re.findall(r'^\s*[Tt]?C3w?\s*\(\s*"?([a-z0-9]+)',
+                                  text, re.M)))
+    out.append("\n/// Conditions after the third letter in divided syntax.\n"
+               "pub static DIVIDED_INFIX: &[&str] = &[\n")
+    for name in infix:
+        out.append(f'    "{name}",\n')
+    out.append("];\n")
     out.append("\n// M-profile special registers and their architecture levels.\n")
     for name, bit in (("V6M", "ARM_EXT_V6M"), ("V7M", "ARM_EXT_V7M"),
                       ("V8M", "ARM_EXT2_V8M"), ("V8M_MAIN", "ARM_EXT2_V8M_MAIN"),

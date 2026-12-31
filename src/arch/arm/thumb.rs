@@ -351,6 +351,9 @@ pub fn assemble(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
     }
     set_itstate(cx, it_advance(it));
     let expected = it >> 4;
+    if !ins.cond_written && neutral(ins) {
+        return encode_insn(cx, &inside_it(ins));
+    }
     if !ins.cond_written || expected == AL {
         cx.error(
             ins.span,
@@ -998,11 +1001,12 @@ fn mov(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
                     return Some(narrow(((rm as u16) << 3) | rd as u16));
                 }
             } else {
+                // Divided syntax always spells a low-register copy
+                // as ADD Rd, Rm, #0, including on later processors.
+                if low(rd) && low(rm) && cx.state.private & super::DIVIDED != 0 {
+                    return Some(narrow(0x1c00 | ((rm as u16) << 3) | rd as u16));
+                }
                 if low(rd) && low(rm) && !super::cpu::has(cx.state, super::cpu_data::V6) {
-                    // Low-register MOV in divided syntax is ADD Rd, Rm, #0.
-                    if cx.state.private & super::DIVIDED != 0 {
-                        return Some(narrow(0x1c00 | ((rm as u16) << 3) | rd as u16));
-                    }
                     cx.error(ins.span, "Thumb MOV between low registers needs ARMv6 or later; use MOVS to set flags");
                     return None;
                 }
@@ -2573,8 +2577,9 @@ fn block_transfer(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
         return None;
     };
     no_user_bank(cx, ins, user)?;
-    let writeback = ins.ops[0].writeback;
-    if mode.before == mode.increment {
+    let divided = cx.state.private & super::DIVIDED != 0;
+    let writeback = ins.ops[0].writeback || divided;
+    if mode.before == mode.increment || (divided && mode.before) {
         cx.error(
             ins.span,
             "Thumb has only the increment-after and decrement-before block transfers",
@@ -2591,7 +2596,7 @@ fn block_transfer(cx: &mut AsmCtx<'_>, ins: &Insn<'_>) -> Option<Vec<Variant>> {
     // is implied by the base not being in the list.
     if !mode.before && mode.increment {
         let implied = load && mask & (1 << rn) != 0;
-        if writeback && implied {
+        if writeback && implied && !divided {
             cx.error(
                 ins.ops[0].span,
                 "the base register cannot be in the list of a transfer that writes it back",
