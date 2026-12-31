@@ -176,6 +176,20 @@ impl Assembler {
     /// source asked for, now that layout has settled. Returns whether it added
     /// anything, which means layout has to run again.
     pub(crate) fn emit_dwarf(&mut self) -> bool {
+        if self.options.debug_compression != crate::assembler::DebugCompression::None {
+            if !cfg!(feature = "compression") {
+                self.diags.error(
+                    Span::DUMMY,
+                    "debug compression requires the `compression` feature",
+                );
+                return false;
+            }
+            if self.options.format != crate::output::Format::Elf {
+                self.diags
+                    .error(Span::DUMMY, "debug compression requires ELF output");
+                return false;
+            }
+        }
         if let Some(v) = self.options.dwarf_version
             && !(2..=5).contains(&v)
         {

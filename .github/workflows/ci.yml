@@ -84,10 +84,9 @@ jobs:
       - name: Clippy with no backends
         run: cargo clippy --all-targets --no-default-features -- -D warnings
 
-      # `link` is the only feature with a dependency behind it, so with it off
-      # the crate must have none at all. That is a property of rsasm worth
-      # keeping, and the only way to keep it is to check it.
-      - name: No dependencies without the `link` feature
+      # Only `link` and `compression` require qld. Check both a minimal
+      # build and one with all CPU backends enabled.
+      - name: No dependencies in the core
         run: |
           set -euo pipefail
           deps=$(cargo tree --no-default-features --prefix none | tail -n +2 | sort -u)
@@ -96,16 +95,18 @@ jobs:
             exit 1
           fi
 
-      # Both halves of the pair a library consumer may ask for: everything
-      # rsasm assembles with the linker behind it, which the `test` job covers
-      # as --all-features, and everything it assembles without.
-      - name: Build and test every backend with no linker
+      - name: Build and test every backend without linking or compression
         run: |
           set -euo pipefail
           backends=$(cargo metadata --no-deps --format-version 1 \
-            | jq -r '.packages[0].features | keys[] | select(. != "default" and . != "link")' \
+            | jq -r '.packages[0].features | keys[] | select(. != "default" and . != "link" and . != "compression")' \
             | paste -sd,)
           echo "backends: $backends"
+          deps=$(cargo tree --no-default-features --features "$backends" --prefix none | tail -n +2 | sort -u)
+          if [ -n "$deps" ]; then
+            echo "::error::CPU backends pulled in: $(echo $deps)"
+            exit 1
+          fi
           cargo build --no-default-features --features "$backends"
           cargo test --no-default-features --features "$backends"
 

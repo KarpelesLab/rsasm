@@ -88,6 +88,46 @@ impl ImplicitIt {
     }
 }
 
+/// How ELF debug sections should be compressed. Compression is opt-in and
+/// requires the `compression` feature, enabled in a default build.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
+#[non_exhaustive]
+pub enum DebugCompression {
+    /// Write ordinary, uncompressed sections.
+    #[default]
+    None,
+    /// zlib in an ELF `SHF_COMPRESSED` section.
+    Zlib,
+    /// The legacy GNU `.zdebug_*` format with a zlib stream.
+    ZlibGnu,
+    /// Zstandard in an ELF `SHF_COMPRESSED` section.
+    Zstd,
+}
+
+impl DebugCompression {
+    /// Parse a value of `--compress-debug-sections`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "none" => Self::None,
+            "zlib" | "zlib-gabi" => Self::Zlib,
+            "zlib-gnu" => Self::ZlibGnu,
+            "zstd" => Self::Zstd,
+            _ => return None,
+        })
+    }
+
+    #[cfg(feature = "compression")]
+    pub(crate) fn qld(self) -> qld::args::DebugCompression {
+        use qld::args::DebugCompression as Mode;
+        match self {
+            Self::None => Mode::None,
+            Self::Zlib => Mode::Zlib,
+            Self::ZlibGnu => Mode::ZlibGnu,
+            Self::Zstd => Mode::Zstd,
+        }
+    }
+}
+
 /// How a source file is read and what is made of it.
 ///
 /// Built with [`Options::new`] and the `with_*` methods; the struct is
@@ -122,6 +162,7 @@ pub struct Options {
     pub(crate) dwarf_version: Option<u8>,
     /// Use the DWARF64 initial length and eight-byte section offsets.
     pub(crate) dwarf64: bool,
+    pub(crate) debug_compression: DebugCompression,
     /// Describe the assembly source itself in a line table and a
     /// compilation unit, as `-g` asks GNU as and llvm-mc to.
     pub(crate) debug_source: bool,
@@ -157,6 +198,7 @@ impl Default for Options {
             syntax: None,
             dwarf_version: None,
             dwarf64: false,
+            debug_compression: DebugCompression::None,
             debug_source: false,
             format: crate::output::Format::Elf,
             implicit_it: ImplicitIt::Arm,
@@ -233,6 +275,13 @@ impl Options {
     /// This does not enable source debugging or change `.eh_frame`.
     pub fn with_dwarf64(mut self, yes: bool) -> Options {
         self.dwarf64 = yes;
+        self
+    }
+
+    /// Compress ELF debug sections when the result, including its header,
+    /// is smaller. This applies to source-supplied and generated sections.
+    pub fn with_debug_compression(mut self, mode: DebugCompression) -> Options {
+        self.debug_compression = mode;
         self
     }
 
@@ -322,6 +371,11 @@ impl Options {
     /// Whether to generate DWARF64 instead of the default DWARF32 format.
     pub fn dwarf64(&self) -> bool {
         self.dwarf64
+    }
+
+    /// Compression requested for ELF debug sections.
+    pub fn debug_compression(&self) -> DebugCompression {
+        self.debug_compression
     }
 
     /// Whether the assembly source itself is described in DWARF.

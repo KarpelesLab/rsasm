@@ -1064,3 +1064,120 @@ fn a_symbol_only_a_directive_names_is_written_undefined() {
         assert_eq!(sym(name), None, "{name}");
     }
 }
+
+#[cfg(feature = "compression")]
+#[test]
+fn compressed_debug_sections_keep_original_relocation_offsets() {
+    use qld::debug::compress::Codec;
+    use rsasm::assembler::{Assembler, DebugCompression, Options};
+    let src = concat!(
+        ".text\nf: ret\n",
+        ".section .debug_test,\"\"\n.p2align 5\n.zero 1024\n.long f\n",
+        ".section .debug_tiny,\"\"\n.byte 1, 2, 3\n",
+        ".section .debug_alloc,\"a\"\n.zero 1024\n",
+        ".section .debug_nobits,\"\",@nobits\n.zero 1024\n"
+    );
+    for mode in [
+        DebugCompression::Zlib,
+        DebugCompression::ZlibGnu,
+        DebugCompression::Zstd,
+    ] {
+        let mut asm = Assembler::new(
+            rsasm::arch::lookup("x86-64").unwrap(),
+            Options::new().with_debug_compression(mode),
+        );
+        asm.assemble_str("test.s", src);
+        assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+        let b = output::elf::build(&asm).unwrap();
+        let secs = sections_of(&b);
+        assert!(secs.contains(&(".debug_tiny".into(), 1, 0, 3)));
+        assert!(secs.contains(&(".debug_alloc".into(), 1, 2, 1024)));
+        assert!(secs.contains(&(".debug_nobits".into(), 8, 0, 1024)));
+        let sh = |name: &str| {
+            let index = secs.iter().position(|s| s.0 == name).unwrap();
+            u64at(&b, 0x28) as usize + index * 64
+        };
+        let data = |off| {
+            let start = u64at(&b, off + 24) as usize;
+            &b[start..start + u64at(&b, off + 32) as usize]
+        };
+        let legacy = mode == DebugCompression::ZlibGnu;
+        let name = if legacy {
+            ".zdebug_test"
+        } else {
+            ".debug_test"
+        };
+        let header = sh(name);
+        let bytes = data(header);
+        assert!(bytes.len() < 1024);
+        let zstd = mode == DebugCompression::Zstd;
+        let stream = if legacy {
+            assert_eq!(u64at(&b, header + 8), 0);
+            assert_eq!(u64at(&b, header + 48), 1);
+            assert_eq!(&bytes[..4], b"ZLIB");
+            assert_eq!(&bytes[4..12], &1028u64.to_be_bytes());
+            &bytes[12..]
+        } else {
+            assert_eq!(u64at(&b, header + 8), 0x800);
+            assert_eq!(u64at(&b, header + 48), 8);
+            assert_eq!(u32at(bytes, 0), if zstd { 2 } else { 1 });
+            assert_eq!(u32at(bytes, 4), 0);
+            assert_eq!(u64at(bytes, 8), 1028);
+            assert_eq!(u64at(bytes, 16), 32);
+            &bytes[24..]
+        };
+        let codec = if zstd { Codec::Zstd } else { Codec::Zlib };
+        let mut decoded = vec![0; 1028];
+        codec.decompress_into(stream, &mut decoded).unwrap();
+        assert_eq!(decoded, section(&asm, ".debug_test"));
+        let rela = data(sh(&format!(".rela{name}")));
+        assert_eq!(u64at(rela, 0), 1024);
+    }
+}
+
+#[cfg(feature = "compression")]
+#[test]
+fn compressed_elf32_uses_an_elf32_header_and_preserves_rel_addends() {
+    use rsasm::assembler::{Assembler, DebugCompression, Options};
+    let mut asm = Assembler::new(
+        rsasm::arch::lookup("i386").unwrap(),
+        Options::new().with_debug_compression(DebugCompression::Zlib),
+    );
+    asm.assemble_str(
+        "test.s",
+        ".section .debug_test,\"\"\n.p2align 3\n.zero 512\n.long ext + 12\n",
+    );
+    assert!(asm.finish());
+    let b = output::elf::build(&asm).unwrap();
+    let headers = sections_of32(&b);
+    let i = headers.iter().position(|s| s.0 == ".debug_test").unwrap();
+    let sh = u32at(&b, 0x20) as usize + 40 * i;
+    let start = u32at(&b, sh + 16) as usize;
+    assert_eq!(u32at(&b, sh + 32), 4);
+    let data = &b[start..start + headers[i].3 as usize];
+    assert_eq!(u32at(data, 0), 1);
+    assert_eq!(u32at(data, 4), 516);
+    assert_eq!(u32at(data, 8), 8);
+    let mut decoded = [0u8; 516];
+    qld::debug::compress::Codec::Zlib
+        .decompress_into(&data[12..], &mut decoded)
+        .unwrap();
+    assert_eq!(&decoded[512..], &12u32.to_le_bytes());
+}
+
+#[test]
+fn unavailable_debug_compression_is_diagnosed() {
+    use rsasm::assembler::{Assembler, DebugCompression, Options};
+    let mut options = Options::new().with_debug_compression(DebugCompression::Zstd);
+    if cfg!(feature = "compression") {
+        options = options.with_format(output::Format::Coff);
+    }
+    let mut asm = Assembler::new(rsasm::arch::lookup("x86-64").unwrap(), options);
+    asm.assemble_str("test.s", "nop\n");
+    assert!(!asm.finish());
+    assert!(
+        asm.diags
+            .render(&asm.sm, false)
+            .contains("debug compression requires")
+    );
+}

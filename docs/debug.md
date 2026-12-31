@@ -19,6 +19,28 @@ Combine it with `-g` or `--gdwarf-5` to describe the assembly source itself.
 `-g` normally selects version 2 on GNU targets and selects version 3
 with `--dwarf64`. The corresponding `--dwarf32` switch restores the default.
 
+## ELF debug compression
+
+Use `--compress-debug-sections` for zlib compression of ELF debug sections.
+`--compress-debug-sections=zlib` and `=zlib-gabi` select the same
+`SHF_COMPRESSED` format. Choose `=zstd` for Zstandard, or `=zlib-gnu` for
+older tools that read `.zdebug_*` sections. `--nocompress-debug-sections`
+or `=none` restores the uncompressed default.
+
+The assembler only compresses a section when the result including its
+header is smaller. Relocation offsets still refer to the original bytes.
+Both generated and source-supplied `.debug_*` sections are eligible.
+Allocated sections such as `.eh_frame` and sections without file contents
+stay unchanged. With `--link`, compression runs after relocation.
+
+The default Cargo feature `compression` uses qld's Rust codecs and works
+independently of the `link` feature. Library callers can select
+`assembler::DebugCompression` through `Options::with_debug_compression` on
+either the assembler or linker. `Assembler::section_bytes` always returns
+the uncompressed bytes.
+
+## Target conventions
+
 The two references agree on the formats and disagree on nearly everything
 inside them, so each target follows the one that checks its encodings: GNU as
 for x86, m68k, SuperH, RX, RL78, V850, AVR and MSP430, and llvm-mc for the rest. That

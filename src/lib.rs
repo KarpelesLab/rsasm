@@ -39,7 +39,8 @@
 //!   [`target`](assembler::Assembler::target).
 //! * [`assembler::Options`], built with
 //!   [`Options::new`](assembler::Options::new) and its `with_*` methods, the
-//!   values those take ([`assembler::ImplicitIt`]), and [`output::Format`].
+//!   values those take ([`assembler::ImplicitIt`], [`assembler::DebugCompression`]),
+//!   and [`output::Format`].
 //! * [`arch::lookup`], [`arch::available`], [`arch::default_arch`], and the
 //!   [`arch::Architecture`] trait together with the types its methods take
 //!   and return. Backends live inside this crate, but the trait is the
@@ -56,9 +57,7 @@
     feature = "link",
     doc = "* With the `link` feature, which is in the default set:",
     doc = "  [`link::link`], [`link::supports`], [`link::Options`] with its",
-    doc = "  `with_*` builders, [`link::Kind`] and [`link::Error`]. Without",
-    doc = "  the feature the crate has no dependencies at all and the module",
-    doc = "  does not exist."
+    doc = "  `with_*` builders, [`link::Kind`] and [`link::Error`]."
 )]
 //! * Diagnostics: [`diag::DiagBag`], [`diag::Diagnostic`],
 //!   [`diag::Severity`] and [`diag::DiagBag::render`], with

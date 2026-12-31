@@ -74,6 +74,7 @@ cargo build --no-default-features --features x86,aarch64
 
 Each backend is a Cargo feature. Disable the default features and select
 only the CPUs you need for a dependency-free build. The optional `link`
-feature enables [qld](https://github.com/KarpelesLab/qld).
+and [`compression`](docs/debug.md#elf-debug-compression) features both
+use [qld](https://github.com/KarpelesLab/qld).
 
 Released under the [MIT license](LICENSE).

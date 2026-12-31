@@ -48,11 +48,10 @@ $ rsasm --link -a riscv64 -o never prog.s
 rsasm: `--link` cannot make a program out of elf output for riscv64; qld links ELF and PE32+ objects for x86-64 and AArch64
 ```
 
-Linking is the `link` cargo feature, and qld is the only dependency rsasm has.
-The feature is in the default set, because an assembler that stops at an
-object leaves the last step to some other tool; `--no-default-features` gives
-a crate with no dependencies at all, and a build made that way says so plainly
-when it is asked to link.
+The `link` and [`compression`](debug.md#elf-debug-compression) features
+both use qld, rsasm’s only direct dependency. Both are enabled by default
+and can be selected independently. A build with `--no-default-features`
+and only CPU features has no dependencies.
 
 ## APX references
 

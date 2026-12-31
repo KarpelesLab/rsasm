@@ -54,6 +54,8 @@ pub struct Options {
     libraries: Vec<String>,
     search_paths: Vec<PathBuf>,
     dynamic_linker: Option<PathBuf>,
+    #[cfg(feature = "compression")]
+    debug_compression: crate::assembler::DebugCompression,
 }
 
 impl Options {
@@ -104,6 +106,13 @@ impl Options {
     /// A directory to search for libraries in, as `-L` names it.
     pub fn with_search_path(mut self, dir: impl Into<PathBuf>) -> Options {
         self.search_paths.push(dir.into());
+        self
+    }
+
+    /// Compress the final ELF image's debug sections after relocation.
+    #[cfg(feature = "compression")]
+    pub fn with_debug_compression(mut self, mode: crate::assembler::DebugCompression) -> Options {
+        self.debug_compression = mode;
         self
     }
 
@@ -181,6 +190,10 @@ pub fn link(
         (Kind::Shared, _) => qld::OutputKind::Shared,
     };
     request.target = qld_target(options.target);
+    #[cfg(feature = "compression")]
+    {
+        request.compress_debug_sections = options.debug_compression.qld();
+    }
     request.entry = options.entry.clone();
     request.dynamic_linker = options.dynamic_linker.clone();
     request.search_paths = options.search_paths.clone();

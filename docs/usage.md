@@ -93,6 +93,11 @@ options:
                      also applies to `.loc` source
       --dwarf64      use 64-bit DWARF offsets (64-bit ELF or Mach-O,
                      version 3 or newer). --dwarf32 restores the default
+      --compress-debug-sections[=<type>]
+                     compress ELF debug sections with zlib (default for
+                     this flag), zlib-gabi, zlib-gnu, zstd or none
+      --nocompress-debug-sections
+                     disable debug compression (default)
       --list-arch    list the architectures this build supports
       --no-color     do not colorize diagnostics
   -h, --help         show this message

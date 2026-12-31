@@ -1,7 +1,7 @@
 //! The `rsasm` command line driver.
 
 use rsasm::arch::{self, CpuOption, TargetFlag};
-use rsasm::assembler::{Assembler, ImplicitIt, Options};
+use rsasm::assembler::{Assembler, DebugCompression, ImplicitIt, Options};
 use rsasm::lexer::Dialect;
 use rsasm::output::{self, Format};
 use std::io::{self, Write};
@@ -53,6 +53,11 @@ options:
                      also applies to `.loc` source
       --dwarf64      use 64-bit DWARF offsets (64-bit ELF or Mach-O,
                      version 3 or newer). --dwarf32 restores the default
+      --compress-debug-sections[=<type>]
+                     compress ELF debug sections with zlib (default for
+                     this flag), zlib-gabi, zlib-gnu, zstd or none
+      --nocompress-debug-sections
+                     disable debug compression (default)
       --list-arch    list the architectures this build supports
       --no-color     do not colorize diagnostics
   -h, --help         show this message
@@ -268,6 +273,23 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             "--dwarf32" | "-dwarf32" | "-gdwarf32" => {
                 edit(&mut a.options, |o| o.with_dwarf64(false))
             }
+            "--compress-debug-sections" => {
+                edit(&mut a.options, |o| {
+                    o.with_debug_compression(DebugCompression::Zlib)
+                });
+            }
+            "--nocompress-debug-sections" => {
+                edit(&mut a.options, |o| {
+                    o.with_debug_compression(DebugCompression::None)
+                });
+            }
+            _ if arg.starts_with("--compress-debug-sections=") => {
+                let name = arg.split_once('=').unwrap().1;
+                let mode = DebugCompression::from_name(name).ok_or_else(|| {
+                    format!("unknown debug compression `{name}`, expected none, zlib, zlib-gabi, zlib-gnu or zstd")
+                })?;
+                edit(&mut a.options, |o| o.with_debug_compression(mode));
+            }
             "--no-color" => a.color = false,
             "--link" => a.link.wanted = true,
             "-e" | "--entry" => a.link.entry = Some(next(&mut i, arg)?),
@@ -432,6 +454,11 @@ fn run(args: Args) -> Result<ExitCode, String> {
     }
 
     let mut options = args.options.clone().with_format(args.format);
+    // When linking, compress the finished image once, after relocation.
+    #[cfg(all(feature = "link", feature = "compression"))]
+    if args.link.wanted && args.format == Format::Elf {
+        options = options.with_debug_compression(DebugCompression::None);
+    }
     if !args.dialect_given {
         options = options.with_dialect(arch.default_dialect());
     }
@@ -596,6 +623,10 @@ fn link_image(args: &Args, asm: &Assembler, object: Vec<u8>) -> Result<Vec<u8>, 
     let mut options = link::Options::new()
         .with_kind(kind)
         .with_target(args.format, asm.target().elf_machine());
+    #[cfg(feature = "compression")]
+    {
+        options = options.with_debug_compression(args.options.debug_compression());
+    }
     if let Some(entry) = &args.link.entry {
         options = options.with_entry(entry);
     }

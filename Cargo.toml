@@ -27,11 +27,10 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("fullrus
 qld = { version = "0.1.1", optional = true, default-features = false }
 
 [features]
-# One feature per CPU architecture backend, plus `link`. All are enabled by
-# default; build with --no-default-features --features <arch> for a slimmer
-# binary. The core must keep building with every one of them off, which CI
-# checks.
-default = ["x86", "aarch64", "arm", "riscv", "powerpc", "mips", "sparc", "retro", "m68k", "v850", "rl78", "rx", "superh", "k78", "avr", "msp430", "link"]
+# One feature per CPU architecture backend, plus `compression` and `link`.
+# All are enabled by default. Use --no-default-features --features <arch>
+# for a slimmer binary. CI also checks the core with every feature off.
+default = ["x86", "aarch64", "arm", "riscv", "powerpc", "mips", "sparc", "retro", "m68k", "v850", "rl78", "rx", "superh", "k78", "avr", "msp430", "link", "compression"]
 x86 = []
 aarch64 = []
 arm = []
@@ -54,6 +53,9 @@ msp430 = []
 # object files leaves the last step to another tool; a library consumer that
 # wants the dependency-free crate asks for `default-features = false`.
 link = ["dep:qld"]
+
+# qld exposes its pure Rust ELF debug codecs separately from linking.
+compression = ["dep:qld"]
 
 [lib]
 name = "rsasm"

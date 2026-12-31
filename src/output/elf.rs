@@ -49,6 +49,8 @@ const SHF_INFO_LINK: u64 = 0x40;
 const SHF_LINK_ORDER: u64 = 0x80;
 const SHF_GROUP: u64 = 0x200;
 const SHF_TLS: u64 = 0x400;
+#[cfg(feature = "compression")]
+const SHF_COMPRESSED: u64 = 0x800;
 const SHF_EXCLUDE: u64 = 0x8000_0000;
 
 const SHN_UNDEF: u16 = 0;
@@ -266,6 +268,52 @@ struct Shdr {
     entsize: u64,
 }
 
+/// Compress the final bytes, leaving all symbols and relocation offsets
+/// relative to the original section. The header records the original size
+/// and alignment. Legacy GNU sections have a fixed big-endian size and
+/// advertise their encoding through the section name instead of a flag.
+#[cfg(feature = "compression")]
+fn compress_debug_section(
+    asm: &Assembler,
+    sid: SectionId,
+    name: &str,
+    header: &mut Shdr,
+    class: Class,
+) -> Option<(String, Vec<u8>)> {
+    use qld::debug::compress::deflate::Level;
+    use qld::debug::section::{OutputCompression, compress_section};
+    use qld::elf::read::format::{Elf32Be, Elf32Le, Elf64Be, Elf64Le};
+
+    let mode = OutputCompression::from_option(asm.options.debug_compression.qld(), Level::DEFAULT)?;
+    if !(name.starts_with(".debug_") || (mode.is_gabi() && name.starts_with(".gnu.linkonce.wi.")))
+        || header.flags & (SHF_ALLOC | SHF_COMPRESSED) != 0
+        || !matches!(header.ty, SHT_PROGBITS | SHT_MIPS_DWARF)
+        || header.size <= 12
+    {
+        return None;
+    }
+    let encode = match (class, asm.target().endian() == crate::arch::Endian::Big) {
+        (Class::Elf32, false) => compress_section::<Elf32Le>,
+        (Class::Elf32, true) => compress_section::<Elf32Be>,
+        (Class::Elf64, false) => compress_section::<Elf64Le>,
+        (Class::Elf64, true) => compress_section::<Elf64Be>,
+    };
+    let bytes = encode(&asm.section_bytes(sid), mode, header.addralign);
+    if bytes.len() as u64 >= header.size {
+        return None;
+    }
+    header.size = bytes.len() as u64;
+    let mut name = name.to_string();
+    if mode.is_gabi() {
+        header.flags |= SHF_COMPRESSED;
+        header.addralign = class.table_align();
+    } else {
+        name.insert(1, 'z');
+        header.addralign = 1;
+    }
+    Some((name, bytes))
+}
+
 /// An SHT_GROUP header precedes its member sections. The contents are a
 /// flags word and a list of section indices, always 32-bit even in ELF64.
 struct Group {
@@ -336,6 +384,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     }];
     let mut sec_index: HashMap<SectionId, u16> = HashMap::new();
     let mut emitted: Vec<SectionId> = Vec::new();
+    let mut compressed: HashMap<SectionId, (String, Vec<u8>)> = HashMap::new();
     let mut groups: Vec<Group> = Vec::new();
     let mut group_index = HashMap::new();
 
@@ -396,9 +445,9 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         let idx = shdrs.len() as u16;
         sec_index.insert(s.id, idx);
         emitted.push(s.id);
-        let name = asm.interner.get(s.name).to_string();
-        shdrs.push(Shdr {
-            name: shstrtab.add(&name),
+        let name = asm.interner.get(s.name);
+        let mut header = Shdr {
+            name: 0,
             ty: match s.kind {
                 SectionKind::Nobits => SHT_NOBITS,
                 SectionKind::Note => SHT_NOTE,
@@ -413,12 +462,10 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                 {
                     SHT_MIPS_DWARF
                 }
-                SectionKind::Progbits if attributes.contains_key(name.as_str()) => {
-                    attributes[name.as_str()].0
-                }
+                SectionKind::Progbits if attributes.contains_key(name) => attributes[name].0,
                 SectionKind::Progbits => SHT_PROGBITS,
             },
-            flags: match attributes.get(name.as_str()) {
+            flags: match attributes.get(name) {
                 Some(&(_, sh_flags)) => sh_flags,
                 None => elf_flags(&s.flags) | s.elf_processor_flags,
             },
@@ -429,7 +476,13 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             info: 0,
             addralign: s.align.max(1),
             entsize: s.entsize,
-        });
+        };
+        #[cfg(feature = "compression")]
+        if let Some(payload) = compress_debug_section(asm, s.id, name, &mut header, class) {
+            compressed.insert(s.id, payload);
+        }
+        header.name = shstrtab.add(compressed.get(&s.id).map_or(name, |p| &p.0));
+        shdrs.push(header);
     }
 
     for &id in &emitted {
@@ -472,7 +525,9 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         let name = format!(
             "{}{}",
             if rela { ".rela" } else { ".rel" },
-            asm.interner.get(asm.section(sid).name)
+            compressed
+                .get(&sid)
+                .map_or_else(|| asm.interner.get(asm.section(sid).name), |p| &p.0)
         );
         let idx = shdrs.len() as u16;
         rela_for.push((sid, idx));
@@ -588,10 +643,14 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         }
         buf.pad_to(shdrs[i].addralign.max(1));
         shdrs[i].offset = buf.len();
-        asm.append_section(sid, &mut buf.out);
+        if let Some((_, data)) = compressed.remove(&sid) {
+            buf.out.extend_from_slice(&data);
+        } else {
+            asm.append_section(sid, &mut buf.out);
+        }
         debug_assert_eq!(
             buf.len() - shdrs[i].offset,
-            s.size,
+            shdrs[i].size,
             "section bytes disagree with layout"
         );
     }
