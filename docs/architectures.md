@@ -55,7 +55,7 @@ for the ISA and ABI checks and [limitations](limitations.md) for known gaps.
 | Zilog Z80, with the undocumented `IXH`/`IXL` forms, Zilog and GNU syntax | `z80` | GNU as, vasm | 2572 |
 | MOS 6502, in ca65 syntax | `6502` | ca65, vasm | 555 |
 | Intel 8080, in Intel mnemonics | `i8080` | AS | 278 |
-| Intel 8051 (MCS-51), in Intel mnemonics | `8051` | AS, sdas8051 | 962 |
+| Intel 8051 (MCS-51), in Intel mnemonics | `8051` | AS, sdas8051 | 965 |
 | [Intel 8052](dialects.md#intel-8051-and-8052) with Timer 2 | `8052` | AS | 453 |
 
 The 8-bit targets are checked against the assemblers their source is written

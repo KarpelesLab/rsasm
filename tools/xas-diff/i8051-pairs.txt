@@ -1,3 +1,60 @@
+=== only the code segment contributes bytes
+DSEG AT 30H
+Count:  DS 1
+Name    DS 3
+ISEG AT 80H
+Stack   DS 10
+XSEG AT 1234H
+Buffer  DS 200
+BSEG AT 3
+Flag    DBIT 1
+Ready:  DBIT 1
+CSEG AT 40H
+        MOV Count,#0
+        MOV R0,#Stack
+        MOV DPTR,#Buffer
+        SETB Flag
+        CLR Ready
+        MOV A,Name
+        SJMP $
+--- gnu
+        ORG 40H
+        MOV 30H,#0
+        MOV R0,#80H
+        MOV DPTR,#1234H
+        SETB 3
+        CLR 4
+        MOV A,31H
+        SJMP $
+=== returning to the program segment keeps the code offset
+        CSEG AT 40H
+        SJMP next
+        DSEG AT 30H
+val:    DS 1
+        CSEG
+next:   MOV A,val
+--- gnu
+        ORG 40H
+        SJMP next
+next:   MOV A,30H
+=== a RAM origin follows the active address counter
+        DSEG AT 30H
+First:  DS 2*3
+Here    EQU $
+Len     EQU $-First
+        ORG $+2
+Last:   DS 1
+        CSEG AT 50H
+        MOV A,First
+        MOV A,Here
+        MOV A,Last
+        MOV A,#Len
+--- gnu
+        ORG 50H
+        MOV A,30H
+        MOV A,36H
+        MOV A,38H
+        MOV A,#6
 === ASM51 device header supplies names under NOMOD51
 $NOMOD51
 P1      DATA    20H

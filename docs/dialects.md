@@ -196,6 +196,33 @@ can load an address in any space if the value fits. An `EQU` alias or
 an offset such as `buffer+3` keeps the address space. A difference within
 one space is a number. Numeric literals remain valid in any space.
 
+#### ASM51 absolute segments
+
+Assembly begins in `CSEG`, the code segment. Use `DSEG`, `ISEG` and `XSEG`
+for direct, indirect and external byte addresses. Use `BSEG` for bit
+addresses. These segments each have their own counter starting at zero.
+`AT` gives a starting address. Omitting `AT` resumes the selected segment.
+`ORG` changes the current counter and `$` reads it.
+
+```asm
+        DSEG AT 30H
+count:  DS 1
+        XSEG AT 8000H
+buffer: DS 256
+        BSEG AT 3
+ready:  DBIT 1
+        CSEG AT 40H
+        MOV count,#0
+        MOV DPTR,#buffer
+        SETB ready
+```
+
+In RAM segments, `DS` reserves bytes and `DBIT` reserves bits in `BSEG`.
+Both require a known count. Labels take the active segment’s address
+space. Only `CSEG` contributes bytes to a binary or Intel HEX image.
+The example writes eight bytes at 40H. A device may implement less
+memory than its address widths allow.
+
 ## Renesas CC-RL, CC-RH and CC-RX
 
 `ccrl`, `ccrh` and `ccrx` read source written for the assemblers of Renesas's

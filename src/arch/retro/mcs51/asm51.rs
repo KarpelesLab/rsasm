@@ -2,6 +2,9 @@
 
 use std::collections::HashMap;
 
+mod segments;
+pub(super) use segments::keyword;
+
 use super::{Arg, Operand, bit_branch_op, branch_op};
 use crate::arch::{AsmCtx, Request};
 use crate::assembler::Assembler;
@@ -18,7 +21,7 @@ pub(crate) const NOMOD51: u64 = 1;
 
 /// ASM51 distinguishes addresses that have the same numerical value but
 /// require different instructions. SFR and SFRB both name DATA bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum AddressSpace {
     Data,
     Idata,
@@ -89,6 +92,7 @@ pub(crate) struct State {
     // have a different type from the declaration that uses it.
     bound: HashMap<ExprRef, Result<AddressSpace, &'static str>>,
     checks: Vec<Check>,
+    segments: segments::Segments,
 }
 
 impl State {
@@ -304,6 +308,7 @@ impl Assembler {
     }
 
     pub(crate) fn check_asm51_addresses(&mut self) {
+        self.asm51_check_code();
         for Check {
             expr,
             space,

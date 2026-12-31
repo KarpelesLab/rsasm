@@ -778,7 +778,7 @@ const FIXED_OPERAND: [(&str, &str, u8); 8] = [
 
 /// Whether `name`, lowercased, is an 8051 mnemonic.
 pub fn is_mnemonic(name: &str) -> bool {
-    let mut found = name == "using";
+    let mut found = asm51::keyword(name);
     for_each_opcode(|m, _, _| found |= m == name);
     found
 }

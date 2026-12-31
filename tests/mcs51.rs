@@ -3,8 +3,9 @@
 //! Every expected image here was produced by the Macro Assembler AS (`asl
 //! -cpu 8051` or `-cpu 8052` with `p2bin`, after its own `stddef51.inc`), or where a case
 //! says so by SDCC's sdas8051 with sdld, from the same source, the way
-//! `tools/xas-diff/run.sh` runs them. Every refusal was checked to be one in
-//! AS too, except the few marked as rsasm's own, which the backend documents.
+//! `tools/xas-diff/run.sh` runs them. ASM51 address checks are rsasm's own.
+//! The paired programs use direct addresses or EQU for ASM51 constructs
+//! that AS does not support.
 //! The corpora there are the full check; these keep the rules that are
 //! easiest to break in the hermetic suite.
 
@@ -558,6 +559,142 @@ fn asm51_module_controls_select_the_device_names() {
     refused("$MOD51\n$NOMOD51\n", "duplicate ASM51 module control");
     refused("$NOMOD51 foo\n", "unexpected operand");
     refused(" NOP\n$NOMOD51\n", "must precede the program");
+}
+
+#[test]
+fn asm51_absolute_segments_emit_only_code() {
+    let src = r#"DSEG AT 30H
+Count:  DS 1
+Name    DS 3
+ISEG AT 80H
+Stack   DS 10
+XSEG AT 1234H
+Buffer  DS 200
+BSEG AT 3
+Flag    DBIT 1
+Ready:  DBIT 1
+CSEG AT 40H
+        MOV Count,#0
+        MOV R0,#Stack
+        MOV DPTR,#Buffer
+        SETB Flag
+        CLR Ready
+        MOV A,Name
+        SJMP $
+"#;
+    // AS produces the same image using EQU for the RAM labels.
+    for cpu in ["8051", "8052"] {
+        assert_eq!(
+            image_for(cpu, src),
+            "75 30 00 78 80 90 12 34 d2 03 c2 04 e5 31 80 fe"
+        );
+        let asm = assemble_for(cpu, src);
+        assert_eq!(
+            rsasm::output::ihex::build(&asm).unwrap(),
+            b":100040007530007880901234D203C204E53180FE0E\n:00000001FF\n"
+        );
+    }
+}
+
+#[test]
+fn asm51_segments_resume_their_own_counter() {
+    check(
+        r#"dseg at 30h
+item    ds 2
+iseg at 60h
+stack   ds 1
+xseg at 8000h
+buf     ds 4
+bseg at 1
+flag    dbit 1
+cseg at 100h
+start:  nop
+dseg
+nxt:    ds 3
+iseg
+nxti:   ds 1
+xseg
+nxtx:   ds 2
+bseg
+nxtb:   dbit 2
+cseg
+        db item,nxt,stack,nxti,flag,nxtb
+        dw buf,nxtx,start,$
+"#,
+        "00 30 32 60 61 01 02 00 80 04 80 00 01 0d 01",
+    );
+    check(
+        "CSEG AT 40H\n SJMP next\nDSEG AT 30H\nval: DS 1\nCSEG AT 45H\nnext: MOV A,val\n",
+        "80 03 00 00 00 e5 30",
+    );
+    check(
+        "CSEG AT 1234H\n MOV A,val\nDSEG AT 22H\nval: DS 2\n",
+        "e5 22",
+    );
+}
+
+#[test]
+fn asm51_ram_locations_follow_executed_statements() {
+    check(
+        "DSEG AT 30H\nFirst: DS 2*3\nHere EQU $\nLen EQU $-First\nORG $+2\nLast: DS 1\nCSEG\n MOV A,First\n MOV A,Here\n MOV A,Last\n MOV A,#Len\n",
+        "e5 30 e5 36 e5 38 74 06",
+    );
+    check(
+        r#"DSEG AT 20H
+EACH    MACRO COUNT
+        DS COUNT
+        ENDM
+first:  EACH 3
+        IF 0
+        DS 200H
+        ELSEIF $==23H
+        .repeat 2
+        DS 1
+        .endrepeat
+        ENDIF
+second: EACH 4
+CSEG
+        DB first,second
+        SETB second.1
+"#,
+        "20 25 d2 29",
+    );
+    check(
+        "DSEG AT 0FFH\nLast DS 1\nLen EQU $-Last\nCSEG\n DB Len\n",
+        "01",
+    );
+    check("BSEG AT 0FFH\nFlag DBIT 1\nCSEG\n SETB Flag\n", "d2 ff");
+    check("CSEG AT 0FFFFH\n NOP\n", "00");
+}
+
+#[test]
+fn asm51_checks_segment_origins_allocations_and_uses() {
+    for (src, message) in [
+        ("DSEG 20H", "expected AT"),
+        ("CSEG AT", "absolute segment address"),
+        ("ISEG AT -1", "origin is out of range"),
+        ("XSEG AT 10000H", "origin is out of range"),
+        ("BSEG\n ORG 100H", "origin is out of range"),
+        ("CSEG AT 0FFFFH\n DB 1,2", "64 KiB code space"),
+        ("DSEG\n DS -1", "cannot be negative"),
+        ("ISEG AT 0FFH\n DS 2", "reservation exceeds"),
+        ("XSEG AT 0FFFFH\n DS 2", "reservation exceeds"),
+        ("BSEG AT 0FFH\n DBIT 2", "reservation exceeds"),
+        ("DSEG\n DS 256\npast:", "label is out of range"),
+        ("DSEG\n DS later\nlater EQU 3", "absolute value"),
+        ("BSEG\n DS 1", "use DBIT"),
+        ("DSEG\n DBIT 1", "DBIT requires BSEG"),
+        ("CSEG\n DBIT 1", "DBIT requires BSEG"),
+        ("DSEG\n NOP", "switch to CSEG"),
+        ("XSEG\n DB 1,2", "switch to CSEG"),
+        ("BSEG\nflag DBIT 1\nCSEG\n MOV A,flag", "found BIT"),
+        ("ISEG\nvar DS 1\nCSEG\n MOV A,var", "found IDATA"),
+        ("DSEG\nvar DS 1\nCSEG\n LJMP var", "found DATA"),
+        ("XSEG\nvar DS 1\nDSEG AT var", "found XDATA"),
+        ("CSEG\n SETB var\nDSEG\nvar DS 1", "found DATA"),
+    ] {
+        refused(&format!("{src}\n"), message);
+    }
 }
 
 #[test]

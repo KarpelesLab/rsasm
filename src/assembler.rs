@@ -1087,6 +1087,10 @@ impl Assembler {
             );
             return None;
         }
+        #[cfg(feature = "retro")]
+        if self.asm51_active() && self.asm51_memory_label(id, span) {
+            return Some(id);
+        }
         self.cur_section().seal();
         let frag = self.cur_section().next_frag_index();
         let section = self.cur;
@@ -1297,6 +1301,10 @@ impl Assembler {
     /// Carries out one statement for [`Assembler::run`]. Returns whether the
     /// walk goes on to the next one.
     fn run_statement(&mut self, stmt: &mut Statement, reader: &mut Reader) -> bool {
+        #[cfg(feature = "retro")]
+        if self.asm51_active() {
+            self.asm51_location(stmt);
+        }
         if self.options.dialect == Dialect::CcRx
             && let Some(text) = self.ccrx_apply_defines(stmt)
         {
@@ -2167,6 +2175,10 @@ impl Assembler {
             if let Some(id) = self.define_label(l) {
                 self.stmt_labels.push(id);
             }
+        }
+        #[cfg(feature = "retro")]
+        if self.asm51_active() && self.asm51_segment(stmt) {
+            return;
         }
 
         // `.` refers to where the statement starts, so the anonymous label
