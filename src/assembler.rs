@@ -1241,7 +1241,7 @@ impl Assembler {
                 scopes.process(self, &mut stmt);
                 self.ca65_labels.scopes = Some(scopes);
             }
-            let more = self.run_statement(&stmt, reader);
+            let more = self.run_statement(&mut stmt, reader);
             // Reusing the token buffer keeps an allocation and a free per
             // statement from interleaving with the fragments this one made,
             // which layout walks later: that is worth about a tenth of the
@@ -1255,7 +1255,7 @@ impl Assembler {
 
     /// Carries out one statement for [`Assembler::run`]. Returns whether the
     /// walk goes on to the next one.
-    fn run_statement(&mut self, stmt: &Statement, reader: &mut Reader) -> bool {
+    fn run_statement(&mut self, stmt: &mut Statement, reader: &mut Reader) -> bool {
         if self.options.dialect == Dialect::CcRx
             && let Some(text) = self.ccrx_apply_defines(stmt)
         {
@@ -1271,6 +1271,10 @@ impl Assembler {
             self.assemble_file_in(file, false);
             self.macro_depth -= 1;
             return !(self.exiting_macro || self.end_of_source || self.diags.saturated());
+        }
+
+        if self.options.dialect == Dialect::CcRx && self.cond_active() {
+            self.ccrx_prepare(stmt);
         }
 
         // A block construct inside a false conditional is not a block at

@@ -226,6 +226,22 @@ _start: MOV.L   #0FFH:8, R1
 $ rsasm -a rx -d ccrx -o reset.o reset.src
 ```
 
+CC-RH supports lists of floating-point literals and absolute integer
+expressions with `.float` and `.double`. In CC-RX, use one decimal floating-point
+literal per directive in a `ROMDATA` section. Set its byte order by placing
+`.ENDIAN BIG` or `.ENDIAN LITTLE` immediately after `.SECTION` or `.ORG`.
+The order applies to the whole section, even when reopened, including
+`.WORD`, `.LWORD`, `.FLOAT`, `.DOUBLE` and symbol references. Instructions
+and the RX ELF container remain little-endian.
+
+```asm
+        .SECTION C,ROMDATA
+        .ENDIAN BIG
+        .WORD   1234H
+        .FLOAT  5E2
+        .DOUBLE -.5E0
+```
+
 CC-RX honours a bit length specifier such as `#1:8` even where a shorter form
 fits; GNU as ignores it and rsasm, like GNU as, assembles the shortest form.
 So a specifier is accepted where it names the width of that form, and refused

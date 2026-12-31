@@ -389,7 +389,6 @@ fn expansion_errors_name_the_problem() {
     fails(" prepare r20, 0x200, sp\n", "0 to 127 bytes");
     fails(" ld23.w 0x400000[r11], r12\n", "does not fit 23 bits");
     fails(" setfq r10\n", "unknown instruction `setfq`");
-    fails(" .float 1\n", "floating-point constants are not supported");
 }
 
 #[test]
@@ -483,4 +482,21 @@ fn malformed_lines_never_panic() {
     for src in BAD {
         let _ = ccrh(src);
     }
+}
+
+#[test]
+fn floating_point_initializers() {
+    assert_eq!(ccrh(" .float 1\n").unwrap(), "00 00 80 3f");
+    let src = "K .equ 2\n .float 1.5,-2.5,K+3,0x12\n .double -4.5,5e2\n";
+    assert_eq!(
+        ccrh(src).unwrap(),
+        "00 00 c0 3f 00 00 20 c0 00 00 a0 40 00 00 90 41 00 00 00 00 00 00 12 c0 00 00 00 00 00 40 7f 40"
+    );
+    assert_eq!(
+        ccrh(" .float 1e40,-1e40\n").unwrap(),
+        "00 00 80 7f 00 00 80 ff"
+    );
+    fails(" .section B,BSS\n .float 1.5\n", "allocates no file space");
+    fails(" .double external\n", "absolute");
+    fails(" .float 1.2.3\n", "invalid floating-point");
 }

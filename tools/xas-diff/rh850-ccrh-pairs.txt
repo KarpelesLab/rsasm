@@ -616,3 +616,10 @@ NO	.set	-1
 	movhi	hi(ext), r10, r1
 	set1	3, lo(ext)[r1]
 	.long	ext, ext
+=== floating-point constants and absolute expressions
+K .equ 2
+ .float 1.5,-2.5,K+3,0x12
+ .double -4.5,5e2
+--- gnu
+ .float 1.5,-2.5,5.0,18.0
+ .double -4.5,5e2

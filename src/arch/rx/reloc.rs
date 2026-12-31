@@ -17,6 +17,9 @@ pub const DIR8S: u32 = 0x08;
 pub const DIR24S_PCREL: u32 = 0x09;
 pub const DIR16S_PCREL: u32 = 0x0a;
 pub const DIR8S_PCREL: u32 = 0x0b;
+/// Data stored in the opposite byte order from the ELF target.
+pub const DIR32_REV: u32 = 0x10;
+pub const DIR16_REV: u32 = 0x11;
 /// The 3-bit displacement of `bra.s`, `beq.s` and `bne.s`.
 ///
 /// Unlike the other PC-relative types, the linker does not add one to it:

@@ -49,6 +49,8 @@ pub(crate) enum CcDirective {
     Align,
     /// CC-RH `.dshw`: the value shifted right one bit, in two bytes.
     Dshw,
+    /// CC-RH and CC-RX floating-point data.
+    Float(u8),
     /// `.PUBLIC name` (CC-RH: `name[, size]`).
     Public,
     /// `.EXTERN name` (CC-RH: `name[, size]`).
@@ -94,6 +96,10 @@ pub(crate) struct RxSection {
     /// The address of its first `.ORG`, which makes it an
     /// absolute-addressing section.
     origin: Option<i64>,
+    /// Byte order chosen for this section, including subsequent re-entry.
+    big: Option<bool>,
+    /// An endian directive may follow .SECTION or .ORG immediately.
+    allow_endian: bool,
 }
 
 const BIT_SYMBOLS: &str = "bit symbols and bit sections are not supported: an ELF symbol \
@@ -129,9 +135,8 @@ pub(crate) fn lookup(dialect: Dialect, word: &str) -> Option<Alias> {
         "dw" if !rl => Data(4),
         "ddw" if !rl => Data(8),
         "dshw" if !rl => Cc(Dshw),
-        "float" | "double" if !rl => Cc(Unsupported(
-            "floating-point constants are not supported; write the value's bits with `.dw` or `.ddw`",
-        )),
+        "float" if !rl => Cc(Float(4)),
+        "double" if !rl => Cc(Float(8)),
         "ds" => Space(1),
         "align" => Cc(Align),
         "dbit" if rl => Cc(Unsupported(BIT_SYMBOLS)),
@@ -232,9 +237,8 @@ fn rx_lookup(word: &str) -> Option<Alias> {
         "byte" => Data(1),
         "word" => Data(2),
         "lword" => Data(4),
-        "float" | "double" => Cc(Unsupported(
-            "floating-point constants are not supported; write the value's bits with `.LWORD`",
-        )),
+        "float" => Cc(Float(4)),
+        "double" => Cc(Float(8)),
         "align" => Cc(RxAlign),
 
         // ---- macro directives: §5.2.5, pages 485-492. `.MACRO`, `.EXITM`,
@@ -422,6 +426,7 @@ impl Assembler {
             CcDirective::Org => self.cc_org(&mut cur, span),
             CcDirective::Align => self.cc_align(&mut cur, span),
             CcDirective::Dshw => self.cc_dshw(&mut cur, span),
+            CcDirective::Float(width) => self.cc_float(&mut cur, width, span),
             CcDirective::Public => self.cc_declare(&mut cur, Some(Binding::Global)),
             CcDirective::Extern => self.cc_declare(&mut cur, None),
             CcDirective::AliasOf => self.cc_alias(&mut cur),
@@ -1067,6 +1072,7 @@ impl Assembler {
         self.cc_switch(&name, kind, flags, align.unwrap_or(1), span);
         if self.section(self.cur).name == n {
             let info = self.ccrx_sections.entry(self.cur).or_default();
+            info.allow_endian = true;
             if let Some(a) = align {
                 info.align = a;
             }
@@ -1149,6 +1155,7 @@ impl Assembler {
             return;
         };
         let id = self.cur;
+        self.ccrx_sections.entry(id).or_default().allow_endian = true;
         match self.ccrx_sections.get(&id).and_then(|s| s.origin) {
             Some(origin) if v < origin => self.diags.error(
                 span,
@@ -1249,9 +1256,27 @@ impl Assembler {
         self.section_mut(id).align = self.section(id).align.max(unit);
     }
 
-    /// `.ENDIAN BIG|LITTLE`, for a data section (pages 478-479). rsasm
-    /// assembles RX little-endian, so `LITTLE` changes nothing and `BIG` is
-    /// refused.
+    /// Apply CC-RX statement rules after textual substitutions and before
+    /// repeat counts or operands are parsed.
+    pub(crate) fn ccrx_prepare(&mut self, stmt: &mut Statement) {
+        if !matches!(stmt.body, Some(Body::Directive { name, .. })
+            if self.interner.get(name).eq_ignore_ascii_case(".endian"))
+            && let Some(section) = self.ccrx_sections.get_mut(&self.cur)
+        {
+            section.allow_endian = false;
+        }
+    }
+
+    pub(crate) fn ccrx_big_endian(&self) -> bool {
+        self.options.dialect == Dialect::CcRx
+            && self
+                .ccrx_sections
+                .get(&self.cur)
+                .is_some_and(|s| s.big == Some(true))
+    }
+
+    /// Byte order belongs to the section. The RX instructions and the
+    /// enclosing ELF object keep their usual order (pages 478–479).
     fn rx_endian(&mut self, cur: &mut Cursor<'_>, span: Span) {
         let end = cur.all().len();
         if rx_class(self.section(self.cur)) == Class::Code {
@@ -1260,25 +1285,114 @@ impl Assembler {
             cur.set_pos(end);
             return;
         }
-        let tok = cur.peek();
-        let word = tok
-            .ident()
-            .map(|w| self.interner.get(w).to_ascii_lowercase());
-        match word.as_deref() {
-            Some("little") => {
-                cur.advance();
-            }
-            Some("big") => {
-                cur.advance();
-                self.diags.error(
-                    tok.span,
-                    "big-endian sections are not supported: rsasm assembles RX little-endian",
-                );
-            }
+        let has_data = !self.section(self.cur).frags.is_empty();
+        let section = self.ccrx_sections.entry(self.cur).or_default();
+        if !std::mem::take(&mut section.allow_endian) {
+            self.diags.error(
+                span,
+                "`.ENDIAN` must immediately follow `.SECTION` or `.ORG`",
+            );
+            cur.set_pos(end);
+            return;
+        }
+        let tok = cur.advance();
+        let word = tok.ident().map(|w| self.interner.get(w));
+        let big = match word {
+            Some(w) if w.eq_ignore_ascii_case("little") => false,
+            Some(w) if w.eq_ignore_ascii_case("big") => true,
             _ => {
                 self.diags.error(tok.span, "expected `BIG` or `LITTLE`");
                 cur.set_pos(end);
+                return;
             }
+        };
+        if section.big.is_some_and(|prior| prior != big) || section.big.is_none() && big && has_data
+        {
+            self.diags
+                .error(tok.span, "conflicting byte orders for this section");
+            return;
+        }
+        section.big = Some(big);
+    }
+
+    /// CC-RH accepts lists and integer absolute expressions (pages 450–451).
+    /// CC-RX takes one decimal floating-point number in ROMDATA (pages
+    /// 456, 484). Parse single precision directly to avoid double rounding.
+    fn cc_float(&mut self, cur: &mut Cursor<'_>, width: u8, span: Span) {
+        let rx = self.options.dialect == Dialect::CcRx;
+        let args = cur.split_commas();
+        cur.set_pos(cur.all().len());
+        if rx && rx_class(self.section(self.cur)) != Class::Const {
+            self.diags
+                .error(span, "floating-point data belongs in a `ROMDATA` section");
+            return;
+        }
+        if args.is_empty() || rx && args.len() != 1 {
+            self.diags.error(span, "expected a floating-point value");
+            return;
+        }
+        let order = if self.ccrx_big_endian() {
+            crate::arch::Endian::Big
+        } else {
+            self.arch.endian()
+        };
+        for arg in args {
+            if arg.is_empty() {
+                self.diags.error(span, "expected a floating-point value");
+                return;
+            }
+            let mut item = Cursor::new(arg);
+            let location = item.remaining_span();
+            let raw = self.sm.span_text(location).trim();
+            let decimal = raw.contains(['.', 'e', 'E'])
+                && raw
+                    .bytes()
+                    .all(|c| matches!(c, b'0'..=b'9' | b'e' | b'E' | b'.' | b'-' | b'+'));
+            let bits = if decimal {
+                let nonzero = raw
+                    .split(['e', 'E'])
+                    .next()
+                    .is_some_and(|m| m.bytes().any(|c| matches!(c, b'1'..=b'9')));
+                let parsed = if width == 4 {
+                    raw.parse::<f32>()
+                        .ok()
+                        .map(|n| (u64::from(n.to_bits()), n.is_normal()))
+                } else {
+                    raw.parse::<f64>()
+                        .ok()
+                        .map(|n| (n.to_bits(), n.is_normal()))
+                };
+                let Some((bits, normal)) = parsed else {
+                    self.diags.error(location, "invalid floating-point number");
+                    return;
+                };
+                if rx && nonzero && !normal {
+                    self.diags.error(
+                        location,
+                        "floating-point number outside the normalized range",
+                    );
+                    return;
+                }
+                bits
+            } else if rx {
+                self.diags
+                    .error(location, "expected a decimal floating-point number");
+                return;
+            } else {
+                let Some(n) = self
+                    .parse_expr(&mut item)
+                    .and_then(|e| self.eval_absolute(e, "floating-point value"))
+                else {
+                    return;
+                };
+                self.expect_end(&mut item);
+                if width == 4 {
+                    u64::from((n as f32).to_bits())
+                } else {
+                    (n as f64).to_bits()
+                }
+            };
+            self.emit_bytes(&order.bytes(bits, width as usize), location);
         }
     }
 

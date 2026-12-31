@@ -341,13 +341,78 @@ fn align_takes_a_power_of_two_and_warns_as_the_manual_does() {
 }
 
 #[test]
-fn endian_little_is_the_only_endian() {
+fn endianness_is_scoped_to_the_data_section() {
     assert_eq!(
         section(" .SECTION C,ROMDATA\n .ENDIAN LITTLE\n .WORD 1234H\n", "C").unwrap(),
         "34 12"
     );
-    fails(" .SECTION C,ROMDATA\n .ENDIAN BIG\n", "big-endian");
+    let src = " .SECTION C,ROMDATA
+ .ORG 0FF00H
+ .ENDIAN BIG
+ .WORD 1234H
+ .LWORD 12345678H
+ .SECTION D,ROMDATA
+ .WORD 1234H
+ .SECTION C
+ .WORD next-start
+ .SECTION P,CODE
+start: NOP
+next: RTS";
+    assert_eq!(section(src, "C").unwrap(), "12 34 12 34 56 78 00 01");
+    assert_eq!(section(src, "D").unwrap(), "34 12");
+    assert_eq!(section(src, "P").unwrap(), "03 02");
+    fails(
+        " .SECTION C,ROMDATA\n .BYTE 1\n .ENDIAN BIG\n",
+        "immediately follow",
+    );
+    fails(
+        " .SECTION C,ROMDATA\n .ENDIAN BIG\n .SECTION C\n .ENDIAN LITTLE\n",
+        "conflicting byte orders",
+    );
     fails(" .ENDIAN LITTLE\n", "cannot be used in a `CODE` section");
+}
+
+#[test]
+fn big_endian_elf_relocations_are_reversed() {
+    // R_RX_DIR16_REV and R_RX_DIR32_REV, checked by linking an object
+    // with rx-elf-ld --defsym=sym=0x1234 and reading both fields.
+    let asm = asm(" .SECTION C,ROMDATA\n .ENDIAN BIG\n .WORD sym\n .LWORD sym+1\n");
+    assert!(!asm.diags.has_errors());
+    let fields: Vec<_> = asm
+        .relocs
+        .iter()
+        .map(|r| (r.offset, r.kind, r.addend))
+        .collect();
+    assert_eq!(fields, [(0, 0x11, 0), (2, 0x10, 1)]);
+}
+
+#[test]
+fn floating_point_data_uses_the_section_order() {
+    let src = " .SECTION C,ROMDATA
+ .ENDIAN BIG
+ .FLOAT 5E2
+ .DOUBLE -.5e0
+ .SECTION D,ROMDATA
+ .FLOAT 1.5
+ .DOUBLE -0E0";
+    assert_eq!(
+        section(src, "C").unwrap(),
+        "43 fa 00 00 bf e0 00 00 00 00 00 00"
+    );
+    assert_eq!(
+        section(src, "D").unwrap(),
+        "00 00 c0 3f 00 00 00 00 00 00 00 80"
+    );
+    for item in [
+        ".FLOAT 1E39",
+        ".FLOAT 1.0E-46",
+        ".DOUBLE 1E309",
+        ".FLOAT 1.0+2.0",
+        ".FLOAT name",
+        ".DOUBLE 1E2,2E3",
+    ] {
+        fails(&format!(" .SECTION C,ROMDATA\n {item}\n"), "floating-point");
+    }
 }
 
 // ---- symbols, files and macros ---------------------------------------------

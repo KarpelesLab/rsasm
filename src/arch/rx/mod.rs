@@ -92,8 +92,8 @@ impl Architecture for Rx {
         &["rxv1", "rx600"]
     }
 
-    /// Code is always little-endian. GNU as can make *data* big-endian with
-    /// `-mbig-endian-data`, which this backend does not model.
+    /// Code and the ELF container are little-endian. CC-RX's per-section
+    /// byte order applies to data through the reversed data relocations.
     fn endian(&self) -> Endian {
         Endian::Little
     }

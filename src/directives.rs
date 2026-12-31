@@ -866,6 +866,23 @@ impl Assembler {
                 }
             }
         }
+        // CC-RX changes data order per section. Apply the same byte swap
+        // to constants, deferred differences and object relocations.
+        #[cfg(feature = "rx")]
+        if self.ccrx_big_endian() {
+            use crate::arch::rx::reloc;
+            match size {
+                2 => {
+                    kind = kind.scatter(|_, v| u64::from((v as u16).swap_bytes()));
+                    reloc = reloc::DIR16_REV;
+                }
+                4 => {
+                    kind = kind.scatter(|_, v| u64::from((v as u32).swap_bytes()));
+                    reloc = reloc::DIR32_REV;
+                }
+                _ => {}
+            }
+        }
         // Resolve now if it already has a value: a `.set` symbol is a
         // snapshot at each use, so a later redefinition must not reach back
         // and change bytes that were already emitted.
