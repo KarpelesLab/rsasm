@@ -613,6 +613,16 @@ or trap configuration. Check the register description in
 
 ## SPARC data relocations
 
+For `sparcv9`, choose the ELF memory model with `-TSO` (total store order,
+the default), `-PSO` (partial store order) or `-RMO` (relaxed memory
+order). The last choice sets the low two bits of `e_flags`. These options
+describe ordering requirements to the linker and do not insert barriers.
+
+On both SPARC targets, use `.uahalf`, `.uaword` and `.uaxword` to store
+2-, 4- and 8-byte fields at arbitrary addresses. An absolute symbol
+reference requests `R_SPARC_UA16`, `R_SPARC_UA32` or `R_SPARC_UA64` even
+at an aligned offset. A packed structure can start anywhere after linking.
+
 Both `sparc` and `sparcv9` accept explicit ELF relocation operators.
 Write the operator around one symbol and an optional constant addend.
 The suffix must match the field width in bits.

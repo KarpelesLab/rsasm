@@ -1221,3 +1221,78 @@ fn sparc_data_operators_require_one_symbol_and_the_right_field() {
         errors_for("sparc", src);
     }
 }
+
+#[test]
+fn explicitly_unaligned_fields_keep_the_ua_relocation_at_any_address() {
+    // SPARC ELF supplement, relocation types 55, 23, 54. The field
+    // can move to an odd address when its section is concatenated.
+    for target in ["sparc", "sparcv9"] {
+        let asm = assemble_for(
+            target,
+            "
+            .uahalf a, b+7
+            .uaword a
+            .uaxword a
+            .byte 0xff
+            .uahalf a
+            .uaword %r_disp32(a)
+            .uaxword a-.
+        ",
+        );
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let fields: Vec<_> = asm
+            .relocs
+            .iter()
+            .map(|r| (r.offset, r.kind, r.addend))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                (0, 55, 0),
+                (2, 55, 7),
+                (4, 23, 0),
+                (8, 54, 0),
+                (17, 55, 0),
+                (19, 6, 0),
+                (23, 46, 0),
+            ]
+        );
+        let flat = assemble_flat_for(
+            target,
+            "x: .byte 0x55\n.uahalf x\n.uaword x+1\n.uaxword x+2",
+            0x1234,
+        );
+        assert!(
+            !flat.diags.has_errors(),
+            "{}",
+            flat.diags.render(&flat.sm, false)
+        );
+        assert_eq!(
+            hex(&section(&flat, ".text")),
+            "55 12 34 00 00 12 35 00 00 00 00 00 00 12 36"
+        );
+    }
+}
+
+#[test]
+fn v9_memory_model_is_a_choice_in_the_low_two_elf_flag_bits() {
+    use rsasm::arch::{SparcMemoryModel::*, TargetFlag};
+    use rsasm::assembler::{Assembler, Options};
+    for (model, flags) in [(Pso, 1), (Rmo, 2), (Tso, 0)] {
+        let options = Options::new()
+            .with_target_flag(TargetFlag::SparcMemoryModel(Rmo))
+            .with_target_flag(TargetFlag::SparcMemoryModel(model));
+        let mut asm = Assembler::new(arch::lookup("sparcv9").unwrap(), options.clone());
+        asm.assemble_str("test.s", "nop");
+        assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+        let bytes = rsasm::output::elf::build(&asm).unwrap();
+        assert_eq!(&bytes[48..52], &[0, 0, 0, flags]);
+        let mut asm = Assembler::new(arch::lookup("sparc").unwrap(), options);
+        asm.assemble_str("test.s", "nop");
+        assert!(!asm.finish());
+    }
+}

@@ -48,6 +48,7 @@ options:
                      RISC-V: warn about unavailable or read-only CSRs (off by default)
   -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
                      addresses (default). -fPIC is also accepted
+  -TSO, -PSO, -RMO   SPARC V9: ELF memory ordering (default TSO)
   -pid[=16|32], -nouse_pid_register, -fint_register=<0..4>
                      RX: enable or reserve the PID register (R13 down to R9)
   -mgcc-isr          AVR: synthesize interrupt prologues and epilogues
@@ -306,6 +307,18 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                 })?;
                 edit(&mut a.options, |o| o.with_dialect(dialect));
                 a.dialect_given = true;
+            }
+            #[cfg(feature = "sparc")]
+            "-TSO" | "--TSO" | "-PSO" | "--PSO" | "-RMO" | "--RMO" => {
+                use arch::SparcMemoryModel;
+                let model = match arg {
+                    "-TSO" | "--TSO" => SparcMemoryModel::Tso,
+                    "-PSO" | "--PSO" => SparcMemoryModel::Pso,
+                    _ => SparcMemoryModel::Rmo,
+                };
+                edit(&mut a.options, |o| {
+                    o.with_target_flag(TargetFlag::SparcMemoryModel(model))
+                });
             }
             "-mrelax" | "--mrelax" | "-mno-relax" | "--mno-relax" => {
                 let enabled = matches!(arg, "-mrelax" | "--mrelax");

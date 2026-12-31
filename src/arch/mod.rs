@@ -61,6 +61,8 @@ pub(crate) mod rx;
 pub use rx::option::RxFlag;
 #[cfg(feature = "sparc")]
 pub(crate) mod sparc;
+#[cfg(feature = "sparc")]
+pub use sparc::SparcMemoryModel;
 #[cfg(feature = "superh")]
 pub(crate) mod superh;
 #[cfg(feature = "v850")]
@@ -227,6 +229,9 @@ pub enum TargetFlag {
     /// Renesas RX position-independent data options.
     #[cfg(feature = "rx")]
     Rx(RxFlag),
+    /// Memory ordering required by a SPARC V9 object.
+    #[cfg(feature = "sparc")]
+    SparcMemoryModel(SparcMemoryModel),
     /// Warn about RISC-V CSR availability and writes to read-only CSRs.
     CsrCheck(bool),
 }
@@ -245,6 +250,8 @@ impl TargetFlag {
             Self::Msp430(flag) => flag.flag(),
             #[cfg(feature = "rx")]
             Self::Rx(flag) => flag.flag(),
+            #[cfg(feature = "sparc")]
+            Self::SparcMemoryModel(model) => model.flag(),
             Self::CsrCheck(true) => "-mcsr-check",
             Self::CsrCheck(false) => "-mno-csr-check",
         }
@@ -1285,6 +1292,12 @@ pub trait Architecture {
     /// architecture has no such relocation (which makes an unresolved
     /// reference of that width an error).
     fn data_reloc(&self, size: u8, pcrel: bool) -> Option<u32>;
+
+    /// Relocation for data explicitly declared unaligned. On SPARC the
+    /// linker must allow unaligned access even at a currently aligned offset.
+    fn unaligned_data_reloc(&self, size: u8) -> Option<u32> {
+        self.data_reloc(size, false)
+    }
 
     /// Pick an ELF relocation for a field whose encoder supplies only
     /// a layout, or a byte/word selector on its expression. Returning None

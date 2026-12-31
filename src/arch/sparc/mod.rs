@@ -40,6 +40,28 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
     Some(Box::new(Sparc { v9 }))
 }
 
+/// SPARC V9 ABI, processor-specific ELF header flags. The low two
+/// bits (EF_SPARCV9_MM) describe the required memory ordering.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum SparcMemoryModel {
+    /// Total store order.
+    Tso = 0,
+    /// Partial store order.
+    Pso = 1,
+    /// Relaxed memory order.
+    Rmo = 2,
+}
+
+impl SparcMemoryModel {
+    pub(super) fn flag(self) -> &'static str {
+        match self {
+            Self::Tso => "-TSO",
+            Self::Pso => "-PSO",
+            Self::Rmo => "-RMO",
+        }
+    }
+}
+
 pub struct Sparc {
     v9: bool,
 }
@@ -72,6 +94,21 @@ impl Architecture for Sparc {
             used: 0,
             private: 0,
         }
+    }
+
+    fn select_flag(&self, state: &mut ArchState, flag: crate::arch::TargetFlag) -> bool {
+        if self.v9
+            && let crate::arch::TargetFlag::SparcMemoryModel(model) = flag
+        {
+            state.features = model as u64;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn elf_flags(&self, state: &ArchState) -> u32 {
+        state.features as u32 & 3
     }
 
     /// There is no Intel-flavoured SPARC syntax to support.
@@ -126,6 +163,23 @@ impl Architecture for Sparc {
             reloc::pcrel(size)
         } else {
             reloc::abs(size)
+        }
+    }
+
+    fn unaligned_data_reloc(&self, size: u8) -> Option<u32> {
+        match size {
+            2 => Some(reloc::UA16),
+            4 => Some(reloc::UA32),
+            8 => Some(reloc::UA64),
+            _ => None,
+        }
+    }
+
+    fn pcrel_reloc(&self, reloc: u32, size: u8) -> Option<u32> {
+        if Some(reloc) == reloc::abs(size) || Some(reloc) == self.unaligned_data_reloc(size) {
+            reloc::pcrel(size)
+        } else {
+            None
         }
     }
 

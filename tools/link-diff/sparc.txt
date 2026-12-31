@@ -210,3 +210,20 @@ helper:
         add     %g7, %l1, %l1
         retl
         nop
+
+=== unaligned addresses across objects
+--- a.s
+        .text
+        .globl _start
+_start: retl
+        nop
+        .data
+        .byte 0xaa
+        .uahalf low + 1
+        .uaword dest
+        .uaword dest + 2
+--- b.s
+        .globl low, dest
+        .set low, 0x1234
+        .data
+dest:   .word 0

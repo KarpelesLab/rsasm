@@ -169,6 +169,8 @@ impl Architecture for Riscv {
             TargetFlag::Msp430(_) => return false,
             #[cfg(feature = "rx")]
             TargetFlag::Rx(_) => return false,
+            #[cfg(feature = "sparc")]
+            TargetFlag::SparcMemoryModel(_) => return false,
             TargetFlag::CsrCheck(enabled) => (isa::CSR_CHECK, enabled),
         };
         if enabled {

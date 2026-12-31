@@ -99,6 +99,9 @@ options:
                      RISC-V: warn about unavailable or read-only CSRs (off by default)
   -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
                      addresses (default). -fPIC is also accepted
+  -TSO, -PSO, -RMO   SPARC V9: ELF memory ordering (default TSO)
+  -pid[=16|32], -nouse_pid_register, -fint_register=<0..4>
+                     RX: enable or reserve the PID register (R13 down to R9)
   -mgcc-isr          AVR: synthesize interrupt prologues and epilogues
   -mall-opcodes      AVR: accept instructions outside the selected core
   -mrmw              AVR: enable atomic read-modify-write instructions

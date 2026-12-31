@@ -150,8 +150,17 @@ impl Assembler {
             // neither has a different meaning on any other target.
             ".quad" => self.dir_data(&mut cur, 8, span, true, &text),
             ".8byte" | ".dword" | ".xword" => self.dir_data(&mut cur, 8, span, false, &text),
-            // SuperH's GNU as names its unaligned `.word`, `.long` and
-            // `.quad` these; they mean nothing to a target that aligns no data.
+            // SPARC and SuperH share .uaword but disagree about its width.
+            ".uahalf" | ".uaword" | ".uaxword"
+                if matches!(self.arch.name(), "sparc" | "sparcv9") =>
+            {
+                let size = match text.as_ref() {
+                    ".uahalf" => 2,
+                    ".uaword" => 4,
+                    _ => 8,
+                };
+                self.dir_data(&mut cur, size, span, false, &text)
+            }
             ".uaword" if self.arch.aligns_data() => self.dir_data(&mut cur, 2, span, false, &text),
             ".ualong" if self.arch.aligns_data() => self.dir_data(&mut cur, 4, span, false, &text),
             ".uaquad" if self.arch.aligns_data() => self.dir_data(&mut cur, 8, span, false, &text),
@@ -754,7 +763,12 @@ impl Assembler {
             return;
         }
         self.bind_here_to_item(e);
-        let mut reloc = self.arch.data_reloc(size, false).unwrap_or(0);
+        let mut reloc = if directive.is_some_and(|d| d.starts_with(".ua")) {
+            self.arch.unaligned_data_reloc(size)
+        } else {
+            self.arch.data_reloc(size, false)
+        }
+        .unwrap_or(0);
         let mut field_offset = 0;
         let mut kind = self.data_field(size);
         // A modifier the target does not recognise used to fall back to the
