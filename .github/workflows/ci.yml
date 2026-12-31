@@ -260,9 +260,9 @@ jobs:
   xas_diff:
     name: Differential tests against cross GNU as, vasm and GNU ld
     runs-on: ubuntu-latest
-    env:
-      # Outside target/, so rust-cache neither saves nor wipes it.
-      RSASM_ORACLES: ${{ github.workspace }}/../oracles
+    env: &reference-env
+      # Keep this outside target/ for rust-cache. actions/cache rejects ".." in paths.
+      RSASM_ORACLES: ${{ github.workspace }}/.rsasm-oracles
     steps:
       - uses: actions/checkout@v6
 
@@ -284,18 +284,18 @@ jobs:
       - &reference-cache
         name: Cache reference assemblers and fuzzer tables
         id: oracles
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
-            ${{ github.workspace }}/../oracles/bin
-            ${{ github.workspace }}/../oracles/share
-            ${{ github.workspace }}/../oracles/src/binutils-*/opcodes
-            ${{ github.workspace }}/../oracles/src/binutils-*/include/opcode/ppc.h
-            ${{ github.workspace }}/../oracles/src/binutils-*/include/opcode/aarch64.h
-            ${{ github.workspace }}/../oracles/src/binutils-*/gas/testsuite/gas/aarch64
-            ${{ github.workspace }}/../oracles/src/binutils-*/gas/testsuite/gas/arm
-            ${{ github.workspace }}/../oracles/src/binutils-*/gas/config
-            ${{ github.workspace }}/../oracles/src/vasm/cpus/m68k/opcodes.h
+            ${{ env.RSASM_ORACLES }}/bin
+            ${{ env.RSASM_ORACLES }}/share
+            ${{ env.RSASM_ORACLES }}/src/binutils-*/opcodes
+            ${{ env.RSASM_ORACLES }}/src/binutils-*/include/opcode/ppc.h
+            ${{ env.RSASM_ORACLES }}/src/binutils-*/include/opcode/aarch64.h
+            ${{ env.RSASM_ORACLES }}/src/binutils-*/gas/testsuite/gas/aarch64
+            ${{ env.RSASM_ORACLES }}/src/binutils-*/gas/testsuite/gas/arm
+            ${{ env.RSASM_ORACLES }}/src/binutils-*/gas/config
+            ${{ env.RSASM_ORACLES }}/src/vasm/cpus/m68k/opcodes.h
           key: oracles-v3-${{ runner.os }}-${{ hashFiles('tools/oracles/build.sh', 'tools/vasm-check/cases/*.args') }}
 
       # The archives the build unpacks, kept apart from what it builds. A
@@ -306,11 +306,11 @@ jobs:
       - &source-cache
         name: Cache the reference sources
         if: steps.oracles.outputs.cache-hit != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
-            ${{ github.workspace }}/../oracles/src/*.tar.*
-            ${{ github.workspace }}/../oracles/src/*.zip
+            ${{ env.RSASM_ORACLES }}/src/*.tar.*
+            ${{ env.RSASM_ORACLES }}/src/*.zip
           key: oracle-src-${{ hashFiles('tools/oracles/build.sh') }}
           restore-keys: oracle-src-
 
@@ -466,11 +466,7 @@ jobs:
   fuzz:
     name: Differential fuzzers
     runs-on: ubuntu-latest
-    env:
-      # The same directory, and the same cache, as the xas_diff job: the
-      # reference assemblers take minutes to build and neither job needs its
-      # own copy. Outside target/, so rust-cache neither saves nor wipes it.
-      RSASM_ORACLES: ${{ github.workspace }}/../oracles
+    env: *reference-env
     steps:
       - uses: actions/checkout@v6
 
