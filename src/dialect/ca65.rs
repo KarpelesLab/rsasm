@@ -4,11 +4,15 @@
 mod scopes;
 pub(crate) use scopes::{Scopes, join_names};
 
+use crate::assembler::Assembler;
 use crate::diag::DiagBag;
+use crate::expr::{BinOp, ExprKind};
 use crate::intern::{Interner, Name};
 use crate::lexer::TokKind;
 use crate::parser::{Body, LabelDef, Statement};
+use crate::section::{FragKind, Fragment, SectionId};
 use crate::source::Span;
+use crate::symbol::{SymbolId, SymbolValue};
 
 pub(crate) fn mos(cpu: &str) -> bool {
     matches!(
@@ -129,49 +133,71 @@ impl Labels {
 /// A ca65 label describes the bytes on its own statement. A label on a
 /// line by itself therefore has size zero. Snapshot ordinary bytes before
 /// the next statement can merge more data into the same fragment.
-pub(crate) fn remember_size(
-    asm: &mut crate::assembler::Assembler,
-    id: crate::symbol::SymbolId,
-    span: Span,
-) {
-    use crate::expr::{BinOp, ExprKind};
-    use crate::section::FragKind;
-    use crate::symbol::SymbolValue;
+pub(crate) fn remember_size(asm: &mut Assembler, id: SymbolId, span: Span) {
     let symbol = asm.symbols.get(id);
     let SymbolValue::Label { section, frag } = symbol.value else {
         return;
     };
     let name = symbol.name;
-    let Some(frags) = asm.section(section).frags.get(frag as usize..) else {
-        return;
+    let kind = match fixed_size(asm, section, frag) {
+        Some(n) => TokKind::Int(n),
+        None => size_expression(asm, section, id, span),
     };
-    let fixed = frags.iter().try_fold(0u64, |total, f| {
+    asm.ca65_labels.sizes.insert(name, kind);
+}
+
+/// ca65 permits a known size in a conditional or repeat count. Alignment
+/// also needs the preceding section offset, unlike ordinary bytes.
+fn fixed_size(asm: &Assembler, section: SectionId, first: u32) -> Option<u64> {
+    let advance = |off: u64, f: &Fragment| {
         let n = match f.kind {
-            _ if f.is_plain_data() => f.size(),
+            _ if f.is_plain_data() && !f.relaxable => f.size(),
             FragKind::Space { size, .. } => {
                 u64::try_from(asm.eval_ref(size).ok()?.as_abs()?).ok()?
             }
+            FragKind::Align {
+                align, max_skip, ..
+            } => {
+                let pad = off.checked_next_multiple_of(align.max(1))? - off;
+                if max_skip.is_some_and(|max| pad > max) {
+                    0
+                } else {
+                    pad
+                }
+            }
             _ => return None,
         };
-        total.checked_add(n)
-    });
-    let kind = if let Some(n) = fixed {
-        TokKind::Int(n)
-    } else if section == asm.cur {
-        // Branch relaxation and alignment determine the final boundaries.
-        let end = asm.anon_label(span);
-        let start = asm.exprs.alloc(ExprKind::SymId(id), span);
-        let end = asm.exprs.alloc(ExprKind::SymId(end), span);
-        let e = asm
-            .exprs
-            .alloc(ExprKind::Binary(BinOp::Sub, end, start), span);
-        let key = asm
-            .interner
-            .intern(&format!(".L\0labelsize.{}", asm.interner.get(name)));
-        asm.set_symbol(key, e, span);
-        TokKind::Ident(key)
-    } else {
-        return;
+        off.checked_add(n)
     };
-    asm.ca65_labels.sizes.insert(name, kind);
+    let (before, body) = asm.section(section).frags.split_at(first as usize);
+    let start = if body
+        .iter()
+        .any(|f| matches!(f.kind, FragKind::Align { .. }))
+    {
+        before.iter().try_fold(0, advance)?
+    } else {
+        0
+    };
+    Some(body.iter().try_fold(start, advance)? - start)
+}
+
+/// Keep both boundaries in the same section until layout resolves them.
+fn size_expression(
+    asm: &mut Assembler,
+    section: SectionId,
+    start: SymbolId,
+    span: Span,
+) -> TokKind {
+    asm.section_mut(section).seal();
+    let end = asm.anon_label_at(section, asm.section(section).next_frag_index(), span);
+    let start = asm.exprs.alloc(ExprKind::SymId(start), span);
+    let end = asm.exprs.alloc(ExprKind::SymId(end), span);
+    let e = asm
+        .exprs
+        .alloc(ExprKind::Binary(BinOp::Sub, end, start), span);
+    let key = asm
+        .interner
+        .intern(&format!(".L\0size.{}", asm.symbols.len()));
+    asm.set_symbol(key, e, span);
+    TokKind::Ident(key)
 }

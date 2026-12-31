@@ -170,3 +170,37 @@ debug   = 1
         .repeat 3
         nop
         .endrep
+=== a procedure can leave its opening segment
+        .proc Run
+        lda #3
+        .data
+        .byte 4,5,6
+        .endproc
+        .code
+        .byte .sizeof(Run)
+=== a scope with no code falls back to its data
+        .data
+        .byte 9
+        .code
+        .scope Block
+        .data
+        .byte 4,5,6
+        .endscope
+        .byte 7
+        .code
+        .if .sizeof(Block)
+        .byte .sizeof(Block)
+        .endif
+=== nested scopes with multiple segments and alignment
+        .byte 1
+        .scope Outer
+        .align 4,0
+        .scope Inner
+        .rodata
+        .byte 2
+        .data
+        .byte 3,4
+        .endscope
+        .endscope
+        .code
+        .byte .sizeof(Outer), .sizeof(Outer::Inner)

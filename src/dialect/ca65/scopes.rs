@@ -7,12 +7,13 @@ use std::collections::{HashMap, HashSet};
 
 use crate::assembler::Assembler;
 use crate::diag::DiagBag;
-use crate::expr::{BinOp, ExprArena, ExprKind};
+use crate::expr::{ExprArena, ExprKind};
 use crate::intern::{Interner, Name};
 use crate::lexer::{Punct, TokKind, Token};
 use crate::parser::{Body, LabelDef, Statement};
+use crate::section::SectionId;
 use crate::source::Span;
-use crate::symbol::{SymbolId, SymbolTable, SymbolValue};
+use crate::symbol::{SymbolTable, SymbolValue};
 
 /// Turn a namespace path into one identifier before the statement parser
 /// consumes the colons. Both `foo :: bar` and `::foo::bar` are legal.
@@ -90,10 +91,71 @@ struct Frame {
     prefix: String,
     directive: &'static str,
     span: Span,
-    start: Option<SymbolId>,
+    start: Option<SegmentStarts>,
     // A plain reference can bind to an enclosing scope if no local
     // definition appears. Explicitly qualified names never fall back.
     pending: HashMap<Name, (Name, Name)>,
+}
+
+/// ca65 opens a span in each segment and keeps the first nonempty
+/// one. The active segment comes first, followed by the predefined
+/// segments in ca65 order and then custom segments in creation order.
+struct SegmentStarts {
+    active: SectionId,
+    first: Vec<u32>,
+}
+
+impl SegmentStarts {
+    fn capture(asm: &mut Assembler) -> Self {
+        let first = asm
+            .sections
+            .iter_mut()
+            .map(|s| {
+                s.seal();
+                s.next_frag_index()
+            })
+            .collect();
+        Self {
+            active: asm.cur,
+            first,
+        }
+    }
+
+    fn size(&self, asm: &mut Assembler, span: Span) -> Option<TokKind> {
+        let (_, section, frag, size) = asm
+            .sections
+            .iter()
+            .filter_map(|s| {
+                // Sections created after entry start at the beginning.
+                let frag = self.first.get(s.id.0 as usize).copied().unwrap_or(0);
+                if frag == s.next_frag_index() {
+                    return None;
+                }
+                let size = super::fixed_size(asm, s.id, frag);
+                if size == Some(0) {
+                    return None;
+                }
+                let priority = match asm.interner.get(s.name) {
+                    _ if s.id == self.active => 0,
+                    ".text" => 1,
+                    ".rodata" => 2,
+                    ".bss" => 3,
+                    ".data" => 4,
+                    "ZEROPAGE" => 5,
+                    "NULL" => 6,
+                    _ => 7,
+                };
+                Some((priority, s.id, frag, size))
+            })
+            .min_by_key(|entry| entry.0)?;
+        Some(match size {
+            Some(n) => TokKind::Int(n),
+            None => {
+                let start = asm.anon_label_at(section, frag, span);
+                super::size_expression(asm, section, start, span)
+            }
+        })
+    }
 }
 
 impl Scopes {
@@ -283,7 +345,7 @@ impl Scopes {
             }
         };
         self.stack.push(Frame {
-            start: named.then(|| asm.anon_label(stmt.span)),
+            start: named.then(|| SegmentStarts::capture(asm)),
             prefix: format!("{path}::"),
             directive: kind,
             span: stmt.span,
@@ -298,32 +360,11 @@ impl Scopes {
             return;
         }
         let frame = self.stack.pop().unwrap();
-        if let Some(start) = frame.start {
-            let end = asm.anon_label(span);
-            if let (
-                SymbolValue::Label {
-                    section: a,
-                    frag: f,
-                },
-                SymbolValue::Label {
-                    section: b,
-                    frag: g,
-                },
-            ) = (&asm.symbols.get(start).value, &asm.symbols.get(end).value)
-                && a == b
-                && f != g
-            {
-                // The final byte count may depend on branch relaxation.
-                let start = asm.exprs.alloc(ExprKind::SymId(start), frame.span);
-                let end = asm.exprs.alloc(ExprKind::SymId(end), span);
-                let size = asm
-                    .exprs
-                    .alloc(ExprKind::Binary(BinOp::Sub, end, start), span);
-                let path = frame.prefix.trim_end_matches("::");
-                let name = asm.interner.intern(&format!(".L\0size.{path}"));
-                asm.set_symbol(name, size, span);
-                self.sizes.insert(path.to_owned(), TokKind::Ident(name));
-            }
+        if let Some(start) = frame.start
+            && let Some(size) = start.size(asm, span)
+        {
+            let path = frame.prefix.trim_end_matches("::");
+            self.sizes.insert(path.to_owned(), size);
         }
         for (key, (local, name)) in frame.pending {
             let parent = if asm.symbols.lookup(local).is_some() {
@@ -357,6 +398,11 @@ impl Scopes {
                 let raw = asm.interner.get(name);
                 let lookup = |path: &str| {
                     self.sizes.get(path).or_else(|| {
+                        // A procedure's entry label does not give an
+                        // empty procedure a size of zero.
+                        if self.known.contains(path) {
+                            return None;
+                        }
                         let name = asm.interner.lookup(path)?;
                         asm.ca65_labels.sizes.get(&name)
                     })

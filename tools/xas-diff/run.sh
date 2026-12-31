@@ -257,12 +257,16 @@ reference() { # command, extraction; source on stdin
   rm -rf "$d"
 }
 
-rsasm_ihex() { # arch dialect source: rsasm's Intel HEX, one line
+rsasm_image() { # arch dialect source format: all sections, one line
   local d
   d=$(mktemp -d) || exit 1
   printf '%s\n' "$3" > "$d/in.s"
-  if "$rsasm" -a "$1" -d "$2" -f ihex -o "$d/out.hex" "$d/in.s" > "$d/log" 2>&1; then
-    tr '\n' ' ' < "$d/out.hex" | sed 's/ $//'
+  if "$rsasm" -a "$1" -d "$2" -f "$4" -o "$d/out" "$d/in.s" > "$d/log" 2>&1; then
+    if [ "$4" = bin ]; then
+      xxd -p "$d/out" | tr -d '\n' | sed 's/../& /g;s/ $//'
+    else
+      tr '\n' ' ' < "$d/out" | sed 's/ $//'
+    fi
     echo
   else
     echo "RSASM-ERROR: $(head -3 "$d/log" | tr '\n' ' ')"
@@ -276,7 +280,10 @@ compare() { # key arch dialect cmd extract name source [reference-source]
   # Everything but an unlinked ELF object is compared as a flat image.
   [ "${5%%:*}" = elf ] && format=elf
   if [ "$5" = p2hex ]; then
-    r=$(rsasm_ihex "$2" "$3" "$7")
+    r=$(rsasm_image "$2" "$3" "$7" ihex)
+  elif [ "$5" = ld65 ]; then
+    # The ld65 configuration includes data segments in the image.
+    r=$(rsasm_image "$2" "$3" "$7" bin)
   else
     r=$(printf '%s\n' "$7" | "$hexdump" "$2" "$3" "$format" 2>&1)
   fi

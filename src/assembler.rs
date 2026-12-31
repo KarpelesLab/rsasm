@@ -1022,7 +1022,12 @@ impl Assembler {
     pub(crate) fn anon_label(&mut self, span: Span) -> SymbolId {
         self.cur_section().seal();
         let frag = self.cur_section().next_frag_index();
-        let section = self.cur;
+        self.anon_label_at(self.cur, frag, span)
+    }
+
+    /// Name a previously sealed fragment boundary, even in a section
+    /// that is no longer active.
+    pub(crate) fn anon_label_at(&mut self, section: SectionId, frag: u32, span: Span) -> SymbolId {
         let n = self.symbols.len();
         let name = self.interner.intern(&format!(".L\u{0}anon.{n}"));
         let id = self.symbols.intern(name, span);

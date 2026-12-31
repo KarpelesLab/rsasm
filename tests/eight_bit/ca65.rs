@@ -540,3 +540,54 @@ fn sizes_follow_the_statement_that_defined_the_label() {
     );
     errors("6502", ".byte .sizeof(later)\nlater: nop\n");
 }
+
+#[test]
+fn scope_sizes_use_the_first_nonempty_segment() {
+    check(
+        "6502",
+        &[
+            Case {
+                name: "the opening segment wins even after leaving it",
+                reference: "ca65 2.19 and ld65, CODE bytes",
+                src: ".proc Run\n.byte 3\n.data\n.byte 4,5,6\n.endproc\n.code\n.byte .sizeof(Run)\n",
+                bytes: "03 01",
+            },
+            Case {
+                name: "the opening segment need not be CODE",
+                reference: "ca65 2.19 and ld65, CODE bytes",
+                src: ".data\n.proc Group\n.code\n.byte 8,9\n.data\n.byte 1,2,3\n.code\n.byte 10,11\n.endproc\n.byte .sizeof(Group)\n",
+                bytes: "08 09 0a 0b 03",
+            },
+            Case {
+                name: "other segments exclude earlier and later bytes",
+                reference: "ca65 2.19 and ld65, CODE bytes",
+                src: ".data\n.byte 9\n.code\n.scope Block\n.data\n.byte 4,5,6\n.endscope\n.byte 7\n.code\n.if .sizeof(Block)\n.byte .sizeof(Block)\n.endif\n",
+                bytes: "03",
+            },
+            Case {
+                name: "zero-sized alignment and reserved storage leave CODE empty",
+                reference: "ca65 2.19 and ld65, CODE bytes",
+                src: ".scope Block\n.align 4,0\n.res 0\n.data\n.byte 1,2\n.rodata\n.byte 5\n.endscope\n.code\n.byte .sizeof(Block)\n",
+                bytes: "01",
+            },
+            Case {
+                name: "BSS precedes DATA in ca65's segment list",
+                reference: "ca65 2.19 and ld65, CODE bytes",
+                src: ".scope Block\n.data\n.byte 1,2\n.bss\n.res 5\n.endscope\n.code\n.byte .sizeof(Block)\n",
+                bytes: "05",
+            },
+            Case {
+                name: "nonzero alignment counts in the opening segment",
+                reference: "ca65 2.19 and ld65, CODE bytes",
+                src: ".byte 1\n.scope Jump\n.align 4,0\n.data\n.byte 2\n.endscope\n.code\n.byte .sizeof(Jump)\n",
+                bytes: "01 00 00 00 03",
+            },
+        ],
+    );
+    for src in [
+        ".proc Empty\n.endproc\n.byte .sizeof(Empty)\n",
+        ".scope Empty\n.align 4,0\n.endscope\n.byte .sizeof(Empty)\n",
+    ] {
+        assert!(errors("6502", src).contains("size of `Empty` is unknown"));
+    }
+}
