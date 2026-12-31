@@ -42,7 +42,9 @@ Each case is classified:
 Intel allows a byte value when its 16-bit high byte is either 00H or FFH
 (8080/8085 Assembly Language Programming Manual, p. 2-15). For valid
 boundary cases outside the range accepted by AS, the generator gives AS
-the equivalent unsigned byte. Both complete images still have to match.
+the equivalent unsigned byte or word. Intel evaluates unary minus modulo
+65536 (same page), so -32769 means 32767. Both complete images still
+have to match.
 
 Some programs are made invalid on purpose (`--mutations`, default 0.25): an
 immediate or an `RST` vector past the end of its field, a register pair that
@@ -355,7 +357,7 @@ NO_FORM = [
 # Intel's accepted boundaries by spelling the same byte two ways.
 RANGE_CASES = [
     "MVI A,256", ("MVI A,-129", "MVI A,127"), "ADI 300", ("CPI 0FFFFH", "CPI 255"),
-    "RST 8", "RST -1", "IN 256", "OUT 100H", "LXI B,-32769", "LXI H,10000H",
+    "RST 8", "RST -1", "IN 256", "OUT 100H", ("LXI B,-32769", "LXI B,32767"), "LXI H,10000H",
     ("MVI M,-200", "MVI M,56"), ("MVI A,-256", "MVI A,0"), ("ADI 0FF00H", "ADI 0"),
     "MVI A,-257", "CPI 0FEFFH", "MVI M,10000H",
 ]

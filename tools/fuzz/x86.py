@@ -210,6 +210,11 @@ def assemble_batch(tool, mode, syntax, cases, workdir):
     cases that were rejected, until it goes through.
     """
     header = []
+    if tool == "gas" and mode == 64:
+        # Intel 319433-057 included AMX-TRANSPOSE. Binutils 2.47
+        # retains the encodings but disables this withdrawn extension
+        # by default. Keep comparing every byte, including those rows.
+        header.append(".arch .amx_transpose")
     if mode == 16:
         header.append(".code16")
     if syntax == "intel":

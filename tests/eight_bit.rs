@@ -618,11 +618,12 @@ LOAD MACRO T,N
                     reference: "Intel",
                     src: r#"v EQU 0ffffh+2
  DW v,(-1)/2,0FFFFH*2,(0FFFFH+5)/2,(-2)*2
+ LXI B,-32769
  DB 0FFFFH+7
  LXI H,done+1
 done: DB 0
 "#,
-                    bytes: "01 00 ff 7f fe ff 02 00 fc ff 06 21 0f 00 00",
+                    bytes: "01 00 ff 7f fe ff 02 00 fc ff 01 ff 7f 06 21 12 00 00",
                 },
                 Case {
                     name: "forward label, byte extraction, location and composition",
