@@ -201,7 +201,7 @@ and the *CC-RH Compiler User's Manual* (R20UT3516EJ0113):
 - CC-RL's `[DE]`/`[HL]` zero-displacement shorthand
 - CC-RH's instruction expansions — `mov 0x10, r10` is a `movea`, `add
   0x12345, r10` a load into `r1` — its `#label`/`!label` references, condition
-  suffixes (`setfgt`, `cmovz`, `cmpfeq.s`), `jr22`/`ld23.w`-style width
+  suffixes (`setfgt`, `cmovz`, `cmpfeq.s`), [GP and EP offsets](renesas-linking.md#cc-rh-relative-addressing), `jr22`/`ld23.w`-style width
   spellings, `push`/`pushm`, and byte-sized `prepare`/`dispose` frames
 
 In CC-RL, `LOW`, `HIGH`, `LOWW` and `HIGHW` work on addresses supplied by

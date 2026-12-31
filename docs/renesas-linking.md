@@ -73,3 +73,41 @@ C$VECT50 (vector_base + 4 * 50) : { KEEP(*(C$VECT50)) }
 
 For a flat binary, write the complete vector table at the desired
 location with `.DB2` or `.LWORD`.
+
+## CC-RH relative addressing
+
+`$item` means the offset of `item` from `__gp_data`, and `%item`
+means its offset from `__ep_data`. rsasm also accepts `__gp` and `__ep`
+as the base labels. Memory operands default to `[gp]` and `[ep]`
+respectively. Supplying another register changes the index while
+preserving the offset calculation.
+
+For flat output, define the base labels in the source. For ELF, defining
+the base and the target in one input section lets the assembler compute
+the offset once it knows the layout. For example, the two loads below
+encode displacements of 8 and 4 bytes.
+
+```asm
+ AREA .dseg SDATA
+__gp_data:
+ .dw 0
+__ep_data:
+ .dw 0
+item:
+ .dw 1
+ .cseg TEXT
+ ld.w $item,r10
+ sld.w %item,r10
+```
+
+An unresolved GP reference defaults to a 16-bit offset. A previously
+defined label outside `SDATA` or `SBSS` selects the wide expansion.
+Use `$DATA item` before a forward or external reference to request the
+wide form, or `$SDATA item` to request the short form.
+
+Unresolved offsets use RH850 ELF relocation types. Check support in
+your linker. GNU ld 2.47 applies `R_V810_GPWLO_1` for the even 16-bit
+field in `ld.w`, `st.w` and related instructions, using the linker symbol
+`__gp`. It lacks support for many other GP and EP operations, including
+short EP loads. With GNU ld, keep these offsets in one input section
+as shown above, or define them with absolute expressions.

@@ -8,8 +8,10 @@
 //! follows the default. Every number below was read from `readelf -r` on an
 //! object GNU as 2.47 produced.
 //!
-//! The RH850 ABI has no equivalent for several of GNU's V850 relocations —
-//! `callt` table offsets, tiny-data offsets, 32-bit absolute jump
+//! GNU ld lacks support for several RH850 ABI relocation types. CC-RH
+//! uses the ABI's GP and EP operations, while GNU syntax diagnoses forms
+//! its linker cannot represent. Other unsupported cases include
+//! `callt` table offsets, 32-bit absolute jump
 //! displacements, and the split or even-only 16-bit fields when written
 //! without `lo()` — and GNU as fails on those with "reloc not supported". The
 //! corresponding fixups here carry no relocation, so they must resolve at
@@ -31,6 +33,68 @@
 //! sits at the instruction's first byte with `adjust = 0`, so the core's
 //! addend is already GNU's; the one exception, `loop`, is explained where it
 //! is built.
+
+// RH850 ABI (EM_V800). The spelling is the one in binutils' v850.h.
+// GNU as only maps sdaoff() correctly for the even field GPWLO_1.
+// Other relative types require a linker that implements those operations.
+use crate::dialect_cc::relative::{EP, GP};
+
+pub const EP7BIT: u32 = 0x3f;
+pub const EPHBYTE: u32 = 0x40;
+pub const EPWBYTE: u32 = 0x41;
+pub const EP4BIT: u32 = 0x48;
+pub const EP5BIT: u32 = 0x49;
+
+pub fn relative_data(name: &str, size: u8) -> Option<u32> {
+    Some(match (name, size) {
+        (GP, 1) => 0x37, // GPBYTE
+        (GP, 2) => 0x38, // GPHWORD
+        (GP, 4) => 0x39, // GPWORD
+        (EP, 1) => 0x6e, // EPBYTE
+        (EP, 2) => 0x6f, // EPHWORD
+        (EP, 4) => 0x70, // EPWORD
+        _ => return None,
+    })
+}
+
+pub fn relative_field(name: &str, kind: &crate::section::FixupKind) -> Option<u32> {
+    if kind.pcrel {
+        return None;
+    }
+    let gp = match name {
+        GP => true,
+        EP => false,
+        _ => return None,
+    };
+    Some(match kind.reloc {
+        // Data directives selected the relative form on input.
+        0x37..=0x39 | 0x6e..=0x70 => kind.reloc,
+        EP7BIT | EPHBYTE | EPWBYTE | EP4BIT | EP5BIT if !gp => kind.reloc,
+        BYTE | HWORD | WORD => return relative_data(name, kind.size),
+        WLO if gp => 0x3a,  // GPWLO
+        WHI if gp => 0x3b,  // GPWHI
+        WHI1 if gp => 0x3c, // GPWHI1
+        // Even displacements preserve bit zero. The bare form has no
+        // absolute relocation, so distinguish it by the fixup shape.
+        WLO_1 | 0 if kind.size == 2 && kind.value_align == 2 => {
+            if gp { 0x4d } else { 0x55 } // GPWLO_1 / EPHWLO
+        }
+        BLO | 0 if kind.size == 4 => {
+            if gp { 0x4b } else { 0x54 } // GPBLO / EPBLO
+        }
+        WLO23 if kind.value_align == 2 => {
+            if gp { 0x5a } else { 0x5b } // GPW23BIT / EPW23BIT
+        }
+        WLO23 => {
+            if gp {
+                0x5d
+            } else {
+                0x5e
+            }
+        } // GPB23BIT / EPB23BIT
+        _ => return None,
+    })
+}
 
 /// `.byte sym`.
 pub const BYTE: u32 = 0x31;

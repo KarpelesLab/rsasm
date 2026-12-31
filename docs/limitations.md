@@ -8,8 +8,9 @@ and the relevant format guide before using compiler-generated input.
 ## Source and object formats
 
 - The [OMF writer](omf.md) omits debug records, overlays and absolute segments.
-- in CC-RL and CC-RH source: bit symbols, `$label`/`%label` gp- and
-  ep-relative references
+- CC-RL bit symbols and bit sections are unsupported.
+- GNU ld 2.47 supports only a subset of the RH850 ABI's GP and EP relocations.
+  See [CC-RH relative addressing](renesas-linking.md#cc-rh-relative-addressing).
 - Renesas section operators in ELF require [linker script symbols](renesas-linking.md).
 
 ## ISA extensions and debugging

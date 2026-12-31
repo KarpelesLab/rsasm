@@ -81,6 +81,7 @@ impl Assembler {
             self.bind_section_names();
         }
         self.report_undefined_locals();
+        self.bind_ccrh_offsets();
         self.check_cc_bare_labels();
         self.check_cc_vectors();
         // The CodeView string table is placed where `.cv_stringtable` asked

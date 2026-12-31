@@ -24,6 +24,7 @@
 //! gives it, but its address is left to the linker, as the CA78K0 dialect
 //! already does for `CSEG AT`.
 
+pub(crate) mod relative;
 mod sections;
 mod strings;
 mod vectors;
@@ -61,6 +62,8 @@ pub(crate) enum CcDirective {
     Extern,
     /// CC-RL `handler .VECTOR address` and CC-RX `.RVECTOR number,handler`.
     Vector,
+    /// CC-RH's `$DATA` and `$SDATA` hints for an external GP reference.
+    DataSize(bool),
     /// CC-RL `.ALIAS alias, symbol`.
     AliasOf,
     /// `$ELSEIFN expression`.
@@ -198,14 +201,8 @@ pub(crate) fn lookup(dialect: Dialect, word: &str) -> Option<Alias> {
         // does not change.
         "$reg_mode" if !rl => Ignore,
         "$nomacro" | "$macro" if !rl => Cc(Arch),
-        // `$SDATA` promises what rsasm already assumes of every symbol it
-        // cannot see, that it is reached with a 16-bit offset; `$DATA` asks
-        // for the 32-bit expansion, which needs a relocation the RH850 ABI
-        // does not have.
-        "$sdata" if !rl => Ignore,
-        "$data" if !rl => Cc(Unsupported(
-            "`$DATA` asks for 32-bit gp-relative references, which the RH850 ELF ABI cannot express",
-        )),
+        "$sdata" if !rl => Cc(DataSize(false)),
+        "$data" if !rl => Cc(DataSize(true)),
         _ => return None,
     })
 }
@@ -430,6 +427,7 @@ impl Assembler {
             CcDirective::Public => self.cc_declare(&mut cur, Some(Binding::Global)),
             CcDirective::Extern => self.cc_declare(&mut cur, None),
             CcDirective::Vector => self.cc_vector(stmt, &mut cur),
+            CcDirective::DataSize(wide) => self.ccrh_data_size(&mut cur, wide),
             CcDirective::AliasOf => self.cc_alias(&mut cur),
             CcDirective::ElseIfN => {
                 self.dir_elseif_kind(&mut cur, span, ".ifeq");
@@ -686,6 +684,9 @@ impl Assembler {
         }
         let (kind, flags) = class_section(attr.class);
         self.cc_switch(&name, kind, flags, align.unwrap_or(attr.align), span);
+        if self.options.dialect == Dialect::CcRh && matches!(attr.name, ".sdata" | ".sbss") {
+            self.cur_section().elf_processor_flags |= relative::GPREL;
+        }
     }
 
     fn cc_switch(
@@ -835,16 +836,33 @@ impl Assembler {
                     cur.set_pos(cur.all().len());
                     return;
                 };
-                match self.eval_ref(e).ok().and_then(|v| v.as_abs()) {
-                    Some(v) if rh => {
-                        let bytes = self.arch.endian().bytes(v as u64, width as usize);
-                        self.emit_bytes(&bytes, span);
+                // CC-RH Table 5.25 masks GP/EP offsets to the data
+                // field, including a difference resolved at layout.
+                if rh
+                    && let Some(name) = self.find_modifier(e)
+                    && let Some(reloc) =
+                        self.arch
+                            .modifier_reloc(self.interner.get(name), width, false)
+                {
+                    if self.check_nobits(span) {
+                        return;
                     }
-                    _ => {
-                        if rh && !address {
-                            self.cc_bare_labels.push(e);
+                    let kind = crate::section::FixupKind::data(width)
+                        .with_field(32, 1)
+                        .with_reloc(reloc);
+                    self.cur_section().emit_fixup(width, e, kind, span);
+                } else {
+                    match self.eval_ref(e).ok().and_then(|v| v.as_abs()) {
+                        Some(v) if rh => {
+                            let bytes = self.arch.endian().bytes(v as u64, width as usize);
+                            self.emit_bytes(&bytes, span);
                         }
-                        self.emit_value(width, e, span);
+                        _ => {
+                            if rh && !address {
+                                self.cc_bare_labels.push(e);
+                            }
+                            self.emit_value(width, e, span);
+                        }
                     }
                 }
             }
@@ -854,10 +872,8 @@ impl Assembler {
         }
     }
 
-    /// Consumes a CC-RH label-reference prefix in data, returning whether it
-    /// asked for an address. `$label` and `%label` are gp- and ep-relative
-    /// offsets, for which the RH850 ELF ABI has no data relocation; they are
-    /// reported, and the label is then read as if unprefixed.
+    /// Consume absolute address prefixes. The expression parser needs
+    /// the relative ones too, so leave those at the cursor.
     fn cc_address_prefix(&mut self, cur: &mut Cursor<'_>) -> bool {
         let tok = cur.peek();
         let next = cur.nth(1);
@@ -879,20 +895,7 @@ impl Assembler {
             cur.advance();
             return true;
         }
-        if (tok.is_punct(Punct::Dollar) || tok.is_punct(Punct::Percent)) && next.ident().is_some() {
-            let what = if tok.is_punct(Punct::Dollar) {
-                "gp"
-            } else {
-                "ep"
-            };
-            self.diags.error(
-                tok.span.to(next.span),
-                format!("a {what}-relative label reference cannot be data: the RH850 ELF ABI has no relocation for it"),
-            );
-            cur.advance();
-            return true;
-        }
-        false
+        (tok.is_punct(Punct::Dollar) || tok.is_punct(Punct::Percent)) && next.ident().is_some()
     }
 
     /// Reports the CC-RH data values that turned out to be labels written

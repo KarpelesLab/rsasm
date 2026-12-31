@@ -423,7 +423,7 @@ impl Parser<'_, '_> {
         let first = cur.peek();
         let ccrh = self.cx.dialect == crate::lexer::Dialect::CcRh;
         let mut func = if ccrh {
-            self.ccrh_reference(cur)?
+            self.ccrh_reference(cur)
         } else {
             RelFn::None
         };
@@ -502,19 +502,17 @@ impl Parser<'_, '_> {
     ///   instruction expansions split into `hi()` and `lo()` where needed.
     /// - `!label`, the address as a 16-bit value, is `zdaoff(label)`: an
     ///   offset from address 0.
-    /// - `$label` and `%label` are offsets from `gp` and `ep`, for which the
-    ///   RH850 ELF ABI GNU binutils implements has no relocation; they are
-    ///   refused.
+    /// - The expression parser handles `$label` and `%label` so their base
+    ///   is retained through expansion into high and low halves.
     ///
     /// `!` is also CC-RH's bitwise NOT, so it is only a reference in front of
-    /// a name that is not already a constant. Returns `None` after reporting
-    /// an error.
-    fn ccrh_reference(&mut self, cur: &mut Cursor<'_>) -> Option<RelFn> {
+    /// a name that is not already a constant.
+    fn ccrh_reference(&mut self, cur: &mut Cursor<'_>) -> RelFn {
         let tok = cur.peek();
         let next = cur.nth(1);
         if tok.is_punct(Punct::Hash) {
             cur.advance();
-            return Some(RelFn::HiLo);
+            return RelFn::HiLo;
         }
         if tok.is_punct(Punct::Bang)
             && let Some(n) = next.ident()
@@ -529,24 +527,9 @@ impl Parser<'_, '_> {
                 })
         {
             cur.advance();
-            return Some(RelFn::ZdaOff);
+            return RelFn::ZdaOff;
         }
-        if (tok.is_punct(Punct::Dollar) || tok.is_punct(Punct::Percent)) && next.ident().is_some() {
-            let (sigil, base) = if tok.is_punct(Punct::Dollar) {
-                ("$", "gp")
-            } else {
-                ("%", "ep")
-            };
-            self.cx.error(
-                tok.span.to(next.span),
-                format!(
-                    "`{sigil}label` is an offset from `{base}`, and the RH850 ELF ABI has no \
-                     relocation for it; address the data with `#label` or `!label` instead"
-                ),
-            );
-            return None;
-        }
-        Some(RelFn::None)
+        RelFn::None
     }
 }
 

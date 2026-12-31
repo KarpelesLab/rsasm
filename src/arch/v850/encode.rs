@@ -607,22 +607,23 @@ impl Matcher<'_, '_> {
                 self.enc.patch(2, 2, reloc::imm16, v);
             }
             Val::Symbolic => {
-                let kind = if imm.func == RelFn::None {
-                    FixupKind::data(2).with_reloc(reloc)
-                } else if imm.func == RelFn::ZdaOff {
-                    // An offset from address 0 is the address itself, which
-                    // GNU ld requires to fit a signed 16-bit field
-                    // (`R_V810_HWORD` in bfd/elf32-v850.c), rather than
-                    // truncating it the way `lo()` is.
-                    FixupKind::data(2).signed().with_reloc(reloc)
-                } else {
-                    // The function picks bits out of a wider value, so the
-                    // value itself is not range-checked.
-                    FixupKind::data(2)
-                        .with_field(64, 1)
-                        .with_reloc(reloc)
-                        .scatter(scatter)
-                };
+                let kind =
+                    if imm.func == RelFn::None && self.cx.find_modifier_for(imm.expr).is_none() {
+                        FixupKind::data(2).with_reloc(reloc)
+                    } else if matches!(imm.func, RelFn::ZdaOff | RelFn::None) {
+                        // An offset from address 0 is the address itself, which
+                        // GNU ld requires to fit a signed 16-bit field
+                        // (`R_V810_HWORD` in bfd/elf32-v850.c), rather than
+                        // truncating it the way `lo()` is.
+                        FixupKind::data(2).signed().with_reloc(reloc)
+                    } else {
+                        // The function picks bits out of a wider value, so the
+                        // value itself is not range-checked.
+                        FixupKind::data(2)
+                            .with_field(64, 1)
+                            .with_reloc(reloc)
+                            .scatter(scatter)
+                    };
                 self.enc.fixup(2, imm, kind);
             }
         }
@@ -762,6 +763,32 @@ impl Matcher<'_, '_> {
     }
 
     fn ep_disp(&mut self, d: EpDisp, imm: &Imm) -> R<()> {
+        // The low byte also carries opcode bits for the short EP
+        // forms. Preserve those when the offset resolves in this file.
+        if self
+            .cx
+            .find_modifier_for(imm.expr)
+            .is_some_and(|name| self.cx.name(name) == crate::dialect_cc::relative::EP)
+        {
+            let (r, bits, align) = match d {
+                EpDisp::D7 => (reloc::EP7BIT, 7, 1),
+                EpDisp::D8Half => (reloc::EPHBYTE, 8, 2),
+                EpDisp::D8Word => (reloc::EPWBYTE, 8, 4),
+                EpDisp::D4 => (reloc::EP4BIT, 4, 1),
+                EpDisp::D5Half => (reloc::EP5BIT, 5, 2),
+            };
+            let kind = FixupKind::data(1)
+                .with_reloc(r)
+                .with_field(bits, align)
+                .with_limits(0, (1_i64 << bits) - i64::from(align));
+            let kind = if align == 1 {
+                kind.scatter(|w, v| w | v as u64)
+            } else {
+                kind.scatter(|w, v| w | (v as u64 >> 1))
+            };
+            self.enc.fixup(0, imm, kind);
+            return Ok(());
+        }
         let v = self.constant(imm, "displacement")?;
         let s = imm.span;
         let bits = match d {

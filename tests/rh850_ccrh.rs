@@ -356,11 +356,118 @@ fn macro_arguments_must_match_the_parameters() {
 // ---- what rsasm refuses, and says why --------------------------------------
 
 #[test]
-fn gp_and_ep_relative_references_are_refused() {
-    fails(" ld.w $lab[gp], r10\n", "offset from `gp`");
-    fails(" sld.b %lab, r10\n", "offset from `ep`");
-    fails(" .dw $lab\n", "gp-relative label reference cannot be data");
-    fails("$DATA x\n", "32-bit gp-relative");
+fn local_gp_and_ep_offsets_match_register_displacements() {
+    // GNU syntax counterpart uses explicit 8[gp] and 4[ep] offsets in
+    // tools/xas-diff/rh850-ccrh-pairs.txt. Also verify the short field
+    // encodings without a linker.
+    let src = "
+ AREA .dseg SDATA
+__gp_data:
+ .dw 0
+__ep_data:
+ .dw 0
+item:
+ .dw 1
+ .cseg text
+ ld.w $item, r10
+ ld.w $item+4[r12], r10
+ st.w r10,$item
+ mov $item,r10
+ add %item,r11
+ ld.h %item,r10
+ sld.b %item,r10
+ sld.bu %item,r10
+ sld.h %item,r10
+ sld.hu %item,r10
+ sld.w %item,r10
+ sst.w r10,%item
+ .dw $item
+ .dhw %item
+ .db $item,%item
+";
+    let expected = "24 57 09 00 2c 57 0d 00 64 57 09 00 20 56 08 00 0b 5e 04 00 3e 57 04 00 \
+                    04 53 64 50 02 54 72 50 02 55 03 55 08 00 00 00 04 00 08 04";
+    assert_eq!(ccrh(src).unwrap(), expected);
+    assert!(relocs(CcRh, src).is_empty());
+    let flat = assemble_flat_dialect("rh850", CcRh, src, 0x1000);
+    assert!(
+        !flat.diags.has_errors(),
+        "{}",
+        flat.diags.render(&flat.sm, false)
+    );
+    assert_eq!(hex(&flat.section_bytes(SectionId(0))), expected);
+}
+
+#[test]
+fn linked_offsets_select_gp_and_ep_fields() {
+    // GPWLO_1 was checked by linking with GNU ld --defsym=__gp=0x12300
+    // --defsym=lab=0x12340. Other types use the ABI numbers in v850.h.
+    let src = "
+ ld.w $lab[gp],r10
+ ld.w $lab+4,r10
+ sld.b %lab,r10
+ sld.bu %lab,r10
+ sld.h %lab,r10
+ sld.hu %lab,r10
+ sld.w %lab,r10
+ .dw $lab
+ .dhw %lab
+ .db $lab,%lab
+";
+    assert_eq!(
+        relocs(CcRh, src),
+        [
+            (2, 0x4d, 0),
+            (6, 0x4d, 4),
+            (8, 0x3f, 0),
+            (10, 0x48, 0),
+            (12, 0x40, 0),
+            (14, 0x49, 0),
+            (16, 0x41, 0),
+            (18, 0x39, 0),
+            (22, 0x6f, 0),
+            (24, 0x37, 0),
+            (25, 0x6e, 0),
+        ]
+    );
+    let hints = "
+$DATA far
+ ld.w $far,r10
+ mov $far,r10
+$SDATA far
+ ld.w $far,r10
+ ld23.w $far,r10
+";
+    assert_eq!(
+        relocs(CcRh, hints),
+        [
+            (2, 0x3c, 0),
+            (6, 0x4d, 0),
+            (10, 0x39, 0),
+            (16, 0x4d, 0),
+            (20, 0x5a, 0)
+        ]
+    );
+    let known = " .dseg DATA\nlab: .dw 0\n .cseg TEXT\n ld.w $lab,r10";
+    assert_eq!(relocs(CcRh, known), [(2, 0x3c, 0), (6, 0x4d, 0)]);
+}
+
+#[test]
+fn ep_offsets_are_checked_after_layout() {
+    fails(
+        " sld.bu %lab,r10\n .dseg EDATA\n__ep_data: .ds 16\nlab: .db 0",
+        "out of range",
+    );
+    fails(
+        " sld.w %lab,r10\n .dseg EDATA\n__ep_data: .ds 2\nlab: .db 0",
+        "multiple of 4",
+    );
+    fails(" sld.h %lab[gp],r10", "relative to ep only");
+    fails("x .equ 4\n .db $x", "must name a label");
+    let flat = assemble_flat_dialect("rh850", CcRh, " ld.h %lab, r10\nlab: nop", 0x100);
+    assert!(flat.diags.render(&flat.sm, false).contains("__ep_data"));
+    let data = " .db $lab\n .dseg SDATA\n__gp_data: .ds 0x1234\nlab: .db 0";
+    assert_eq!(ccrh(data).unwrap(), "34");
 }
 
 #[test]

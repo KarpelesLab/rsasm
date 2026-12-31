@@ -21,11 +21,8 @@
 //!
 //! # Not covered
 //!
-//! - `$label` and `%label`, gp- and ep-relative references: the RH850 ELF ABI
-//!   has no relocations for them, so nothing could carry them.
-//! - The 32-bit PC-relative `jr32`/`jarl32` to a label, for the same reason.
-//! - Expansions whose choice depends on which section a label lives in
-//!   (`$label` again), or on `-Xasm_far_jump`, which is taken to be off.
+//! - The 32-bit PC-relative `jr32`/`jarl32` to a label.
+//! - The `-Xasm_far_jump` option, which is taken to be off.
 
 use super::branch;
 use super::insn::{Disp, Entry, ImmF, Slot};
@@ -33,6 +30,7 @@ use super::operand::{self, Arg, ArgKind, Imm, RelFn};
 use super::reg::{self, EP, SP};
 use super::reloc;
 use crate::arch::{AsmCtx, InsnRequest};
+use crate::dialect_cc::relative::{EP as EP_OFFSET, GP as GP_OFFSET, GPREL, LARGE};
 use crate::section::Variant;
 use crate::source::Span;
 
@@ -305,6 +303,30 @@ impl Expander<'_, '_> {
         }
     }
 
+    fn offset_base(&self, imm: Imm) -> Option<u8> {
+        let name = self.cx.find_modifier_for(imm.expr)?;
+        match self.cx.name(name) {
+            GP_OFFSET => Some(4),
+            EP_OFFSET => Some(EP),
+            _ => None,
+        }
+    }
+
+    /// CC-RH §5.8 (2)(h). External symbols default to the 16-bit
+    /// form. A known label outside SDATA/SBSS needs 32 bits.
+    fn wide_gp(&self, imm: Imm) -> bool {
+        let Some(id) = crate::expr::SymbolEnv::new(self.cx.exprs, self.cx.symbols)
+            .value(imm.expr)
+            .and_then(|v| v.plus)
+        else {
+            return false;
+        };
+        if let Some((section, _)) = self.cx.label_position(id) {
+            return self.cx.sections[section.0 as usize].elf_processor_flags & GPREL == 0;
+        }
+        self.cx.symbols.get(id).target_flags & LARGE != 0
+    }
+
     /// The value of an operand that selects an expansion.
     fn value(&mut self, arg: &Arg) -> Option<Val> {
         let ArgKind::Imm(imm) = arg.kind else {
@@ -314,6 +336,18 @@ impl Expander<'_, '_> {
             )?;
             unreachable!()
         };
+        if imm.func == RelFn::None
+            && let Some(base) = self.offset_base(imm)
+        {
+            return Some(if base == 4 && self.wide_gp(imm) {
+                Val::Abs32(Imm {
+                    func: RelFn::HiLo,
+                    ..imm
+                })
+            } else {
+                Val::Short(imm)
+            });
+        }
         match imm.func {
             RelFn::None | RelFn::HiLo | RelFn::ZdaOff => {
                 if let Some(v) = self.cx.constant(imm.expr) {
@@ -529,7 +563,7 @@ impl Expander<'_, '_> {
             }
             Val::Const(_)
             | Val::Short(Imm {
-                func: RelFn::ZdaOff,
+                func: RelFn::ZdaOff | RelFn::None,
                 ..
             }) => self.load(v, reg, true),
             Val::Short(imm) => {
@@ -914,13 +948,13 @@ impl Expander<'_, '_> {
     }
 
     /// A `disp[reg]` operand, filling in what CC-RH lets the source leave
-    /// out: a missing displacement is 0, and a missing `[reg]` is `[r0]`
-    /// (page 501).
+    /// out: a missing displacement is 0, and a missing base defaults
+    /// to GP for `$label`, EP for `%label`, or R0 (pp. 501-502).
     fn memory(&mut self, arg: &Arg) -> Option<(Imm, u8)> {
         match arg.kind {
             ArgKind::Mem { disp, base } => Some((disp, base)),
             ArgKind::Bracket(base) => Some((self.num_imm(0), base)),
-            ArgKind::Imm(imm) => Some((imm, R0)),
+            ArgKind::Imm(imm) => Some((imm, self.offset_base(imm).unwrap_or(R0))),
             _ => {
                 self.error(
                     arg.span,
@@ -945,7 +979,11 @@ impl Expander<'_, '_> {
         let reg = self.reg_of(&args[reg_i])?;
         let (disp, base) = self.memory(&args[mem_i])?;
         let darg = self.imm(disp);
-        let v = self.value(&darg)?;
+        let v = if d23 && self.offset_base(disp).is_some() {
+            Val::Short(disp)
+        } else {
+            self.value(&darg)?
+        };
         let emit = |x: &mut Self, disp: Arg, base: u8, force: Force| {
             let ArgKind::Imm(d) = disp.kind else {
                 unreachable!()

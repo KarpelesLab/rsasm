@@ -49,7 +49,7 @@ for the ISA and ABI checks and [limitations](limitations.md) for known gaps.
 | Renesas RX (RXv1), GNU and CC-RX syntax | `rx` | GNU as | 649 |
 | Renesas RL78, GNU and CC-RL syntax | `rl78` | GNU as | 531 |
 | [TI MSP430 and MSP430X](msp430.md) | `msp430` `msp430x` `msp430xv2` | GNU as | 5560 |
-| NEC/Renesas V850 and RH850, GNU and CC-RH syntax | `v850` `rh850` | GNU as | 566 |
+| NEC/Renesas V850 and RH850, GNU and CC-RH syntax | `v850` `rh850` | GNU as | 567 |
 | NEC 78K0, in CA78K0 syntax | `78k0` | AS | 1276 |
 | [Microchip AVR](avr.md), GNU and AVRASM2 syntax | `avr` `avr1`–`avr6` `avrxmega2`–`avrxmega7` `avrtiny` | GNU as | 1940 |
 | Zilog Z80, with the undocumented `IXH`/`IXL` forms, Zilog and GNU syntax | `z80` | GNU as, vasm | 2572 |

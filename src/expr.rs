@@ -1088,6 +1088,24 @@ impl<'a> ExprParser<'a> {
             {
                 self.renesas_operator(n, tok.span)?
             }
+            // CC-RH offsets retain their base even inside a selector
+            // such as LOWW($symbol). Modulo remains an infix operator.
+            TokKind::Punct(p @ (Punct::Dollar | Punct::Percent))
+                if self.dialect == Dialect::CcRh && cur.nth(1).ident().is_some() =>
+            {
+                cur.advance();
+                let label = cur.advance();
+                let inner = self.arena.alloc(ExprKind::Sym(label.ident()?), label.span);
+                let modifier = self.interner.intern(if p == Punct::Dollar {
+                    crate::dialect_cc::relative::GP
+                } else {
+                    crate::dialect_cc::relative::EP
+                });
+                return Some(
+                    self.arena
+                        .alloc(ExprKind::Modifier(modifier, inner), tok.span.to(label.span)),
+                );
+            }
             // CC-RX's `?+` and `?-`, the temporary labels after and before
             // (R20UT3248EJ0115 page 497).
             TokKind::Punct(Punct::Question)

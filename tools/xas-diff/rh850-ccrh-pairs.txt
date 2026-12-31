@@ -623,3 +623,43 @@ K .equ 2
 --- gnu
  .float 1.5,-2.5,5.0,18.0
  .double -4.5,5e2
+=== gp and ep offsets with implicit and explicit bases
+ AREA .dseg SDATA
+__gp_data:
+ .dw 0
+__ep_data:
+ .dw 0
+item:
+ .dw 1
+ .cseg text
+ ld.w $item, r10
+ ld.w $item+4[r12], r10
+ st.w r10,$item
+ mov $item, r10
+ add %item, r11
+ ld.h %item, r10
+ sld.b %item,r10
+ sld.bu %item,r10
+ sld.h %item,r10
+ sld.hu %item,r10
+ sld.w %item,r10
+ sst.w r10,%item
+ .dw $item
+ .dhw %item
+ .db $item,%item
+--- gnu
+ ld.w 8[gp],r10
+ ld.w 12[r12],r10
+ st.w r10,8[gp]
+ movea 8,r0,r10
+ addi 4,r11,r11
+ ld.h 4[ep],r10
+ sld.b 4[ep],r10
+ sld.bu 4[ep],r10
+ sld.h 4[ep],r10
+ sld.hu 4[ep],r10
+ sld.w 4[ep],r10
+ sst.w r10,4[ep]
+ .long 8
+ .short 4
+ .byte 8,4

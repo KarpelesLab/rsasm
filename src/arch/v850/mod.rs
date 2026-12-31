@@ -177,6 +177,26 @@ impl Architecture for V850 {
         reloc::data(size, pcrel)
     }
 
+    fn modifier_reloc(&self, name: &str, size: u8, pcrel: bool) -> Option<u32> {
+        if pcrel {
+            None
+        } else {
+            reloc::relative_data(name, size)
+        }
+    }
+
+    fn fixup_modifier_reloc(
+        &self,
+        name: &str,
+        kind: &crate::section::FixupKind,
+    ) -> crate::arch::FixupModifier {
+        use crate::arch::FixupModifier;
+        match reloc::relative_field(name, kind) {
+            Some(r) => FixupModifier::Reloc(r),
+            None => FixupModifier::Unknown,
+        }
+    }
+
     /// `#` starts a comment anywhere; `//` does not, as in GNU as for V850.
     fn comments(&self) -> CommentSyntax {
         CommentSyntax {
