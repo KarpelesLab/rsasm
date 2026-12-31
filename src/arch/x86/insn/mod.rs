@@ -752,11 +752,17 @@ mod tests {
                 );
                 continue;
             }
+            if d.map == 7 {
+                assert!(matches!(d.enc, Enc::Apx | Enc::Vex), "`{m}`: {d:?}");
+                assert!(d.ops.contains(&Op::UImm(4)), "`{m}`: {d:?}");
+                assert_eq!(d.modrm, ModRm::Ext(0), "`{m}`: {d:?}");
+                assert!(!d.vex_w() && d.flags & ONLY64 != 0, "`{m}`: {d:?}");
+            }
             // APX's extended EVEX has neither a vector length nor a
             // compressed displacement, and its maps are the promoted VEX ones
             // and map 4.
             if d.enc == Enc::Apx {
-                assert!(matches!(d.map, 1..=4), "`{m}`: bad map in {d:?}");
+                assert!(matches!(d.map, 1..=4 | 7), "`{m}`: bad map in {d:?}");
                 assert_eq!(d.opcode.len(), 1, "`{m}`: APX opcode is one byte");
                 assert!(
                     d.vlen == 0 && d.tuple == Tuple::None && d.suffix.is_none(),
@@ -764,11 +770,11 @@ mod tests {
                 );
                 continue;
             }
-            // Maps 5 and 6 are EVEX-only, and hold AVX-512FP16; 8 to 10 are
-            // XOP's, which only VEX-style rows use.
+            // AVX-512FP16 uses maps 5 and 6. VEX map 7 holds the MSR
+            // immediates and maps 8 to 10 are XOP's.
             let map_ok = match d.enc {
                 Enc::Evex => matches!(d.map, 1..=3 | 5 | 6),
-                _ => matches!(d.map, 1..=3 | 8..=10),
+                _ => matches!(d.map, 1..=3 | 7..=10),
             };
             assert!(map_ok, "`{m}`: bad map in {d:?}");
             assert_eq!(d.opcode.len(), 1, "`{m}`: VEX/EVEX opcode is one byte");
@@ -845,6 +851,10 @@ mod tests {
         let has = |m: &str, f: &dyn Fn(&Def) -> bool| lookup(m).unwrap().iter().any(f);
         assert!(has("movbe", &|d| d.enc == Enc::Apx && d.opcode == [0x60]));
         assert!(has("andn", &|d| d.enc == Enc::Apx && d.map == 2));
+        for m in ["rdmsr", "wrmsrns", "urdmsr", "uwrmsr"] {
+            assert!(has(m, &|d| d.enc == Enc::Apx && d.map == 7));
+            assert!(has(m, &|d| d.enc == Enc::Vex && d.map == 7));
+        }
         assert!(has("cmpexadd", &|d| d.enc == Enc::Apx && d.map == 2));
         assert!(has("add", &|d| d.flags & APX_ND != 0 && d.ops.len() == 3));
         assert!(has("shld", &|d| d.flags & APX_ND != 0 && d.ops.len() == 4));
