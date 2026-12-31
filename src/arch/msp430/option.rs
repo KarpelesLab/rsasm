@@ -10,6 +10,10 @@ use crate::arch::ArchState;
 pub enum Msp430Flag {
     /// The core selected by `-mmcu=` and the TI device table.
     Mcu(Isa),
+    /// `-mQ`, shorten reachable branches and eligible MOVX.A instructions.
+    Relax,
+    /// `-mP`, accept polymorphic branches (already enabled by default).
+    Polymorphs,
     /// `-ml`, use large code and data models.
     Large,
     /// `-mdata-region=lower`, all data fits in the low 64 KiB.
@@ -25,6 +29,7 @@ pub enum Msp430Flag {
 pub(super) const LARGE: u64 = 1;
 pub(super) const ANY_REGION: u64 = 2;
 pub(super) const HIGH_STARTUP: u64 = 4;
+pub(super) const RELAX: u64 = 8;
 
 impl Msp430Flag {
     /// Parse a command-line argument, returning `None` for an unrelated flag.
@@ -37,6 +42,8 @@ impl Msp430Flag {
                     .ok_or_else(|| format!("unknown MSP430 device `{name}`"))?;
                 Self::Mcu(cpu)
             }
+            Some("mQ") => Self::Relax,
+            Some("mP") => Self::Polymorphs,
             Some("ml") => Self::Large,
             Some("mdata-region=lower") => Self::Lower,
             Some("mdata-region=upper") => Self::Upper,
@@ -54,6 +61,8 @@ impl Msp430Flag {
         // GNU as accumulates these, including when the flag appears twice.
         state.features |= match self {
             Self::Mcu(isa) => return target.isa.set(isa),
+            Self::Relax => RELAX,
+            Self::Polymorphs => 0,
             Self::Large => LARGE,
             Self::Lower => 0,
             Self::Upper | Self::Either => ANY_REGION | HIGH_STARTUP,
@@ -64,6 +73,8 @@ impl Msp430Flag {
     pub(crate) fn flag(self) -> &'static str {
         match self {
             Self::Mcu(_) => "-mmcu=",
+            Self::Relax => "-mQ",
+            Self::Polymorphs => "-mP",
             Self::Large => "-ml",
             Self::Lower => "-mdata-region=lower",
             Self::Upper => "-mdata-region=upper",

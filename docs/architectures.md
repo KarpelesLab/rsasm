@@ -326,8 +326,8 @@ form by form and in random whole programs as well.
 - MSP430 objects as GNU as writes them for a linker that relaxes code: every
   reference from code relocated, differences of code labels as
   `R_MSP430_SYM_DIFF` pairs (in the line table too), the `.MSP430.attributes`
-  section and the `__crt0_*` references; and GNU as's polymorphic branches
-  (`beq`, `bgt`, `jump`, …) in their long form
+  section and the `__crt0_*` references. Polymorphic branches such as
+  `beq`, `bgt` and `jump` support [assembly-time relaxation](msp430.md#assembly-time-relaxation)
 - RISC-V objects likewise: linker relaxation is on as GNU as has it, so an
   `R_RISCV_RELAX` marks every relocation a linker may rewrite — the two halves
   of an address, the `call` pair, the local-exec and descriptor thread-local

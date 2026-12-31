@@ -305,6 +305,119 @@ fn long_bltn_preserves_the_negative_flag_branch_on_msp430x() {
     }
 }
 
+#[test]
+fn relaxed_branches_keep_jump_relocations_and_link_to_the_same_targets() {
+    let src = "beq g\nbne g\nblt g\nbltu g\nbge g\nbgeu g\nbltn g\njump g\n\
+        bgt g\nbgtu g\nbleu g\nble g\ng:nop\n";
+    for (arch, reloc) in [("msp430", 2), ("msp430x", 19), ("msp430xv2", 19)] {
+        let asm = with_options(arch, &["-mP", "-mQ"], src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(
+            hex(&section(&asm, ".text")),
+            concat!(
+                "00 24 00 20 00 38 00 28 00 34 00 2c 00 30 00 3c ",
+                "01 24 00 34 01 24 00 2c 00 24 00 28 00 24 00 38 03 43"
+            )
+        );
+        assert_eq!(
+            asm.relocs.iter().map(|r| r.offset).collect::<Vec<_>>(),
+            [0, 2, 4, 6, 8, 10, 12, 14, 18, 22, 24, 26, 28, 30]
+        );
+        assert!(asm.relocs.iter().all(|r| r.kind == reloc && r.addend == 0));
+        let options = Options::new()
+            .with_relocatable(false)
+            .with_base_addr(0x1000)
+            .with_target_flag(TargetFlag::Msp430(Msp430Flag::Relax));
+        let mut flat = Assembler::new(rsasm::arch::lookup(arch).unwrap(), options);
+        flat.assemble_str("test.s", src);
+        assert!(flat.finish());
+        assert_eq!(
+            hex(&section(&flat, ".text")),
+            concat!(
+                "0f 24 0e 20 0d 38 0c 28 0b 34 0a 2c 09 30 08 3c ",
+                "01 24 06 34 01 24 04 2c 03 24 02 28 01 24 00 38 03 43"
+            )
+        );
+    }
+}
+
+#[test]
+fn branch_relaxation_checks_each_jump_and_uses_the_actual_pc_base() {
+    // Per TI SLAU208Q §6.5.1.3, a backward distance of 1024 from the
+    // instruction is out of range. GNU as chooses an un-linkable jump there.
+    for (name, forward, backward, short, long) in [
+        ("jump", 1022, 1022, 2, 4),
+        ("beq", 1022, 1022, 2, 6),
+        ("bltn", 1022, 1022, 2, 8),
+        ("bgt", 1016, 1020, 4, 8),
+        ("bleu", 1016, 1020, 4, 8),
+    ] {
+        for extra in [0, 2] {
+            let size = if extra == 0 { short } else { long };
+            let n = forward + extra;
+            let fwd = format!("{name} g\n.space {n}\ng: nop\n");
+            let asm = with_options("msp430x", &["-mQ"], &fwd);
+            assert_eq!(section(&asm, ".text").len(), n + size + 2, "{fwd}");
+            let n = backward + extra;
+            let back = format!("g: .space {n}\n{name} g\n");
+            let asm = with_options("msp430x", &["-mQ"], &back);
+            assert_eq!(section(&asm, ".text").len(), n + size, "{back}");
+        }
+    }
+    let src = "beq out\nble ext\n.section .text.other,\"ax\"\nout: nop\n";
+    let asm = with_options("msp430", &["-mQ"], src);
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        "02 20 10 40 00 00 01 24 02 34 10 40 00 00"
+    );
+    assert!(asm.relocs.iter().all(|r| r.kind == 8));
+    // The inner jump grows first and makes the outer one grow on a later pass.
+    let src = "beq g\njump ext\n.space 1020\ng:nop\n";
+    let asm = with_options("msp430", &["-mQ"], src);
+    assert_eq!(section(&asm, ".text").len(), 6 + 4 + 1020 + 2);
+}
+
+#[test]
+fn movx_a_relaxes_only_when_mova_can_preserve_the_operands() {
+    let src = "movx.a r5,r6\nmovx.a @r5,r6\nmovx.a @r5+,r6\n\
+        movx.a &0x12345,r5\nmovx.a r5,&0x12345\nmovx.a #3,r5\nmovx.a #4,r5\n\
+        movx.a #ext,r5\nmovx.a sym,r5\nmovx.a r5,sym(r6)\n\
+        movx.a &sym,&dst\nmovx.a r5,&dst\n";
+    let asm = with_options("msp430x", &["-mQ"], src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        concat!(
+            "c6 05 06 05 16 05 25 01 45 23 61 05 45 23 85 00 ",
+            "03 00 00 18 65 42 85 00 00 00 35 00 00 00 76 05 ",
+            "00 00 00 18 d2 42 00 00 00 00 60 05 00 00"
+        )
+    );
+    assert_eq!(
+        asm.relocs
+            .iter()
+            .map(|r| (r.offset, r.kind))
+            .collect::<Vec<_>>(),
+        [(22, 11), (28, 13), (32, 15), (34, 8), (34, 10), (42, 12)]
+    );
+    // TI SLAU208Q §6.4.2.4. The MOVA index is signed, while MOVX.A
+    // carries the high four bits in the extension word. Only the latter
+    // instruction can also carry a register-mode repeat count.
+    let src = "movx.a 0x12345(r6),r5\nmovx.a r5,0x8000(r6)\nrpt #3 { movx.a r5,r6\n";
+    let asm = with_options("msp430x", &["-mQ"], src);
+    assert_eq!(section(&asm, ".text"), text_for("msp430x", src));
+    let asm = with_options("msp430x", &["-mQ"], "movx.a -32768(r6),r5\n");
+    assert_eq!(hex(&section(&asm, ".text")), "35 06 00 80");
+}
+
 /// Checks a whole table, reporting every mismatch rather than the first.
 #[track_caller]
 fn check(arch: &str, cases: &[(&str, &str)]) {

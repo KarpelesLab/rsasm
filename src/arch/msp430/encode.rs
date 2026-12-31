@@ -43,16 +43,19 @@ impl Enc {
         });
     }
 
-    /// The one candidate encoding: MSP430 instructions have a single size,
-    /// so nothing here is ever relaxed.
-    pub fn done(self) -> Option<Vec<Variant>> {
+    /// Complete a single encoding. The branch relaxer may offer two.
+    pub fn variant(self) -> Variant {
         let mut bytes = Vec::with_capacity(self.words.len() * 2);
         for w in &self.words {
             bytes.extend_from_slice(&w.to_le_bytes());
         }
-        Some(vec![Variant {
+        Variant {
             bytes,
             fixups: self.fixups,
-        }])
+        }
+    }
+
+    pub fn done(self) -> Option<Vec<Variant>> {
+        Some(vec![self.variant()])
     }
 }

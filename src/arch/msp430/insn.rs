@@ -195,43 +195,25 @@ pub const OPCODES: &[Opcode] = &[
     insn("rpt", -1, 10, 0x0000),
 ];
 
-/// The long forms of the simple polymorphs, from `msp430_rcodes`: the words
-/// the reference's `md_convert_frag` writes when it gives up on the short
-/// jump, the last of which is the 430's `br` (`mov x(pc), pc`). A zero word
-/// is not written; the branch target's word is added by the encoder.
-const RCODES: [[u16; 3]; 8] = [
-    [0x2002, 0x4010, 0],      // beq: jne +4; br lab
-    [0x2402, 0x4010, 0],      // bne
-    [0x3402, 0x4010, 0],      // blt
-    [0x2c02, 0x4010, 0],      // bltu
-    [0x3802, 0x4010, 0],      // bge
-    [0x2802, 0x4010, 0],      // bgeu
-    [0x3001, 0x3c02, 0x4010], // bltn: jn +2; jmp +4; br lab
-    [0x4010, 0, 0],           // jump: br lab
+/// Skip instructions preceding the final BR or BRA in each long form.
+/// TI SLAU208Q §§6.5.1.3, 6.6.4.8. Both cores use the same skip
+/// instructions, including JN and JMP for `bltn`.
+const SKIP: [&[u16]; 8] = [
+    &[0x2002],         // beq
+    &[0x2402],         // bne
+    &[0x3402],         // blt
+    &[0x2c02],         // bltu
+    &[0x3802],         // bge
+    &[0x2802],         // bgeu
+    &[0x3001, 0x3c02], // bltn
+    &[],               // jump
 ];
 
-/// `msp430x_rcodes`: the same, with the 430X's `bra` (`mova x(pc), pc`).
-///
-/// TI SLAU208Q §§6.5.1.3, 6.6.4.8. Keep JN and JMP in front of BRA
-/// for `bltn`. GNU as 2.47 transposes JN and the address instruction.
-const RCODES_X: [[u16; 3]; 8] = [
-    [0x2002, 0x0030, 0],
-    [0x2402, 0x0030, 0],
-    [0x3402, 0x0030, 0],
-    [0x2c02, 0x0030, 0],
-    [0x3802, 0x0030, 0],
-    [0x2802, 0x0030, 0],
-    [0x3001, 0x3c02, 0x0030],
-    [0x0030, 0, 0],
-];
-
-/// `msp430_hcodes` and `msp430x_hcodes`, again in the long form: two jumps
-/// and a branch. The last word is the 430's `br` or the 430X's `bra`.
-const HCODES: [[u16; 3]; 4] = [
-    [0x2403, 0x3802, 0x4010], // bgt
-    [0x2403, 0x2802, 0x4010], // bgtu
-    [0x2401, 0x2c02, 0x4010], // bleu
-    [0x2401, 0x3402, 0x4010], // ble
+const PAIR_SKIP: [[u16; 2]; 4] = [
+    [0x2403, 0x3802], // bgt
+    [0x2403, 0x2802], // bgtu
+    [0x2401, 0x2c02], // bleu
+    [0x2401, 0x3402], // ble
 ];
 
 /// The branch word each long polymorph ends with, by ISA.
@@ -326,6 +308,14 @@ impl Ctx<'_, '_> {
             Part::Hi if self.isa.is_430x() => reloc::hi16(r),
             _ => reloc::word16(r).link(LinkValue::Split(|v| v & 0xffff)),
         })
+    }
+
+    /// MOVX.A can always fall back to its original encoding when a MOVA
+    /// addressing mode is unavailable.
+    fn mova_error(&mut self, msg: impl Into<String>) {
+        if self.name != "movx" {
+            self.error(msg);
+        }
     }
 
     fn error(&mut self, msg: impl Into<String>) {
@@ -461,8 +451,7 @@ pub fn assemble(
         (2, 0) => implied(&mut c, bin, &ops),
         (2, _) => one_operand(&mut c, opcode, bin, &ops),
         (3, _) => jump(&mut c, bin, &ops),
-        (4, _) => polymorph(&mut c, opcode.opnumb, &ops),
-        (5, _) => polymorph_long(&mut c, opcode.opnumb, &ops),
+        (4 | 5, _) => polymorph(&mut c, opcode, &ops),
         _ => {
             c.error("this instruction is not implemented");
             None
@@ -997,7 +986,7 @@ fn encode_mova(
     if c.imm_op {
         if op1.mode == Mode::Exp {
             if op2.mode != Mode::Reg {
-                c.error(format!("`{name}` needs a register as its second operand"));
+                c.mova_error(format!("`{name}` needs a register as its second operand"));
                 return None;
             }
             let x = op1.x.expect("an expression operand has an expression");
@@ -1024,8 +1013,8 @@ fn encode_mova(
                 e.word(bin);
                 match op1.value {
                     Some(v) => {
-                        if !(-0x7fff..=0xffff).contains(&v) {
-                            c.error(format!("index {v:#x} is too big for `{name}`"));
+                        if !(-0x8000..=0xffff).contains(&v) {
+                            c.mova_error(format!("index {v:#x} is too big for `{name}`"));
                             return None;
                         }
                         e.word((v & 0xffff) as u16);
@@ -1042,7 +1031,7 @@ fn encode_mova(
                 }
                 return e.done();
             }
-            c.error(format!(
+            c.mova_error(format!(
                 "this addressing mode is not available for `{name}`"
             ));
             return None;
@@ -1077,8 +1066,8 @@ fn encode_mova(
                 e.word(bin);
                 match op2.value {
                     Some(v) => {
-                        if !(-0x7fff..=0xffff).contains(&v) {
-                            c.error(format!("index {v:#x} is too big for `{name}`"));
+                        if !(-0x8000..=0xffff).contains(&v) {
+                            c.mova_error(format!("index {v:#x} is too big for `{name}`"));
                             return None;
                         }
                         e.word((v & 0xffff) as u16);
@@ -1095,7 +1084,7 @@ fn encode_mova(
                 }
                 return e.done();
             }
-            c.error(format!(
+            c.mova_error(format!(
                 "this addressing mode is not available for `{name}`"
             ));
             return None;
@@ -1105,11 +1094,11 @@ fn encode_mova(
     if op1.reg == reg::SR && op1.am == 1 && op1.mode == Mode::Exp {
         // MOVA &abs20, Rdst
         if op2.mode != Mode::Reg {
-            c.error(format!("`{name}` needs a register as its second operand"));
+            c.mova_error(format!("`{name}` needs a register as its second operand"));
             return None;
         }
         if op2.reg == reg::SR || op2.reg == reg::CG {
-            c.error(format!(
+            c.mova_error(format!(
                 "`{name}` cannot write to a constant generator register"
             ));
             return None;
@@ -1133,17 +1122,17 @@ fn encode_mova(
     if op1.mode == Mode::Reg && (op1.am == 2 || op1.am == 3) {
         // MOVA @Rsrc, Rdst and MOVA @Rsrc+, Rdst
         if op2.mode != Mode::Reg {
-            c.error(format!("`{name}` needs a register as its second operand"));
+            c.mova_error(format!("`{name}` needs a register as its second operand"));
             return None;
         }
         if op2.reg == reg::SR || op2.reg == reg::CG {
-            c.error(format!(
+            c.mova_error(format!(
                 "`{name}` cannot write to a constant generator register"
             ));
             return None;
         }
         if op1.reg == reg::SR || op1.reg == reg::CG {
-            c.error(format!(
+            c.mova_error(format!(
                 "`{name}` cannot read through a constant generator register"
             ));
             return None;
@@ -1152,7 +1141,7 @@ fn encode_mova(
         e.word(bin | mode | ((op1.reg as u16) << 8) | op2.reg as u16);
         return e.done();
     }
-    c.error(format!(
+    c.mova_error(format!(
         "this addressing mode is not available for `{name}`"
     ));
     None
@@ -1210,6 +1199,22 @@ fn two_operand(
     let op1 = operand::src(c.cx, ops[0], c.span, r, &mut imm)?;
     let op2 = operand::dst(c.cx, ops[1], c.span, r)?;
     c.imm_op = imm;
+
+    // TI SLAU208Q §§6.4.2.4, 6.6.3.17 and 6.6.4.8. MOVA lacks the
+    // extension word that carries a repeat count and sign-extends a 16-bit
+    // index. A wider index can only use MOVX.A. Try the compact form on a
+    // separate encoder so failed attempts leave no words behind.
+    if c.cx.state.features & super::option::RELAX != 0
+        && opcode.name == "movx"
+        && c.addr_op
+        && c.extended == 0x1800
+        && [&op1, &op2].into_iter().all(|op| {
+            op.am != 1 || op.reg == reg::SR || op.value.is_none_or(|v| i16::try_from(v).is_ok())
+        })
+        && let Some(compact) = encode_mova(c, 0, &op1, &op2)
+    {
+        return Some(compact);
+    }
 
     bin |=
         op2.reg as u16 | ((op1.reg as u16) << 8) | ((op1.am as u16) << 4) | ((op2.am as u16) << 7);
@@ -1339,50 +1344,64 @@ fn jump(c: &mut Ctx<'_, '_>, bin: u16, ops: &[&[Token]]) -> Option<Vec<Variant>>
     e.done()
 }
 
-/// A simple polymorph: `jump`, `beq` and their relatives.
-///
-/// GNU as only assembles these with `-mP`, and without `-mQ` — which its own
-/// help text calls dangerous — it always takes the long form, since the
-/// linker is the only thing that can shorten a branch in a relaxable object.
-/// rsasm does the same, and needs no option for it.
-fn polymorph(c: &mut Ctx<'_, '_>, index: u8, ops: &[&[Token]]) -> Option<Vec<Variant>> {
+/// Polymorphic branches have a near form and a long branch preceded by
+/// zero, one or two skip instructions. The two-jump conditions are listed
+/// in the GNU MSP430 manual's "Polymorphs" table.
+fn polymorph(c: &mut Ctx<'_, '_>, opcode: &Opcode, ops: &[&[Token]]) -> Option<Vec<Variant>> {
+    const NEAR: [u16; 8] = [
+        0x2400, 0x2000, 0x3800, 0x2800, 0x3400, 0x2c00, 0x3000, 0x3c00,
+    ];
+    const PAIRS: [[u16; 2]; 4] = [
+        [0x2401, 0x3400], // bgt  skips JGE on equality
+        [0x2401, 0x2c00], // bgtu skips JHS on equality
+        [0x2400, 0x2800], // bleu branches on equality or lower
+        [0x2400, 0x3800], // ble  branches on equality or less
+    ];
     if !want(c, ops, 1) {
         return None;
     }
     let x = target(c, ops[0])?;
-    // The reference gives a polymorph a fragment its relaxation revisits, so
-    // a difference of labels across one is not a number as the file is read.
+    // A difference of labels across a polymorph is never fixed while the
+    // file is read, even if only the linker is allowed to shorten it.
     c.cx.relaxable = true;
-    let table = if c.isa.is_430x() { &RCODES_X } else { &RCODES };
-    let mut e = Enc::new();
-    for w in table[index as usize] {
-        if w != 0 {
-            e.word(w);
+    let index = opcode.opnumb as usize;
+    let pair = opcode.fmt == 5;
+    let mut variants = Vec::new();
+    if c.cx.state.features & super::option::RELAX != 0 {
+        let jump = reloc::jump10(c.reloc(Bfd::Jump10)?).relocated_when_relaxed();
+        let mut short = Enc::new();
+        if pair {
+            let [first, second] = PAIRS[index];
+            short.word(first);
+            short.word(second);
+            if first == 0x2400 {
+                short.fixup(0, x, jump);
+            }
+            // GNU limits these pairs to ±1020 bytes from the first word.
+            // The second jump is measured from the following word (PC+4).
+            short.fixup(1, x, jump.with_limits(-1024, 1016));
+        } else {
+            // The signed ten-bit word distance is from PC+2, so the
+            // earliest target is PC-1022 even though GNU accepts PC-1024.
+            short.word(NEAR[index]);
+            short.fixup(0, x, jump);
         }
+        variants.push(short.variant());
     }
-    let at = e.word(0);
-    let r = c.reloc(Bfd::RlPcrel)?;
-    e.fixup(at, x, reloc::pcrel16(r));
-    e.done()
-}
-
-/// A long polymorph: `bgt`, `bgtu`, `bleu` and `ble`, which need two jumps
-/// even in their short form.
-fn polymorph_long(c: &mut Ctx<'_, '_>, index: u8, ops: &[&[Token]]) -> Option<Vec<Variant>> {
-    if !want(c, ops, 1) {
-        return None;
+    let mut long = Enc::new();
+    let skip = if pair {
+        &PAIR_SKIP[index][..]
+    } else {
+        SKIP[index]
+    };
+    for &word in skip {
+        long.word(word);
     }
-    let x = target(c, ops[0])?;
-    c.cx.relaxable = true;
-    let mut e = Enc::new();
-    let words = HCODES[index as usize];
-    e.word(words[0]);
-    e.word(words[1]);
-    e.word(branch_word(c.isa));
-    let at = e.word(0);
-    let r = c.reloc(Bfd::RlPcrel)?;
-    e.fixup(at, x, reloc::pcrel16(r));
-    e.done()
+    long.word(branch_word(c.isa));
+    let at = long.word(0);
+    long.fixup(at, x, reloc::pcrel16(c.reloc(Bfd::RlPcrel)?));
+    variants.push(long.variant());
+    Some(variants)
 }
 
 /// A polymorph's target, whose `#` or `$` the reference ignores.

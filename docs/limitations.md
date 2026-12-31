@@ -27,9 +27,8 @@ and the relevant format guide before using compiler-generated input.
 - AArch64 `movprfx` is assembled but its sequence is not checked, where llvm-mc
   refuses an instruction that does not use the prefixed register and GNU as
   warns
-- MSP430: the interrupt-state `NOP`
-  warnings and insertion, the silicon errata options and assembly-time
-  relaxation (`-mQ`)
+- MSP430: the interrupt-state `NOP` warnings and insertion and the silicon
+  errata options
 
 ## RISC-V, TLS and MIPS
 

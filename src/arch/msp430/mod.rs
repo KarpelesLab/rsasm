@@ -63,8 +63,8 @@
 //! And where the object differs without the linked program differing:
 //!
 //! * The polymorphic branches (`jump`, `beq`, `bgt`, …) need GNU as's `-mP`,
-//!   and are always taken in their long form, as GNU as takes them without
-//!   `-mQ`; rsasm accepts them without an option.
+//!   while rsasm accepts them by default. Both assemblers use the long form
+//!   unless `-mQ` enables assembly-time shortening.
 //! * `R_MSP430_SYM_DIFF`'s addend is zero, which is what the reference writes
 //!   for all but the last such pair in a section, where it writes the
 //!   negated value of the subtrahend. The GNU linker reads neither.
@@ -80,7 +80,7 @@
 //! # Not implemented
 //!
 //! The interrupt-state `NOP` warnings and insertion (`-mn`, `-my`), the silicon
-//! errata options and `-mQ` assembly-time relaxation.
+//! errata options.
 
 pub(crate) mod encode;
 pub(crate) mod insn;
@@ -386,10 +386,11 @@ impl Architecture for Msp430 {
         symbols_in.exec.then(|| reloc::uleb128(self.isa.get()))
     }
 
-    /// Every PC-relative fixup is left to the linker
-    /// (`msp430_force_relocation_local`), in a data section too.
-    fn defers_to_linker(&self, _r: &SameSectionRef<'_>) -> bool {
-        true
+    /// Let layout measure short polymorphic jumps into this section.
+    /// Their `relocated_when_relaxed` flag still leaves ELF fixups for the
+    /// linker just like all other PC-relative operands.
+    fn defers_to_linker(&self, r: &SameSectionRef<'_>) -> bool {
+        !(r.relaxable && Some(r.reloc) == reloc::instruction(self.isa.get(), reloc::Bfd::Jump10))
     }
 
     fn label_flags(&self, _state: &mut ArchState, _name: &str, in_code: bool) -> u8 {
