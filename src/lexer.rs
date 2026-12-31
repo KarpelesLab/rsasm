@@ -696,7 +696,7 @@ impl<'a> Lexer<'a> {
                     self.pos += 3;
                 }
                 _ => {
-                    if self.config.block_comment && self.starts_with("/*") {
+                    if c == b'/' && self.config.block_comment && self.starts_with("/*") {
                         let open = self.pos;
                         self.pos += 2;
                         loop {
@@ -715,31 +715,19 @@ impl<'a> Lexer<'a> {
                         }
                         continue;
                     }
-                    let mut matched = false;
-                    let rest = &self.bytes[self.pos.min(self.bytes.len())..];
-                    if self.at_line_start
-                        && self
-                            .config
-                            .line_start_comment
-                            .iter()
-                            .any(|lc| rest.starts_with(lc.as_bytes()))
+                    // Reject ordinary bytes before comparing full comment
+                    // delimiters. Most tokens do not begin with punctuation.
+                    let rest = &self.bytes[self.pos..];
+                    let matches = |prefix: &&str| {
+                        prefix.as_bytes().first() == Some(&c) && rest.starts_with(prefix.as_bytes())
+                    };
+                    if !(self.at_line_start && self.config.line_start_comment.iter().any(matches)
+                        || self.config.line_comment.iter().any(matches))
                     {
-                        while !self.at_end() && self.peek() != b'\n' {
-                            self.pos += 1;
-                        }
-                        continue;
-                    }
-                    for lc in &self.config.line_comment {
-                        if self.bytes[self.pos.min(self.bytes.len())..].starts_with(lc.as_bytes()) {
-                            while !self.at_end() && self.peek() != b'\n' {
-                                self.pos += 1;
-                            }
-                            matched = true;
-                            break;
-                        }
-                    }
-                    if !matched {
                         break;
+                    }
+                    while !self.at_end() && self.peek() != b'\n' {
+                        self.pos += 1;
                     }
                 }
             }
@@ -836,10 +824,10 @@ impl<'a> Lexer<'a> {
             if c == b'.' {
                 self.pos += 1;
             }
-            // Identifiers may contain non-ASCII characters, so advance by
-            // whole characters and never leave `pos` inside one.
-            while !self.at_end() && cont(self.peek()) {
-                self.pos += self.char_len();
+            // Every non-ASCII byte continues an identifier, including UTF-8
+            // continuation bytes. The scan thus ends on a character boundary.
+            while cont(self.peek()) {
+                self.pos += 1;
             }
             // The Z80's alternate register pair, `AF'`: a quote straight after
             // a name cannot open a character literal, so it is the prime.
@@ -900,16 +888,16 @@ impl<'a> Lexer<'a> {
         if c == b'$' && nasm_name_start(self.peek_at(1)) {
             self.pos += 1;
             let from = self.pos;
-            while !self.at_end() && nasm_name_cont(self.peek()) {
-                self.pos += self.char_len();
+            while nasm_name_cont(self.peek()) {
+                self.pos += 1;
             }
             let name = interner.intern(&self.src[from..self.pos]);
             return Some(mk(TokKind::Ident(name), self));
         }
         // A lone `.` is not a name, though `.x` and `..@x` are.
         if nasm_name_start(c) && (c != b'.' || nasm_name_cont(self.peek_at(1))) {
-            while !self.at_end() && nasm_name_cont(self.peek()) {
-                self.pos += self.char_len();
+            while nasm_name_cont(self.peek()) {
+                self.pos += 1;
             }
             let name = interner.intern(&self.src[start..self.pos]);
             return Some(mk(TokKind::Ident(name), self));
@@ -1201,30 +1189,38 @@ impl<'a> Lexer<'a> {
             preceded_by_space: spaced,
         };
 
+        // Most immediates are plain decimal. Accumulate up to 19 digits
+        // in one pass (10^19 - 1 fits in u64). Longer values, leading
+        // zeroes, suffixes and separators use the full radix parser below.
+        let mut p = start + 1;
+        let mut value = u64::from(self.peek() - b'0');
+        while p - start < 19 && self.bytes.get(p).is_some_and(u8::is_ascii_digit) {
+            value = value * 10 + u64::from(self.bytes[p] - b'0');
+            p += 1;
+        }
+        let after = self.bytes.get(p).copied().unwrap_or(0);
+        let leading_zero = self.peek() == b'0' && p > start + 1;
+        if !after.is_ascii_alphanumeric()
+            && after != b'_'
+            && !(leading_zero && self.config.octal_leading_zero)
+        {
+            self.pos = p;
+            return mk(TokKind::Int(value), self);
+        }
         // GAS numeric local labels: `1f` / `1b` referring to a nearby `1:`.
-        if self.config.local_label_refs && self.peek().is_ascii_digit() {
-            let mut p = self.pos;
-            while p < self.bytes.len() && self.bytes[p].is_ascii_digit() {
-                p += 1;
-            }
-            let after = self.bytes.get(p).copied().unwrap_or(0);
-            if (after == b'f' || after == b'b')
-                && !is_ident_cont(self.bytes.get(p + 1).copied().unwrap_or(0))
-            {
-                let digits = &self.src[self.pos..p];
-                // Only plain decimal runs are local labels; `0x1f` is a number.
-                if (!digits.starts_with('0') || digits.len() == 1)
-                    && let Ok(n) = digits.parse::<u32>()
-                {
-                    let dir = if after == b'f' {
-                        LocalDir::Forward
-                    } else {
-                        LocalDir::Backward
-                    };
-                    self.pos = p + 1;
-                    return mk(TokKind::LocalRef(n, dir), self);
-                }
-            }
+        if self.config.local_label_refs
+            && !leading_zero
+            && matches!(after, b'f' | b'b')
+            && !is_ident_cont(self.bytes.get(p + 1).copied().unwrap_or(0))
+            && let Ok(n) = u32::try_from(value)
+        {
+            let dir = if after == b'f' {
+                LocalDir::Forward
+            } else {
+                LocalDir::Backward
+            };
+            self.pos = p + 1;
+            return mk(TokKind::LocalRef(n, dir), self);
         }
 
         // A `0x` / `0b` / `0o` prefix fixes the radix up front, unless the
@@ -1621,6 +1617,50 @@ mod tests {
         assert_eq!(k[6], TokKind::Eol);
         assert_eq!(k[7], TokKind::Eof);
         assert!(!h.diags.has_errors());
+    }
+
+    #[test]
+    fn decimal_runs_end_where_the_radix_parser_would_stop() {
+        let (k, h) = lex_all(
+            "9999999999999999999 18446744073709551615 18446744073709551616 010 08 123_456 42abc 1f 0b 1b0 0x1f",
+            Dialect::Gas,
+        );
+        assert_eq!(k[0], TokKind::Int(9_999_999_999_999_999_999));
+        assert_eq!(k[1], TokKind::Int(u64::MAX));
+        for (i, bad) in [
+            (2, "18446744073709551616"),
+            (4, "08"),
+            (6, "42abc"),
+            (9, "1b0"),
+        ] {
+            assert_eq!(k[i], TokKind::BadNumber(h.interner.lookup(bad).unwrap()));
+        }
+        assert_eq!(k[3], TokKind::Int(8));
+        assert_eq!(k[5], TokKind::Int(123456));
+        assert_eq!(k[7], TokKind::LocalRef(1, LocalDir::Forward));
+        assert_eq!(k[8], TokKind::LocalRef(0, LocalDir::Backward));
+        assert_eq!(k[10], TokKind::Int(31));
+        assert!(!h.diags.has_errors());
+    }
+
+    #[test]
+    fn multi_byte_names_stop_before_comments_and_punctuation() {
+        for (d, src) in [
+            (Dialect::Gas, "λ漢字12🌍: aλ // b"),
+            (Dialect::Nasm, "$λ漢字12🌍: aλ ; b"),
+        ] {
+            let (k, h) = lex_all(src, d);
+            assert_eq!(
+                k,
+                [
+                    TokKind::Ident(h.interner.lookup("λ漢字12🌍").unwrap()),
+                    TokKind::Punct(Punct::Colon),
+                    TokKind::Ident(h.interner.lookup("aλ").unwrap()),
+                    TokKind::Eof
+                ]
+            );
+            assert!(!h.diags.has_errors());
+        }
     }
 
     #[test]
