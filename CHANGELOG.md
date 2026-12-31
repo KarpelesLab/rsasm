@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/KarpelesLab/rsasm/compare/v0.3.0...v0.4.0) - 2026-12-31
+
+### Other
+
+- Hide the symbol module from the public API
+- Hide the backend hooks of the Architecture trait from the public API
+- Seal the Architecture trait, make Assembler Send and let public types grow
+
 ## [0.3.0](https://github.com/KarpelesLab/rsasm/compare/v0.2.0...v0.3.0) - 2026-12-31
 
 ### Other
