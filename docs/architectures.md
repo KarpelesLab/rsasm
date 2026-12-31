@@ -46,7 +46,7 @@ for the ISA and ABI checks and [limitations](limitations.md) for known gaps.
 | [SPARC V8 / V9](#sparc-data-relocations) | `sparc` `sparcv9` | llvm-mc, GNU as | 354 |
 | m68k: 68000–68060, CPU32, 68881/68882, 68851, ColdFire, GNU and Motorola syntax | `m68k` `68000` … `68060` `cpu32` `5475` … | GNU as, vasm | 3791 |
 | SuperH SH-1 to SH-4A, both endians | `sh` `shl` | GNU as | 1285 |
-| Renesas RX (RXv1), GNU and CC-RX syntax | `rx` | GNU as | 647 |
+| Renesas RX (RXv1), GNU and CC-RX syntax | `rx` | GNU as | 649 |
 | Renesas RL78, GNU and CC-RL syntax | `rl78` | GNU as | 531 |
 | [TI MSP430 and MSP430X](msp430.md) | `msp430` `msp430x` `msp430xv2` | GNU as | 5560 |
 | NEC/Renesas V850 and RH850, GNU and CC-RH syntax | `v850` `rh850` | GNU as | 566 |

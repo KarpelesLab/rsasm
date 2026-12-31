@@ -242,6 +242,22 @@ and the RX ELF container remain little-endian.
         .DOUBLE -.5E0
 ```
 
+CC-RX string functions count characters starting at position 1.
+`.LEN{"abc"}` gives 3, `.INSTR{"japanese","se",1}` gives 7 and
+`.SUBSTR{"abcd",2,2}` yields `"bc"`. An unsuccessful search or a
+substring extending beyond the end gives numeric zero. In a macro,
+single quotes around a parameter name substitute its argument.
+Double quotes preserve the name as literal text.
+
+```asm
+emit    .MACRO value
+        .MREPEAT .LEN{'value'}
+        .BYTE .SUBSTR{'value',..MACREP,1}
+        .ENDR
+        .ENDM
+        emit ABCD
+```
+
 CC-RX honours a bit length specifier such as `#1:8` even where a shorter form
 fits; GNU as ignores it and rsasm, like GNU as, assembles the shortest form.
 So a specifier is accepted where it names the width of that form, and refused

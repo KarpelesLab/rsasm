@@ -13,8 +13,7 @@ and the relevant format guide before using compiler-generated input.
 - in CC-RL and CC-RH source: bit symbols, `$label`/`%label` gp- and
   ep-relative references, `STARTOF`/`SIZEOF`, and CC-RL's `HIGH`/`LOWW` of a
   relocatable label (all refused with the reason)
-- in CC-RX source: `.RVECTOR`, the `.LEN`/`.INSTR`/`.SUBSTR`
-  string functions, `SIZEOF`/`TOPOF`, `__PID_REG`, and
+- in CC-RX source: `.RVECTOR`, `SIZEOF`/`TOPOF`, `__PID_REG`, and
   bit length specifiers that ask for a longer form than the shortest (all
   refused with the reason)
 

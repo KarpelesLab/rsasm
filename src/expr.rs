@@ -1152,7 +1152,7 @@ impl<'a> ExprParser<'a> {
                     self.diags.error(
                         tok.span,
                         format!(
-                            "the string function `{}` is not supported",
+                            "the string function `{}` requires arguments in braces",
                             word.to_ascii_uppercase()
                         ),
                     );

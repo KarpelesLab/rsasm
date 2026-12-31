@@ -1273,7 +1273,7 @@ impl Assembler {
             return !(self.exiting_macro || self.end_of_source || self.diags.saturated());
         }
 
-        if self.options.dialect == Dialect::CcRx && self.cond_active() {
+        if self.options.dialect == Dialect::CcRx {
             self.ccrx_prepare(stmt);
         }
 

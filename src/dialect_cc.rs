@@ -25,6 +25,8 @@
 //! gives it, but its address is left to the linker, as the CA78K0 dialect
 //! already does for `CSEG AT`.
 
+mod strings;
+
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
 use crate::dialect::Alias;
@@ -1259,12 +1261,25 @@ impl Assembler {
     /// Apply CC-RX statement rules after textual substitutions and before
     /// repeat counts or operands are parsed.
     pub(crate) fn ccrx_prepare(&mut self, stmt: &mut Statement) {
-        if !matches!(stmt.body, Some(Body::Directive { name, .. })
-            if self.interner.get(name).eq_ignore_ascii_case(".endian"))
+        let directive = match stmt.body {
+            Some(Body::Directive { name, .. }) => self.interner.get(name),
+            _ => "",
+        };
+        let eligible = if directive.eq_ignore_ascii_case(".elif") {
+            self.enclosing_cond_active()
+                && self.cond_top().is_some_and(|c| !c.taken && !c.seen_else)
+        } else {
+            self.cond_active()
+        };
+        if !eligible {
+            return;
+        }
+        if !directive.eq_ignore_ascii_case(".endian")
             && let Some(section) = self.ccrx_sections.get_mut(&self.cur)
         {
             section.allow_endian = false;
         }
+        self.ccrx_strings(stmt);
     }
 
     pub(crate) fn ccrx_big_endian(&self) -> bool {

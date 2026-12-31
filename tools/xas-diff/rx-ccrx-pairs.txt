@@ -347,3 +347,23 @@ ARGS	.DEFINE	"#2, R3"
 	this is not assembled
 --- gnu
 	nop
+=== substring, string length and search
+start .EQU 2
+ .BYTE .LEN{'123456789ABC'}, .LEN{"Tab and space"}
+ .BYTE .INSTR{"japanese","se",1}, .INSTR{"ababa","ab",start}, .INSTR{"abc","a",99}
+ .BYTE .SUBSTR{'abc',start,2}, .SUBSTR{"abc",3,2}, .SUBSTR{"abc",1,0}
+ MOV.L #.LEN{"abcd"},R1
+--- gnu
+ .byte 12,13,7,3,0,98,99,0,0
+ mov.l #4,r1
+=== single-quoted macro substitution in string functions
+name .MACRO data
+ .MREPEAT .LEN{'data'}
+ .BYTE .SUBSTR{'data',..MACREP,1}
+ .ENDR
+ .BYTE .LEN{"data"},.LEN{'data'}
+ .ENDM
+ name ABCDEFGHIJK
+--- gnu
+ .ascii "ABCDEFGHIJK"
+ .byte 4,11

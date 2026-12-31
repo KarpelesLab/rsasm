@@ -508,7 +508,6 @@ fn what_elf_cannot_carry_is_refused_with_a_reason() {
     fails(" .FLOAT 5E2\n", "floating-point");
     fails(" .DOUBLE 5E2\n", "floating-point");
     fails(" .SWITCH\n", "compiler output");
-    fails(" .BYTE .LEN{'abc'}\n", "string function `.LEN`");
     fails(" MOV.L __PID_REG, R1\n", "`-pid` option");
     fails(" .LOCAL A\n", "only allowed inside a macro");
 }
@@ -610,4 +609,56 @@ fn malformed_lines_never_panic() {
     for src in BAD {
         let _ = ccrx(src);
     }
+}
+
+#[test]
+fn string_functions_are_terms_and_use_one_based_positions() {
+    let src = r#"
+start .EQU 2
+    .BYTE .LEN{'123456789ABC'}, .len{"Tab and space"}
+    .BYTE .INSTR{"japanese","se",1}, .INSTR{"ababa","ab",start}, .INSTR{"abc","a",99}
+    .BYTE .SUBSTR{'abc',start,2}, .SUBSTR{"abc",3,2}, .SUBSTR{"abc",1,0}
+    .BYTE .LEN{.SUBSTR{"abcdef",start,.LEN{'abc'}}}
+    .IF 0
+    .BYTE .LEN{wrong}
+    .ELIF .LEN{'abc'} == 3
+    .BYTE 12
+    .ENDIF
+    MOV.L #.LEN{"abcd"},R1
+"#;
+    assert_eq!(ccrx(src).unwrap(), "0c 0d 07 03 00 62 63 00 00 03 0c 66 41");
+    let utf8 = r#" .BYTE .LEN{"a文字"}, .SUBSTR{"a文字",2,1}"#;
+    assert_eq!(ccrx(utf8).unwrap(), "03 e6 96 87");
+}
+
+#[test]
+fn string_functions_in_macros_distinguish_quotes() {
+    let src = r#"
+name .MACRO data
+ .MREPEAT .LEN{'data'}
+ .BYTE .SUBSTR{'data',..MACREP,1}
+ .ENDR
+ .BYTE .LEN{"data"},.LEN{'data'}
+ .ENDM
+ name ABCDEFGHIJK
+ find .macro source,dest,top
+ .byte .instr{'source','dest',top}
+ .endm
+ find japanese,se,1
+"#;
+    assert_eq!(
+        ccrx(src).unwrap(),
+        "41 42 43 44 45 46 47 48 49 4a 4b 04 0b 07"
+    );
+}
+
+#[test]
+fn string_functions_check_syntax_and_ranges() {
+    fails(" .BYTE .LEN{1}\n", "quoted string");
+    fails(" .BYTE .LEN{'abc'\n", "missing `}`");
+    fails(" .BYTE .INSTR{'abc','b'}\n", "expected 3");
+    fails(" .BYTE .INSTR{'abc',1,1}\n", "search string");
+    fails(" .BYTE .SUBSTR{'abc',0,1}\n", "start at 1");
+    fails(" .BYTE .SUBSTR{'abc',1,-1}\n", "invalid substring length");
+    fails(" .BYTE .SUBSTR{'abc',1,missing}\n", "absolute");
 }
