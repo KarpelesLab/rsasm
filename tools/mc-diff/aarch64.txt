@@ -890,3 +890,21 @@ aese {z4.b,z5.b},{z4.b,z5.b},z5.q[2]
 aesd {z20.b-z23.b},{z20.b-z23.b},z9.q[1]
 pmull {z0.q,z1.q},z1.d,z31.d
 pmlal {z30.q-z31.q},z0.d,z1.d
+mov za.d[w8, 7, vgx4], {z28.d-z31.d}
+mova {z4.s,z5.s},za.s[w11,3]
+mov za1v.h[w14,4:7],{z8.h-z11.h}
+movaz {z12.d-z15.d},za7h.d[w15,0:3]
+movaz z0.d,za0h.d[w12,1]
+movaz z31.q,za15v.q[w15,0]
+zero za.d[w11,7,vgx4]
+zero za.d[w10,12:15]
+zero za.d[w9,4:7,vgx2]
+movt zt0[56],x30
+movt x4,zt0[24]
+movt zt0[3,mul vl],z31
+luti2 z17.s,zt0,z25[15]
+luti4 {z7.b,z15.b},zt0,z31[3]
+luti4 {z0.b-z3.b},zt0,{z30-z31}
+luti4 {z19.b,z23.b,z27.b,z31.b},zt0,{z12-z13}
+luti6 {z28.b-z31.b},zt0,{z7-z9}
+luti6 {z0.h-z3.h},{z31.h,z0.h},{z31,z0}[1]

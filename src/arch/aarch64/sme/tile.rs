@@ -11,6 +11,33 @@ fn gated(word: u32, key: &'static str) -> Option<Encoding> {
 
 pub(super) fn encode(name: &str, ops: &[Op]) -> Option<Encoding> {
     match ops {
+        [a, b] if matches!(name, "mov" | "mova" | "movaz") => groups(name, *a, *b),
+        [a, b] if name == "movt" => table_transfer(*a, *b),
+        [
+            Slice {
+                reg: Reg(Za, _, D),
+                w: w @ 8..=11,
+                offset,
+                width,
+                vg,
+            },
+        ] if name == "zero" => {
+            let base = match (width, vg) {
+                (1, 2) => 0xc00c_0000,
+                (1, 4) => 0xc00e_0000,
+                (2, 0) => 0xc00c_8000,
+                (2, 2) => 0xc00d_0000,
+                (2, 4) => 0xc00d_8000,
+                (4, 0) => 0xc00e_8000,
+                (4, 2) => 0xc00f_0000,
+                (4, 4) => 0xc00f_8000,
+                _ => return None,
+            };
+            if *offset >= if *vg == 0 { 16 } else { 8 } {
+                return None;
+            }
+            gated(base | (w - 8) << 13 | (offset / width), "sme2p1")
+        }
         [
             R(Reg(Tile, d, dst)),
             Pred(Reg(P, pn, Bare), false),
@@ -61,6 +88,8 @@ pub(super) fn encode(name: &str, ops: &[Op]) -> Option<Encoding> {
         [
             Slice {
                 reg: Reg(Za, _, Bare),
+                width: 1,
+                vg: 0,
                 w,
                 offset,
             },
@@ -82,7 +111,7 @@ pub(super) fn encode(name: &str, ops: &[Op]) -> Option<Encoding> {
             Address {
                 base,
                 offset: 0,
-                scaled: false,
+                bare: true,
             },
         ] if matches!(name, "ldr" | "str") => gated(
             0xe11f_8000 | u32::from(name == "str") << 21 | base << 5,
@@ -110,6 +139,8 @@ fn transfer(name: &str, tile: Op, pg: Op, other: Op, from_tile: bool) -> Option<
     let Slice {
         reg: Reg(dir @ (Horizontal | Vertical), tile, elem),
         w: w @ 12..=15,
+        width: 1,
+        vg: 0,
         offset,
     } = tile
     else {
@@ -152,7 +183,7 @@ fn transfer(name: &str, tile: Op, pg: Op, other: Op, from_tile: bool) -> Option<
         Address {
             base,
             offset: 0,
-            scaled: false,
+            bare: true,
         } => (base, 31),
         Indexed { base, index, shift } if shift == size => (base, index),
         _ => return None,
@@ -168,4 +199,102 @@ fn transfer(name: &str, tile: Op, pg: Op, other: Op, from_tile: bool) -> Option<
             | imm,
         "sme",
     )
+}
+
+/// MOVT addresses a 512-bit lookup table by byte for X transfers and
+/// by vector length for scalable vector transfers.
+fn table_transfer(dst: Op, src: Op) -> Option<Encoding> {
+    match (dst, src) {
+        (Op::Lane(Reg(Zt, _, Bare), off), R(Reg(X, x, Bare)))
+        | (R(Reg(X, x, Bare)), Op::Lane(Reg(Zt, _, Bare), off))
+            if off < 64 && off.is_multiple_of(8) =>
+        {
+            let store = matches!(dst, Op::Lane(..));
+            gated(
+                0xc04c_03e0 | u32::from(store) << 17 | (off / 8) << 12 | x,
+                "sme2",
+            )
+        }
+        (dest, R(Reg(Z, z, Bare))) => {
+            let off = match dest {
+                R(Reg(Zt, _, Bare)) => 0,
+                Op::TableVector(i @ 0..=3) => i,
+                _ => return None,
+            };
+            gated(0xc04f_03e0 | off << 12 | z, "sme-lutv2")
+        }
+        _ => None,
+    }
+}
+
+/// MOVA and its MOV alias transfer pairs and groups of four in either
+/// direction. MOVAZ only reads ZA, clearing the source after the read.
+fn groups(name: &str, dst: Op, src: Op) -> Option<Encoding> {
+    let clear = name == "movaz";
+    let read = matches!(src, Slice { .. });
+    if clear && !read {
+        return None;
+    }
+    let (za, vectors) = if read { (src, dst) } else { (dst, src) };
+    let Slice {
+        reg: Reg(bank, tile, elem),
+        w,
+        offset,
+        width,
+        vg,
+    } = za
+    else {
+        return None;
+    };
+    let (z, len) = match vectors {
+        Op::List {
+            first: Reg(Z, z, e),
+            len: len @ (2 | 4),
+            stride: 1,
+        } if e == elem && z % len == 0 => (z, len),
+        R(Reg(Z, z, e)) if clear && e == elem => (z, 1),
+        _ => return None,
+    };
+    let (base, imm) = match bank {
+        Za if (8..=11).contains(&w)
+            && len > 1
+            && width == 1
+            && offset < 8
+            && (vg == 0 || vg == len) =>
+        {
+            // The spelling may use B/H/S/D. This transfer copies bytes
+            // independent of that choice, and the size field is fixed.
+            elem.predicate()?;
+            (0xc004_0800 | (w - 8) << 13, offset)
+        }
+        Horizontal | Vertical if (12..=15).contains(&w) && vg == 0 && width == len => {
+            let size = elem.code()?;
+            if elem == Q && len != 1 {
+                return None;
+            }
+            // Each of eight D tiles has one possible group of four,
+            // despite a single 128-bit granule holding only two D values.
+            let slots = ((16u32 >> size) / len).max(1);
+            let index = offset / len;
+            if index >= slots {
+                return None;
+            }
+            let op = if len == 1 { 0xc000_0000 } else { 0xc004_0000 };
+            (
+                op | size.min(3) << 22
+                    | u32::from(elem == Q) << 16
+                    | u32::from(bank == Vertical) << 15
+                    | (w - 12) << 13,
+                tile * slots + index,
+            )
+        }
+        _ => return None,
+    };
+    let regs = if read {
+        1 << 17 | imm << 5 | z
+    } else {
+        z << 5 | imm
+    };
+    let word = base | regs | u32::from(len == 4) << 10 | u32::from(clear) << 9;
+    gated(word, if clear { "sme2p1" } else { "sme2" })
 }

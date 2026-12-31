@@ -63,11 +63,15 @@ pub(super) enum Op {
         reg: Reg,
         w: u32,
         offset: u32,
+        width: u32,
+        vg: u32,
     },
+    TableVector(u32),
+    IndexedPair(Reg, u32),
     Address {
         base: u32,
         offset: i64,
-        scaled: bool,
+        bare: bool,
     },
     Vl(u32),
 }
@@ -231,7 +235,7 @@ fn address(cx: &mut AsmCtx<'_>, t: &[Token]) -> Option<Op> {
     Some(Op::Address {
         base,
         offset,
-        scaled: parts.len() == 3,
+        bare: parts.len() == 1,
     })
 }
 
@@ -239,7 +243,20 @@ pub(super) fn parse(cx: &mut AsmCtx<'_>, t: &[Token]) -> Option<Op> {
     use Bank::*;
     let first = t.first()?;
     if first.is_punct(Punct::LBrace) {
-        return list(cx, t);
+        let close = t.iter().position(|tok| tok.is_punct(Punct::RBrace))?;
+        let group = list(cx, &t[..=close])?;
+        return match (&t[close + 1..], group) {
+            ([], op) => Some(op),
+            (
+                index,
+                Op::List {
+                    first,
+                    len: 2,
+                    stride: 1,
+                },
+            ) => Some(Op::IndexedPair(first, offset(cx, bracketed(index)?)?)),
+            _ => None,
+        };
     }
     if let Some(body) = bracketed(t) {
         return address(cx, body);
@@ -268,15 +285,47 @@ pub(super) fn parse(cx: &mut AsmCtx<'_>, t: &[Token]) -> Option<Op> {
     let body = bracketed(&t[1..])?;
     let parts = Cursor::new(body).split_commas();
     match parts.as_slice() {
+        [i] if reg.0 == Zt && i.first()?.is_punct(Punct::Hash) => None,
         [i] => Some(Op::Lane(reg, offset(cx, i)?)),
-        [sel, i] => {
+        [i, [mul, vl]]
+            if reg.0 == Zt
+                && word(cx, mul)?.eq_ignore_ascii_case("mul")
+                && word(cx, vl)?.eq_ignore_ascii_case("vl") =>
+        {
+            Some(Op::TableVector(offset(cx, i)?))
+        }
+        [sel, i, group @ ..] => {
             let Reg(W, w, _) = register(cx, sel)? else {
                 return None;
             };
+            let vg = match group {
+                [] => 0,
+                [[vg]] if word(cx, vg)?.eq_ignore_ascii_case("vgx2") => 2,
+                [[vg]] if word(cx, vg)?.eq_ignore_ascii_case("vgx4") => 4,
+                _ => return None,
+            };
+            let (offset, width) =
+                if let Some(colon) = i.iter().position(|t| t.is_punct(Punct::Colon)) {
+                    let low = offset(cx, &i[..colon])?;
+                    let high = offset(cx, &i[colon + 1..])?;
+                    let width = match high.checked_sub(low)? {
+                        1 => 2,
+                        3 => 4,
+                        _ => return None,
+                    };
+                    if !low.is_multiple_of(width) {
+                        return None;
+                    }
+                    (low, width)
+                } else {
+                    (offset(cx, i)?, 1)
+                };
             Some(Op::Slice {
                 reg,
                 w,
-                offset: offset(cx, i)?,
+                offset,
+                width,
+                vg,
             })
         }
         _ => None,

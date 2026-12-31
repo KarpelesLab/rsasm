@@ -95,3 +95,43 @@ available with `+sve2p1`.
 With `+sve-aes2`, `aese`, `aesd`, `aesemc` and `aesdimc` take two identical
 byte-vector lists and one indexed quadword. The index is 0–3. `pmlal`
 and `pmull` take a quadword destination pair and two doubleword sources.
+
+## Moving and clearing groups
+
+```asm
+.arch armv9-a+sme2p1
+mov za.d[w8, 7, vgx4], {z28.d-z31.d}
+mova {z4.s,z5.s}, za.s[w11,3]
+mov za1v.h[w14,4:7], {z8.h-z11.h}
+movaz {z12.d-z15.d}, za7h.d[w15,0:3]
+zero za.d[w9,4:7,vgx2]
+```
+
+Array groups use `w8` through `w11` and a 0–7 offset. The multiplier
+is optional when the Z list supplies it. Tile groups use `w12` through
+`w15` and a range of two or four aligned offsets. `movaz` reads a slice
+or group and clears the source. For a single doubleword slice both
+offsets 0 and 1 are valid. The Arm encoding names the offset bit `o1`.
+
+SME2.1 `zero` takes a doubleword array operand. Without a multiplier,
+a range of two or four offsets must stay within 0–15. With `vgx2` or
+`vgx4`, use a single offset or a range within 0–7.
+
+## ZT0 and lookup tables
+
+`movt` with an X register names a byte offset in steps of eight through
+56. With `+sme-lutv2` a Z source uses a vector-length offset of 0–3.
+`luti2` and `luti4` accept indexed Z sources. The larger the destination
+group, the fewer indices are available. SME2.1 adds strided results and
+SME2.3 adds `luti6`.
+
+```asm
+.arch armv9-a+sme2p3+sme-lutv2
+movt zt0[56], x30
+movt zt0[3, mul vl], z31
+luti2 z17.s, zt0, z25[15]
+luti4 {z7.b,z15.b}, zt0, z31[3]
+luti4 {z0.b-z3.b}, zt0, {z30-z31}
+luti6 {z28.b-z31.b}, zt0, {z7-z9}
+luti6 {z0.h-z3.h}, {z31.h,z0.h}, {z31,z0}[1]
+```

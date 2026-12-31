@@ -2633,3 +2633,58 @@ fn scalable_vector_groups_and_strided_memory() {
         &["+sve-aes2"],
     );
 }
+
+#[test]
+fn grouped_matrix_transfers_clear_and_lookup() {
+    // DDI 0602 MOVAZ (single) encodes the D offset in o1. Offset
+    // one is valid despite appearing in a binutils negative fixture.
+    check(&[
+        ("mov za.d[w8, 7, vgx4], {z28.d-z31.d}", "87 0f 04 c0"),
+        ("mova {z4.s,z5.s},za.s[w11,3]", "64 68 06 c0"),
+        ("mov za1v.h[w14,4:7],{z8.h-z11.h}", "03 c5 44 c0"),
+        ("movaz {z12.d-z15.d},za7h.d[w15,0:3]", "ec 66 c6 c0"),
+        ("movaz z0.d,za0h.d[w12,1]", "20 02 c2 c0"),
+        ("movaz z31.q,za15v.q[w15,0]", "ff e3 c3 c0"),
+        ("zero za.d[w11,7,vgx4]", "07 60 0e c0"),
+        ("zero za.d[w10,12:15]", "03 c0 0e c0"),
+        ("zero za.d[w9,4:7,vgx2]", "01 20 0f c0"),
+        ("movt zt0[56],x30", "fe 73 4e c0"),
+        ("movt x4,zt0[24]", "e4 33 4c c0"),
+        ("movt zt0[3,mul vl],z31", "ff 33 4f c0"),
+        ("luti2 z17.s,zt0,z25[15]", "31 e3 cf c0"),
+        ("luti4 {z7.b,z15.b},zt0,z31[3]", "e7 c3 9b c0"),
+        ("luti4 {z0.b-z3.b},zt0,{z30-z31}", "c0 03 8b c0"),
+        (
+            "luti4 {z19.b,z23.b,z27.b,z31.b},zt0,{z12-z13}",
+            "93 01 9b c0",
+        ),
+        ("luti6 {z28.b-z31.b},zt0,{z7-z9}", "9c 03 8a c0"),
+        ("luti6 {z0.h-z3.h},{z31.h,z0.h},{z31,z0}[1]", "e0 f7 7f c1"),
+    ]);
+    for src in [
+        "zero za.d[w8,0]",
+        "zero za.d[w8,1:2]",
+        "zero za.d[w8,0:7]",
+        "zero za.d[w8,0:0,vgx2]",
+        "zero za.d[w8,8:11,vgx4]",
+        "zero za.d[w8,4294967295:2]",
+        "mova {z0.b,z1.b},za.b[w8,0,vgx4]",
+        "movaz {z4.s-z7.s},za2h.s[w12,0:1]",
+        "movaz za0h.b[w12,0:1],{z0.b,z1.b}",
+        "movaz z0.d,za0h.d[w12,2]",
+        "movt zt0[7],x2",
+        "movt x0,zt0[#0]",
+        "movt zt0[4,mul vl],z3",
+        "ldr zt0,[x0,#0]",
+        "luti2 z0.h,zt0,z0[16]",
+        "luti4 {z0.h-z3.h},zt0,z1[2]",
+        "luti4 {z0.b-z3.b},zt0,{z1-z2}",
+        "luti6 {z0.b-z3.b},zt0,{z8-z10}",
+        "luti6 {z0.h-z3.h},{z0.h,z1.h},{z2,z3}[2]",
+    ] {
+        rejects(src, &["invalid"]);
+    }
+    rejects(".arch armv9-a+sme2\nzero za.d[w8,0:1]", &["sme2p1"]);
+    rejects(".arch armv9-a+sme2\nmovt zt0,z0", &["sme-lutv2"]);
+    rejects(".arch armv9-a+sme2p2\nluti6 z0.b,zt0,z0", &["sme2p3"]);
+}

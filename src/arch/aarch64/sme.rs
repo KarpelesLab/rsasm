@@ -2,6 +2,7 @@
 //! and matrix operands. Arm DDI 0602 defines the per-form feature gates.
 
 mod group;
+mod lookup;
 mod operand;
 mod tile;
 
@@ -26,7 +27,8 @@ fn is_matrix(cx: &AsmCtx<'_>, tok: &Token) -> bool {
 pub(super) fn owns(cx: &AsmCtx<'_>, name: &str, toks: &[Token]) -> bool {
     let list = toks.first().is_some_and(|t| t.is_punct(Punct::LBrace));
     let token = match name {
-        "aesdimc" | "aesemc" => return true,
+        "aesdimc" | "aesemc" | "luti6" => return true,
+        "luti2" | "luti4" => return list || toks.get(2).is_some_and(|t| is_matrix(cx, t)),
         "sel" | "aese" | "aesd" | "pmull" | "pmlal" => return list,
         "ldnt1b" | "ldnt1h" | "ldnt1w" | "ldnt1d" | "stnt1b" | "stnt1h" | "stnt1w" | "stnt1d"
         | "ld1b" | "ld1h" | "ld1w" | "ld1d" | "ld1q" | "st1b" | "st1h" | "st1w" | "st1d"
@@ -42,9 +44,9 @@ pub(super) fn owns(cx: &AsmCtx<'_>, name: &str, toks: &[Token]) -> bool {
                 .nth(1)
                 .and_then(|s| s.first())
         }
-        "zero" | "psel" | "pext" | "mova" | "addha" | "addva" | "smopa" | "smops" | "sumopa"
-        | "sumops" | "umopa" | "umops" | "usmopa" | "usmops" | "bmopa" | "bmops" | "bfmopa"
-        | "bfmops" | "fmopa" | "fmops" => return true,
+        "zero" | "psel" | "pext" | "mova" | "movaz" | "movt" | "addha" | "addva" | "smopa"
+        | "smops" | "sumopa" | "sumops" | "umopa" | "umops" | "usmopa" | "usmops" | "bmopa"
+        | "bmops" | "bfmopa" | "bfmops" | "fmopa" | "fmops" => return true,
         "mov" if toks.iter().any(|t| is_matrix(cx, t)) => return true,
         "ldr" | "str" if toks.first().is_some_and(|t| is_matrix(cx, t)) => return true,
         "whilege" | "whilegt" | "whilehi" | "whilehs" | "whilele" | "whilelo" | "whilels"
@@ -79,7 +81,12 @@ pub(super) fn assemble(
     req: &InsnRequest<'_>,
     name: &str,
 ) -> Option<Vec<Variant>> {
-    let result = if name == "zero" {
+    let result = if name == "zero"
+        && req
+            .operands
+            .first()
+            .is_some_and(|t| t.is_punct(Punct::LBrace))
+    {
         zero(cx, req.operands)
     } else {
         let mut ops = Vec::with_capacity(5);
@@ -115,6 +122,7 @@ pub(super) fn assemble(
         predicate(name, &ops)
             .or_else(|| tile::encode(name, &ops))
             .or_else(|| group::encode(name, &ops))
+            .or_else(|| lookup::encode(name, &ops))
     };
     let Some((word, need, feature)) = result else {
         cx.error(
@@ -175,6 +183,8 @@ fn predicate(name: &str, ops: &[Op]) -> Option<Encoding> {
                 R(Reg(P | Pn, n, Bare)),
                 Slice {
                     reg: Reg(P, m, e),
+                    width: 1,
+                    vg: 0,
                     w,
                     offset,
                 },
