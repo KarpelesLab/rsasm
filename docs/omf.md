@@ -65,6 +65,28 @@ resb 1024
   segment may span exactly 65536 bytes. A larger segment needs `use32`, which allows
   up to 4 GiB including uninitialized storage.
 
+## DLL imports and exports
+
+Use `extern` for each imported symbol and `global` for each exported
+definition. The OMF writer emits Microsoft IMPDEF and EXPDEF comments.
+
+```nasm
+segment code class=CODE use32
+extern _api
+import _api kernel32.dll GetLastError
+global _myfunc
+export _myfunc MyFunction 7
+_myfunc: jmp _api
+```
+
+An import's third argument can be an external name, an ordinal from
+1 through 65535, or omitted to reuse the internal name. Quote a library
+name containing punctuation such as a hyphen. A bare `export func`
+exports the definition under its own name. Supply the external name
+before any export attributes, even when it matches the internal name.
+The attributes are an optional nonzero 16-bit ordinal, `resident`,
+`nodata`, and `parm=0` through `parm=31` for a 16-bit call gate.
+
 ## Source lines
 
 Add `-g` to generate Microsoft-style `LINNUM` records after instruction
@@ -80,7 +102,7 @@ OMF has no DWARF output or type information.
 The writer follows the [TIS Portable Formats Specification 1.1](https://refspecs.linuxfoundation.org/elf/TIS1.1.pdf),
 Relocatable Object Module Format. It uses Microsoft 32-bit fixup
 locations, explicit frames or the target's frame, and addends in data.
-The output omits DLL imports and exports and COMDAT selection.
+COMDAT selection is unsupported.
 Use an OMF linker to combine modules. The built-in `--link` handles
 [other formats](linking.md).
 
@@ -88,4 +110,5 @@ Run `cargo test --test omf` for record-level checks. With JWlink 2.1
 installed, run `cargo build` and `tools/omf-check/run.sh`. Set `JWLINK`
 to the linker path if needed. The test checks the linked DOS load
 image, MZ relocation sites, fixed selectors for video memory, and PE32
-code and data addresses.
+code and data addresses. It also checks imported names, imported ordinals
+and the export table of a PE32 DLL.

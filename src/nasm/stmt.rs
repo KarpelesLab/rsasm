@@ -942,6 +942,11 @@ impl Assembler {
         let args = &toks[2..close];
         match word.as_str() {
             "section" | "segment" => self.nasm_section(args, span),
+            "import" | "export" if self.options.format == crate::output::Format::Omf => {
+                if let Err(message) = self.omf_dll(args, word == "import", span) {
+                    self.diags.error(span, message);
+                }
+            }
             "group" if self.options.format == crate::output::Format::Omf => {
                 self.omf_group(args, span)
             }

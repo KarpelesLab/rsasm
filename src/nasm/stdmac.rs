@@ -179,9 +179,15 @@ pub(crate) const BIN: &str = r#"
 %endmacro
 "#;
 
-/// OMF's group directive accepts a space-separated list of segments.
+/// OMF-specific directives take space-separated arguments.
 pub(crate) const OMF: &str = r#"
 %imacro group 1+.nolist
   [group %1]
+%endmacro
+%imacro import 1+.nolist
+  [import %1]
+%endmacro
+%imacro export 1+.nolist
+  [export %1]
 %endmacro
 "#;

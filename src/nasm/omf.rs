@@ -16,6 +16,26 @@ pub(crate) struct State {
     pub selectors: HashSet<Name>,
     pub near: HashSet<SymbolId>,
     pub frames: HashMap<SymbolId, Name>,
+    pub imports: Vec<Import>,
+    pub exports: Vec<Export>,
+}
+
+pub(crate) struct Import {
+    pub symbol: SymbolId,
+    pub module: Name,
+    pub entry: Entry,
+}
+
+pub(crate) enum Entry {
+    Name(Name),
+    Ordinal(u16),
+}
+
+pub(crate) struct Export {
+    pub symbol: SymbolId,
+    pub public: Name,
+    pub ordinal: Option<u16>,
+    pub flags: u8,
 }
 
 #[derive(Copy, Clone)]
@@ -181,5 +201,105 @@ impl Assembler {
         self.set_section(id);
         self.nasm.absolute = None;
         self.arch_state.bits = if segment.wide { 32 } else { 16 };
+    }
+}
+
+fn ordinal(n: u64) -> Result<u16, &'static str> {
+    u16::try_from(n)
+        .ok()
+        .filter(|v| *v != 0)
+        .ok_or("OMF ordinal must be in 1..65535")
+}
+
+impl Assembler {
+    fn omf_dll_name(&mut self, t: &Token) -> Result<Name, &'static str> {
+        match t.kind {
+            TokKind::Ident(n) => Ok(n),
+            TokKind::Str(i) => {
+                let name = std::str::from_utf8(self.pool.get(i))
+                    .map_err(|_| "expected a UTF-8 OMF name")?;
+                if name.is_empty() || name.contains('\0') {
+                    return Err("invalid OMF name");
+                }
+                Ok(self.interner.intern(name))
+            }
+            _ => Err("expected a name in OMF DLL directive"),
+        }
+    }
+
+    pub(crate) fn omf_dll(
+        &mut self,
+        args: &[Token],
+        import: bool,
+        span: Span,
+    ) -> Result<(), &'static str> {
+        let Some(internal) = args.first().and_then(Token::ident) else {
+            return Err("expected an internal symbol name");
+        };
+        let symbol = self.symbols.intern(internal, span);
+        if import {
+            if !(2..=3).contains(&args.len()) {
+                return Err("expected IMPORT symbol module [name or ordinal]");
+            }
+            let module = self.omf_dll_name(&args[1])?;
+            let entry = match args.get(2) {
+                Some(t) => match t.kind {
+                    TokKind::Int(n) => Entry::Ordinal(ordinal(n)?),
+                    _ => Entry::Name(self.omf_dll_name(t)?),
+                },
+                None => Entry::Name(internal),
+            };
+            self.nasm.omf.imports.push(Import {
+                symbol,
+                module,
+                entry,
+            });
+            // Even an import-library member with no code needs EXTDEF.
+            self.symbols.get_mut(symbol).used = true;
+            return Ok(());
+        }
+
+        let public = match args.get(1) {
+            Some(t) => self.omf_dll_name(t)?,
+            None => internal,
+        };
+        let mut flags = 0;
+        let mut ord = None;
+        let mut parm = false;
+        let mut attrs = args.get(2..).unwrap_or_default();
+        while let Some((t, tail)) = attrs.split_first() {
+            attrs = tail;
+            if let TokKind::Int(n) = t.kind {
+                if ord.replace(ordinal(n)?).is_some() {
+                    return Err("duplicate OMF export ordinal");
+                }
+                continue;
+            }
+            let key = t.ident().map(|n| self.interner.get(n)).unwrap_or("");
+            if key.eq_ignore_ascii_case("resident") && flags & 0x40 == 0 {
+                flags |= 0x40;
+            } else if key.eq_ignore_ascii_case("nodata") && flags & 0x20 == 0 {
+                flags |= 0x20;
+            } else if key.eq_ignore_ascii_case("parm") && !parm {
+                if attrs.len() < 2 || !attrs[0].is_punct(Punct::Eq) {
+                    return Err("expected PARM=word_count");
+                }
+                let TokKind::Int(n @ 0..=31) = attrs[1].kind else {
+                    return Err("OMF parameter word count must be in 0..31");
+                };
+                flags |= n as u8;
+                parm = true;
+                attrs = &attrs[2..];
+            } else {
+                return Err("unknown or repeated OMF export attribute");
+            }
+        }
+        self.nasm.omf.exports.push(Export {
+            symbol,
+            public,
+            ordinal: ord,
+            flags,
+        });
+        Ok(())
     }
 }

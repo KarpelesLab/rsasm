@@ -7,7 +7,7 @@ and the relevant format guide before using compiler-generated input.
 
 ## Source and object formats
 
-- The [OMF writer](omf.md) omits DLL imports and exports, COMDAT selection
+- The [OMF writer](omf.md) omits COMDAT selection
   and symbolic debug records beyond line numbers.
 - CC-RL bit symbols and bit sections are unsupported.
 - GNU ld 2.47 supports only a subset of the RH850 ABI's GP and EP relocations.

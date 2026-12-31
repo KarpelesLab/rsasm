@@ -14,7 +14,7 @@ fi
 jwlink=$(realpath "$jwlink")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for f in entry respond absolute test32 more32; do
+for f in entry respond absolute test32 more32 dll32; do
     fmt=obj
     if [[ $f == *32 ]]; then fmt=omf32; fi
     "$rsasm" -d nasm -f "$fmt" "tools/omf-check/$f.asm" -o "$tmp/$f.obj"
@@ -25,6 +25,7 @@ cd "$tmp"
 "$jwlink" format dos name absolute.exe file absolute.obj
 "$jwlink" debug lines format dos name debug.exe file debug.obj
 "$jwlink" format windows pe name win.exe file test32.obj,more32.obj
+"$jwlink" format windows pe dll name api.dll file dll32.obj
 python3 - <<'PY'
 from pathlib import Path
 from struct import unpack_from
@@ -62,5 +63,34 @@ data_va, _, data = unpack_from("<III", pe, sections+52)
 assert pe[code] == 0xb8 and unpack_from("<I", pe, code+1)[0] == base+data_va
 assert pe[code+5:code+11] == bytes.fromhex("e806000000 c3")
 assert unpack_from("<I", pe, data)[0] == base+code_va+16
-print("OMF linked DOS and PE32 images verified")
+# Inspect the linked export and import tables independently of the OMF records.
+dll = Path("api.dll").read_bytes()
+header, = unpack_from("<I", dll, 60)
+count, = unpack_from("<H", dll, header+6)
+opt = header+24
+sections = opt + unpack_from("<H", dll, header+20)[0]
+
+def offset(rva):
+    for i in range(count):
+        va, size, raw = unpack_from("<III", dll, sections+40*i+12)
+        if va <= rva < va+size:
+            return raw+rva-va
+    raise AssertionError(f"unmapped RVA {rva:#x}")
+
+def string(rva):
+    return dll[offset(rva):].split(b"\0", 1)[0]
+
+exports, _, imports = unpack_from("<III", dll, opt+96)
+ordinal, functions, names, addresses, symbols, ordinals = unpack_from("<6I", dll, offset(exports)+16)
+assert (ordinal, functions, names) == (7, 1, 1)
+assert unpack_from("<H", dll, offset(ordinals))[0] == 0
+assert string(unpack_from("<I", dll, offset(symbols))[0]) == b"MyFunction"
+assert dll[offset(unpack_from("<I", dll, offset(addresses))[0])] == 0xe8
+entries = {}
+for i in range(3):
+    lookup, _, _, name, _ = unpack_from("<5I", dll, offset(imports)+20*i)
+    entry, = unpack_from("<I", dll, offset(lookup))
+    entries[string(name)] = entry & 65535 if entry & 0x80000000 else string(entry+2)
+assert entries == {b"kernel32.dll": b"GetLastError", b"MyLib": 55, b"Fancy": b"_api3"}
+print("OMF linked DOS, PE32 and DLL images verified")
 PY

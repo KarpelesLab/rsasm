@@ -235,6 +235,78 @@ impl<'a> Module<'a> {
         })
     }
 
+    /// Microsoft IMPDEF and EXPDEF subrecords, TIS OMF 1.1, pp. 15–16.
+    fn dlls(&mut self) -> Result<()> {
+        use crate::nasm::omf::Entry;
+        use std::collections::HashSet;
+        let asm = self.asm;
+        let mut imports = HashSet::new();
+        let mut body = Vec::new();
+        for import in &asm.nasm.omf.imports {
+            let sym = asm.symbols.get(import.symbol);
+            let name = asm.interner.get(sym.name);
+            if !asm.nasm.externs.contains(&sym.name) || sym.is_defined() {
+                return Err(error(format!(
+                    "OMF import `{name}` must be declared EXTERN"
+                )));
+            }
+            if !imports.insert(import.symbol) {
+                return Err(error(format!("duplicate OMF import `{name}`")));
+            }
+            body.clear();
+            body.extend_from_slice(&[
+                0xc0,
+                0xa0,
+                1,
+                u8::from(matches!(import.entry, Entry::Ordinal(_))),
+            ]);
+            string(&mut body, name)?;
+            string(&mut body, asm.interner.get(import.module))?;
+            match import.entry {
+                Entry::Ordinal(n) => body.extend_from_slice(&n.to_le_bytes()),
+                Entry::Name(n) if n == sym.name => body.push(0),
+                Entry::Name(n) => string(&mut body, asm.interner.get(n))?,
+            }
+            record(&mut self.bytes, 0x88, &body)?;
+        }
+        let mut names = HashSet::new();
+        let mut ordinals = HashSet::new();
+        for export in &asm.nasm.omf.exports {
+            let sym = asm.symbols.get(export.symbol);
+            let name = asm.interner.get(sym.name);
+            let external = asm.interner.get(export.public);
+            if sym.binding != Binding::Global
+                || matches!(
+                    sym.value,
+                    SymbolValue::Undefined | SymbolValue::Common { .. }
+                )
+            {
+                return Err(error(format!(
+                    "OMF export `{name}` needs a GLOBAL definition"
+                )));
+            }
+            if !names.insert(export.public) || export.ordinal.is_some_and(|n| !ordinals.insert(n)) {
+                return Err(error(format!(
+                    "duplicate OMF export name or ordinal for `{external}`"
+                )));
+            }
+            body.clear();
+            let flags = export.flags | if export.ordinal.is_some() { 0x80 } else { 0 };
+            body.extend_from_slice(&[0xc0, 0xa0, 2, flags]);
+            string(&mut body, external)?;
+            if sym.name == export.public {
+                body.push(0);
+            } else {
+                string(&mut body, name)?;
+            }
+            if let Some(n) = export.ordinal {
+                body.extend_from_slice(&n.to_le_bytes());
+            }
+            record(&mut self.bytes, 0x88, &body)?;
+        }
+        Ok(())
+    }
+
     fn definitions(&mut self) -> Result<()> {
         let asm = self.asm;
         let meta = &asm.nasm.omf;
@@ -730,6 +802,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>> {
         // COMENT class A1, Microsoft debugger style, version 1.
         record(&mut module.bytes, 0x88, &[0, 0xa1, 1, b'C', b'V'])?;
     }
+    module.dlls()?;
     module.definitions()?;
     module.symbols()?;
     module.data()?;

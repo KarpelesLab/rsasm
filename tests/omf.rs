@@ -312,3 +312,41 @@ fn linnum_blocks_preserve_whole_pairs_and_enforce_debugger_limits() {
             .contains("32767")
     );
 }
+
+#[test]
+fn dll_names_ordinals_and_callgate_flags() {
+    let obj = assemble(
+        "extern a,b,c\nimport a x.dll\nimport b y.dll func\nimport c 'my-lib' 0x1234\nglobal f,g\nexport f\nexport g Func nodata parm=23 resident 257\nf: ret\ng: retf\n",
+    );
+    let r = records(&obj);
+    assert!(r.contains(&(0x88, &b"\xc0\xa0\x01\0\x01a\x05x.dll\0"[..])));
+    assert!(r.contains(&(0x88, &b"\xc0\xa0\x01\0\x01b\x05y.dll\x04func"[..])));
+    assert!(r.contains(&(0x88, &b"\xc0\xa0\x01\x01\x01c\x06my-lib\x34\x12"[..])));
+    assert!(r.contains(&(0x88, &b"\xc0\xa0\x02\0\x01f\0"[..])));
+    assert!(r.contains(&(0x88, &b"\xc0\xa0\x02\xf7\x04Func\x01g\x01\x01"[..])));
+    assert_eq!(r.iter().filter(|r| r.0 == 0x8c).count(), 3);
+}
+
+#[test]
+fn dll_symbols_need_the_right_binding_and_distinct_entries() {
+    for src in [
+        "import f lib",
+        "extern f\nimport f lib 0",
+        "extern f\nimport f lib 65536",
+        "extern f\nimport f lib\nimport f lib",
+        "extern f\nimport f lib\nf: ret",
+        "export f\nf: ret",
+        "extern f\nexport f",
+        "global f\nexport f name 0\nf: ret",
+        "global f\nexport f name parm=32\nf: ret",
+        "global f\nexport f name parm=0 parm=0\nf: ret",
+        "global f\nexport f name 1 2\nf: ret",
+        "global f,g\nexport f a 1\nexport g b 1\nf: ret\ng: ret",
+        "global f,g\nexport f a\nexport g a\nf: ret\ng: ret",
+    ] {
+        assert!(
+            object("i8086", Dialect::Nasm, src).is_err(),
+            "accepted {src}"
+        );
+    }
+}
