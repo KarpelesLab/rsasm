@@ -56,6 +56,7 @@ $ cargo build --locked --all-features --bin rsasm --example hexdump
 $ cargo test --locked --all-features
 $ tools/gas-diff/run.sh     # needs binutils
 $ tools/mc-diff/run.sh      # needs llvm-mc and llvm-objcopy
+$ tools/mc-diff/ehabi.sh    # live Clang++ Arm exception tables and optional relocatable links
 $ tools/link-diff/run.sh    # needs cross binutils with ld
 $ tools/flat-diff/run.sh    # needs cross binutils with ld, and llvm-mc
 $ tools/xas-diff/run.sh     # needs tools/oracles/build.sh
