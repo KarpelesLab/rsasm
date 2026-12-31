@@ -2525,3 +2525,37 @@ fn matrix_outer_products_and_slice_transfers() {
         rejects(&format!(".arch armv9-a+sme\n{src}"), &[need]);
     }
 }
+
+#[test]
+fn register_aliases_are_scoped_to_register_lookups() {
+    check(&[
+        (
+            "Tmp .req X1\ncopy .req TMP\n.unreq tmp\nmov x0,copy",
+            "e0 03 01 aa",
+        ),
+        (
+            "tmp .req x2\n.unreq tmp\ntmp .req x1\nmov x0,tmp",
+            "e0 03 01 aa",
+        ),
+        (
+            "alias .req x1\nb alias\nalias: ret",
+            "01 00 00 14 c0 03 5f d6",
+        ),
+        ("ptr .req x1\nldr x0,[ptr]", "20 00 40 f9"),
+        ("vt .req v1\nadd vt.4s,vt.4s,v3.4s", "21 84 a3 4e"),
+        (
+            "tile .req za15v\nwsel .req w15\nmova z31.q,p7/m,tile.q[wsel,0]",
+            "ff fd c3 c0",
+        ),
+        ("n .req pn9\npsel n,p0,p0.d[w12,1]", "09 40 e0 25"),
+        (".unreq ip1\nip1 .req x29\nmov x0,ip1", "e0 03 1d aa"),
+        (
+            "fpreg .req x29\n.cfi_startproc\n.cfi_def_cfa fpreg,16\nret\n.cfi_endproc",
+            "c0 03 5f d6",
+        ),
+    ]);
+    rejects(".unreq missing", &["unknown register alias"]);
+    rejects("alias .req x1, x2", &["one register"]);
+    rejects(".unreq x1", &["register alias"]);
+    rejects(".unreq lr\n.unreq lr", &["unknown register alias"]);
+}

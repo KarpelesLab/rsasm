@@ -126,7 +126,7 @@ pub(super) fn named(text: &str) -> Option<Reg> {
 
 pub(super) fn register(cx: &AsmCtx<'_>, t: &[Token]) -> Option<Reg> {
     let [t] = t else { return None };
-    named(&word(cx, t)?.to_ascii_lowercase())
+    named(&cx.arm_register(t.ident()?))
 }
 
 fn bracketed(t: &[Token]) -> Option<&[Token]> {
@@ -224,9 +224,9 @@ pub(super) fn parse(cx: &mut AsmCtx<'_>, t: &[Token]) -> Option<Op> {
     if let Some(body) = bracketed(t) {
         return address(cx, body);
     }
-    let s = word(cx, first)?.to_ascii_lowercase();
+    let s = cx.arm_register(first.ident()?);
     if t.len() == 1 {
-        return match s.as_str() {
+        return match s.as_ref() {
             "vlx2" => Some(Op::Vl(2)),
             "vlx4" => Some(Op::Vl(4)),
             _ => named(&s).map(Op::Reg),

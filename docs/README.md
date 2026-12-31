@@ -6,7 +6,7 @@
 
 - [Command line and Rust API](usage.md) covers target triples, options, Cargo features and embedding rsasm.
 - [Architectures](architectures.md) lists the CPUs and extensions each backend handles. Check [limitations](limitations.md) for missing features and syntax restrictions.
-- Target guides cover [6502 and Z80 variants](retro-variants.md), [6800 and 6809 families](motorola.md), [Jaguar, PDP-11, SPC700, SWEET16, TR3200 and μnSP](classic.md) [AArch64 streaming and matrix instructions](aarch64-sme.md) and [x86, Arm, m68k, ColdFire and PowerPC profiles](classic-variants.md).
+- Target guides cover [6502 and Z80 variants](retro-variants.md), [6800 and 6809 families](motorola.md), [Jaguar, PDP-11, SPC700, SWEET16, TR3200 and μnSP](classic.md), [AArch64 streaming and matrix instructions](aarch64-sme.md) and [x86, Arm, m68k, ColdFire and PowerPC profiles](classic-variants.md).
 - [Dialects](dialects.md) covers [GNU as](dialects.md#gnu-as), [Motorola](dialects.md#motorola), [8-bit](dialects.md#the-8-bit-dialect), [Renesas](dialects.md#renesas-cc-rl-cc-rh-and-cc-rx) and [NASM](dialects.md#nasm) sources.
 - [Multi-architecture files](multiarch.md) explains how to use several backends within one source file.
 - [Flat images](usage.md#flat-images) explains load addresses, alignment, section placement and Intel HEX.

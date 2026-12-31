@@ -392,6 +392,15 @@ impl Assembler {
         };
         let span = a.span.to(b.span);
         let text = self.sm.span_text(span).to_ascii_lowercase();
+        #[cfg(any(feature = "aarch64", feature = "arm"))]
+        let text = match self
+            .arm_aliases
+            .get(self.arch.name())
+            .and_then(|map| map.get(&text))
+        {
+            Some(value) => value.clone().unwrap_or_default(),
+            None => text,
+        };
         match self
             .arch
             .dwarf_register(&self.arch_state, self.options.format, &text)

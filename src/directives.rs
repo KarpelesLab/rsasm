@@ -272,6 +272,11 @@ impl Assembler {
 
             // ---- files and configuration ----------------------------------
             ".include" => self.dir_include(&mut cur, span),
+            #[cfg(any(feature = "aarch64", feature = "arm"))]
+            ".unreq" if matches!(self.arch.name(), "arm" | "thumb" | "aarch64") => {
+                self.arm_unreq(span, cur.rest());
+                return;
+            }
             ".arch" | ".cpu" => self.dir_arch(&mut cur, span, text == ".cpu"),
             // ---- debugging information ------------------------------------
             // A COFF object records the source file name as a symbol of its
@@ -404,6 +409,8 @@ impl Assembler {
         let implicit_it = options.implicit_it;
         let implicit_it_here = implicit_it_at.is_some_and(|(s, _)| s == *section);
         let mut cx = crate::arch::AsmCtx {
+            #[cfg(any(feature = "aarch64", feature = "arm"))]
+            arm_aliases: self.arm_aliases.get(arch.name()),
             interner,
             exprs,
             diags,

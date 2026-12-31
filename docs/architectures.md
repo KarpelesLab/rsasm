@@ -217,6 +217,12 @@ form by form and in random whole programs as well.
   `{dfv=...}` mask, `cfcmov`, `setzu`/`imulzu`, the paired and hinted pushes
   and `jmpabs`; the named compare predicates (`vcmpneq_oqps`, `vpcmpnltuq`),
   AT&T length spellings (`vcvtpd2psx`) and [encoding pseudo-prefixes](x86.md)
+- ARM, Thumb and AArch64 accept `name .req register` and `.unreq name`.
+  Use the unqualified register in the definition. For example, after
+  `acc .req v3`, write `acc.4s` in an AArch64 vector operation. An alias
+  can refer to an earlier alias and keeps the register it named at the
+  time of definition. Unless removed first, an existing alias keeps its
+  value and a conflicting definition produces a warning.
 - ARM and Thumb as GNU as assembles them: literal pools (`ldr r0, =x`,
   `.ltorg`) down to the four-byte slots GNU as keeps them in -- the byte and
   halfword loads take an entry as well, `vldr d0, =x` takes two slots and

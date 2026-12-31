@@ -14,7 +14,7 @@ use operand::{Bank::*, Op, Reg, Size};
 fn is_matrix(cx: &AsmCtx<'_>, tok: &Token) -> bool {
     tok.ident().is_some_and(|n| {
         matches!(
-            cx.name(n).as_bytes(),
+            cx.arm_register(n).as_bytes(),
             [b'z' | b'Z', b'a' | b'A' | b't' | b'T', ..]
         )
     })
@@ -45,7 +45,7 @@ pub(super) fn owns(cx: &AsmCtx<'_>, name: &str, toks: &[Token]) -> bool {
     };
     token.and_then(Token::ident).is_some_and(|n| {
         matches!(
-            cx.name(n).as_bytes(),
+            cx.arm_register(n).as_bytes(),
             [b'p' | b'P', b'n' | b'N', b'0'..=b'9', ..]
         )
     })

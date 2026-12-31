@@ -35,7 +35,8 @@ pub(super) fn is_vector(cx: &AsmCtx<'_>, req: &InsnRequest<'_>, text: &str) -> b
             let TokKind::Ident(n) = tok.kind else {
                 return false;
             };
-            let name = cx.name(n).as_bytes();
+            let reg = cx.arm_register(n);
+            let name = reg.as_bytes();
             matches!(name.first(), Some(b'q' | b'Q'))
                 && name.len() > 1
                 && name[1..].iter().all(u8::is_ascii_digit)

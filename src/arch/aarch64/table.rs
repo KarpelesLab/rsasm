@@ -408,9 +408,9 @@ pub fn is_register(name: &str) -> bool {
     )
 }
 
-fn ident(cx: &AsmCtx<'_>, t: &Token) -> Option<String> {
+fn ident<'a>(cx: &'a AsmCtx<'_>, t: &Token) -> Option<std::borrow::Cow<'a, str>> {
     match t.kind {
-        TokKind::Ident(n) => Some(cx.name(n).to_ascii_lowercase()),
+        TokKind::Ident(n) => Some(cx.arm_register(n)),
         _ => None,
     }
 }
@@ -458,7 +458,7 @@ fn parse_operand(cx: &mut AsmCtx<'_>, toks: &[Token], out: &mut Vec<(Atom, Span)
             && let Some(Atom::P(n, e, _)) = register(&word)
             && let Some(mode) = ident(cx, &toks[2])
         {
-            let mode = match mode.as_str() {
+            let mode = match mode.as_ref() {
                 "m" => P_MERGE,
                 "z" => P_ZERO,
                 _ => {
@@ -506,7 +506,7 @@ fn parse_operand(cx: &mut AsmCtx<'_>, toks: &[Token], out: &mut Vec<(Atom, Span)
                 out.push((atom, span));
                 return Some(());
             }
-            out.push((Atom::Word(word), span));
+            out.push((Atom::Word(word.into_owned()), span));
             return Some(());
         }
         // `lsl #8`, `msl #16`, `mul #4`.
@@ -1120,7 +1120,7 @@ pub fn has_simd_operand(cx: &AsmCtx<'_>, toks: &[Token], scalar: bool) -> bool {
         let Some(word) = ident(cx, t) else {
             return false;
         };
-        let name = word.as_str();
+        let name = word.as_ref();
         match register(name) {
             Some(Atom::Vec(..) | Atom::Z(..) | Atom::P(..)) => true,
             Some(Atom::Scalar(..)) => scalar,

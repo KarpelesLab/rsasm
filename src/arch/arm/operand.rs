@@ -479,7 +479,7 @@ impl Parser<'_, '_> {
         let TokKind::Ident(name) = cur.peek().kind else {
             return Some(None);
         };
-        let Some((kind, n)) = vec_register(&self.cx.interner.get(name).to_ascii_lowercase()) else {
+        let Some((kind, n)) = vec_register(&self.cx.arm_register(name)) else {
             return Some(None);
         };
         cur.advance();
@@ -526,7 +526,7 @@ impl Parser<'_, '_> {
         let TokKind::Ident(name) = cur.peek().kind else {
             return None;
         };
-        let r = reg::lookup(&self.cx.interner.get(name).to_ascii_lowercase())?;
+        let r = reg::lookup(&self.cx.arm_register(name))?;
         cur.advance();
         Some(r)
     }
@@ -673,7 +673,7 @@ impl Parser<'_, '_> {
         // `{5}` is not a register list at all: it is the hint number of
         // `nop` and the coprocessor option of `cdp` and `ldc`.
         if !matches!(cur.peek().kind, TokKind::Ident(n)
-            if reg::is_register(&self.cx.interner.get(n).to_ascii_lowercase()))
+            if reg::is_register(&self.cx.arm_register(n)))
         {
             let e = self.cx.expr_parser().parse(cur)?;
             if cur.eat_punct(Punct::RBrace).is_none() {

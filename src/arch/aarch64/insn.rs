@@ -2813,7 +2813,7 @@ fn mops_address(cx: &mut AsmCtx<'_>, mnemonic: &str, toks: &[Token]) -> Option<u
                 && bang.is_punct(Punct::Bang) =>
         {
             match name.kind {
-                TokKind::Ident(n) => reg::lookup(&cx.name(n).to_ascii_lowercase()),
+                TokKind::Ident(n) => reg::lookup(&cx.arm_register(n)),
                 _ => None,
             }
         }
@@ -2845,7 +2845,7 @@ fn mops_counted(
         _ => None,
     };
     let reg = match name.map(|t| t.kind) {
-        Some(TokKind::Ident(n)) => reg::lookup(&cx.name(n).to_ascii_lowercase()),
+        Some(TokKind::Ident(n)) => reg::lookup(&cx.arm_register(n)),
         _ => None,
     };
     match reg {

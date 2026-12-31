@@ -391,6 +391,8 @@ pub struct Assembler {
     #[doc(hidden)]
     pub diags: DiagBag,
     pub(crate) exprs: ExprArena,
+    #[cfg(any(feature = "aarch64", feature = "arm"))]
+    pub(crate) arm_aliases: HashMap<&'static str, crate::arch::arm_alias::Aliases>,
     /// Expression nodes before this index already refer to an earlier
     /// definition of the named GAS assignment.
     assignment_cursor: HashMap<SymbolId, usize>,
@@ -579,6 +581,8 @@ impl Assembler {
             pool: LitPool::new(),
             diags: DiagBag::new(),
             exprs: ExprArena::new(),
+            #[cfg(any(feature = "aarch64", feature = "arm"))]
+            arm_aliases: HashMap::new(),
             assignment_cursor: HashMap::new(),
             symbols: SymbolTable::new(),
             sections: Vec::new(),
@@ -2474,6 +2478,16 @@ impl Assembler {
 
     fn instruction(&mut self, stmt: &Statement, mnemonic: Name, span: Span) {
         let operands = &stmt.toks[stmt.args.min(stmt.toks.len())..];
+        #[cfg(any(feature = "aarch64", feature = "arm"))]
+        if operands
+            .first()
+            .and_then(crate::lexer::Token::ident)
+            .is_some_and(|n| self.interner.get(n).eq_ignore_ascii_case(".req"))
+            && matches!(self.arch.name(), "arm" | "thumb" | "aarch64")
+        {
+            self.arm_req(mnemonic, span, &operands[1..]);
+            return;
+        }
         self.instruction_tokens(operands, mnemonic, span, stmt.span);
     }
 
@@ -2600,6 +2614,8 @@ impl Assembler {
         let implicit_it = options.implicit_it;
         let implicit_it_here = implicit_it_at.is_some_and(|(s, _)| s == *cur);
         let mut cx = AsmCtx {
+            #[cfg(any(feature = "aarch64", feature = "arm"))]
+            arm_aliases: self.arm_aliases.get(arch.name()),
             interner,
             exprs,
             diags,

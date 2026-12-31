@@ -1075,3 +1075,28 @@ fn thumb_pc_loads_and_table_branches_end_it_blocks() {
     let (code, diags) = implicit_it("thumb", ImplicitIt::Thumb, "popeq {r1}\nmoveq r0, r1");
     assert_eq!(code, "04 bf 02 bc 08 46", "{diags}");
 }
+
+#[test]
+fn register_aliases_follow_arm_thumb_and_vector_registers() {
+    for (target, src, expanded) in [
+        ("arm", "base .req r2\nldr r0,[base,#4]", "ldr r0,[r2,#4]"),
+        (
+            "thumb",
+            "tmp .req r4\nback .req tmp\n.unreq tmp\npush {back,lr}",
+            "push {r4,lr}",
+        ),
+        (
+            "arm",
+            "acc .req d3\nvadd.f64 acc,d1,d2",
+            "vadd.f64 d3,d1,d2",
+        ),
+        (
+            "thumb",
+            ".arch armv8.1-m.main\n.arch_extension mve\nvec .req q7\nvadd.i8 vec,q5,q6",
+            ".arch armv8.1-m.main\n.arch_extension mve\nvadd.i8 q7,q5,q6",
+        ),
+    ] {
+        assert_eq!(text_for(target, src), text_for(target, expanded));
+    }
+    assert!(errors_for("arm", ".unreq missing").contains("unknown register alias"));
+}

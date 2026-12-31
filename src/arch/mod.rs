@@ -28,6 +28,8 @@ use crate::symbol::{Binding, SymbolId, SymbolTable, SymbolValue};
 pub(crate) mod aarch64;
 #[cfg(feature = "arm")]
 pub(crate) mod arm;
+#[cfg(any(feature = "aarch64", feature = "arm"))]
+pub(crate) mod arm_alias;
 #[cfg(feature = "avr")]
 pub(crate) mod avr;
 #[cfg(feature = "retro")]
@@ -692,6 +694,8 @@ impl InsnRequest<'_> {
 /// The slice of assembler state a backend may touch.
 #[non_exhaustive]
 pub struct AsmCtx<'a> {
+    #[cfg(any(feature = "aarch64", feature = "arm"))]
+    pub(crate) arm_aliases: Option<&'a arm_alias::Aliases>,
     pub interner: &'a mut Interner,
     pub exprs: &'a mut ExprArena,
     pub diags: &'a mut DiagBag,

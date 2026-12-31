@@ -779,6 +779,14 @@ impl Operand<'_> {
                 );
                 return None;
             }
+            // User-defined register aliases are also legal label names.
+            OperandKind::Reg(_) | OperandKind::Vec(_)
+                if self.toks.len() == 1
+                    && self.toks[0].ident().is_some_and(|n| {
+                        cx.arm_aliases.is_some_and(|map| {
+                            matches!(map.get(&cx.name(n).to_ascii_lowercase()), Some(Some(_)))
+                        })
+                    }) => {}
             OperandKind::Reg(_)
             | OperandKind::Vec(_)
             | OperandKind::VecElem(..)
@@ -843,9 +851,9 @@ pub fn parse_list<'t>(cx: &mut AsmCtx<'_>, cur: &Cursor<'t>) -> Option<Vec<Opera
     Some(out)
 }
 
-fn ident_text(cx: &AsmCtx<'_>, t: &Token) -> Option<String> {
+fn ident_text<'a>(cx: &'a AsmCtx<'_>, t: &Token) -> Option<std::borrow::Cow<'a, str>> {
     match t.kind {
-        TokKind::Ident(n) => Some(cx.name(n).to_ascii_lowercase()),
+        TokKind::Ident(n) => Some(cx.arm_register(n)),
         _ => None,
     }
 }
@@ -931,7 +939,7 @@ fn immediate(cx: &mut AsmCtx<'_>, toks: &[Token]) -> Option<(Option<RelocOp>, Ex
     let mut op = None;
     if let Some(colon) = cur.eat_punct(Punct::Colon) {
         let name = cur.peek();
-        let text = ident_text(cx, &name);
+        let text = name.ident().map(|n| cx.name(n).to_ascii_lowercase());
         op = match text.as_deref() {
             Some("lo12") => Some(RelocOp::Lo12),
             Some("got") => Some(RelocOp::Got),
