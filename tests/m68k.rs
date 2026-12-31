@@ -938,6 +938,8 @@ fn diagnostics_name_the_limit() {
         ),
         (" frob d0\n", "unknown instruction `frob`"),
         (" lea.b (a0),a1\n", "does not take a `.b` size"),
+        (" move.qq d0,d1\n", "`.qq` is not a size suffix"),
+        (" move.z d0,d1\n", "`.z` is not a size suffix"),
         (" move.w (a0,d1.w*3),d0\n", "scale must be 1, 2, 4 or 8"),
         (" movem.l d0,d1\n", "register list to or from memory"),
         (" bra (a0)\n", "branches to a label"),

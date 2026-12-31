@@ -655,7 +655,7 @@ impl Architecture for M68k {
             Err(msg) => match generic::forms(&name.replacen('.', "", 1)) {
                 Some(forms) => generic::assemble(cx, cpu, &name, forms, req),
                 None => {
-                    cx.error(req.mnemonic_span, msg);
+                    cx.error(req.mnemonic_span, msg.message());
                     return None;
                 }
             },

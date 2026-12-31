@@ -112,13 +112,12 @@ pub(super) fn floating(
             } else {
                 !mov || fp_src.is_none()
             };
-        let reg = if as_fp { "fp" } else { "d" };
         let original = p.last()?;
         let pos = req
             .operands
             .iter()
             .position(|t| std::ptr::eq(t, original))?;
-        tokens[pos].kind = TokKind::Ident(cx.interner.intern(&format!("{reg}{}", n & 7)));
+        tokens[pos].kind = TokKind::Ident(cx.interner.intern(super::bank_register(n, as_fp)));
     }
     // Do not recurse if no E register or third operand was rewritten.
     if parts.len() < 3 && prefix == 0x7100 {

@@ -281,23 +281,39 @@ pub fn size_bit(c: char) -> Option<u8> {
     })
 }
 
+/// Apollo and the generic instruction table also probe this decoder.
+/// Format a diagnostic only when none of the decoders matched.
+#[derive(Debug)]
+pub enum ResolveError<'a> {
+    Unknown(&'a str),
+    InvalidSuffix(&'a str),
+    UnsupportedSize(&'a str, char),
+}
+
+impl ResolveError<'_> {
+    pub fn message(self) -> String {
+        match self {
+            Self::Unknown(name) => format!("unknown instruction `{name}`"),
+            Self::InvalidSuffix(suffix) => format!("`.{suffix}` is not a size suffix"),
+            Self::UnsupportedSize(stem, c) => format!("`{stem}` does not take a `.{c}` size"),
+        }
+    }
+}
+
 /// Splits a lower-case mnemonic into its family and size letter.
-///
-/// Returns `Err` with a message when the name is recognisable but the suffix
-/// is not one it takes.
-pub fn resolve(name: &str) -> Result<(Def, Option<char>, &str), String> {
+pub fn resolve(name: &str) -> Result<(Def, Option<char>, &str), ResolveError<'_>> {
     if let Some((stem, suffix)) = name.rsplit_once('.') {
         let Some(def) = base(stem) else {
-            return Err(format!("unknown instruction `{name}`"));
+            return Err(ResolveError::Unknown(name));
         };
         let mut chars = suffix.chars();
         let (Some(c), None) = (chars.next(), chars.next()) else {
-            return Err(format!("`.{suffix}` is not a size suffix"));
+            return Err(ResolveError::InvalidSuffix(suffix));
         };
         return match size_bit(c) {
             Some(bit) if def.sizes & bit != 0 => Ok((def, Some(c), stem)),
-            Some(_) => Err(no_size(stem, c)),
-            None => Err(format!("`.{suffix}` is not a size suffix")),
+            Some(_) => Err(ResolveError::UnsupportedSize(stem, c)),
+            None => Err(ResolveError::InvalidSuffix(suffix)),
         };
     }
     if let Some(c) = name.chars().last()
@@ -312,12 +328,8 @@ pub fn resolve(name: &str) -> Result<(Def, Option<char>, &str), String> {
     }
     match base(name) {
         Some(def) => Ok((def, None, name)),
-        None => Err(format!("unknown instruction `{name}`")),
+        None => Err(ResolveError::Unknown(name)),
     }
-}
-
-fn no_size(stem: &str, c: char) -> String {
-    format!("`{stem}` does not take a `.{c}` size")
 }
 
 #[cfg(test)]

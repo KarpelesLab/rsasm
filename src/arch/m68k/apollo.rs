@@ -33,6 +33,15 @@ pub(super) static MODEL: table::CpuDef = table::CpuDef {
     ctrl: table::M68060_CTRL,
 };
 
+// BANK supplies the high bits. Feed the ordinary encoder the low
+// register name without formatting a string for each rewritten operand.
+fn bank_register(n: u16, fp: bool) -> &'static str {
+    const DATA: [&str; 8] = ["d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"];
+    const FP: [&str; 8] = ["fp0", "fp1", "fp2", "fp3", "fp4", "fp5", "fp6", "fp7"];
+    let names = if fp { &FP } else { &DATA };
+    names[usize::from(n & 7)]
+}
+
 fn number(name: &str, prefix: char) -> Option<u16> {
     let s = name.strip_prefix(prefix)?;
     if s.len() > 1 && s.starts_with('0') {
@@ -330,7 +339,7 @@ fn banked(
                 .operands
                 .iter()
                 .position(|t| std::ptr::eq(t, original))?;
-            tokens[i].kind = TokKind::Ident(cx.interner.intern(&format!("d{}", reg & 7)));
+            tokens[i].kind = TokKind::Ident(cx.interner.intern(bank_register(reg, false)));
         }
     }
     if prefix == 0x7100 {
@@ -346,12 +355,12 @@ fn banked(
     for v in &mut out {
         // When the MOVEX source is banked it occupies the extension
         // register. Write the other register through the EA field.
-        if cx
-            .name(req.mnemonic)
-            .to_ascii_lowercase()
-            .starts_with("movex")
-            && prefix & 12 != 0
+        if prefix & 12 != 0
             && v.bytes.len() == 4
+            && cx
+                .name(req.mnemonic)
+                .get(..5)
+                .is_some_and(|s| s.eq_ignore_ascii_case("movex"))
             && v.bytes[1] & 0x3f < 16
             && v.bytes[2] & 0x08 == 0
         {
@@ -490,7 +499,7 @@ pub(super) fn assemble(
                 | "movex"
         );
         let b_memory = parts.iter().any(|p| legacy::b_base(cx, p));
-        let b_direct = has_reg(&parts, 'b');
+
         let alu = matches!(op, "abs" | "min" | "max" | "andn" | "movex")
             || (op == "moves" && cpu.has(LEGACY_B));
         if b_memory && !cpu.has(LEGACY_B) {
@@ -558,13 +567,13 @@ pub(super) fn assemble(
                     banked(arch, cx, req, operands)
                 }
             } else if alu
-                || ((b_memory || b_direct)
-                    && matches!(op, "add" | "sub" | "cmp" | "or" | "and" | "eor" | "moves"))
+                || (matches!(op, "add" | "sub" | "cmp" | "or" | "and" | "eor" | "moves")
+                    && (b_memory || has_reg(&parts, 'b')))
             {
                 legacy::alu(cx, cpu, op, size, &parts)
             } else if b_memory {
                 None
-            } else if b_direct && matches!(op, "adda" | "suba" | "cmpa") {
+            } else if matches!(op, "adda" | "suba" | "cmpa") && has_reg(&parts, 'b') {
                 legacy::address_arithmetic(cx, cpu, op, size, &parts)
             } else if (scalar_op || ordinary) && has_reg(operands, 'b') {
                 breg(cx, cpu, op, size, &parts)
