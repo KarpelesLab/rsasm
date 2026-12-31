@@ -65,7 +65,8 @@ position, and executable alignment can require target-specific no-ops.
 
 Implement `arch::Architecture` and register it in `arch::lookup`. The trait is
 the whole seam. It is sealed so that it can keep growing, so a backend lives in
-this crate and also implements the empty `arch::sealed::Sealed`:
+this crate and also implements the empty `arch::sealed::Sealed`. Mark a method you add to the
+trait `#[doc(hidden)]`, unless callers of the library need it:
 
 ```rust
 fn assemble(&self, cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>) -> Option<Vec<Variant>>;

@@ -222,7 +222,8 @@ layout — is an implementation detail and is not documented on docs.rs; see
 "What is public API" there for the exact list. `Options` and the other types
 that will keep growing are `#[non_exhaustive]`, so build them with their
 constructors rather than with a struct literal. `Architecture` is sealed: only
-the crate's own backends implement it. An `Assembler` is `Send`.
+the crate's own backends implement it, and only its methods that describe the
+target are API. An `Assembler` is `Send`.
 
 The default `Options` select relocatable ELF. Call `with_format` before
 assembling to choose both the format and its layout. For example, use

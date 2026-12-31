@@ -8,8 +8,8 @@
 //! [`lookup`] and [`available`] are how a caller names one. The backends
 //! themselves — their opcode tables, operand parsers, encoders and relocation
 //! numbers — are the crate's own and are not API; [`Architecture`] is the
-//! documented seam between the core and one, and some of the types in its
-//! signatures are internal too.
+//! seam between the core and one, and only its methods that describe the
+//! target are API.
 
 use crate::cursor::Cursor;
 use crate::diag::DiagBag;
@@ -282,6 +282,7 @@ pub enum Syntax {
 /// the start of a line.
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct CommentSyntax {
     /// Start a comment anywhere on a line.
     pub anywhere: &'static [&'static str],
@@ -301,6 +302,7 @@ impl CommentSyntax {
 /// [`Architecture::flat_modifier`].
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum FlatModifier {
     /// The value itself. `call foo@PLT` in an image with no PLT calls `foo`.
     Plain,
@@ -329,6 +331,7 @@ pub enum FlatModifier {
 /// [`Architecture::fixup_modifier_reloc`].
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum FixupModifier {
     /// The relocation the modifier selects.
     Reloc(u32),
@@ -364,6 +367,7 @@ pub(crate) fn written_modifier(arch: &dyn Architecture, name: &str) -> String {
 /// [`AsmCtx::requests`] and carried out once the statement is assembled.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum Request {
     /// Check an 8051 operand once forward address declarations are known.
     #[cfg(feature = "retro")]
@@ -479,6 +483,7 @@ pub enum Request {
 /// One value in an ELF build-attributes section.
 #[derive(Clone, PartialEq, Eq, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum AttrValue {
     /// Written as a ULEB128.
     Int(u64),
@@ -489,6 +494,7 @@ pub enum AttrValue {
 /// What one of [`Architecture::elf_attributes`]'s sections holds.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum AttrBody {
     /// Bytes, written as they are: MIPS's `.reginfo` and V850's
     /// `.note.renesas` are structures, not attributes.
@@ -505,6 +511,7 @@ pub enum AttrBody {
 /// One vendor's tags in a build-attributes section.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct AttrVendor {
     pub name: &'static str,
     /// The `File` subsection's tags, in increasing tag order.
@@ -515,6 +522,7 @@ pub struct AttrVendor {
 /// its own accord; see [`Architecture::elf_attributes`].
 #[derive(Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct AttrSection {
     pub name: &'static str,
     /// `sh_type`, which is the target's own: `SHT_LOPROC + 3` for the
@@ -531,8 +539,10 @@ pub struct AttrSection {
 
 /// `SHT_LOPROC + 3`: the processor build attributes, which is what ARM,
 /// RISC-V and MSP430 call their own section.
+#[doc(hidden)]
 pub const SHT_ATTRIBUTES: u32 = 0x7000_0003;
 /// `SHT_GNU_ATTRIBUTES`, the vendor-neutral `.gnu.attributes`.
+#[doc(hidden)]
 pub const SHT_GNU_ATTRIBUTES: u32 = 0x6fff_fff5;
 
 impl AttrSection {
@@ -610,6 +620,7 @@ fn write_uleb(out: &mut Vec<u8>, mut v: u64) {
 /// One use of a literal pool entry.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct LiteralRequest {
     /// The label the instruction refers to, defined where the entry lands.
     pub label: Name,
@@ -628,6 +639,7 @@ pub struct LiteralRequest {
 /// A literal pool entry's value.
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum Literal {
     /// A number, as it was when the instruction was read.
     Const(i64),
@@ -640,6 +652,7 @@ pub enum Literal {
 /// references differ, so each backend says which it follows.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum LiteralPool {
     /// A pool per entry width, written narrowest first, each run aligned to
     /// its own width: GNU as's AArch64 (`add_to_lit_pool` there keeps a
@@ -657,6 +670,7 @@ pub enum LiteralPool {
 /// as [`Architecture::defers_to_linker`] is asked about it.
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct SameSectionRef<'a> {
     /// The binding of the symbol as written: `alias` in `call alias` after
     /// `.set alias, target`, not `target`.
@@ -675,6 +689,7 @@ pub struct SameSectionRef<'a> {
 /// is a refinement of the ones before it.
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum Relaxation {
     /// Every size is chosen at once from the previous pass's addresses, and
     /// only grows. Layout starts each instruction at its smallest candidate,
@@ -730,9 +745,12 @@ pub enum BareWord {
 #[non_exhaustive]
 pub struct ArchState {
     /// Operating mode width in bits (x86: 16, 32 or 64).
+    #[doc(hidden)]
     pub bits: u8,
+    #[doc(hidden)]
     pub syntax: Syntax,
     /// Bitset of optional instruction-set extensions the backend defines.
+    #[doc(hidden)]
     pub features: u64,
     /// Which instructions the target selected has, as a bitset in the
     /// backend's own numbering: what `.arch`, `.cpu`, `.fpu` and
@@ -741,16 +759,20 @@ pub struct ArchState {
     /// need: GNU as's ARM feature set is four 32-bit words, and its AArch64
     /// one is 148 bits. Zero for a backend that assembles the same
     /// instructions whatever the source declares.
+    #[doc(hidden)]
     pub cpu_features: [u64; 3],
     /// Set by `.intel_syntax noprefix` / `prefix`.
+    #[doc(hidden)]
     pub intel_register_prefix: bool,
     /// Bitset of what the source has used so far, in the backend's own terms,
     /// for header fields that describe the object's contents rather than the
     /// options it was assembled with: GNU as for SuperH derives `e_flags` from
     /// the least capable CPU that has every instruction in the file.
+    #[doc(hidden)]
     pub used: u64,
     /// What one statement leaves for the next in the backend's own terms:
     /// ARM's open `it` block, and a `.thumb_func` waiting for its label.
+    #[doc(hidden)]
     pub private: u64,
 }
 
@@ -758,6 +780,7 @@ pub struct ArchState {
 /// [`Architecture::interwork`].
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct InterworkTarget {
     /// The bits [`Architecture::label_flags`] gave the target's label.
     pub flags: u8,
@@ -783,6 +806,7 @@ pub struct InterworkTarget {
 /// [`Architecture::interwork`].
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum Interwork {
     /// Resolved, or relocated, as written.
     AsWritten,
@@ -801,6 +825,7 @@ pub enum Interwork {
 
 /// One instruction to assemble, as the generic parser saw it.
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct InsnRequest<'t> {
     pub mnemonic: Name,
     pub mnemonic_span: Span,
@@ -820,6 +845,7 @@ impl InsnRequest<'_> {
 
 /// The slice of assembler state a backend may touch.
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct AsmCtx<'a> {
     #[cfg(any(feature = "aarch64", feature = "arm"))]
     pub(crate) arm_aliases: Option<&'a arm_alias::Aliases>,
@@ -1184,6 +1210,7 @@ pub(crate) fn fixed_distance(
 /// it; see [`Architecture::layout_records`].
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct LayoutPlace {
     pub kind: PlaceKind,
     pub section: SectionId,
@@ -1196,6 +1223,7 @@ pub struct LayoutPlace {
 /// What made a [`LayoutPlace`].
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum PlaceKind {
     /// `.align` or one of its relatives, or the padding that rounds a
     /// section up to its alignment, which is a power of two: this is the
@@ -1210,6 +1238,7 @@ pub enum PlaceKind {
 /// [`Architecture::layout_records`].
 #[derive(Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct LayoutRecords {
     pub name: &'static str,
     pub bytes: Vec<u8>,
@@ -1222,6 +1251,7 @@ pub struct LayoutRecords {
 /// See [`Architecture::modifier_symbols`].
 #[derive(Copy, Clone, Default, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct ModifierSymbols {
     /// The name of a symbol to add, undefined, to the object.
     pub needs: Option<&'static str>,
@@ -1239,6 +1269,7 @@ pub struct ModifierSymbols {
 /// [`Architecture::local_common`].
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct LocalCommon {
     /// The alignment an object gets from its size when the directive names
     /// none.
@@ -1280,7 +1311,9 @@ mod sealed {
 ///
 /// The trait is sealed: the backends in this crate are its only
 /// implementations, obtained from [`lookup`] or [`default_arch`], so a
-/// release can add methods, with or without a default body. It is `Send` so
+/// release can add methods, with or without a default body. Only the methods
+/// shown here, which describe the target, are API. The rest are how the core
+/// drives a backend; they are hidden and may change in any release. It is `Send` so
 /// that an [`Assembler`](crate::assembler::Assembler) can be moved to a
 /// worker thread.
 ///
@@ -1306,12 +1339,14 @@ pub trait Architecture: sealed::Sealed + Send {
 
     /// Bits of [`ArchState::private`] that belong to a section. They start
     /// at zero in a new section and resume when its code continues.
+    #[doc(hidden)]
     fn section_state_mask(&self) -> u64 {
         0
     }
 
     /// An explicitly opened instruction block that requires more
     /// instructions in this section when assembly ends.
+    #[doc(hidden)]
     fn open_instruction_block(&self, _section_state: u64) -> Option<&'static str> {
         None
     }
@@ -1324,10 +1359,12 @@ pub trait Architecture: sealed::Sealed + Send {
     /// ELF relocation type for an `size`-byte data reference, or `None` if the
     /// architecture has no such relocation (which makes an unresolved
     /// reference of that width an error).
+    #[doc(hidden)]
     fn data_reloc(&self, size: u8, pcrel: bool) -> Option<u32>;
 
     /// Relocation for data explicitly declared unaligned. On SPARC the
     /// linker must allow unaligned access even at a currently aligned offset.
+    #[doc(hidden)]
     fn unaligned_data_reloc(&self, size: u8) -> Option<u32> {
         self.data_reloc(size, false)
     }
@@ -1335,6 +1372,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// Pick an ELF relocation for a field whose encoder supplies only
     /// a layout, or a byte/word selector on its expression. Returning None
     /// leaves the field and expression intact.
+    #[doc(hidden)]
     fn implicit_reloc(
         &self,
         _field: &crate::section::FixupKind,
@@ -1358,6 +1396,7 @@ pub trait Architecture: sealed::Sealed + Send {
 
     /// Relocation type selected by a source-level `@` modifier such as
     /// `foo@PLT`. `None` means the modifier is not recognised.
+    #[doc(hidden)]
     fn modifier_reloc(&self, _name: &str, _size: u8, _pcrel: bool) -> Option<u32> {
         None
     }
@@ -1365,6 +1404,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// Width of a modified field within a data directive. A smaller
     /// relocation covers the least significant bytes and the remaining
     /// bytes are zero, as in an ELF32 PowerPC `.quad x@tprel`.
+    #[doc(hidden)]
     fn data_modifier_width(&self, _name: &str, size: u8) -> u8 {
         size
     }
@@ -1384,6 +1424,7 @@ pub trait Architecture: sealed::Sealed + Send {
     ///
     /// [`Architecture::modifier_reloc`] then says which relocation a value in
     /// one of the directives named here takes.
+    #[doc(hidden)]
     fn directive_modifiers(&self) -> Option<&'static [&'static str]> {
         None
     }
@@ -1393,6 +1434,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// regard to case; the m68k's compares it with `strncmp`, so `x@tlsgd`
     /// there is not a modifier at all but a `@` left in the expression, which
     /// is a syntax error.
+    #[doc(hidden)]
     fn uppercase_modifiers(&self) -> bool {
         false
     }
@@ -1401,6 +1443,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// beyond the relocation it selects: GNU as on x86 marks the target of a
     /// TLS modifier `STT_TLS`, and adds an undefined `_GLOBAL_OFFSET_TABLE_`
     /// for any modifier the linker needs a GOT for.
+    #[doc(hidden)]
     fn modifier_symbols(&self, _name: &str) -> ModifierSymbols {
         ModifierSymbols::default()
     }
@@ -1414,6 +1457,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// quietly became an ordinary reference to `x`, which is a different
     /// program. A backend that reads its modifiers earlier answers
     /// [`FixupModifier::Encoded`] instead.
+    #[doc(hidden)]
     fn fixup_modifier_reloc(&self, name: &str, kind: &crate::section::FixupKind) -> FixupModifier {
         match self.modifier_reloc(name, kind.size, kind.pcrel) {
             Some(r) => FixupModifier::Reloc(r),
@@ -1442,6 +1486,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// refuses them all.
     ///
     /// [`FixupKind::link`]: crate::section::FixupKind::link
+    #[doc(hidden)]
     fn flat_modifier(&self, _name: &str) -> FlatModifier {
         FlatModifier::LinkerOnly
     }
@@ -1453,6 +1498,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// does whenever the file both defines the symbol and keeps it to itself.
     /// Saying so here is what lets the core work that out and write the
     /// number, so a backend leaving this false always relocates.
+    #[doc(hidden)]
     fn modifier_is_size(&self, _name: &str) -> bool {
         false
     }
@@ -1464,6 +1510,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// name still works; [`Architecture::modifier_reloc`] then says which
     /// relocation it picks and [`Architecture::flat_modifier`] what it
     /// computes.
+    #[doc(hidden)]
     fn expr_modifiers(&self) -> &'static [&'static str] {
         &[]
     }
@@ -1473,6 +1520,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// rather than as the `sym@GOT` the GNU syntax otherwise uses. Only ARM
     /// has them. [`Architecture::modifier_reloc`] then says which relocation
     /// each picks, as it does for the `@` spelling.
+    #[doc(hidden)]
     fn data_paren_modifiers(&self) -> &'static [&'static str] {
         &[]
     }
@@ -1484,6 +1532,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// value. [`Architecture::modifier_reloc`] then says which relocation
     /// each picks, and in which widths. Include a leading `%` to keep the
     /// operator distinct from an `@name` suffix in the expression tree.
+    #[doc(hidden)]
     fn percent_modifiers(&self, _directive: &str) -> &'static [&'static str] {
         &[]
     }
@@ -1497,6 +1546,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// `.long target - .` needs. A backend adds to it where an instruction
     /// field has a pair of its own: ARM's `:lower16:` is `R_ARM_MOVW_ABS_NC`
     /// against a symbol and `R_ARM_MOVW_PREL_NC` against a difference.
+    #[doc(hidden)]
     fn pcrel_reloc(&self, reloc: u32, size: u8) -> Option<u32> {
         if reloc != 0 && Some(reloc) == self.data_reloc(size, false) {
             self.data_reloc(size, true)
@@ -1509,12 +1559,14 @@ pub trait Architecture: sealed::Sealed + Send {
     /// from its own field: GNU as relocates a four-byte ARM data reference to
     /// `_GLOBAL_OFFSET_TABLE_` as `R_ARM_BASE_PREL`, the distance from the
     /// field to the GOT, which is how position-independent ARM code finds it.
+    #[doc(hidden)]
     fn reloc_for_symbol(&self, reloc: u32, _name: &str) -> u32 {
         reloc
     }
 
     /// Comment characters in GNU-style source. Ignored for the NASM dialect,
     /// which uses `;` on every target.
+    #[doc(hidden)]
     fn comments(&self) -> CommentSyntax {
         CommentSyntax::HASH
     }
@@ -1524,6 +1576,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// The 68000 raises an address error on a word or long at an odd address,
     /// so its unit is 2. Dialects that align automatically — Motorola does,
     /// GNU as does not — use this to decide how far; everyone else needs 1.
+    #[doc(hidden)]
     fn align_unit(&self) -> u64 {
         1
     }
@@ -1541,6 +1594,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// in which a word in the first column is a label unless it names an
     /// instruction or a directive. `None`, the default, makes every such word
     /// that is not a directive a label.
+    #[doc(hidden)]
     fn mnemonics(&self) -> Option<fn(&str) -> bool> {
         None
     }
@@ -1553,6 +1607,7 @@ pub trait Architecture: sealed::Sealed + Send {
     }
 
     /// Additional names allowing a prime suffix for alternate registers.
+    #[doc(hidden)]
     fn primed_registers(&self) -> &'static [&'static str] {
         &[]
     }
@@ -1560,6 +1615,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// Adjusts GNU-dialect lexing beyond comment characters, for targets whose
     /// GNU as port differs: RL78's accepts `10H`, m68k's comments with `|`.
     /// Only called for the GNU dialect; the vendor dialects are fixed.
+    #[doc(hidden)]
     fn tune_lexer(&self, _cfg: &mut crate::lexer::LexConfig) {}
 
     /// Width of `.word` in bytes.
@@ -1569,12 +1625,14 @@ pub trait Architecture: sealed::Sealed + Send {
     /// 16-bit word of its 8086 origins, and so — less obviously — does
     /// PowerPC, while ARM, AArch64, RISC-V, MIPS and SPARC use 4. The default
     /// is 2 because that is the value for x86 and for every 8-bit target.
+    #[doc(hidden)]
     fn word_bytes(&self) -> u8 {
         2
     }
 
     /// How relaxation picks the sizes of instructions with more than one
     /// encoding; see [`Relaxation`].
+    #[doc(hidden)]
     fn relaxation(&self) -> Relaxation {
         Relaxation::FromLastPass
     }
@@ -1588,6 +1646,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// branches are sized. `.2byte`, `.4byte` and `.8byte` stay unaligned,
     /// and so do the SuperH spellings `.uaword`, `.ualong` and `.uaquad`,
     /// which a target returning true also accepts.
+    #[doc(hidden)]
     fn aligns_data(&self) -> bool {
         false
     }
@@ -1601,6 +1660,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// except x86, measure from the start of the section, and resolve the
     /// branch, so a flat image measures it from there too. The 8-bit targets,
     /// which write no objects, take the address.
+    #[doc(hidden)]
     fn pcrel_number_is_address(&self) -> bool {
         false
     }
@@ -1622,6 +1682,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// The ports whose reference differs override this, and every binding is
     /// checked in the `*-relocs.txt` corpora of `tools/gas-diff`,
     /// `tools/mc-diff` and `tools/xas-diff`.
+    #[doc(hidden)]
     fn defers_to_linker(&self, r: &SameSectionRef<'_>) -> bool {
         r.binding != Binding::Local
     }
@@ -1632,6 +1693,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// for matching the reference byte for byte: GNU as for V850 measures
     /// such a reference from the fixup as if the symbol were at 0, and writes
     /// `-pc`.
+    #[doc(hidden)]
     fn relocated_pcrel_field(&self, _binding: Binding, _pc: u64) -> Option<i64> {
         None
     }
@@ -1651,6 +1713,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// relocation must not disturb needs a pair that sets the field rather
     /// than adding to it, and RISC-V tells those apart by
     /// [`FixupKind::reloc`](crate::section::FixupKind::reloc).
+    #[doc(hidden)]
     fn difference_relocs(&self, _kind: &crate::section::FixupKind) -> Option<(u32, u32)> {
         None
     }
@@ -1659,6 +1722,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// [`difference_relocs`](Architecture::difference_relocs) pair comes
     /// first. GNU as for MSP430 writes `R_MSP430_SYM_DIFF` before the value's
     /// relocation; llvm-mc for RISC-V writes `ADD` before `SUB`.
+    #[doc(hidden)]
     fn difference_subtrahend_first(&self) -> bool {
         false
     }
@@ -1673,6 +1737,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// `code_moves` says whether a linker may delete bytes between the two
     /// labels, which is what RISC-V reads instead of the section's flags; see
     /// [`Architecture::moves_code`].
+    #[doc(hidden)]
     fn uleb128_difference_relocs(
         &self,
         _symbols_in: &crate::section::SectionFlags,
@@ -1691,6 +1756,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// `code_moves` says whether a linker may delete bytes between the two
     /// labels, which llvm-mc works out and acts on for RISC-V; see
     /// [`Architecture::moves_code`].
+    #[doc(hidden)]
     fn defers_difference(
         &self,
         _kind: &crate::section::FixupKind,
@@ -1707,6 +1773,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// value, so nothing can describe a signed one. GNU as for RISC-V refuses
     /// the expression, as llvm-mc does; GNU as for MSP430 folds it and writes
     /// a number its own linker may then make wrong.
+    #[doc(hidden)]
     fn refuses_signed_leb128_difference(&self) -> bool {
         false
     }
@@ -1721,6 +1788,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// the object itself marks as the linker's to rewrite, a branch or jump
     /// left to the linker for the same reason, and the alignment
     /// `R_RISCV_ALIGN` hands over.
+    #[doc(hidden)]
     fn moves_code(&self, _kind: &crate::section::FixupKind) -> bool {
         false
     }
@@ -1736,6 +1804,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// sets the field rather than adding to it: `R_RISCV_SET6` for the
     /// six bits packed beside the opcode, `R_RISCV_SET8` and its relatives
     /// for the wider forms.
+    #[doc(hidden)]
     fn cfa_advance_field(&self, _size: u8, _bits: u8) -> Option<crate::section::FixupKind> {
         None
     }
@@ -1744,6 +1813,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// names the symbol's section plus an offset, as one against a local
     /// label does, rather than the symbol. GNU as for m68k does this for all
     /// but weak symbols.
+    #[doc(hidden)]
     fn relocates_globals_by_section(&self) -> bool {
         false
     }
@@ -1751,6 +1821,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// The relocation to write for a PC-relative `reloc` that names a local
     /// label's section. GNU as for x86 writes a `call` to a local label as
     /// `PC32` rather than `PLT32`, there being no PLT entry to go through.
+    #[doc(hidden)]
     fn section_relative_reloc(&self, reloc: u32) -> u32 {
         reloc
     }
@@ -1766,6 +1837,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// on MIPS and RISC-V, and on ARM and AArch64 whatever section an
     /// instruction is assembled into. Where both references exist, the one
     /// whose harness checks the target wins; each override says which.
+    #[doc(hidden)]
     fn section_align(
         &self,
         _state: &ArchState,
@@ -1776,17 +1848,20 @@ pub trait Architecture: sealed::Sealed + Send {
     }
 
     /// Target-specific ELF `.section` flag letters, such as PowerPC VLE's `v`.
+    #[doc(hidden)]
     fn elf_section_flags(&self, _letters: &str) -> u64 {
         0
     }
 
     /// `e_flags` for ELF output, given the state at the end of the source.
+    #[doc(hidden)]
     fn elf_flags(&self, _state: &ArchState) -> u32 {
         0
     }
 
     /// `EI_OSABI` for ELF output. BFD writes `ELFOSABI_STANDALONE` for
     /// MSP430; everything else here is `ELFOSABI_NONE`.
+    #[doc(hidden)]
     fn elf_osabi(&self) -> u8 {
         0
     }
@@ -1803,6 +1878,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// An [`AttrBody::Tags`] section is encoded by the core, which also
     /// applies what `.eabi_attribute`, `.attribute` and `.gnu_attribute`
     /// asked for; see [`Request::Attribute`].
+    #[doc(hidden)]
     fn elf_attributes(&self, _state: &ArchState) -> Vec<AttrSection> {
         Vec::new()
     }
@@ -1813,18 +1889,21 @@ pub trait Architecture: sealed::Sealed + Send {
     /// each up is only linked in where some object needs it. Asked when a
     /// `.section` directive names the section, and again at the end for each
     /// section with contents.
+    #[doc(hidden)]
     fn section_symbols(&self, _name: &str) -> &'static [&'static str] {
         &[]
     }
 
     /// Runtime symbols needed even if the source contains no data sections.
     /// The MSP430 linker may place data in high memory on its own.
+    #[doc(hidden)]
     fn runtime_symbols(&self, _state: &ArchState) -> &'static [&'static str] {
         &[]
     }
 
     /// Undefined symbols `.comm` and `.lcomm` refer to, for the same reason
     /// as [`Architecture::section_symbols`].
+    #[doc(hidden)]
     fn common_symbols(&self) -> &'static [&'static str] {
         &[]
     }
@@ -1842,6 +1921,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// but aligned only as the directive asks, by both references; and a
     /// global `.comm` that names no alignment is given one by the core, the
     /// same on every ELF target.
+    #[doc(hidden)]
     fn local_common(&self) -> LocalCommon {
         LocalCommon::GNU
     }
@@ -1853,6 +1933,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// writes it into the entry and leaves the field zero, but the SuperH
     /// relocations are `partial_inplace` in BFD, whose linker then reads the
     /// field and ignores the entry's addend; GNU as writes both accordingly.
+    #[doc(hidden)]
     fn addend_in_field(&self, _reloc: u32, rela: bool) -> bool {
         !rela
     }
@@ -1868,6 +1949,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// field of some thread-local relocations as well; see `Arm::rel_field`,
     /// and MIPS writes `R_MIPS_GOT16`'s addend as a high half where the
     /// target is local; see `Mips::rel_field`.
+    #[doc(hidden)]
     fn rel_field(&self, _reloc: u32, addend: i64, _symbol_value: i64, _by_section: bool) -> i64 {
         addend
     }
@@ -1879,6 +1961,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// GNU as for RX resolves the field as far as it can, which for a label
     /// in the object is all the way; against an undefined symbol it leaves
     /// the field zero. [`Architecture::addend_in_field`] takes precedence.
+    #[doc(hidden)]
     fn local_value_in_field(&self, _reloc: u32) -> bool {
         false
     }
@@ -1887,6 +1970,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// its section, for targets that have a variant for a field off its
     /// natural boundary: llvm-mc's SPARC writer uses `R_SPARC_UA32` for a
     /// four-byte field not on a multiple of four.
+    #[doc(hidden)]
     fn reloc_at(&self, reloc: u32, _offset: u64) -> u32 {
         reloc
     }
@@ -1898,6 +1982,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// the relocated field, so the bytes differ: llvm-mc's ARM writer names
     /// the label for everything but `R_ARM_ABS32` and `R_ARM_PREL31`, and
     /// leaves the field zero.
+    #[doc(hidden)]
     fn relocates_with_label(&self, _reloc: u32) -> bool {
         false
     }
@@ -1908,6 +1993,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// SPARC, m68k and RX count bytes, while ARM, AArch64, RISC-V, MIPS,
     /// PowerPC, RL78, V850 and SuperH count low-order zero bits. `.balign` and
     /// `.p2align` mean the same everywhere.
+    #[doc(hidden)]
     fn align_is_log2(&self) -> bool {
         false
     }
@@ -1930,6 +2016,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// The padding is `align - unit` bytes of [`Architecture::nop_fill`], and
     /// the fixup goes at the start of it with `align - unit` as its value.
     /// Only a relocatable object can carry one.
+    #[doc(hidden)]
     fn align_reloc(
         &self,
         _state: &ArchState,
@@ -1944,6 +2031,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// The Renesas ports (RL78, RX, V850) round every section, SuperH only
     /// code sections; the padding counts towards the section's size, so a
     /// linker placing the next object's section sees it.
+    #[doc(hidden)]
     fn pads_section_tail(&self, _flags: &crate::section::SectionFlags) -> bool {
         false
     }
@@ -1951,6 +2039,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// The most a section tail is padded to, where
     /// [`Architecture::pads_section_tail`] pads it at all. ARM's GNU as pads
     /// code to its alignment only up to a word.
+    #[doc(hidden)]
     fn section_tail_align_limit(&self) -> u64 {
         u64::MAX
     }
@@ -1960,6 +2049,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// written. GNU as's ARM port pads so (its PR 9814), so that padding
     /// after Thumb code is Thumb no-ops even once `.arm` has been seen; its
     /// x86 port pads for the mode in force. See `Section::nop_state`.
+    #[doc(hidden)]
     fn pads_as_last_instruction(&self) -> bool {
         false
     }
@@ -1971,12 +2061,14 @@ pub trait Architecture: sealed::Sealed + Send {
     ///
     /// Where the marks go follows GNU as's ARM port; see
     /// `Assembler::map_code`.
+    #[doc(hidden)]
     fn code_mapping(&self, _state: &ArchState) -> Option<(&'static str, u64)> {
         None
     }
 
     /// The mapping symbol that marks data, for a target with
     /// [`Architecture::code_mapping`].
+    #[doc(hidden)]
     fn data_mapping(&self) -> &'static str {
         "$d"
     }
@@ -1986,12 +2078,14 @@ pub trait Architecture: sealed::Sealed + Send {
     /// `aarch64_init_frag` marks such a fragment as instructions, where
     /// `arm_init_frag` marks it as data. It shows between the runs of a
     /// literal pool, which are aligned to each run's width.
+    #[doc(hidden)]
     fn align_padding_is_code(&self) -> bool {
         false
     }
 
     /// How the core lays out this backend's literal pools; see
     /// [`LiteralPool`] and the crate's `literals` module.
+    #[doc(hidden)]
     fn literal_pool(&self) -> LiteralPool {
         LiteralPool::ByWidth
     }
@@ -2000,6 +2094,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// terms, from the state it is defined in: ARM marks a label in Thumb
     /// code, and the one a `.thumb_func` names. `name` is the label's, and
     /// `in_code` whether its section is executable.
+    #[doc(hidden)]
     fn label_flags(&self, _state: &mut ArchState, _name: &str, _in_code: bool) -> u8 {
         0
     }
@@ -2008,12 +2103,14 @@ pub trait Architecture: sealed::Sealed + Send {
     /// the [`Architecture::label_flags`] bits it puts on the alias: ARM's
     /// `.thumb_set`, whose alias is a Thumb function however its value was
     /// written, so that a call through it lands in Thumb state.
+    #[doc(hidden)]
     fn alias_directive(&self, _name: &str) -> Option<u8> {
         None
     }
 
     /// The type and value an ELF symbol table gives a symbol with these
     /// label flags: an ARM Thumb function is `STT_FUNC` with its low bit set.
+    #[doc(hidden)]
     fn elf_symbol(
         &self,
         _flags: u8,
@@ -2027,6 +2124,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// Whether a relocation against this local label names the label rather
     /// than its section: an ARM linker needs to see a function symbol, to
     /// know which instruction set it is in.
+    #[doc(hidden)]
     fn keeps_reloc_symbol(&self, _flags: u8, _ty: crate::symbol::SymType) -> bool {
         false
     }
@@ -2034,6 +2132,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// What an ARM linker adds to a symbol's value in a field of relocation
     /// type `reloc`, which a flat binary has to add itself: the low bit of a
     /// Thumb function's address.
+    #[doc(hidden)]
     fn link_bias(&self, _reloc: u32, _flags: u8, _ty: crate::symbol::SymType) -> i64 {
         0
     }
@@ -2043,6 +2142,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// an ARM `bl` to a Thumb function is a `blx`, and a branch to a function
     /// in the other instruction set, which only a linker can make reach,
     /// keeps its relocation. `class` is the backend's own.
+    #[doc(hidden)]
     fn interwork(&self, _class: u8, _target: &InterworkTarget) -> Interwork {
         Interwork::AsWritten
     }
@@ -2055,23 +2155,27 @@ pub trait Architecture: sealed::Sealed + Send {
     /// order (the padding that rounds a section's end up to its alignment
     /// included), the backend returns the section to add, or `None` — the
     /// default — to add none. Only asked for relocatable output.
+    #[doc(hidden)]
     fn layout_records(&self, _places: &[LayoutPlace]) -> Option<LayoutRecords> {
         None
     }
 
     /// Padding for `.align` in an executable section: real no-ops where the
     /// architecture has them, so padding stays executable.
+    #[doc(hidden)]
     fn nop_fill(&self, state: &ArchState, len: u64) -> Vec<u8>;
 
     /// Assembles one instruction. Returns the candidate encodings, smallest
     /// first; layout picks among them. Returns `None` after reporting a
     /// diagnostic.
+    #[doc(hidden)]
     fn assemble(&self, cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>) -> Option<Vec<Variant>>;
 
     /// Complete pending instruction sequences before layout or a backend
     /// switch. Each entry names its original section, the triggering source
     /// span and the bytes to append. MSP430 can need a trailing NOP even
     /// when there is no next instruction.
+    #[doc(hidden)]
     fn finish_instructions(
         &self,
         _state: &ArchState,
@@ -2084,6 +2188,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// address without spelling it `.`, so that [`Architecture::assemble`]
     /// may build `ExprKind::Here` nodes for
     /// it. SuperH's `@(8,pc)` means `. + 8`.
+    #[doc(hidden)]
     fn operands_use_location(&self, _interner: &Interner, _operands: &[Token]) -> bool {
         false
     }
@@ -2101,6 +2206,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// with no call frame information, which is what GNU as has for the
     /// targets where it has none (RX, RL78, V850) and what is safe for a
     /// target no reference writes DWARF for.
+    #[doc(hidden)]
     fn dwarf(
         &self,
         _state: &ArchState,
@@ -2122,6 +2228,7 @@ pub trait Architecture: sealed::Sealed + Send {
     ///
     /// The default is `None`: the machine has no compact unwind table, and
     /// every frame is described in the frame table alone.
+    #[doc(hidden)]
     fn macho_compact_unwind(
         &self,
         _insns: &[crate::dwarf::cfi::Insn],
@@ -2138,6 +2245,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// `.debug_frame` (`MCRegisterInfo::getDwarfRegNumFromDwarfEHRegNum`).
     /// The default is the number as it stands, which is right for every
     /// target with one numbering; Darwin's i386 is the one here with two.
+    #[doc(hidden)]
     fn dwarf_debug_register(&self, _format: crate::output::Format, reg: u32) -> u32 {
         reg
     }
@@ -2150,6 +2258,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// instruction, measuring back from the end by the offset of the
     /// instruction's last relocated field rather than by its length, and a
     /// relaxed branch is longer by then; see `Rx::dwarf_row_back`.
+    #[doc(hidden)]
     fn dwarf_row_back(&self, _smallest: &Variant) -> Option<u32> {
         None
     }
@@ -2162,6 +2271,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// [`Architecture::dwarf`]: a target's unwinding numbers are whatever the
     /// ABI that reads them says, and Darwin's i386 numbers two of the
     /// registers differently from the psABI.
+    #[doc(hidden)]
     fn dwarf_register(
         &self,
         _state: &ArchState,
@@ -2175,12 +2285,14 @@ pub trait Architecture: sealed::Sealed + Send {
     /// instructions. NASM source may write a label without a colon, and a
     /// first word that is not an instruction is taken as one; a backend that
     /// cannot tell says yes, which makes the colon required.
+    #[doc(hidden)]
     fn is_mnemonic(&self, _name: &str) -> bool {
         true
     }
 
     /// Handles an architecture-specific directive such as `.code64`. Returns
     /// false if the name is not one of this backend's directives.
+    #[doc(hidden)]
     fn directive(&self, _cx: &mut AsmCtx<'_>, _name: &str, _cur: &mut Cursor<'_>) -> bool {
         false
     }
@@ -2198,6 +2310,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// The `Err` is for a name the backend claims and then finds fault with,
     /// which is what an unknown `+name` suffix after an architecture it does
     /// know is; the caller reports it against the directive.
+    #[doc(hidden)]
     fn selects_cpu(&self, _state: &mut ArchState, _name: &str, _cpu: bool) -> Result<bool, String> {
         Ok(false)
     }
@@ -2210,6 +2323,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// unit into the CPU's own where `.fpu neon` replaces it. The `Err` is
     /// the diagnostic, which says what was wrong with the name — or, by
     /// default, that this backend has no such option.
+    #[doc(hidden)]
     fn select_option(
         &self,
         _state: &mut ArchState,
@@ -2225,6 +2339,7 @@ pub trait Architecture: sealed::Sealed + Send {
 
     /// Apply a target flag before assembling the first statement.
     /// Return false if the target does not support this flag.
+    #[doc(hidden)]
     fn select_flag(&self, _state: &mut ArchState, _flag: TargetFlag) -> bool {
         false
     }
@@ -2235,6 +2350,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// toolchain, an address space with it. Consulted only in the 8-bit
     /// dialect, and only for a word that is not one of this backend's
     /// instructions.
+    #[doc(hidden)]
     fn equates(&self) -> &'static [&'static str] {
         &[]
     }
@@ -2242,6 +2358,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// Source assembled ahead of the input the first time this backend is
     /// active, in `dialect`: names its reference assemblers predefine, such
     /// as the MCS-51's register names. Empty for most backends.
+    #[doc(hidden)]
     fn prelude(&self, _dialect: crate::lexer::Dialect) -> String {
         String::new()
     }
@@ -2249,18 +2366,21 @@ pub trait Architecture: sealed::Sealed + Send {
     /// Whether `A.B` in an expression selects a bit of the byte at `A`, as it
     /// does on the MCS-51; see `expr::BinOp::BitAddr`. Off
     /// everywhere else, so `.` keeps its usual meaning.
+    #[doc(hidden)]
     fn bit_addressing(&self) -> bool {
         false
     }
 
     /// Whether the lexer should separate the byte and bit number in
     /// `A.B`. The SPC700 uses this syntax only in bit instructions.
+    #[doc(hidden)]
     fn bit_operands(&self) -> bool {
         self.bit_addressing()
     }
 
     /// Whether the 8-bit dialect uses Intel's 16-bit word operators and
     /// byte operand range, as on the 8080 and 8085.
+    #[doc(hidden)]
     fn intel_word_operators(&self) -> bool {
         false
     }

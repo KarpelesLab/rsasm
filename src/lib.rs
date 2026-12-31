@@ -42,10 +42,11 @@
 //!   values those take ([`assembler::ImplicitIt`], [`assembler::DebugCompression`]),
 //!   and [`output::Format`].
 //! * [`arch::lookup`], [`arch::available`], [`arch::default_arch`], and the
-//!   [`arch::Architecture`] trait together with the types its methods take
-//!   and return. Backends live inside this crate, but the trait is the
-//!   documented seam between the core and one.
-//! * [`section::SectionId`] and the section description the trait exposes.
+//!   [`arch::Architecture`] trait as far as it describes a target: its name
+//!   and aliases, byte order, pointer width, ELF machine, default dialect and
+//!   accepted syntaxes. Its other methods are how the core drives a backend,
+//!   and they are hidden, along with the types only they use.
+//! * [`section::SectionId`].
 //! * The object writers: [`output::elf::build`], [`output::coff::build`],
 //!   [`output::macho::build`], [`output::vobj::build`], [`output::o65::build`],
 //!   [`output::raw::build`] and [`output::ihex::build`].
