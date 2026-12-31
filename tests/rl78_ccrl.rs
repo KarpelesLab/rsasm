@@ -157,6 +157,11 @@ const PAIRS: &[(&str, &str, &str)] = &[
         "\tMOV\tA, #2 * 3\n\tMOV\tA, #250 / 50\n\tMOV\tA, #256 % 50\n\tMOV\tA, #LOW(~3)\n\tMOV\tA, #0x6FA & 0x0F\n\tMOV\tA, #0x0A | 0b1101\n\tMOV\tA, #0x9A ^ 0x9D\n\tMOVW\tAX, #0x01AF >> 5\n\tMOV\tA, #0x21 << 2\n\tMOV\tA, #(4 + 3) * 2\n",
         "51 06 51 05 51 06 51 fc 51 0a 51 0f 51 07 30 0d 00 51 84 51 0e",
     ),
+    (
+        "CC-RL bit symbols, PSW, position expressions and selectors",
+        "PORT .EQU 0xFFE20\nREADY .EQU PORT.3\nIEBIT .EQU PSW.7\n SET1 READY\n CLR1 IEBIT\n MOVW AX,#BITPOS(READY)\n MOVW AX,#LOWW(DATAPOS(READY))\n SET1 1 + 0xFFE30.3\n SET1 0xFFE40.4 + 2\n",
+        "71 32 20 71 7b fa 30 03 00 30 20 fe 71 32 31 71 62 40",
+    ),
 ];
 
 #[test]
@@ -360,9 +365,6 @@ fn a_bare_word_is_never_a_directive() {
 fn what_elf_cannot_carry_is_refused_with_a_reason() {
     fails(" MOVW AX, #MIRLW(0x1000)\n", "mirror area");
     fails("B .EQU 0xFFE20\n .DB DATAPOS(B)\n", "bit symbol");
-    fails(" .BSEG\n", "bit symbols");
-    fails("F .DBIT\n", "bit symbols");
-    fails(" .EXTBIT F\n", "bit symbols");
     fails(" .BZ !L\n", "compiler output");
     fails(" $MIRROR X\n", "mirror area");
     fails(" .EXITMA\n", "`.EXITMA` is not supported");
@@ -595,4 +597,172 @@ fn section_operators_use_the_final_image_or_linker_script() {
     fails(" .DB4 STARTOF(.data)+SIZEOF(.text)", "only STARTOF");
     fails(" .DB4 SIZEOF()", "invalid `SIZEOF`");
     fails(" .DB4 TOPOF P", "invalid `TOPOF`");
+}
+
+#[test]
+fn bit_sections_pack_bytes_and_resume_at_the_next_bit() {
+    let asm = assemble_dialect(
+        "rl78",
+        CcRl,
+        "
+ .BSEG
+first .DBIT
+ .DBIT
+ .DBIT
+ .DBIT
+ .DBIT
+ .DBIT
+ .DBIT
+ .CSEG
+ SET1 last
+ .BSEG
+last .DBIT
+next .DBIT
+ .CSEG
+ .DB BITPOS(first),BITPOS(last),BITPOS(next)
+",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(hex(&asm.section_bytes(SectionId(0))), "71 72 00 00 07 00");
+    let sec = asm.section(SectionId(1));
+    assert_eq!(asm.interner.get(sec.name), ".sbss_bit");
+    assert_eq!((sec.size, sec.align), (2, 2));
+    for (name, offset) in [("first", 0), ("last", 0), ("next", 1)] {
+        let sym = asm
+            .symbols
+            .lookup(asm.interner.lookup(name).unwrap())
+            .unwrap();
+        assert_eq!(asm.symbol_target_section(sym), Some((sec.id, offset)));
+    }
+    let flat = assemble_flat_dialect(
+        "rl78",
+        CcRl,
+        "
+ .BSEG
+ .DBIT
+later .DBIT
+ .CSEG
+ SET1 later
+ MOV A,#BITPOS(later)
+",
+        0xffe1a,
+    );
+    assert!(
+        !flat.diags.has_errors(),
+        "{}",
+        flat.diags.render(&flat.sm, false)
+    );
+    assert_eq!(hex(&flat.section_bytes(SectionId(0))), "71 12 20 51 01");
+}
+
+#[test]
+fn bit_and_byte_attributes_share_a_section() {
+    let src = "
+ FLAGS .BSEG BSS_BIT
+first .DBIT
+ FLAGS .DSEG BSS
+ .DS 2
+ .SECTION FLAGS,BSS_BIT
+second .DBIT
+ .BSEG BIT_AT 0xffe20
+ .DBIT
+ .CSEG
+ .DB BITPOS(second),DATAPOS(second)-DATAPOS(first)
+ SET1 second
+";
+    let list = sections(src);
+    assert_eq!(list[1], ("FLAGS".into(), false, true, 2));
+    assert_eq!(list[2], (".bit_ATFFE20".into(), false, true, 1));
+    assert_eq!(ccrl(src).unwrap(), "00 03 71 00 03 00");
+    assert_eq!(
+        ccrl("s.y.m .EQU 0xFFE20\n SET1 \"s.y.m\".7\n").unwrap(),
+        "71 72 20"
+    );
+    assert_eq!(
+        ccrl("addr .EQU 0xFFE20\nbit .EQU 5\nsym .EQU addr.bit\n SET1 sym\n").unwrap(),
+        "71 52 20"
+    );
+}
+
+#[test]
+fn exported_bits_have_separate_address_and_position_symbols() {
+    use rsasm::symbol::Binding;
+    let flags = assemble_dialect("rl78", CcRl, include_str!("../examples/renesas/flags.asm"));
+    assert!(
+        !flags.diags.has_errors(),
+        "{}",
+        flags.diags.render(&flags.sm, false)
+    );
+    let sym = |name| {
+        flags
+            .symbols
+            .lookup(flags.interner.lookup(name).unwrap())
+            .unwrap()
+    };
+    let pos = sym("__rsasm_bit_ready");
+    assert_eq!(flags.symbols.get(pos).binding, Binding::Global);
+    assert_eq!(flags.symbols.get(sym("ready")).binding, Binding::Global);
+    assert_eq!(flags.symbol_number(pos), Some(3));
+    let obj = assemble_dialect(
+        "rl78",
+        CcRl,
+        include_str!("../examples/renesas/monitor.asm"),
+    );
+    assert!(
+        !obj.diags.has_errors(),
+        "{}",
+        obj.diags.render(&obj.sm, false)
+    );
+    let at = |offset| {
+        obj.relocs
+            .iter()
+            .filter(|r| r.offset == offset)
+            .map(|r| (r.kind, r.addend))
+            .collect::<Vec<_>>()
+    };
+    // GNU ld 2.47 with flags.ld yields 71 32 20 71 34 20 51 03 30 20 fe.
+    assert_eq!(
+        at(1),
+        [
+            (0x80, 0),
+            (0x80, 4),
+            (0x86, 0),
+            (0x80, 2),
+            (0x91, 0),
+            (0x46, 0)
+        ]
+    );
+    assert_eq!(at(2), [(0x80, 0), (0x80, 255), (0x90, 0), (0x46, 0)]);
+    assert_eq!(at(4)[3], (0x80, 4));
+    assert_eq!(ccrl(" SET1 later\n .EXTBIT later\n").unwrap(), "71 02 00");
+    assert!(ccrl(" .EXTBIT unused\n").unwrap().is_empty());
+}
+
+#[test]
+fn bit_symbols_and_sections_enforce_their_own_grammar() {
+    fails("F .DBIT\n", "requires a bit section");
+    fails(" .BSEG\n .DS 1\n", "not permitted in a bit section");
+    fails(" .BSEG\n NOP\n", "not permitted in a bit section");
+    fails(" .BSEG BSS\n", "not a relocation attribute");
+    fails(" .BSEG BIT_AT 0x100000\n", "out of range");
+    fails(" .BSEG\nfoo: .DBIT\n", "without a colon");
+    fails(
+        "flags .BSEG\nflags .DSEG BSS\n",
+        "different relocation attribute",
+    );
+    fails("sym .EQU 0xFFE20.8\n", "bit position");
+    fails("sym .EQU 0x100000.7\n", "bit address");
+    fails("sym .SET 0xFFE20.1\n", "requires `.EQU`");
+    fails("sym .EQU 0xFFE20.1\n .DB4 sym\n", "DATAPOS or BITPOS");
+    fails(" SET1 sym\n", "not a bit symbol");
+    fails(" .EXTBIT sym\nsym .EQU 0xFFE20.7\n", "already defined");
+    fails(
+        " .EXTBIT foo\n__rsasm_bit_foo .EQU 5\n SET1 foo\n",
+        "already defined",
+    );
+    fails(" SET1 sym\n .BSEG BSS_BIT\nsym .DBIT\n", "explicit `!`");
 }

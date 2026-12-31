@@ -215,6 +215,14 @@ impl Architecture for Rl78 {
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
         let mnemonic = cx.name(req.mnemonic).to_ascii_lowercase();
-        insn::assemble(cx, req, &mnemonic, self.isa)
+        let mut variants = insn::assemble(cx, req, &mnemonic, self.isa)?;
+        if cx.dialect == crate::lexer::Dialect::CcRl {
+            for fixup in variants.iter_mut().flat_map(|v| &mut v.fixups) {
+                if fixup.kind.reloc == reloc::R_RL78_RH_SADDR {
+                    fixup.kind = reloc::ccrl_saddr();
+                }
+            }
+        }
+        Some(variants)
     }
 }

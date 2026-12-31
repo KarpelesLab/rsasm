@@ -580,6 +580,8 @@ pub struct Assembler {
     pub(crate) cc_vectors: Vec<(SectionId, SymbolId, Span)>,
     /// Flat-image STARTOF, TOPOF and SIZEOF references to bind at layout.
     pub(crate) cc_section_refs: Vec<crate::dialect_cc::SectionRef>,
+    /// Bit positions and partial bytes in CC-RL bit sections.
+    pub(crate) ccrl_bits: crate::dialect_cc::BitState,
     /// Numbers the symbols a CC-RL/CC-RH `.LOCAL` renames, across the module.
     cc_local_counter: u64,
     /// CC-RX `.DEFINE` strings, by name; see `Assembler::ccrx_apply_defines`.
@@ -732,6 +734,7 @@ impl Assembler {
             cc_bare_labels: Vec::new(),
             cc_vectors: Vec::new(),
             cc_section_refs: Vec::new(),
+            ccrl_bits: Default::default(),
             cc_local_counter: 0,
             ccrx_defines: Vec::new(),
             ccrx_sections: HashMap::new(),
@@ -1363,6 +1366,9 @@ impl Assembler {
 
         if self.options.dialect.renesas_cc() && self.cond_active() {
             self.cc_section_terms(stmt);
+            if self.options.dialect == Dialect::CcRl && !self.ccrl_prepare_bits(stmt) {
+                return true;
+            }
         }
         self.process(stmt);
         !(self.exiting_macro || self.end_of_source || self.diags.saturated())
@@ -2318,6 +2324,11 @@ impl Assembler {
             let Some(id) = self.symbols.lookup(name) else {
                 continue;
             };
+            // Keep bit-symbol uses visible to the CC-RL check that
+            // distinguishes address selectors from bare expressions.
+            if self.options.dialect == Dialect::CcRl && self.ccrl_bits.contains(name) {
+                continue;
+            }
             // A backend's predefined name stays a reference, so that a label
             // of the same name later in the file takes it over.
             if let SymbolValue::Expr(e) = self.symbols.get(id).value

@@ -73,6 +73,7 @@ impl Assembler {
         }
         self.finish_instructions();
         self.flush_all_literals();
+        self.bind_ccrl_bits();
         // NASM uses a segment name as a selector, independently of the
         // offset of its first byte. GAS section references are offsets.
         if self.options.format != crate::output::Format::Omf

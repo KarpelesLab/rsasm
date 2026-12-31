@@ -198,7 +198,7 @@ pub fn assemble(
         return aluw(cx, &ops, span, m, op);
     }
 
-    match m {
+    let mut variants = match m {
         "mov" => mov(cx, &ops, span),
         "xch" => xch(cx, &ops, span),
         "movw" => movw(cx, &ops, span),
@@ -314,7 +314,24 @@ pub fn assemble(
             );
             None
         }
+    }?;
+    if let Some(bit) = ops.iter().find_map(|op| op.deferred_bit) {
+        for variant in &mut variants {
+            // The long form of BT/BF carries the opposite condition.
+            // Preserve each variant's own opcode in its relocation.
+            let opcode = variant.bytes[1];
+            variant.fixups.insert(
+                0,
+                crate::section::Fixup {
+                    offset: 1,
+                    expr: bit.e,
+                    kind: super::reloc::bit_position(opcode),
+                    span: bit.span,
+                },
+            );
+        }
     }
+    Some(variants)
 }
 
 // ---- shared helpers ---------------------------------------------------------

@@ -1050,7 +1050,7 @@ impl<'a> ExprParser<'a> {
             "DATAPOS" | "BITPOS" if self.dialect == Dialect::CcRl => {
                 self.diags.error(
                     span,
-                    format!("`{word}` takes a bit symbol, and bit symbols are not supported"),
+                    format!("`{word}` requires a bit symbol in parentheses"),
                 );
                 return None;
             }

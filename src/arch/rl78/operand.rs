@@ -98,6 +98,9 @@ pub struct Operand {
     pub es: bool,
     /// The `.n` bit number, in a bit-manipulation instruction.
     pub bit: Option<u8>,
+    /// CC-RL .EXTBIT or forward bit declaration. The bit number is
+    /// written through a fixup after the opcode has been selected.
+    pub deferred_bit: Option<Expr>,
     pub span: Span,
 }
 
@@ -145,12 +148,26 @@ fn parse(cx: &mut AsmCtx<'_>, toks: &[Token], fallback: Span, bits: bool) -> Opt
     let es_tail;
     let mut toks = toks;
     let mut bit = None;
+    let mut deferred_bit = None;
     if bits && !toks[0].is_punct(Punct::Dollar) {
-        let (head, b) = split_bit(cx, toks, span)?;
-        if b.is_some() {
-            bit_head = head;
-            toks = &bit_head;
-            bit = b;
+        if cx.dialect == crate::lexer::Dialect::CcRl
+            && let [head @ .., dot, pos] = toks
+            && !head.is_empty()
+            && dot.is_punct(Punct::Dot)
+            && pos
+                .ident()
+                .is_some_and(|name| cx.name(name).starts_with("__rsasm_bit_"))
+        {
+            deferred_bit = Some(expr(cx, &[*pos], pos.span)?);
+            bit = Some(0);
+            toks = head;
+        } else {
+            let (head, b) = split_bit(cx, toks, span)?;
+            if b.is_some() {
+                bit_head = head;
+                toks = &bit_head;
+                bit = b;
+            }
         }
     }
 
@@ -190,6 +207,7 @@ fn parse(cx: &mut AsmCtx<'_>, toks: &[Token], fallback: Span, bits: bool) -> Opt
         kind,
         es,
         bit,
+        deferred_bit,
         span,
     })
 }

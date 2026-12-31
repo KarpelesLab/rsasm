@@ -17,13 +17,15 @@
 //! what rsasm chose.
 //!
 //! What cannot be expressed in an ELF object from rsasm is refused with the
-//! reason, including external bit symbols. Ignored directives cover
+//! reason. Ignored directives cover
 //! debugging information, warning control and the size an
 //! `.extern` declares. Absolute placement (`.ORG`, `AT` attributes) is the
 //! exception worth knowing about: the section gets the name the manual
 //! gives it, but its address is left to the linker, as the CA78K0 dialect
 //! already does for `CSEG AT`.
 
+mod bits;
+pub(crate) use bits::BitState;
 pub(crate) mod relative;
 mod sections;
 mod strings;
@@ -46,6 +48,10 @@ pub(crate) enum CcDirective {
     Cseg,
     /// `[name] .DSEG [attribute]`.
     Dseg,
+    /// CC-RL bit sections, allocation and import.
+    Bseg,
+    Dbit,
+    ExtBit,
     /// `.SECTION name, attribute[, ALIGN=n]`.
     Section,
     /// `.ORG address`.
@@ -111,9 +117,6 @@ pub(crate) struct RxSection {
     allow_endian: bool,
 }
 
-const BIT_SYMBOLS: &str = "bit symbols and bit sections are not supported: an ELF symbol \
-                           cannot carry a bit position";
-
 /// Looks up `word` — lowercased, without its leading dot, or with the `$` of
 /// a control instruction — in the CC-RL or CC-RH table.
 pub(crate) fn lookup(dialect: Dialect, word: &str) -> Option<Alias> {
@@ -128,7 +131,7 @@ pub(crate) fn lookup(dialect: Dialect, word: &str) -> Option<Alias> {
         // pages 425-433.
         "cseg" => Cc(Cseg),
         "dseg" => Cc(Dseg),
-        "bseg" if rl => Cc(Unsupported(BIT_SYMBOLS)),
+        "bseg" if rl => Cc(Bseg),
         "section" => Cc(Section),
         "org" => Cc(Org),
         // An offset from the start of the section, zero-filled (CC-RL page
@@ -148,14 +151,14 @@ pub(crate) fn lookup(dialect: Dialect, word: &str) -> Option<Alias> {
         "double" if !rl => Cc(Float(8)),
         "ds" => Space(1),
         "align" => Cc(Align),
-        "dbit" if rl => Cc(Unsupported(BIT_SYMBOLS)),
+        "dbit" if rl => Cc(Dbit),
 
         // ---- external definition and reference: CC-RL §5.2.5, pages
         // 513-517; CC-RH §5.2.6, pages 454-458.
         "public" => Cc(Public),
         "extern" => Cc(Extern),
         "weak" => Gas(".weak"),
-        "extbit" if rl => Cc(Unsupported(BIT_SYMBOLS)),
+        "extbit" if rl => Cc(ExtBit),
 
         // ---- compiler output: CC-RL §5.2.6, pages 518-525; CC-RH §5.2.4,
         // pages 437-443. Debugging and stack-size information, which no byte
@@ -315,6 +318,7 @@ struct Attr {
 enum Seg {
     Code,
     Data,
+    Bits,
 }
 
 const fn attr(name: &'static str, class: Class, align: u64, seg: Seg) -> Attr {
@@ -348,6 +352,12 @@ fn rl_attr(word: &str) -> Option<Attr> {
             ..attr(".text", Code, 1, Seg::Code)
         },
         "sdata" => attr(".sdata", Data, 2, Seg::Data),
+        "sbss_bit" => attr(".sbss_bit", Bss, 2, Seg::Bits),
+        "bss_bit" => attr(".bss_bit", Bss, 2, Seg::Bits),
+        "bit_at" => Attr {
+            at: true,
+            ..attr(".bit", Bss, 1, Seg::Bits)
+        },
         "sbss" => attr(".sbss", Bss, 2, Seg::Data),
         "data" => attr(".data", Data, 2, Seg::Data),
         "bss" => attr(".bss", Bss, 2, Seg::Data),
@@ -419,6 +429,9 @@ impl Assembler {
         match d {
             CcDirective::Cseg => self.cc_segment(stmt, &mut cur, Seg::Code),
             CcDirective::Dseg => self.cc_segment(stmt, &mut cur, Seg::Data),
+            CcDirective::Bseg => self.cc_segment(stmt, &mut cur, Seg::Bits),
+            CcDirective::Dbit => self.ccrl_dbit(stmt),
+            CcDirective::ExtBit => self.ccrl_extbit(&mut cur),
             CcDirective::Section => self.cc_section(&mut cur, span),
             CcDirective::Org => self.cc_org(&mut cur, span),
             CcDirective::Align => self.cc_align(&mut cur, span),
@@ -518,19 +531,13 @@ impl Assembler {
         };
         cur.advance();
         let word = self.interner.get(n).to_ascii_lowercase();
-        if matches!(word.as_str(), "sbss_bit" | "bss_bit" | "bit_at")
-            && self.options.dialect == Dialect::CcRl
-        {
-            self.diags.error(tok.span, BIT_SYMBOLS);
-            return None;
-        }
         let attr = match self.cc_attr(&word) {
             Some(a) if seg.is_none_or(|s| s == a.seg) => a,
             Some(_) => {
-                let dir = if seg == Some(Seg::Code) {
-                    ".CSEG"
-                } else {
-                    ".DSEG"
+                let dir = match seg {
+                    Some(Seg::Code) => ".CSEG",
+                    Some(Seg::Bits) => ".BSEG",
+                    _ => ".DSEG",
                 };
                 self.diags.error(
                     tok.span,
@@ -573,7 +580,11 @@ impl Assembler {
     /// syntax makes it optional too, and the same defaults are used.
     fn cc_segment(&mut self, stmt: &Statement, cur: &mut Cursor<'_>, seg: Seg) {
         let attr = if cur.at_end() {
-            let word = if seg == Seg::Code { "text" } else { "data" };
+            let word = match seg {
+                Seg::Code => "text",
+                Seg::Data => "data",
+                Seg::Bits => "sbss_bit",
+            };
             (self.cc_attr(word).expect("default attribute exists"), None)
         } else {
             match self.cc_read_attr(cur, Some(seg)) {
@@ -684,6 +695,9 @@ impl Assembler {
         }
         let (kind, flags) = class_section(attr.class);
         self.cc_switch(&name, kind, flags, align.unwrap_or(attr.align), span);
+        if self.options.dialect == Dialect::CcRl {
+            self.ccrl_enter(attr, addr, span);
+        }
         if self.options.dialect == Dialect::CcRh && matches!(attr.name, ".sdata" | ".sbss") {
             self.cur_section().elf_processor_flags |= relative::GPREL;
         }

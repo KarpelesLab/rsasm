@@ -9,7 +9,9 @@ and the relevant format guide before using compiler-generated input.
 
 - The [OMF writer](omf.md) omits COMDAT selection
   and symbolic debug records beyond line numbers.
-- CC-RL bit symbols and bit sections are unsupported.
+- [CC-RL bit symbols](renesas-linking.md#cc-rl-bit-symbols) shared across
+  modules use a pair of ELF symbols. A Renesas object that encodes the
+  position differently needs an explicit position symbol at link time.
 - GNU ld 2.47 supports only a subset of the RH850 ABI's GP and EP relocations.
   See [CC-RH relative addressing](renesas-linking.md#cc-rh-relative-addressing).
 - Renesas section operators in ELF require [linker script symbols](renesas-linking.md).

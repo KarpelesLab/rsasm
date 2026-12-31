@@ -288,3 +288,20 @@ C$D	.EQU	4
 	movw	ax, #0x0d
 	mov	a, #0x84
 	mov	a, #14
+=== CC-RL bit symbols, PSW, position expressions and selectors
+PORT .EQU 0xFFE20
+READY .EQU PORT.3
+IEBIT .EQU PSW.7
+ SET1 READY
+ CLR1 IEBIT
+ MOVW AX,#BITPOS(READY)
+ MOVW AX,#LOWW(DATAPOS(READY))
+ SET1 1 + 0xFFE30.3
+ SET1 0xFFE40.4 + 2
+--- gnu
+ set1 0xffe20.3
+ clr1 psw.7
+ movw ax,#3
+ movw ax,#0xfe20
+ set1 0xffe31.3
+ set1 0xffe40.6

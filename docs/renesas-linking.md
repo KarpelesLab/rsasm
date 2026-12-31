@@ -111,3 +111,47 @@ field in `ld.w`, `st.w` and related instructions, using the linker symbol
 `__gp`. It lacks support for many other GP and EP operations, including
 short EP loads. With GNU ld, keep these offsets in one input section
 as shown above, or define them with absolute expressions.
+
+## CC-RL bit symbols
+
+`.BSEG` defaults to `SBSS_BIT`. Each `.DBIT` reserves one bit in
+uninitialized storage, starting with bit 0. The ninth starts a new
+byte. An unnamed `.DBIT` skips a position. Reopening a bit section
+continues its last byte unless you have added byte data to the same
+section with `.DSEG`. Use `.EQU` to name an existing bit instead of
+reserving storage.
+
+```asm
+switch  .EQU    0xFFE31.2
+        SET1    switch
+        MOV     A, #BITPOS(switch)
+        MOVW    AX, #LOWW(DATAPOS(switch))
+```
+
+`DATAPOS` gives the byte address and `BITPOS` the position from 0 to 7.
+A public bit named `ready` exports the byte address as `ready` and the
+absolute bit position as `__rsasm_bit_ready`. An `.EXTBIT ready` in a
+second module can use both. The assembler writes RL78 expression
+relocations to insert the position into the opcode during linking.
+Reserve the `__rsasm_bit_` prefix for these symbols.
+
+Place short direct operands in the saddr range, `0xFFE20` through
+`0xFFF1F`. The linker script controls placement. A `BSS_BIT` section
+can live outside that range. Use `SET1 !name` or `CLR1 !name` for a
+forward or external bit there. These are the bit instructions with a
+16-bit absolute addressing form. A `BIT_AT` attribute adds the requested
+address to the section name, as for `BSS_AT`.
+
+[flags.asm](../examples/renesas/flags.asm) exports bit 3 of its first
+byte, [monitor.asm](../examples/renesas/monitor.asm) uses it, and
+[flags.ld](../examples/renesas/flags.ld) places the byte at `0xFFE20`.
+
+```sh
+rsasm -a rl78 -d ccrl -o flags.o examples/renesas/flags.asm
+rsasm -a rl78 -d ccrl -o monitor.o examples/renesas/monitor.asm
+rl78-elf-ld -T examples/renesas/flags.ld -o flags.elf flags.o monitor.o
+rl78-elf-objdump -d flags.elf
+```
+
+The first two instructions are `71 32 20` and `71 34 20`.
+They set bit 3 and then load it into the carry flag.

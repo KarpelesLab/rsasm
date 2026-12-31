@@ -109,6 +109,29 @@ const SYM: u32 = 0x80;
 const OPSUB: u32 = 0x83;
 const OPSHRA: u32 = 0x87;
 const OPAND: u32 = 0x90;
+const OPSHLA: u32 = 0x86;
+const OPOR: u32 = 0x91;
+
+/// Private tag outside the ELF32 relocation range. The ELF stack
+/// calculation replaces the entire opcode byte, so it needs its base.
+const BIT_POSITION: u32 = 0x100;
+
+/// GNU ld 2.47 subtracts 0xFFE20 for RH_SADDR, but the instruction
+/// needs the *low byte* of the short address (0x20 for 0xFFE20).
+/// Keep RH_SADDR for the GNU dialect's object compatibility. Use an
+/// explicit byte selector when linking CC-RL symbols with GNU ld.
+const CC_SHORT: u32 = 0x200;
+
+pub fn ccrl_saddr() -> FixupKind {
+    saddr().with_limits(0xffe20, 0xfff1f).with_reloc(CC_SHORT)
+}
+
+pub fn bit_position(opcode: u8) -> FixupKind {
+    FixupKind::data(1)
+        .with_limits(0, 7)
+        .scatter(|byte, pos| byte | (pos as u64) << 4)
+        .with_reloc(BIT_POSITION | u32::from(opcode))
+}
 
 /// A CC-RL byte or word selector needs a stack expression. Do not
 /// strip it on a PC-relative or short-address operand.
@@ -135,6 +158,19 @@ pub fn stack(
     selector: Option<UnOp>,
     difference: bool,
 ) -> Option<crate::arch::StackRelocs> {
+    if field.reloc == CC_SHORT {
+        return Some(crate::arch::StackRelocs {
+            symbol: SYM,
+            operations: vec![(SYM, 0xff), (OPAND, 0), (0x46, 0)],
+        });
+    }
+    if field.reloc & !0xff == BIT_POSITION {
+        let opcode = i64::from(field.reloc & 0xff);
+        return Some(crate::arch::StackRelocs {
+            symbol: SYM,
+            operations: vec![(SYM, 4), (OPSHLA, 0), (SYM, opcode), (OPOR, 0), (0x46, 0)],
+        });
+    }
     if selector.is_none()
         && !(difference
             && matches!(

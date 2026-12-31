@@ -224,7 +224,9 @@ and the *CC-RH Compiler User's Manual* (R20UT3516EJ0113):
   redefinable `.SET`, `.PUBLIC`/`.EXTERN`/`.WEAK`
 - the `$IF`/`$IFDEF`/`$ELSEIFN` family, `$INCLUDE`, `$BINCLUDE`, and macros with
   named parameters, `.LOCAL`, `?`/`~` concatenation, `.REPT` and `.IRP`
-- CC-RL's `[DE]`/`[HL]` zero-displacement shorthand
+- CC-RL's `[DE]`/`[HL]` zero-displacement shorthand and
+  [bit sections and symbols](renesas-linking.md#cc-rl-bit-symbols) with
+  `.BSEG`, `.DBIT`, `.EXTBIT`, `DATAPOS` and `BITPOS`
 - CC-RH's instruction expansions — `mov 0x10, r10` is a `movea`, `add
   0x12345, r10` a load into `r1` — its `#label`/`!label` references, condition
   suffixes (`setfgt`, `cmovz`, `cmpfeq.s`), [GP and EP offsets](renesas-linking.md#cc-rh-relative-addressing), `jr22`/`ld23.w`-style width
