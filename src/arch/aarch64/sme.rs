@@ -1,6 +1,8 @@
 //! SME and SVE instructions with predicate counters, indexed predicates
 //! and matrix operands. Arm DDI 0602 defines the per-form feature gates.
 
+mod arithmetic;
+mod forms;
 mod group;
 mod lookup;
 mod operand;
@@ -15,10 +17,12 @@ use operand::{Bank::*, Op, Reg, Size};
 
 fn is_matrix(cx: &AsmCtx<'_>, tok: &Token) -> bool {
     tok.ident().is_some_and(|n| {
-        matches!(
-            cx.arm_register(n).as_bytes(),
-            [b'z' | b'Z', b'a' | b'A' | b't' | b'T', ..]
-        )
+        let matrix = |s: &str| matches!(s.as_bytes(), [b'z' | b'Z', b'a' | b'A' | b't' | b'T', ..]);
+        if cx.arm_aliases.is_none() {
+            matrix(cx.name(n))
+        } else {
+            matrix(&cx.arm_register(n))
+        }
     })
 }
 
@@ -27,8 +31,10 @@ fn is_matrix(cx: &AsmCtx<'_>, tok: &Token) -> bool {
 pub(super) fn owns(cx: &AsmCtx<'_>, name: &str, toks: &[Token]) -> bool {
     let list = toks.first().is_some_and(|t| t.is_punct(Punct::LBrace));
     let token = match name {
-        "aesdimc" | "aesemc" | "luti6" => return true,
-        "luti2" | "luti4" => return list || toks.get(2).is_some_and(|t| is_matrix(cx, t)),
+        "aesdimc" | "aesemc" => return true,
+        "luti2" | "luti4" | "luti6" => {
+            return list || toks.get(2).is_some_and(|t| is_matrix(cx, t));
+        }
         "sel" | "aese" | "aesd" | "pmull" | "pmlal" => return list,
         "ldnt1b" | "ldnt1h" | "ldnt1w" | "ldnt1d" | "stnt1b" | "stnt1h" | "stnt1w" | "stnt1d"
         | "ld1b" | "ld1h" | "ld1w" | "ld1d" | "ld1q" | "st1b" | "st1h" | "st1w" | "st1d"
@@ -57,6 +63,13 @@ pub(super) fn owns(cx: &AsmCtx<'_>, name: &str, toks: &[Token]) -> bool {
             toks.first()
         }
         "cntp" => toks.get(2),
+        _ if (list
+            || toks.get(2).is_some_and(|t| t.is_punct(Punct::LBrace))
+            || toks.first().is_some_and(|t| is_matrix(cx, t)))
+            && arithmetic::forms(name).is_some() =>
+        {
+            return true;
+        }
         "mov" | "ldr" | "str" | "ptrue" | "pfalse" => toks.first(),
         _ => return false,
     };
@@ -110,6 +123,24 @@ pub(super) fn assemble(
             {
                 part = inner;
             }
+            if ops.len() == 2
+                && matches!(
+                    name,
+                    "sqrshr"
+                        | "sqrshrn"
+                        | "sqrshru"
+                        | "sqrshrun"
+                        | "sqshrn"
+                        | "sqshrun"
+                        | "uqrshr"
+                        | "uqrshrn"
+                        | "uqshrn"
+                )
+            {
+                let value = super::table::constant(cx, part, "a shift amount")?;
+                ops.push(Op::Shift(u32::try_from(value).unwrap_or(u32::MAX)));
+                continue;
+            }
             let Some(op) = operand::parse(cx, part) else {
                 cx.error(
                     part.first().map_or(req.span, |t| t.span),
@@ -123,6 +154,7 @@ pub(super) fn assemble(
             .or_else(|| tile::encode(name, &ops))
             .or_else(|| group::encode(name, &ops))
             .or_else(|| lookup::encode(name, &ops))
+            .or_else(|| arithmetic::encode(name, &ops))
     };
     let Some((word, need, feature)) = result else {
         cx.error(
@@ -132,10 +164,12 @@ pub(super) fn assemble(
         return None;
     };
     if !cpu::supports(cx.state, need) {
-        cx.error(
-            req.mnemonic_span,
-            format!("`{name}` with these operands needs {feature}"),
-        );
+        let message = if feature.is_empty() {
+            cpu::unsupported(cx.state, name, need)
+        } else {
+            format!("`{name}` with these operands needs {feature}")
+        };
+        cx.error(req.mnemonic_span, message);
         return None;
     }
     Some(vec![encode::word(word)])

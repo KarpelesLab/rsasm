@@ -74,6 +74,7 @@ pub(super) enum Op {
         bare: bool,
     },
     Vl(u32),
+    Shift(u32),
 }
 
 pub(super) fn word<'a>(cx: &'a AsmCtx<'_>, t: &Token) -> Option<&'a str> {

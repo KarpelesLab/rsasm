@@ -2658,6 +2658,8 @@ fn grouped_matrix_transfers_clear_and_lookup() {
             "luti4 {z19.b,z23.b,z27.b,z31.b},zt0,{z12-z13}",
             "93 01 9b c0",
         ),
+        ("luti6 z6.b,{z14.b,z15.b},z9", "c6 ad 29 45"),
+        ("luti6 z31.h,{z31.h,z0.h},z31[1]", "ff af ff 45"),
         ("luti6 {z28.b-z31.b},zt0,{z7-z9}", "9c 03 8a c0"),
         ("luti6 {z0.h-z3.h},{z31.h,z0.h},{z31,z0}[1]", "e0 f7 7f c1"),
     ]);
@@ -2687,4 +2689,92 @@ fn grouped_matrix_transfers_clear_and_lookup() {
     rejects(".arch armv9-a+sme2\nzero za.d[w8,0:1]", &["sme2p1"]);
     rejects(".arch armv9-a+sme2\nmovt zt0,z0", &["sme-lutv2"]);
     rejects(".arch armv9-a+sme2p2\nluti6 z0.b,zt0,z0", &["sme2p3"]);
+}
+
+#[test]
+fn streaming_vector_arithmetic() {
+    check(&[
+        ("add {z28.s-z31.s},{z28.s-z31.s},z15.s", "1c ab af c1"),
+        (
+            "famax {z18.h,z19.h},{z18.h,z19.h},{z30.h,z31.h}",
+            "52 b1 7e c1",
+        ),
+        ("bfclamp {z0.h-z3.h},z14.h,z25.h", "c0 c9 39 c1"),
+        (
+            "fmla za.s[w11,7,vgx2],{z30.s,z31.s},z15.s[3]",
+            "c7 6f 5f c1",
+        ),
+        ("fmla za.d[w9,3,vgx4],{z28.d-z31.d},z15.d[1]", "83 a7 df c1"),
+        ("smopa za3.s,p7/m,p7/m,z31.b,z31.b", "e3 ff 9f a0"),
+        (
+            "sdot za.s[w11,7,vgx4],{z28.b-z31.b},z15.b[3]",
+            "a7 ff 5f c1",
+        ),
+        ("smlal za.s[w10,6:7],z31.h,z15.h[7]", "e3 df cf c1"),
+        ("usmlall za.s[w11,12:15],z31.b,z15.b[15]", "e7 ff 0f c1"),
+        (
+            "fmlall za.s[w11,4:7,vgx4],{z28.b-z31.b},z15.b[15]",
+            "c7 ef 1f c1",
+        ),
+        (
+            "fvdotb za.s[w10,7,vgx4],{z30.b,z31.b},z15.b[3]",
+            "cf 4f df c1",
+        ),
+        ("bfmop4a za3.s,{z14.h-z15.h},{z30.h-z31.h}", "c3 03 1e 81"),
+        ("smop4s za3.s,z14.b,z30.b", "d3 81 0e 80"),
+        ("bftmopa za3.s,{z30.h,z31.h},z31.h,z31[3]", "f3 1f 5f 81"),
+        ("ftmopa za0.s,{z2.s,z3.s},z4.s,z20[0]", "40 00 44 80"),
+        ("sqrshrn z31.h,{z30.s,z31.s},#16", "df 2b b0 45"),
+        ("sqrshr z31.b,{z28.s-z31.s},#32", "9f db 60 c1"),
+        ("sqshrn z0.b,{z0.h,z1.h},#8", "00 00 a8 45"),
+    ]);
+    // DDI 0602 USMLALL always multiplies bytes into words. Do not
+    // promote it along with the other multiply-add long long forms.
+    for src in [
+        "usmlall za.d[w8,0:3],z0.h,z0.h[0]",
+        "add {z28.s-z31.s},{z24.s-z27.s},z15.s",
+        "famax {z18.h,z19.h},{z18.h,z19.h},{z29.h,z30.h}",
+        "fmla za.s[w11,7,vgx4],{z30.s,z31.s},z15.s[3]",
+        "fmla za.s[w11,7,vgx2],{z30.s,z31.s},z16.s[3]",
+        "smlal za.s[w10,5:6],z31.h,z15.h[7]",
+        "smlal za.s[w10,6:7],z31.h,z15.h[8]",
+        "fmlall za.s[w11,8:11,vgx4],{z28.b-z31.b},z15.b[15]",
+        "fvdotb za.s[w10,7],{z30.b,z31.b},z15.b[3]",
+        "bfmop4a za3.s,{z16.h-z17.h},{z30.h-z31.h}",
+        "smop4s za3.s,z13.b,z30.b",
+        "smop4s za3.s,z14.b,z14.b",
+        "bftmopa za3.s,{z30.h,z31.h},z31.h,z24[3]",
+        "ftmopa za0.s,{z2.s,z3.s},z4.s,z20[4]",
+        "sqrshrn z31.h,{z30.s,z31.s},#17",
+        "sqrshr z31.b,{z28.s-z31.s},#33",
+        "sqshrn z0.b,{z0.h,z1.h},#0",
+    ] {
+        rejects(src, &["invalid"]);
+    }
+    for (src, extension) in [
+        (
+            "famax {z18.h,z19.h},{z18.h,z19.h},{z30.h,z31.h}",
+            "+faminmax",
+        ),
+        ("fmla za.d[w9,3,vgx4],{z28.d-z31.d},z15.d[1]", "+sme-f64"),
+        (
+            "fmlall za.s[w11,4:7,vgx4],{z28.b-z31.b},z15.b[15]",
+            "+sme-f8f32",
+        ),
+        ("bfmop4a za3.s,z14.h,z16.h", "+sme-mop4"),
+        ("ftmopa za0.s,{z2.s,z3.s},z4.s,z20[0]", "+sme-tmop"),
+        ("sqshrn z0.b,{z0.h,z1.h},#8", "sme2p3"),
+    ] {
+        rejects(&format!(".arch armv9-a+sme2\n{src}"), &[extension]);
+    }
+    check(&[
+        (
+            ".arch armv9-a+sme2+sme-tmop\nftmopa za0.s,{z2.s,z3.s},z4.s,z20[0]",
+            "40 00 44 80",
+        ),
+        (
+            ".arch armv9-a+sve2p3\nsqshrn z0.b,{z0.h,z1.h},#8",
+            "00 00 a8 45",
+        ),
+    ]);
 }

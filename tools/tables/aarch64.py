@@ -87,8 +87,8 @@ ldursb ldursh ldursw prfm prfum ldp stp ldpsw ldnp stnp
 SIMD_KINDS = {"v", "vidx", "vidxa", "s", "z", "zidx", "p", "pm", "pz",
               "vlist", "vlistidx", "zlist", "plist", "fimm"}
 
-# SME beyond `smstart`/`zero {za}`, which the backend spells out: the ZA array,
-# lookup tables, predicate-as-counter and multi-vector groups.
+# The dedicated SME encoder handles ZA arrays, lookup tables, predicate
+# counters and multi-vector groups. See aarch64-sme.py for arithmetic.
 SKIP_TEXT = re.compile(r"\b(za\b|za\d|zt0|pn\d+|vgx\d|\{\s*z\d+\.\w+,\s*z\d+\.\w+\s*\}"
                        r"|mode|sm\b|everything)")
 

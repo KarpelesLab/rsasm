@@ -65,6 +65,14 @@ and checked against it.
   form of its own table, matching the form to the opcode row that encodes
   it, and `aarch64-sys.py` for the set of each system-instruction operand
   name.
+- `aarch64-sme.py` extracts 850 arithmetic forms from the binutils
+  AArch64 opcode data. The field layouts and operand restrictions follow
+  [Arm DDI 0602](https://developer.arm.com/documentation/ddi0602/latest/).
+  Run `tools/tables/aarch64-sme.py check` to verify the checked-in table
+  or `table` to regenerate it. After `cargo build`, use `upstream` to
+  compare the SME and AES2 programs in binutils 2.47. `RSASM_ORACLES`
+  locates the installed cross tools and source. `BINUTILS` and `RSASM`
+  can override the source tree and rsasm executable for `upstream`.
 - `aarch64-sys.py` does the same for the system instructions against the
   other reference: the names come from binutils' `aarch64-sys-regs.def` and
   the `aarch64_sys_regs_*` tables in `aarch64-opc.c`, and each encoding from

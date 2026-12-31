@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Build the AArch64 SME arithmetic form index from binutils 2.47 data.
+
+The fixed instruction bits, argument types and feature masks come from
+the same snapshot as a64feat.py. Arm DDI 0602 defines the field layouts,
+grouping rules, tied operands and index ranges in sme/arithmetic.rs.
+"""
+import argparse
+from collections import defaultdict
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+import a64feat
+
+OUT = Path(__file__).resolve().parents[2] / "src/arch/aarch64/sme/forms.rs"
+
+# Field names describe the bits and constraints the Rust matcher uses.
+FIELDS = {
+    "ZA_array_off1x4": "Array1x4", "ZA_array_off2x2": "Array2x2",
+    "ZA_array_off2x4": "Array2x4", "ZA_array_off3x2": "Array3x2",
+    "ZA_array_off3_0": "Array3", "ZAda_1b": "Tile", "ZAda_2b": "Tile",
+    "ZAda_3b": "Tile", "Zd": "Zd", "Zn": "Zn", "Zm": "LowZm",
+    "Zm_16": "Zm", "Zm_17": "LowZm17", "Zn_6_3": "EvenLowZn",
+    "Zm_17_3": "EvenHighZm", "Znx2_6_3": "LowPair", "Zmx2_17_3": "HighPair",
+    "Zdnx2": "Dst2", "Zdnx4": "Dst4", "Znx2": "Src2", "Znx4": "Src4",
+    "Zmx2": "Rhs2", "Zmx4": "Rhs4", "ZnxN": "Consecutive",
+    "Zk_INDEX": "Control", "Zm_INDEX1": "Lane1", "Zm_INDEX2": "Lane2",
+    "Zm_INDEX2_3": "Lane2At3", "Zm_INDEX3_1": "Lane3At1",
+    "Zm_INDEX3_2": "Lane3At2", "Zm_INDEX3_3": "Lane3At3",
+    "Zm_INDEX3_10": "Lane3At10", "Zm_INDEX4_1": "Lane4At1",
+    "Zm_INDEX4_2": "Lane4At2", "Zm_INDEX4_3": "Lane4At3",
+    "Zm_INDEX4_10": "Lane4At10", "SHRIMM3": "Shift3", "SHRIMM4": "Shift4",
+    "SHRIMM5": "ShiftWide", "SHRIMM_UNPRED_22": "ShiftNarrow",
+}
+
+
+def forms():
+    text = a64feat.read(a64feat.TBL)
+    defs = dict(re.findall(r"^#define\s+(\w+)\s+({.*)", text, re.M))
+    gates = {(name, op, mask): gate
+             for name, op, mask, gate in a64feat.opcode_rows(a64feat.Model())}
+    for match in re.finditer(
+            r'^\s*(\w*INSN\w*)\s*\(\s*"([^"]+)"\s*,\s*(0x[\da-f]+)\s*,'
+            r'\s*(0x[\da-f]+)\s*,(.*)\),\s*$', text, re.M):
+        macro, name, op, mask, tail = match.groups()
+        args_match = re.search(r"OP([234])\s*\(([^)]*)\),\s*(\w+)", tail)
+        if not args_match:
+            continue
+        count, names, qualifier = args_match.groups()
+        if "SME_" not in names:
+            continue
+        fields = [re.sub(r"^(SME|SVE)_", "", n.strip()) for n in names.split(",")]
+        # Memory, MOV, lookup and AES groups have their own regular layouts.
+        if (not fields[0].startswith(("ZA_array_off", "ZAda", "Zdnx", "Zd"))
+                or "Pg3" in fields or "PNg3" in fields
+                or name in ("mov", "mova", "movaz", "ldr", "str", "luti2", "luti4",
+                            "luti6", "aesd", "aese", "aesdimc", "aesemc", "pmlal", "pmull")):
+            continue
+        opcode, mask = int(op, 16), int(mask, 16)
+        need = gates[name, opcode, mask]
+        assert any(need), name
+        form = tail.split(",", 1)[0].strip()
+        if macro == "FAMINMAX_SME2_INSN":
+            form = "sme_size_22_hsd"
+        flags = tail[args_match.end():]
+        od = re.search(r"F_OD\s*\((\d)\)", flags)
+        group = int(od[1]) if od else 0
+        qualifiers = re.findall(r"QLF\d\s*\(([^)]*)\)", defs[qualifier])
+        assert qualifiers, name
+        for i, combo in enumerate(qualifiers):
+            if name == "usmlall" and i:
+                # DDI 0602 USMLALL has byte inputs and a word accumulator.
+                # The generic SD_BH qualifier also names a non-existent D form.
+                continue
+            if form in ("sme_size_22_hsd", "sve_size_hsd"):
+                bits = (i + 1) << 22
+            elif form in ("sme_int_sd", "sme_fp_sd", "sme_size_22"):
+                bits = i << 22
+            elif form == "sme_sz_23":
+                bits = i << 23
+            else:
+                assert form in ("sme_misc", "sve_misc", "sme_shift", "sve_shift_tsz_hsd"), form
+                bits = 0
+            assert not (bits & mask), (name, form, op, combo)
+            sizes = [x.strip().replace("S_", "").replace("NIL", "Bare")
+                     for x in combo.split(",")]
+            assert len(fields) == len(sizes) == int(count)
+            params = [("Tied" if j == 1 and field == fields[0] else FIELDS[field], size)
+                      for j, (field, size) in enumerate(zip(fields, sizes))]
+            if "F_VG_REQ" in flags:
+                assert group == 4 and name in ("fvdotb", "fvdott")
+                params[0] = ("Array3Vgx4", params[0][1])
+            yield name, opcode | bits, need, group, params
+
+
+def render():
+    by_name = defaultdict(list)
+    gates = {}
+    for name, op, need, group, params in sorted(forms()):
+        gate = gates.setdefault(need, len(gates))
+        padding = [("End", "Bare")] * (4 - len(params))
+        args = ", ".join(f"({f}, {s})" for f, s in params + padding)
+        by_name[name].append(f"    Form({op:#010x}, {gate}, {group}, [{args}]),")
+    data = [
+        "// Generated by tools/tables/aarch64-sme.py from binutils 2.47. Do not edit.",
+        "use super::arithmetic::{Field::*, Form};",
+        "use super::operand::Size::*;",
+        "",
+        "#[rustfmt::skip]",
+        "pub(super) static GATES: &[[u64; 3]] = &[",
+        *(f"    {a64feat.rust_set(gate)}," for gate in gates),
+        "];", "", "#[rustfmt::skip]",
+        "pub(super) static NAMES: &[(&str, u16, u16)] = &[",
+    ]
+    entries = []
+    for name, rows in by_name.items():
+        data.append(f'    ("{name}", {len(entries)}, {len(rows)}),')
+        entries.extend(rows)
+    data += ["];", "", "#[rustfmt::skip]", "pub(super) static FORMS: &[Form] = &[",
+             *entries, "];", ""]
+    print(f"{len(entries)} arithmetic forms, {len(by_name)} mnemonics, {len(gates)} feature sets")
+    return "\n".join(data)
+
+
+def upstream():
+    """Run positive SME programs from the pinned binutils source tree."""
+    tree = Path(os.environ.get("BINUTILS", a64feat.BINUTILS))
+    tests = tree / "gas/testsuite/gas/aarch64"
+    cases = sorted(p for p in tests.glob("*.s")
+                   if ("sme" in p.stem or "aes2" in p.stem)
+                   and not re.search("error|fail|illegal|bad|invalid", p.stem))
+    if not cases:
+        raise SystemExit(f"no SME cases in {tests}, set BINUTILS to the binutils source tree")
+    root = Path(a64feat.ROOT)
+    tools = Path(a64feat.ORACLES) / "bin"
+    target = Path(os.environ.get("CARGO_TARGET_DIR", root / "target"))
+    rsasm = os.environ.get("RSASM", target / "debug/rsasm")
+    gas = os.environ.get("GAS", tools / "aarch64-elf-as")
+    copy = os.environ.get("OBJCOPY", tools / "aarch64-elf-objcopy")
+    script = (root / "tools/xas-diff/run.sh").read_text()
+    flags = next(row.split("|")[3].split()[1:] for row in script.splitlines()
+                 if row.startswith("aarch64|"))
+    total = 0
+    with tempfile.TemporaryDirectory() as d:
+        obj, raw = Path(d) / "out.o", Path(d) / "out.bin"
+        for src in cases:
+            subprocess.run([gas, *flags, src, "-o", obj], check=True)
+            subprocess.run([copy, "-O", "binary", "-j", ".text", obj, raw], check=True)
+            expected = raw.read_bytes()
+            subprocess.run([rsasm, "-a", "aarch64", "-f", "bin", "-o", raw, src], check=True)
+            actual = raw.read_bytes()
+            if actual != expected:
+                at = next((i for i, (x, y) in enumerate(zip(actual, expected)) if x != y),
+                          min(len(actual), len(expected)))
+                raise SystemExit(f"{src.name} differs at .text+0x{at:x}")
+            total += len(actual)
+    print(f"{len(cases)} SME and AES2 tests, {total:,} bytes match GNU as")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["table", "check", "upstream"])
+    args = parser.parse_args()
+    if args.action == "upstream":
+        raise SystemExit(upstream())
+    result = render()
+    if args.action == "table":
+        OUT.write_text(result)
+    elif OUT.read_text() != result:
+        raise SystemExit(f"{OUT} is out of date")

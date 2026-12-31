@@ -280,7 +280,7 @@ jobs:
       # where the versions and checksums live, so bumping a reference rebuilds.
       # AS uses the 8051 headers in share/. The fuzzers also read opcode
       # and operand tables directly from the extracted source trees. The
-      # PowerPC profile generator also reads the ISA flags in ppc.h.
+      # Table checks use architecture flags and the SME and MVE test sources.
       - &reference-cache
         name: Cache reference assemblers and fuzzer tables
         id: oracles
@@ -291,9 +291,12 @@ jobs:
             ${{ github.workspace }}/../oracles/share
             ${{ github.workspace }}/../oracles/src/binutils-*/opcodes
             ${{ github.workspace }}/../oracles/src/binutils-*/include/opcode/ppc.h
+            ${{ github.workspace }}/../oracles/src/binutils-*/include/opcode/aarch64.h
+            ${{ github.workspace }}/../oracles/src/binutils-*/gas/testsuite/gas/aarch64
+            ${{ github.workspace }}/../oracles/src/binutils-*/gas/testsuite/gas/arm
             ${{ github.workspace }}/../oracles/src/binutils-*/gas/config
             ${{ github.workspace }}/../oracles/src/vasm/cpus/m68k/opcodes.h
-          key: oracles-v2-${{ runner.os }}-${{ hashFiles('tools/oracles/build.sh', 'tools/vasm-check/cases/*.args') }}
+          key: oracles-v3-${{ runner.os }}-${{ hashFiles('tools/oracles/build.sh', 'tools/vasm-check/cases/*.args') }}
 
       # The archives the build unpacks, kept apart from what it builds. A
       # cache of binaries is evicted after a week of disuse and a rebuild then
@@ -347,10 +350,14 @@ jobs:
             && { echo "::error::gas-diff did not use the pinned GNU as, or skipped its object corpora"; exit 1; }
           exit $status
 
-      - name: Check the m68k and classic PowerPC instruction tables
+      - name: Check instruction tables and Arm vector programs
         run: |
           python3 tools/tables/m68k.py check
           python3 tools/tables/powerpc_classic.py check
+          python3 tools/tables/aarch64-sme.py check
+          python3 tools/tables/aarch64-sme.py upstream
+          python3 tools/tables/arm-mve.py check
+          python3 tools/tables/arm-mve.py upstream
 
       - name: Compare flat images against vasm
         run: tools/vasm-check/run.sh

@@ -75,7 +75,7 @@ for the encodings and feature requirements.
 ## Vector groups
 
 Use a range or an explicit list for two or four consecutive Z registers.
-The first register number must be a multiple of the group size. SME2 also
+For these loads, stores and selects, the first register number must be a multiple of the group size. SME2 also
 allows strided loads and stores. The stride is eight for pairs and four
 for groups of four, and the entire group must fit within Z0–Z15 or Z16–Z31.
 
@@ -135,3 +135,49 @@ luti4 {z0.b-z3.b}, zt0, {z30-z31}
 luti6 {z28.b-z31.b}, zt0, {z7-z9}
 luti6 {z0.h-z3.h}, {z31.h,z0.h}, {z31,z0}[1]
 ```
+
+## Arithmetic on groups and arrays
+
+```asm
+.arch armv9-a+sme2
+add {z28.s-z31.s}, {z28.s-z31.s}, z15.s
+fmla za.s[w11,7,vgx2], {z30.s,z31.s}, z15.s[3]
+sdot za.s[w11,7,vgx4], {z28.b-z31.b}, z15.b[3]
+smlal za.s[w10,6:7], z31.h, z15.h[7]
+usmlall za.s[w11,12:15], z31.b, z15.b[15]
+sqrshr z31.b, {z28.s-z31.s}, #32
+```
+
+For destructive vector operations, repeat the destination group as
+the first source. Array accumulators use W8–W11. A range of offsets
+starts on a multiple of its width. The source list usually implies
+`vgx2` or `vgx4`. An exception is `fvdotb` and `fvdott`, where two
+source vectors update four accumulator vectors, so write `vgx4`.
+
+The register constraints depend on the source form. A consecutive list
+in an unindexed multiply can start at Z31 and wrap to Z0. Indexed
+multiplies require an aligned group and select a lane in Z0–Z15.
+The shift limit also depends on the form. For example, `sqrshr`
+narrowing four word vectors to bytes takes 1–32, while `sqrshrn`
+narrowing two word vectors to halfwords takes 1–16.
+
+The instruction and element widths together select the required features.
+For example, double-precision `fmla` into ZA needs `+sme-f64f64`. The
+`usmlall` encoding always takes byte inputs and a word accumulator
+(Arm DDI 0602, USMLALL). The shared integer qualifiers in the binutils
+2.47 table also list a doubleword variant that has no such encoding.
+
+## Outer products with MOP4 and TMOP
+
+```asm
+.arch armv9-a+sme2+sme-mop4+sme-tmop
+bfmop4a za3.s, {z14.h-z15.h}, {z30.h-z31.h}
+smop4s za3.s, z14.b, z30.b
+bftmopa za3.s, {z30.h,z31.h}, z31.h, z31[3]
+ftmopa za0.s, {z2.s,z3.s}, z4.s, z20[0]
+```
+
+MOP4 operands use even register numbers for both single registers
+and pairs. The first operand group uses Z0–Z15 and the second Z16–Z31.
+TMOP takes an aligned pair, one vector and a control segment. Choose
+a control register from Z20–Z23 or Z28–Z31 with an index from 0 to 3.

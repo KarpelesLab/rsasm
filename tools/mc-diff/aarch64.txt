@@ -908,3 +908,23 @@ luti4 {z0.b-z3.b},zt0,{z30-z31}
 luti4 {z19.b,z23.b,z27.b,z31.b},zt0,{z12-z13}
 luti6 {z28.b-z31.b},zt0,{z7-z9}
 luti6 {z0.h-z3.h},{z31.h,z0.h},{z31,z0}[1]
+
+# SME arithmetic, indexed accumulators, MOP4 and TMOP
+add {z28.s-z31.s},{z28.s-z31.s},z15.s
+famax {z18.h,z19.h},{z18.h,z19.h},{z30.h,z31.h}
+bfclamp {z0.h-z3.h},z14.h,z25.h
+fmla za.s[w11,7,vgx2],{z30.s,z31.s},z15.s[3]
+fmla za.d[w9,3,vgx4],{z28.d-z31.d},z15.d[1]
+smopa za3.s,p7/m,p7/m,z31.b,z31.b
+sdot za.s[w11,7,vgx4],{z28.b-z31.b},z15.b[3]
+smlal za.s[w10,6:7],z31.h,z15.h[7]
+usmlall za.s[w11,12:15],z31.b,z15.b[15]
+fmlall za.s[w11,4:7,vgx4],{z28.b-z31.b},z15.b[15]
+fvdotb za.s[w10,7,vgx4],{z30.b,z31.b},z15.b[3]
+bfmop4a za3.s,{z14.h-z15.h},{z30.h-z31.h}
+smop4s za3.s,z14.b,z30.b
+bftmopa za3.s,{z30.h,z31.h},z31.h,z31[3]
+ftmopa za0.s,{z2.s,z3.s},z4.s,z20[0]
+sqrshrn z31.h,{z30.s,z31.s},#16
+sqrshr z31.b,{z28.s-z31.s},#32
+sqshrn z0.b,{z0.h,z1.h},#8
