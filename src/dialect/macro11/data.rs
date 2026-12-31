@@ -167,7 +167,12 @@ impl Assembler {
             .exprs
             .alloc(ExprKind::Binary(BinOp::Sub, here, base), span);
         let one = self.exprs.int(1, span);
-        if odd ^ (self.cur_section().origin.unwrap_or(0) & 1 != 0) {
+        let implicit_base = if self.cur.0 == 0 {
+            self.options.base_addr
+        } else {
+            0
+        };
+        if odd ^ (self.cur_section().origin.unwrap_or(implicit_base) & 1 != 0) {
             offset = self
                 .exprs
                 .alloc(ExprKind::Binary(BinOp::Add, offset, one), span);
@@ -306,6 +311,25 @@ impl Assembler {
                         "LC" => self.macro11.uppercase = !enable,
                         "LCM" => self.macro11.lcm = enable,
                         "FPT" => self.macro11.fpt = enable,
+                        "REG" => self.macro11.disable_reg = !enable,
+                        "GBL" => {
+                            // Remember the interval of expressions read with
+                            // implicit globals disabled. A later definition
+                            // or explicit .GLOBL may still satisfy a reference.
+                            let start = self.exprs.len();
+                            if let Some(range) = self
+                                .macro11
+                                .strict
+                                .last_mut()
+                                .filter(|r| r.end == usize::MAX)
+                            {
+                                if enable {
+                                    range.end = start;
+                                }
+                            } else if !enable {
+                                self.macro11.strict.push(start..usize::MAX);
+                            }
+                        }
                         "CDR" => self.macro11.card = enable,
                         "AMA" => self.arch_state.private = u64::from(enable),
                         "CRF" => {}

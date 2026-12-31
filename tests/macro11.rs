@@ -127,7 +127,7 @@ fn block_sizes_and_location_parity() {
     assert_eq!(
         assemble(
             ".byte 1\n.even\n.even\n.byte 2\n.odd\n.odd\n.byte 3\n.odd\n.byte 4\n\
-            .blkb\n.blkw\n.blkb 2\n.byte 5"
+            .blkw\n.blkb\n.blkb 2\n.byte 5"
         ),
         [1, 0, 2, 3, 0, 4, 0, 0, 0, 0, 0, 5]
     );
@@ -417,4 +417,60 @@ fn fp11_literals_require_finite_decimals_within_range() {
         ".word ^F2.938735877055719e-39,^F1.6947656946257664e38",
         &[0x0080, 0x7fff],
     );
+}
+
+#[test]
+fn register_control_and_explicit_global_declarations() {
+    words(
+        ".dsabl reg\nR0=%3\nmov r0,%1\n.enabl reg\nmov r0,%1\n.word SP,PC\n\
+          .iif df SP .word 4\nF0=%0\nF1=%1\nldf F0,F1",
+        &[0o010301, 0o010001, 6, 7, 4, 0o172500],
+    );
+    let s = ".dsabl gbl\nmov #EXT,r1\n.globl EXT\n";
+    let options = rsasm::assembler::Options::new()
+        .with_dialect(Macro11)
+        .with_format(rsasm::output::Format::Vobj);
+    let mut asm = rsasm::assembler::Assembler::new(rsasm::arch::lookup("pdp11").unwrap(), options);
+    asm.assemble_str("test.mac", s);
+    asm.finish();
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert!(errors_dialect("pdp11", Macro11, ".dsabl gbl\n.word x").contains(".DSABL GBL"));
+}
+
+#[test]
+fn delimited_comment_blocks() {
+    words(
+        ".REM &\n.bad instruction\n.END\n&\n.word 1\n.macro build\n.rem !\n.endm\n!\n.word 2\n.endm\nbuild\n.rem /abc/\n.word 3",
+        &[1, 2, 3],
+    );
+    assert!(errors_dialect("pdp11", Macro11, ".rem #\nignored").contains("unterminated .REM"));
+}
+
+#[test]
+fn explicit_even_before_word_or_instruction() {
+    for src in [".byte 1\n.word 2", ".odd\nnop", ".byte 1\n.flt2 1"] {
+        assert!(
+            errors_dialect("pdp11", Macro11, src).contains("odd address"),
+            "{src}"
+        );
+    }
+    assert_eq!(
+        assemble(".=1001\n.even\nstart: br start\n.word start"),
+        [0, 255, 1, 2, 2]
+    );
+    assert_eq!(assemble(".byte 1\n.even\nnop"), [1, 0, 0xa0, 0]);
+}
+
+#[test]
+fn address_and_assignment_boundaries() {
+    assert_eq!(assemble(".=177776\n.word 1"), [1, 0]);
+    let asm = assemble_flat_dialect("pdp11", Macro11, ".=177776\n.word 1,2", 0);
+    assert!(asm.diags.render(&asm.sm, false).contains("16-bit PDP-11"));
+    for src in ["N==NEXT\nNEXT=3", "SP: halt", ".blkw 32769."] {
+        errors_dialect("pdp11", Macro11, src);
+    }
 }

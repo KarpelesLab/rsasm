@@ -209,7 +209,8 @@ impl Architecture for Target {
     fn assemble(&self, cx: &mut AsmCtx<'_>, i: &InsnRequest<'_>) -> Encoding {
         let m = cx.name(i.mnemonic).to_ascii_lowercase();
         let variants = (self.encode)(cx, i, &m)?;
-        if self.alignment > 1 {
+        // MACRO-11 reports an unaligned instruction at its final address.
+        if self.alignment > 1 && cx.dialect != Dialect::Macro11 {
             let align = u64::from(self.alignment);
             cx.requests.push(super::Request::AlignCode {
                 align,

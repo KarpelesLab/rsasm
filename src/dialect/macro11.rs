@@ -29,6 +29,8 @@ pub(crate) struct State {
     card: bool,
     lcm: bool,
     fpt: bool,
+    disable_reg: bool,
+    strict: Vec<std::ops::Range<usize>>,
     pub(crate) narg: Option<usize>,
     generated: u32,
     sections: sections::Sections,
@@ -113,6 +115,31 @@ impl<'a> Line<'a> {
         Some((word, span, global))
     }
 
+    // §6.1.6. Content inside .REM can include apparent macro or
+    // conditional terminators, so skip it even during block capture.
+    fn remark(mut self, open: &mut Option<(char, Span)>) -> bool {
+        if let Some((delim, _)) = *open {
+            if self.rest.contains(delim) {
+                *open = None;
+            }
+            return true;
+        }
+        self.skip();
+        while self.label().is_some() {}
+        let start = self.pos;
+        if !self.word().eq_ignore_ascii_case(".rem") {
+            return false;
+        }
+        self.skip();
+        let Some(delim) = self.bump() else {
+            return false;
+        };
+        if !self.rest.contains(delim) {
+            *open = Some((delim, self.span(start)));
+        }
+        true
+    }
+
     fn raw(&mut self, comments: bool) -> Vec<Token> {
         let start = self.pos;
         let text = if comments {
@@ -132,13 +159,19 @@ impl<'a> Line<'a> {
 
 impl Assembler {
     pub(crate) fn macro11_next(&mut self, reader: &mut Reader) -> Option<Statement> {
+        let mut remark = None;
         loop {
             if self.diags.saturated() {
                 return None;
             }
             let file = self.sm.file(reader.parser.file());
             let at = reader.parser.offset();
-            let raw = file.src[at..].split_inclusive('\n').next()?;
+            let Some(raw) = file.src[at..].split_inclusive('\n').next() else {
+                if let Some((_, span)) = remark {
+                    self.diags.error(span, "unterminated .REM comment");
+                }
+                return None;
+            };
             let base = file.start + at as u32;
             reader.parser.set_offset(at + raw.len());
             let mut text = raw.trim_end_matches(['\r', '\n']).to_owned();
@@ -155,7 +188,8 @@ impl Assembler {
                 pos: base,
             };
             line.skip();
-            if !line.done()
+            if !line.remark(&mut remark)
+                && !line.done()
                 && let Some(stmt) = self.macro11_statement(line)
             {
                 return Some(stmt);
@@ -175,10 +209,14 @@ impl Assembler {
         let file = self.sm.file(reader.parser.file());
         let start = reader.parser.offset();
         let mut depth = 1;
+        let mut remark = None;
         for raw in file.src[start..].split_inclusive('\n') {
             let at = reader.parser.offset();
             reader.parser.set_offset(at + raw.len());
             let mut line = Line { rest: raw, pos: 0 };
+            if line.remark(&mut remark) {
+                continue;
+            }
             line.skip();
             while line.label().is_some() {}
             let word = line.word();
@@ -224,6 +262,13 @@ impl Assembler {
                     continue;
                 }
                 let local = word.as_bytes()[0].is_ascii_digit();
+                if !self.macro11.disable_reg
+                    && default_register(&word.to_ascii_uppercase()).is_some()
+                {
+                    self.diags
+                        .error(span, "cannot redefine a default PDP-11 register as a label");
+                    continue;
+                }
                 if !local && !self.macro11.lsb {
                     self.macro11.new_block();
                 }
@@ -380,6 +425,34 @@ impl Assembler {
         }
         if !raw && let Some(ref b) = body {
             self.macro11_registers(b, &mut toks)?;
+            if let Body::Assign { name, .. } = b
+                && self
+                    .symbols
+                    .lookup(*name)
+                    .is_some_and(|id| self.symbols.get(id).binding == Binding::Global)
+            {
+                for tok in &toks {
+                    if let Some(n) = tok.ident()
+                        && !self
+                            .symbols
+                            .lookup(n)
+                            .is_some_and(|id| self.symbols.get(id).is_defined())
+                    {
+                        self.diags.error(
+                            tok.span,
+                            "forward reference in a global MACRO-11 assignment",
+                        );
+                    }
+                }
+            }
+            if matches!(b, Body::Insn { .. })
+                || matches!(
+                    op.as_str(),
+                    ".word" | ".blkw" | ".rad50" | ".flt2" | ".flt4" | ".limit"
+                )
+            {
+                self.macro11_mark_word(span);
+            }
         }
         Some(Statement {
             labels,
@@ -395,10 +468,21 @@ impl Assembler {
     // such as INDEX=%2. Collapse each such operand into a single register
     // before the PDP-11 encoder recognizes (Rn)+, -(Rn) and n(Rn).
     fn macro11_registers(&mut self, body: &Body, toks: &mut Vec<Token>) -> Option<()> {
-        let instruction = matches!(body, Body::Insn { .. })
-            || matches!(body,Body::Directive{name,..} if self.interner.get(*name)==".ntype");
+        let op = if let Body::Directive { name, .. } = body {
+            self.interner.get(*name)
+        } else {
+            ""
+        };
+        let instruction = matches!(body, Body::Insn { .. }) || op == ".ntype";
+        if !matches!(
+            op,
+            "" | ".ntype" | ".word" | ".byte" | ".blkb" | ".blkw" | ".rept" | ".error" | ".print"
+        ) {
+            return Some(());
+        }
+        let ntype = op == ".ntype";
         let mut alias = None;
-        let mut i = 0;
+        let mut i = usize::from(ntype);
         while i < toks.len() {
             let tok = toks[i];
             let n = if tok.is_punct(Punct::Percent) {
@@ -416,21 +500,23 @@ impl Assembler {
                 Some(n as u8)
             } else {
                 tok.ident().and_then(|name| {
-                    self.macro11.registers.get(&name).copied().or_else(|| {
-                        if instruction || matches!(body, Body::Directive { .. }) {
-                            None
-                        } else {
-                            default_register(self.interner.get(name))
-                        }
-                    })
+                    if !self.macro11.disable_reg
+                        && let Some(n) = default_register(self.interner.get(name))
+                    {
+                        Some(n)
+                    } else {
+                        self.macro11.registers.get(&name).copied()
+                    }
                 })
             };
             if let Some(n) = n {
                 if toks.len() == 1 {
                     alias = Some(n);
                 }
-                toks[i].kind = if instruction {
-                    TokKind::Ident(self.interner.intern(&format!("R{n}")))
+                toks[i].kind = if instruction && (i == 0 || !toks[i - 1].is_punct(Punct::Hash)) {
+                    // The encoder must distinguish a disabled register name
+                    // used as a symbol from an explicit %n.
+                    TokKind::Ident(self.interner.intern(&format!("%{n}")))
                 } else {
                     TokKind::Int(u64::from(n))
                 };
@@ -438,7 +524,7 @@ impl Assembler {
             i += 1;
         }
         if let Body::Assign { name, span } = body {
-            if default_register(self.interner.get(*name)).is_some() {
+            if !self.macro11.disable_reg && default_register(self.interner.get(*name)).is_some() {
                 self.diags
                     .error(*span, "cannot redefine a default PDP-11 register");
                 return None;

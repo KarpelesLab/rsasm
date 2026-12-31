@@ -42,14 +42,18 @@ optional entry point has no representation in a raw binary.
   starts a comment outside a literal. `NAME:` defines a label and
   `NAME::` exports it. Use `.GLOBL` or `.WEAK` for binding declarations.
 - `N=4` assigns a value and `N==4` also exports it. `N=:4` and `N==:4`
-  protect against reassignment.
+  protect against reassignment. Global assignments require previously
+  defined symbols. In relocatable output, `.DSABL GBL` requires undeclared
+  references to have a definition or explicit global binding, until
+  `.ENABL GBL`.
 - `1$` to `65535$` are decimal local symbols. Each nonlocal label starts
   a fresh block. `.ENABL LSB` starts a block that spans nonlocal labels.
   `.DSABL LSB` restores normal block boundaries.
 - Use `%0` to `%7` or the usual register names. `PTR=%1` defines a register
   alias usable in operands such as `(PTR)+`. `.ENABL AMA` changes ordinary
   PC-relative addressing to absolute addressing. `.DSABL AMA` restores
-  PC-relative addressing.
+  PC-relative addressing. `.DSABL REG` suspends the default register names
+  until `.ENABL REG`. Explicit `%n` register numbers remain available.
 
 ## Storage and source controls
 
@@ -64,6 +68,11 @@ optional entry point has no representation in a raw binary.
 | `.RAD50 /ABC/`, `.WORD ^RABC` | Pack three characters into one word, octal 3223 here. Short groups are padded with spaces. |
 | `.PACKED -1234,LEN` | Emit packed decimal digits with a final sign nibble and assign the optional symbol the digit count. Up to 31 digits are accepted. |
 | `.INCLUDE "file.mac"` | Read a source file using the current dialect and radix. |
+
+Use `.EVEN` after odd-length data before placing a word or instruction.
+The assembler diagnoses odd word addresses and sections that exceed the
+16-bit address space. `.REM &` opens a comment block that ends at the next
+`&`. Another character can be used as the delimiter.
 
 `.DSABL LC` folds input to uppercase, including strings, until
 `.ENABL LC`. `.ENABL CDR` ignores text after column 72 until `.DSABL CDR`.
@@ -162,7 +171,10 @@ DONE:
 
 This is a source dialect for the [PDP-11 backend](classic.md#dec-pdp-11).
 DEC object records, absolute-loader files, task building, macro libraries
-and DEC listings are outside its scope. The input is UTF-8. Use numeric
+and DEC listings are outside its scope. The DEC switches for absolute
+loader output, automatic macro library searches and binary output
+suppression (`ABS`, `MCL`, `PNC`) are unsupported. The final `.END` is
+optional. The input is UTF-8. Use numeric
 codes for bytes from the DEC Multinational Character Set.
 
 The syntax follows the [PDP-11 MACRO-11 Language Reference Manual](https://bitsavers.trailing-edge.com/pdf/dec/pdp11/ias/v3.4/AA-KX10A-TC_PDP-11_MACRO-11_Language_Reference_Manual_198805.pdf),

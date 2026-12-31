@@ -121,7 +121,29 @@ impl Assembler {
                 Some(equal == (cond == "IDN"))
             }
             "DF" | "NDF" | "EQ" | "NE" | "GT" | "GE" | "LT" | "LE" => {
-                let mut input = line.test_expr(immediate);
+                let mut input = if immediate
+                    && matches!(cond.as_str(), "DF" | "NDF")
+                    && !line.rest.starts_with('<')
+                {
+                    let mut test = *line;
+                    line.word();
+                    loop {
+                        let mut more = *line;
+                        more.skip();
+                        if !more.eat('!') && !more.eat('&') {
+                            break;
+                        }
+                        more.skip();
+                        if more.word().is_empty() {
+                            return None;
+                        }
+                        *line = more;
+                    }
+                    test.rest = &test.rest[..(line.pos - test.pos) as usize];
+                    test
+                } else {
+                    line.test_expr(immediate)
+                };
                 let mut tokens = self.macro11_tokens(&mut input, false, false)?;
                 if tokens.is_empty() {
                     return None;
@@ -133,7 +155,8 @@ impl Assembler {
                                 .symbols
                                 .lookup(name)
                                 .is_some_and(|id| self.symbols.get(id).is_defined())
-                                || default_register(self.interner.get(name)).is_some();
+                                || (!self.macro11.disable_reg
+                                    && default_register(self.interner.get(name)).is_some());
                             tok.kind = TokKind::Int(u64::from(defined));
                         } else if !matches!(
                             tok.kind,

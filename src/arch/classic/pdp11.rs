@@ -6,6 +6,9 @@ use super::*;
 
 fn reg(cx: &AsmCtx<'_>, arg: &[Token]) -> Option<u16> {
     let n = sole_ident(cx, arg)?;
+    if cx.dialect == Dialect::Macro11 {
+        return n.strip_prefix('%')?.parse().ok().filter(|&r| r <= 7);
+    }
     Some(match n.as_str() {
         "sp" => 6,
         "pc" => 7,

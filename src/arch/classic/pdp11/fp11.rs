@@ -57,7 +57,14 @@ pub(super) fn encode(
         [arg] if base < 0o171000 => (*arg, 0),
         [a, b] if base >= 0o171000 => {
             let (acc, arg) = if store { (*a, *b) } else { (*b, *a) };
-            let Some(n @ 0..=3) = accumulator(cx, acc) else {
+            let index = accumulator(cx, acc).or_else(|| {
+                if cx.dialect == Dialect::Macro11 {
+                    reg(cx, acc)
+                } else {
+                    None
+                }
+            });
+            let Some(n @ 0..=3) = index else {
                 cx.error(span_of(acc, span), "expected accumulator AC0 to AC3");
                 return None;
             };
@@ -72,9 +79,12 @@ pub(super) fn encode(
             return bad_operands(cx, span, m);
         }
         n
-    } else if floating && reg(cx, arg).is_some() {
-        cx.error(span, "expected AC0 to AC5 or a memory operand");
-        return None;
+    } else if floating && let Some(n) = reg(cx, arg) {
+        if cx.dialect != Dialect::Macro11 || n > 5 {
+            cx.error(span, "expected AC0 to AC5 or a memory operand");
+            return None;
+        }
+        n
     } else if store && arg.first().is_some_and(|t| t.is_punct(Punct::Hash)) {
         cx.error(span, "expected a writable destination");
         return None;

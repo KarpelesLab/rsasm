@@ -16,6 +16,7 @@ pub(super) struct Sections {
     attrs: HashMap<SectionId, u8>,
     saved: Vec<(SectionId, u32, Option<u64>)>,
     limits: Vec<(SectionId, u32)>,
+    words: Vec<(SectionId, u32, Span)>,
 }
 
 impl Assembler {
@@ -133,7 +134,37 @@ impl Assembler {
         self.macro11.sections.limits.push((self.cur, frag));
     }
 
+    // §6.5 requires a diagnostic for a word at an odd address. Keep
+    // the statement boundary so section origins and .EVEN have already
+    // been settled when that address is checked.
+    pub(super) fn macro11_mark_word(&mut self, span: Span) {
+        let section = self.cur_section();
+        section.seal();
+        let mark = (section.id, section.next_frag_index(), span);
+        self.macro11.sections.words.push(mark);
+    }
+
     pub(crate) fn macro11_finish_sections(&mut self) {
+        if self.options.relocatable {
+            for range in &self.macro11.strict {
+                for node in &self.exprs.nodes[range.start..range.end.min(self.exprs.len())] {
+                    if let crate::expr::ExprKind::Sym(name) = node.kind
+                        && !self.symbols.lookup(name).is_some_and(|id| {
+                            let sym = self.symbols.get(id);
+                            sym.is_defined() || sym.binding != Binding::Local
+                        })
+                    {
+                        self.diags.error(
+                            node.span,
+                            format!(
+                                "undefined symbol {} with .DSABL GBL",
+                                self.interner.get(name)
+                            ),
+                        );
+                    }
+                }
+            }
+        }
         for (&id, &flags) in &self.macro11.sections.attrs {
             if flags & ABSOLUTE != 0 {
                 self.sections[id.0 as usize].origin.get_or_insert(0);
@@ -142,6 +173,25 @@ impl Assembler {
     }
 
     pub(crate) fn macro11_limits(&mut self) {
+        for s in &self.sections {
+            if s.flags.alloc
+                && s.size > 0
+                && (s.size > 65536 || (!self.options.relocatable && s.addr + s.size > 65536))
+            {
+                let span = s.frags.last().map_or(Span::DUMMY, |f| f.span);
+                self.diags
+                    .error(span, "section exceeds the 16-bit PDP-11 address space");
+                return;
+            }
+        }
+        for &(id, index, span) in &self.macro11.sections.words {
+            let s = self.section(id);
+            let offset = s.frags.get(index as usize).map_or(s.size, |f| f.offset);
+            if (s.addr + offset) & 1 != 0 {
+                self.diags
+                    .error(span, "PDP-11 word at an odd address, use .EVEN before it");
+            }
+        }
         if self.macro11.sections.limits.is_empty() {
             return;
         }
