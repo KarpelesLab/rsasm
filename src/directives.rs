@@ -1920,6 +1920,8 @@ impl Assembler {
             if self.macros.remove(&key).is_none() {
                 self.diags
                     .error(span, format!("no macro named `{lowered}` to purge"));
+            } else {
+                self.dwarf_macro_undef(span, lowered);
             }
             if cur.eat_punct(Punct::Comma).is_none() {
                 break;

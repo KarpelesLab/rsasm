@@ -167,6 +167,7 @@ pub struct Options {
     /// compilation unit, as `-g` asks GNU as and llvm-mc to.
     pub(crate) debug_source: bool,
     pub(crate) debug_names: bool,
+    pub(crate) debug_macro: bool,
     /// The object format being written, which the source can see: Mach-O
     /// names its sections differently, counts `.align` in bits rather than
     /// bytes, and decides what a linker is told by rules of its own. COFF
@@ -202,6 +203,7 @@ impl Default for Options {
             debug_compression: DebugCompression::None,
             debug_source: false,
             debug_names: false,
+            debug_macro: false,
             format: crate::output::Format::Elf,
             implicit_it: ImplicitIt::Arm,
             cpu_options: Vec::new(),
@@ -300,6 +302,13 @@ impl Options {
         self
     }
 
+    /// Generate DWARF 5 source information with the assembler macro
+    /// definitions, removals and includes in `.debug_macro`.
+    pub fn with_debug_macro(mut self, yes: bool) -> Options {
+        self.debug_macro = yes;
+        self
+    }
+
     /// Sets the output format and its layout. Binary and Intel HEX output
     /// use absolute addresses starting at [`Self::with_base_addr`]. Object formats
     /// use section-relative addresses and emit relocations.
@@ -389,12 +398,17 @@ impl Options {
 
     /// Whether the assembly source itself is described in DWARF.
     pub fn debug_source(&self) -> bool {
-        self.debug_source || self.debug_names
+        self.debug_source || self.debug_names || self.debug_macro
     }
 
     /// Whether generated compilation units get a DWARF 5 name index.
     pub fn debug_names(&self) -> bool {
         self.debug_names
+    }
+
+    /// Whether generated compilation units describe macro definitions.
+    pub fn debug_macro(&self) -> bool {
+        self.debug_macro
     }
 
     /// The object format being written.
@@ -1066,8 +1080,7 @@ impl Assembler {
 
     pub fn assemble_path(&mut self, path: &std::path::Path) -> std::io::Result<()> {
         let file = self.sm.load(path)?;
-        self.dwarf_start_generating(file);
-        self.assemble_file(file);
+        self.assemble_source(file);
         Ok(())
     }
 
@@ -1075,8 +1088,21 @@ impl Assembler {
     /// assembled is the one `-g` describes.
     pub fn assemble_str(&mut self, name: &str, src: &str) {
         let file = self.sm.add(name, src);
+        self.assemble_source(file);
+    }
+
+    fn assemble_source(&mut self, file: FileId) {
         self.dwarf_start_generating(file);
+        // Additional command-line inputs share the first file's unit. A
+        // file change on line zero preserves their own macro line numbers.
+        let extra = self.options.debug_macro && self.dwarf.line.source.main != Some(file);
+        if extra {
+            self.dwarf_macro_include(file, Span::DUMMY);
+        }
         self.assemble_file(file);
+        if extra {
+            self.dwarf_macro_end_file();
+        }
     }
 
     /// Assembles `src` ahead of the source files, as definitions from the
@@ -1433,6 +1459,7 @@ impl Assembler {
             );
             return;
         }
+        self.dwarf_macro_define(stmt.span, name_text, params_text, &body);
         self.macros.insert(
             name,
             MacroDef {
@@ -1839,7 +1866,9 @@ impl Assembler {
             }
         };
         self.include_depth += 1;
+        self.dwarf_macro_include(file, span);
         self.assemble_file(file);
+        self.dwarf_macro_end_file();
         self.include_depth -= 1;
     }
 

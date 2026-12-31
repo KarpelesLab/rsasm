@@ -30,6 +30,24 @@ label entries. On LLVM targets, the index follows the existing label
 entries. A source-supplied `.debug_info` unit stays under the source's
 control.
 
+## DWARF 5 macro information
+
+`--debug-macro` (also `-g3` or `Options::with_debug_macro(true)`) describes
+the assembly source in DWARF 5 and records `.macro`, `.purgem` and
+`.include` in `.debug_macro`. The generated compilation unit points to its
+macro records with `DW_AT_macros`. Nested includes have their own file
+numbers, even for include files containing only macro definitions. The
+records contain the parameter list and unexpanded macro body. This option
+applies to assembler macros, excluding separate preprocessors such as NASM
+`%define`. A numbered `.file` switches off assembly source generation.
+
+For example, to inspect both the name index and macro records, run
+
+```sh
+rsasm -a x86-64 --debug-names --debug-macro -o example.o example.s
+llvm-dwarfdump --debug-names --debug-macro example.o
+```
+
 ## ELF debug compression
 
 Use `--compress-debug-sections` for zlib compression of ELF debug sections.
@@ -82,7 +100,7 @@ IMAGE_SCN_MEM_READ`, and writes an offset from one of them into another as
 section. A Mach-O object gathers them into a `__DWARF` segment
 (`__debug_line`, `__debug_line_str`, `__debug_info`, `__debug_abbrev`,
 `__debug_str`, `__debug_aranges`, `__debug_ranges`, `__debug_rnglists` and
-`__debug_frame` and `__debug_names`, each marked `S_ATTR_DEBUG`) and puts the frame table in
+`__debug_frame`, `__debug_names` and `__debug_macro`, each marked `S_ATTR_DEBUG`) and puts the frame table in
 `__TEXT,__eh_frame`, with the compact unwind table beside it on arm64 (see
 [Compact unwind](macho.md#compact-unwind)), and needs far fewer relocations than
 either format: every section in the object already has an address there, so an

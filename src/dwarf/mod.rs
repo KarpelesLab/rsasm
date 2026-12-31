@@ -25,6 +25,7 @@ pub mod cfi;
 pub(crate) mod emit;
 mod info;
 pub mod line;
+mod macros;
 mod md5;
 mod names;
 pub mod source;
@@ -104,6 +105,7 @@ pub struct CfiTarget {
 pub struct DwarfState {
     pub line: line::LineState,
     pub cfi: cfi::CfiState,
+    macros: Vec<macros::Event>,
 }
 
 impl Assembler {
@@ -138,6 +140,7 @@ impl Assembler {
             ".compact_unwind" => ("__LD", "__compact_unwind"),
             ".debug_line" => ("__DWARF", "__debug_line"),
             ".debug_names" => ("__DWARF", "__debug_names"),
+            ".debug_macro" => ("__DWARF", "__debug_macro"),
             ".debug_line_str" => ("__DWARF", "__debug_line_str"),
             ".debug_info" => ("__DWARF", "__debug_info"),
             ".debug_abbrev" => ("__DWARF", "__debug_abbrev"),

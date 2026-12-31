@@ -356,7 +356,7 @@ impl GnuFiles {
 impl LlvmFiles {
     /// `tryGetFile`, for a numbered `.file` other than 0. Returns the number
     /// the file was given, which is 0 where it is the root file again.
-    fn try_get_file(
+    pub(super) fn try_get_file(
         &mut self,
         dirname: Option<&str>,
         filename: &str,
@@ -545,7 +545,9 @@ impl Assembler {
     pub(crate) fn dwarf_line_version(&self) -> u16 {
         let flavor = self.dwarf_target().flavor;
         let requested = self.options.dwarf_version;
-        if self.dwarf.line.version5 || (self.options.debug_names && requested.is_none()) {
+        if self.dwarf.line.version5
+            || ((self.options.debug_names || self.options.debug_macro) && requested.is_none())
+        {
             return 5;
         }
         match (flavor, requested) {

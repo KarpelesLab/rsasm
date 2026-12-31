@@ -32,6 +32,7 @@ const DW_AT_DECL_LINE: u64 = 0x3b;
 const DW_AT_EXTERNAL: u64 = 0x3f;
 const DW_AT_TYPE: u64 = 0x49;
 const DW_AT_RANGES: u64 = 0x55;
+const DW_AT_MACROS: u64 = 0x79;
 const DW_FORM_ADDR: u64 = 0x01;
 const DW_FORM_DATA2: u64 = 0x05;
 const DW_FORM_DATA4: u64 = 0x06;
@@ -117,7 +118,7 @@ impl Assembler {
     /// is made here, last of the unit's; a Mach-O object needs only the
     /// number, and making it would put it in the object ahead of the frame
     /// table.
-    fn line_table_offset(&mut self, b: &mut Blob) {
+    pub(super) fn line_table_offset(&mut self, b: &mut Blob) {
         if self.options.format == crate::output::Format::MachO {
             b.int(0, if self.options.dwarf64 { 8 } else { 4 });
             return;
@@ -129,7 +130,7 @@ impl Assembler {
     // ---- GNU as ------------------------------------------------------------
 
     /// GNU as's `out_debug_info` and the sections around it.
-    pub(crate) fn gnu_unit(&mut self, version: u16) {
+    pub(crate) fn gnu_unit(&mut self, version: u16, macros: Option<Pos>) {
         let endian = self.target().endian();
         let ptr = self.target().pointer_bytes(&self.target().initial_state());
         let segs: Vec<SectionId> = self.dwarf.line.sequences.iter().map(|s| s.0).collect();
@@ -251,6 +252,9 @@ impl Assembler {
             a.uleb(form);
         };
         attr(&mut a, DW_AT_STMT_LIST, secoff);
+        if macros.is_some() {
+            attr(&mut a, DW_AT_MACROS, DW_FORM_SEC_OFFSET);
+        }
         if single {
             attr(&mut a, DW_AT_LOW_PC, DW_FORM_ADDR);
             attr(
@@ -379,6 +383,9 @@ impl Assembler {
             }
             b.uleb(1);
             asm.section_offset(&mut b, line_start, 0);
+            if let Some(pos) = macros {
+                asm.section_offset(&mut b, pos, 0);
+            }
             match ranges_at {
                 None => {
                     let s = segs[0];
@@ -491,6 +498,7 @@ impl Assembler {
             return;
         }
         let use_ranges = segs.len() > 1 && version >= 3;
+        let macros = self.emit_debug_macro();
         let info_sec = self.debug_section(".debug_info", 1);
         let abbrev_sec = self.debug_section(".debug_abbrev", 1);
         let aranges_sec = self.debug_section(".debug_aranges", 1);
@@ -575,6 +583,9 @@ impl Assembler {
         a.uleb(DW_TAG_COMPILE_UNIT);
         a.u8(1);
         attr(&mut a, DW_AT_STMT_LIST, secoff);
+        if macros.is_some() {
+            attr(&mut a, DW_AT_MACROS, DW_FORM_SEC_OFFSET);
+        }
         if use_ranges {
             attr(&mut a, DW_AT_RANGES, secoff);
         } else {
@@ -613,6 +624,9 @@ impl Assembler {
         }
         b.uleb(1);
         self.line_table_offset(&mut b);
+        if let Some(pos) = macros {
+            self.section_offset(&mut b, pos, 0);
+        }
         match ranges_at {
             Some((pos, off)) => self.section_offset(&mut b, pos, off),
             None => {
@@ -623,15 +637,20 @@ impl Assembler {
             }
         }
         let l = &self.dwarf.line.llvm;
-        if let Some(d) = l.dirs.first() {
-            b.bytes.extend_from_slice(d.as_bytes());
-            b.bytes.push(b'/');
+        if let Some(root) = &l.root {
+            b.str(&root.name);
+        } else {
+            if let Some(d) = l.dirs.first() {
+                b.bytes.extend_from_slice(d.as_bytes());
+                b.bytes.push(b'/');
+            }
+            b.str(
+                l.files
+                    .get(1)
+                    .and_then(Option::as_ref)
+                    .map_or("", |f| &f.name),
+            );
         }
-        let root = match l.files.get(1).cloned().flatten() {
-            Some(f) => f.name,
-            None => l.root.clone().map(|f| f.name).unwrap_or_default(),
-        };
-        b.str(&root);
         if !comp_dir.is_empty() {
             b.str(&comp_dir);
         }
@@ -689,6 +708,15 @@ impl Assembler {
         let pwd = super::line::current_dir();
         match flavor {
             Flavor::Gnu => {
+                if self.options.debug_macro
+                    && self.dwarf.line.source.on
+                    && let Some(main) = self.dwarf.line.source.main
+                {
+                    // A leading include can supply the first instruction.
+                    // Reserve file 1 (also used for file 0) for the main file.
+                    let path = self.sm.file(main).name.to_string_lossy();
+                    self.dwarf.line.gnu.allocate_generated(&path, &pwd);
+                }
                 let mut seqs = std::mem::take(&mut self.dwarf.line.sequences);
                 for (_, rows) in &mut seqs {
                     for row in rows.iter_mut() {

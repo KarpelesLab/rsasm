@@ -489,3 +489,82 @@ fn dwarf_name_index_groups_repeated_label_names() {
     assert_eq!(names[pool + 10], 0);
     assert_eq!(relocs_in(&asm, ".debug_names").len(), 2);
 }
+
+#[cfg(feature = "x86")]
+#[test]
+fn dwarf_macros_follow_definition_and_purge_order() {
+    for wide in [false, true] {
+        let mut asm = Assembler::new(
+            rsasm::arch::lookup("x86-64").unwrap(),
+            Options::new().with_debug_macro(true).with_dwarf64(wide),
+        );
+        asm.assemble_str(
+            "main.s",
+            ".macro Foo x\n.byte \\x\n.endm\nFoo 3\n.purgem foo\nnop\n",
+        );
+        asm.assemble_str("other.s", ".macro Foo\nnop\n.endm\nFoo\n");
+        assert!(asm.finish());
+        let data = section(&asm, ".debug_macro");
+        let start = if wide { 11 } else { 7 };
+        let flags = if wide { 3 } else { 2 };
+        assert_eq!(&data[..3], &[5, 0, flags]);
+        assert_eq!(
+            &data[start..],
+            b"\x03\0\0\x01\x01Foo(x) .byte \\x\0\x02\x05Foo\0\x03\0\x02\x01\x01Foo nop\0\x04\x04\0"
+        );
+        assert_eq!(
+            relocs_in(&asm, ".debug_macro"),
+            [(3, if wide { 1 } else { 10 })]
+        );
+        assert!(
+            section(&asm, ".debug_abbrev")
+                .windows(2)
+                .any(|w| w == [0x79, 0x17])
+        );
+    }
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
+fn dwarf_macro_includes_get_file_numbers_without_instructions() {
+    let dir = std::env::temp_dir().join(format!("rsasm-dwarf-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("decls.inc"), ".macro Double\nnop\nnop\n.endm\n").unwrap();
+    let opts = Options::new()
+        .with_debug_macro(true)
+        .with_include_path(dir.clone());
+    let mut asm = Assembler::new(rsasm::arch::lookup("aarch64").unwrap(), opts);
+    asm.assemble_str("main.s", ".include \"decls.inc\"\nDouble\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(asm.finish());
+    let data = section(&asm, ".debug_macro");
+    assert_eq!(
+        &data[7..],
+        b"\x03\0\0\x03\x01\x01\x01\x01Double nop\nnop\0\x04\x04\0"
+    );
+    let line = section(&asm, ".debug_line_str");
+    assert!(line.windows(10).any(|w| w == b"decls.inc\0"));
+    let info = section(&asm, ".debug_info");
+    assert!(info.windows(7).any(|w| w == b"main.s\0"));
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn dwarf5_indexes_and_macros_require_version_5() {
+    for opts in [
+        Options::new().with_debug_macro(true),
+        Options::new().with_debug_names(true),
+    ] {
+        let mut asm = Assembler::new(
+            rsasm::arch::lookup("x86-64").unwrap(),
+            opts.with_dwarf_version(4),
+        );
+        asm.assemble_str("test.s", "nop\n");
+        assert!(!asm.finish());
+        assert!(
+            asm.diags
+                .render(&asm.sm, false)
+                .contains("require DWARF version 5")
+        );
+    }
+}

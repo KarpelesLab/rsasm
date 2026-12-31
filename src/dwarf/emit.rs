@@ -190,9 +190,11 @@ impl Assembler {
                 return false;
             }
         }
-        if self.options.debug_names && self.dwarf_line_version() < 5 {
-            self.diags
-                .error(Span::DUMMY, "a DWARF name index requires DWARF version 5");
+        if (self.options.debug_names || self.options.debug_macro) && self.dwarf_line_version() < 5 {
+            self.diags.error(
+                Span::DUMMY,
+                "name indexes and macro information require DWARF version 5",
+            );
             return false;
         }
         if let Some(v) = self.options.dwarf_version
@@ -246,11 +248,16 @@ impl Assembler {
                     let span = self.dwarf.line.current.span;
                     self.diags.error(span, "duplicate .debug_line sections");
                 } else if (rows || has_info) && !(has_info && has_line) {
+                    let macros = if has_info {
+                        None
+                    } else {
+                        self.emit_debug_macro()
+                    };
                     if !has_line {
                         self.emit_debug_line();
                     }
                     if !has_info {
-                        self.gnu_unit(version);
+                        self.gnu_unit(version, macros);
                     }
                     added = true;
                 }

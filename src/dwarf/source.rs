@@ -126,7 +126,7 @@ impl Assembler {
 
     /// The source file and line a statement at `span` is reported on, as
     /// the reference being followed reports it.
-    fn source_line(&self, span: Span, flavor: Flavor) -> Option<(String, u32)> {
+    pub(super) fn source_line(&self, span: Span, flavor: Flavor) -> Option<(String, u32)> {
         let mut file = self.sm.lookup(span.lo)?;
         let mut line = file.line_col(span.lo).line;
         while let Some(exp) = self.dwarf.line.source.expansions.get(&file.id) {
