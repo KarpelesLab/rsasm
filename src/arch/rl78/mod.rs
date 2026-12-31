@@ -142,6 +142,23 @@ impl Architecture for Rl78 {
         reloc::data(size, pcrel)
     }
 
+    fn implicit_reloc(
+        &self,
+        field: &crate::section::FixupKind,
+        selector: Option<crate::expr::UnOp>,
+    ) -> Option<u32> {
+        reloc::selector(field, selector?)
+    }
+
+    fn stack_relocs(
+        &self,
+        field: &crate::section::FixupKind,
+        selector: Option<crate::expr::UnOp>,
+        difference: bool,
+    ) -> Option<crate::arch::StackRelocs> {
+        reloc::stack(field, selector, difference)
+    }
+
     fn comments(&self) -> CommentSyntax {
         CommentSyntax {
             anywhere: &[";"],

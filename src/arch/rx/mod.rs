@@ -34,10 +34,6 @@
 //!   [`Relaxation::Shrinking`](crate::arch::Relaxation::Shrinking).)
 //! - A displacement in GNU syntax must be a constant or a difference of labels.
 //!   The `%gp()` exception is not supported.
-//! - Some GNU as relocation expressions are refused: differences of symbols not
-//!   in one section, such as `.long ext - .`, and `sub #sym`, which stores the
-//!   symbol negated. RX has no single relocation for either; even `.long ext
-//!   - .` has no 32-bit PC-relative one to stand in for the stack.
 //! - A bare number as a branch target (`bra 5`) is an address here; GNU as
 //!   sizes the branch as if the number were the displacement.
 //! - Code goes in whatever section is current, `.text` by default, where GNU
@@ -179,6 +175,15 @@ impl Architecture for Rx {
 
     fn data_reloc(&self, size: u8, pcrel: bool) -> Option<u32> {
         reloc::data(size, pcrel)
+    }
+
+    fn stack_relocs(
+        &self,
+        kind: &crate::section::FixupKind,
+        _selector: Option<crate::expr::UnOp>,
+        difference: bool,
+    ) -> Option<crate::arch::StackRelocs> {
+        reloc::stack(kind, difference)
     }
 
     fn nop_fill(&self, _state: &ArchState, len: u64) -> Vec<u8> {

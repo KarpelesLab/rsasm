@@ -2557,9 +2557,8 @@ impl Assembler {
         out
     }
 
-    /// The relocations that leave a fixup to the linker: one, or on a target
-    /// that writes a difference as a pair, two. Empty after reporting why
-    /// there can be none.
+    /// The relocations that leave a fixup to the linker, including pairs
+    /// and stack expressions. Empty after reporting why there can be none.
     fn build_relocation(
         &mut self,
         e: ExprRef,
@@ -2574,7 +2573,7 @@ impl Assembler {
         // it only if the backend can encode it in a relocation. The same
         // hook supplies numbers for instruction fields shared with flat
         // encoders, once we know they really need a relocation.
-        let (e, inferred) =
+        let (e, inferred, selector) =
             if self.options.format == crate::output::Format::Elf && self.options.relocatable {
                 let (inner, selector) = match self.exprs.get(e).kind {
                     ExprKind::Unary(
@@ -2590,12 +2589,12 @@ impl Assembler {
                 if (kind.reloc == 0 || selector.is_some())
                     && let Some(r) = self.frag_arch(si, fi).0.implicit_reloc(kind, selector)
                 {
-                    (inner, Some(r))
+                    (inner, Some(r), selector)
                 } else {
-                    (e, None)
+                    (e, None, None)
                 }
             } else {
-                (e, None)
+                (e, None, None)
             };
         // A modifier can imply a symbol of its own, which GNU as creates as it
         // reads the modifier, before the target's.
@@ -2676,12 +2675,29 @@ impl Assembler {
             kind.reloc = reloc;
         }
         let mut v = v;
-        // The subtrahend's half of a relocation pair, for a target that
-        // relocates a difference that way.
+        // A stack expression and a relocation pair name the same
+        // two operands. For a stack both use the push-symbol operation.
+        let stack = if self.options.format == crate::output::Format::Elf
+            && self.options.relocatable
+            && !kind.pcrel
+            && v.plus.is_some()
+        {
+            self.frag_arch(si, fi)
+                .0
+                .stack_relocs(&kind, selector, v.minus.is_some())
+        } else {
+            None
+        };
+        if let Some(program) = &stack {
+            kind.reloc = program.symbol;
+        }
         let mut subtrahend = None;
         if let (Some(_), Some(minus), false, true) =
             (v.plus, v.minus, kind.pcrel, self.options.relocatable)
-            && let Some((add, sub)) = self.frag_arch(si, fi).0.difference_relocs(&kind)
+            && let Some((add, sub)) = stack
+                .as_ref()
+                .map(|p| (p.symbol, p.symbol))
+                .or_else(|| self.frag_arch(si, fi).0.difference_relocs(&kind))
         {
             // Both halves name their label rather than its section and an
             // offset: a linker that deletes bytes moves the labels after them
@@ -2938,6 +2954,21 @@ impl Assembler {
                 relocs.insert(0, sub)
             }
             sub => relocs.extend(sub),
+        }
+        if let Some(program) = stack {
+            relocs.extend(
+                program
+                    .operations
+                    .into_iter()
+                    .map(|(kind, addend)| Relocation {
+                        section,
+                        offset: at,
+                        symbol: None,
+                        addend,
+                        kind,
+                        desc: RelocDesc::of(&FixupKind::data(0)),
+                    }),
+            );
         }
         relocs
     }

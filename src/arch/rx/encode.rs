@@ -48,7 +48,7 @@ use super::operand::Operand;
 use super::reg::Size;
 use super::reloc;
 use crate::arch::AsmCtx;
-use crate::expr::{BinOp, ExprKind, ExprRef, SymbolEnv, UnOp};
+use crate::expr::{BinOp, ExprKind, ExprRef, UnOp};
 use crate::intern::Name;
 use crate::section::{Fixup, FixupKind, SectionId, Variant};
 use crate::source::Span;
@@ -214,22 +214,16 @@ pub fn disp(
             // then shift by one or two before checking the field.
             let kind = match size {
                 Size::B => kind.with_reloc(if n == 1 { reloc::DIR8U } else { reloc::DIR16U }),
-                Size::W => kind
-                    .scatter(|_, v| (v as u64) >> 1)
-                    .with_reloc(reloc::SYM)
-                    .marked_by(if n == 1 {
-                        reloc::ABS8UW
-                    } else {
-                        reloc::ABS16UW
-                    }),
-                Size::L => kind
-                    .scatter(|_, v| (v as u64) >> 2)
-                    .with_reloc(reloc::SYM)
-                    .marked_by(if n == 1 {
-                        reloc::ABS8UL
-                    } else {
-                        reloc::ABS16UL
-                    }),
+                Size::W => kind.scatter(|_, v| (v as u64) >> 1).with_reloc(if n == 1 {
+                    reloc::ABS8UW
+                } else {
+                    reloc::ABS16UW
+                }),
+                Size::L => kind.scatter(|_, v| (v as u64) >> 2).with_reloc(if n == 1 {
+                    reloc::ABS8UL
+                } else {
+                    reloc::ABS16UL
+                }),
             };
             enc.field(n.into(), pos, 2).fixup(e, kind, span);
             return Some(());
@@ -611,7 +605,9 @@ fn fixed_symbolic(
                 let kind = FixupKind::data(n);
                 if rung.negate {
                     let half = 1_i64 << (width - 1);
-                    kind.with_limits(1 - half, half).scatter(negate4)
+                    kind.with_limits(1 - half, half)
+                        .scatter(negate4)
+                        .with_reloc(reloc::OPNEG)
                 } else if u32::from(width) < bits {
                     kind.signed()
                         .with_reloc(if n == 2 { reloc::DIR16S } else { imm_reloc(n) })
@@ -737,29 +733,16 @@ fn symbolic(
     let mut out = Vec::new();
     match last.place {
         Place::Imm { li, .. } if last.negate => {
-            // The stored value is `-e`: always 32 bits in GNU as, which does
-            // not relax it. What resolves in the file, a difference or a
-            // symbol set to a constant later, is negated when written; a
-            // label or an external symbol would need GNU as's stack-machine
-            // relocation (`R_RX_SYM`, `R_RX_OPneg`, `R_RX_ABS32`), which one
-            // fixup cannot express. That is refused here where it is already
-            // certain, and by layout otherwise.
-            let relocated = SymbolEnv::new(cx.exprs, cx.symbols)
-                .value(e)
-                .is_some_and(|v| {
-                    v.plus.is_some_and(|p| cx.symbols.get(p).is_defined()) && v.minus.is_none()
-                });
-            if relocated {
-                cx.error(
-                    span,
-                    "a symbolic immediate here would be stored negated, which needs a \
-                     relocation expression rsasm cannot emit",
-                );
-                return None;
-            }
+            // GNU as always writes a negated symbol as 32 bits.
+            // Local differences resolve here. External symbols use
+            // R_RX_SYM, R_RX_OPneg and R_RX_ABS32 at link time.
             let mut enc = last.enc;
             enc.field(0, li, 2);
-            enc.fixup(e, gnu_field(4).scatter(negate4), span);
+            enc.fixup(
+                e,
+                gnu_field(4).scatter(negate4).with_reloc(reloc::OPNEG),
+                span,
+            );
             out.push(enc.variant());
         }
         Place::Imm { li, .. } => {

@@ -1104,6 +1104,13 @@ impl<'a> ExprParser<'a> {
             let inner = self.parse_prefix(cur)?;
             let inner = self.parse_postfix(cur, inner);
             let span = tok.span.to(self.arena.span(inner));
+            // CC-RL writes the third byte of a far pointer as LOW(HIGHW(x)).
+            // Fold the nested selectors to the corresponding single field,
+            // which also retains a relocatable x for the ELF backend.
+            let (op, inner) = match (self.dialect, op, &self.arena.get(inner).kind) {
+                (Dialect::CcRl, UnOp::Low, ExprKind::Unary(UnOp::HighW, x)) => (UnOp::Bank, *x),
+                _ => (op, inner),
+            };
             return Some(self.arena.alloc(ExprKind::Unary(op, inner), span));
         }
 

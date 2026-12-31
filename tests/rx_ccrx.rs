@@ -736,3 +736,70 @@ fn string_functions_check_syntax_and_ranges() {
     fails(" .BYTE .SUBSTR{'abc',1,-1}\n", "invalid substring length");
     fails(" .BYTE .SUBSTR{'abc',1,missing}\n", "absolute");
 }
+
+#[test]
+fn linker_differences_and_negation_preserve_operand_order() {
+    // With _pid=0x124 and __PID_TOP=0x100, rx-elf-ld gives a
+    // displacement of 36, immediates 36, -292, -292, then a word of 40.
+    let src = "
+ .GLB _pid,__PID_TOP
+ MOV.L _pid-__PID_TOP:16[R13],R5
+ ADD #(_pid-__PID_TOP),R13,R6
+ SUB #_pid:16,R2
+ SUB #_pid,R3
+ .LWORD _pid-__PID_TOP+4
+";
+    let asm = asm(src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let fields: Vec<_> = asm
+        .relocs
+        .iter()
+        .map(|r| (r.offset, r.kind, r.addend))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            (2, 0x80, 0),
+            (2, 0x80, 0),
+            (2, 0x83, 0),
+            (2, 0x4c, 0),
+            (6, 0x80, 0),
+            (6, 0x80, 0),
+            (6, 0x83, 0),
+            (6, 0x41, 0),
+            (12, 0x80, 0),
+            (12, 0x81, 0),
+            (12, 0x45, 0),
+            (16, 0x80, 0),
+            (16, 0x81, 0),
+            (16, 0x41, 0),
+            (20, 0x80, 4),
+            (20, 0x80, 0),
+            (20, 0x83, 0),
+            (20, 0x41, 0)
+        ]
+    );
+    let names: Vec<_> = asm
+        .relocs
+        .iter()
+        .filter_map(|r| r.symbol)
+        .map(|id| asm.interner.get(asm.symbols.get(id).name))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "_pid",
+            "__PID_TOP",
+            "_pid",
+            "__PID_TOP",
+            "_pid",
+            "_pid",
+            "_pid",
+            "__PID_TOP"
+        ]
+    );
+}

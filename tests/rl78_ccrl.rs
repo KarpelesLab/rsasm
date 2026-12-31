@@ -372,12 +372,69 @@ fn what_elf_cannot_carry_is_refused_with_a_reason() {
 }
 
 #[test]
-fn separators_of_a_label_have_no_relocation_here() {
-    // GNU as's `%lo16`-style relocations are not implemented for RL78.
-    fails(
-        " .EXTERN EXT\n MOVW AX, #LOWW(EXT)\n",
-        "operand of `LOWW` must be an absolute value",
+fn selectors_apply_to_the_linked_address() {
+    // Link with EXT=0xa12ff and OTHER=0xa0000. rl78-elf-ld (2.47)
+    // yields 30 ff 12 32 0a 00 51 ff 51 13 8f ff 12 0a 06 13 00 00 12.
+    let src = "
+ .EXTERN EXT
+ .EXTERN OTHER
+ MOVW AX,#LOWW(EXT)
+ MOVW BC,#HIGHW(EXT)
+ MOV A,#LOW(EXT)
+ MOV A,#HIGH(EXT+1)
+ MOV A,!LOWW(EXT)
+ .DB LOW(HIGHW(EXT))
+ .DB4 EXT-OTHER+7
+ .DB HIGH(EXT-OTHER)
+";
+    let asm = assemble_dialect("rl78", CcRl, src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
     );
+    let at = |offset| {
+        asm.relocs
+            .iter()
+            .filter(|r| r.offset == offset)
+            .map(|r| (r.kind, r.addend))
+            .collect::<Vec<_>>()
+    };
+    // SYM pushes a label or a constant. OPshra, OPand and OPsub
+    // operate on the most recently pushed terms before ABS8/ABS16.
+    let lo16 = [(0x80, 0), (0x80, 65535), (0x90, 0), (0x43, 0)];
+    let high = |shift, mask, write, addend| {
+        [
+            (0x80, addend),
+            (0x80, shift),
+            (0x87, 0),
+            (0x80, mask),
+            (0x90, 0),
+            (write, 0),
+        ]
+    };
+    assert_eq!(at(1), lo16);
+    assert_eq!(at(4), high(16, 65535, 0x43, 0));
+    assert_eq!(at(7), [(0x80, 0), (0x80, 255), (0x90, 0), (0x46, 0)]);
+    assert_eq!(at(9), high(8, 255, 0x46, 1));
+    assert_eq!(at(11), lo16);
+    assert_eq!(at(13), high(16, 255, 0x46, 0));
+    assert_eq!(at(14), [(0x80, 7), (0x80, 0), (0x83, 0), (0x41, 0)]);
+    assert_eq!(
+        at(18),
+        [
+            (0x80, 0),
+            (0x80, 0),
+            (0x83, 0),
+            (0x80, 8),
+            (0x87, 0),
+            (0x80, 255),
+            (0x90, 0),
+            (0x46, 0),
+        ]
+    );
+    assert_eq!(ccrl(" .DB LOW(HIGHW(0xA12FF))\n").unwrap(), "0a");
+    fails(" .DB LOWW(EXT)\n", "must be an absolute value");
 }
 
 #[test]

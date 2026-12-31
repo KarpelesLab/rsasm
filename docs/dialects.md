@@ -204,6 +204,12 @@ and the *CC-RH Compiler User's Manual* (R20UT3516EJ0113):
   suffixes (`setfgt`, `cmovz`, `cmpfeq.s`), `jr22`/`ld23.w`-style width
   spellings, `push`/`pushm`, and byte-sized `prepare`/`dispose` frames
 
+In CC-RL, `LOW`, `HIGH`, `LOWW` and `HIGHW` work on addresses supplied by
+the linker as well as on constants. For a three-byte far pointer, write
+`.DB2 LOWW(label)` followed by `.DB LOW(HIGHW(label))`. Place addends
+inside the operator, as in `MOV A,#HIGH(label+1)`. RX and RL78 ELF also
+support label differences across sections, including jump-table entries.
+
 CC-RX has a directive set of its own, covered from the *CC-RX Compiler User's
 Manual* (R20UT3248EJ0115): `B`/`O`/`H` number suffixes, names with `$` and
 `.`, `$` as the location symbol, its operator precedence, `.SECTION` with

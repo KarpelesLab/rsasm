@@ -7,6 +7,7 @@
 //! as often unsigned, and a short direct address gets the Red Hat
 //! `RH_SADDR` rather than a plain 8-bit relocation.
 
+use crate::expr::UnOp;
 use crate::section::FixupKind;
 
 /// `.long sym`.
@@ -90,8 +91,7 @@ pub fn rel16() -> FixupKind {
 /// The relocation for a data directive of `size` bytes.
 ///
 /// PC-relative data has none: the reference expresses `.short sym - .` as a
-/// stack of `R_RL78_SYM`/`R_RL78_OPsub`/`R_RL78_ABS16` operations, which the
-/// core's one-relocation-per-fixup model cannot produce.
+/// stack of `R_RL78_SYM`/`R_RL78_OPsub`/`R_RL78_ABS16` operations instead.
 pub fn data(size: u8, pcrel: bool) -> Option<u32> {
     if pcrel {
         return None;
@@ -103,4 +103,75 @@ pub fn data(size: u8, pcrel: bool) -> Option<u32> {
         4 => Some(R_RL78_DIR32),
         _ => None,
     }
+}
+
+const SYM: u32 = 0x80;
+const OPSUB: u32 = 0x83;
+const OPSHRA: u32 = 0x87;
+const OPAND: u32 = 0x90;
+
+/// A CC-RL byte or word selector needs a stack expression. Do not
+/// strip it on a PC-relative or short-address operand.
+pub fn selector(field: &FixupKind, op: UnOp) -> Option<u32> {
+    let width = match op {
+        UnOp::Low | UnOp::High | UnOp::Bank => 1,
+        UnOp::LowW | UnOp::HighW => 2,
+        _ => return None,
+    };
+    (field.size >= width
+        && !field.pcrel
+        && matches!(
+            field.reloc,
+            R_RL78_DIR32 | R_RL78_DIR24S | R_RL78_DIR16S | R_RL78_DIR8S
+        ))
+    .then_some(SYM)
+}
+
+/// R_RL78_SYM pushes a symbol plus addend. Against symbol zero the
+/// addend itself is the shift count or mask. Take the difference before
+/// extracting bits, so a carry into the selected byte is preserved.
+pub fn stack(
+    field: &FixupKind,
+    selector: Option<UnOp>,
+    difference: bool,
+) -> Option<crate::arch::StackRelocs> {
+    if selector.is_none()
+        && !(difference
+            && matches!(
+                field.reloc,
+                R_RL78_DIR32 | R_RL78_DIR24S | R_RL78_DIR16S | R_RL78_DIR8S
+            ))
+    {
+        return None;
+    }
+    let write = match field.size {
+        1 => 0x46, // ABS8
+        2 => 0x43, // ABS16
+        3 => 0x42, // ABS24S
+        4 => 0x41, // ABS32
+        _ => return None,
+    };
+    let mut operations = Vec::new();
+    if difference {
+        operations.push((OPSUB, 0));
+    }
+    if let Some(op) = selector {
+        let (shift, mask) = match op {
+            UnOp::Low => (0, 0xff),
+            UnOp::High => (8, 0xff),
+            UnOp::Bank => (16, 0xff),
+            UnOp::LowW => (0, 0xffff),
+            UnOp::HighW => (16, 0xffff),
+            _ => return None,
+        };
+        if shift != 0 {
+            operations.extend([(SYM, shift), (OPSHRA, 0)]);
+        }
+        operations.extend([(SYM, mask), (OPAND, 0)]);
+    }
+    operations.push((write, 0));
+    Some(crate::arch::StackRelocs {
+        symbol: SYM,
+        operations,
+    })
 }

@@ -11,8 +11,7 @@ and the relevant format guide before using compiler-generated input.
 - A deferred NASM `times` count requires a fixed pattern. Immediates
   inside that pattern keep their full width when their value is still unknown.
 - in CC-RL and CC-RH source: bit symbols, `$label`/`%label` gp- and
-  ep-relative references, `STARTOF`/`SIZEOF`, and CC-RL's `HIGH`/`LOWW` of a
-  relocatable label (all refused with the reason)
+  ep-relative references, and `STARTOF`/`SIZEOF`
 - in CC-RX source: `.RVECTOR`, `SIZEOF`/`TOPOF`, and `__PID_REG`
 
 ## ISA extensions and debugging

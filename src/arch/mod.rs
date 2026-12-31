@@ -195,6 +195,19 @@ impl CpuOption {
     }
 }
 
+/// An ELF expression evaluated by the linker on a stack. The core
+/// pushes the reference's symbol plus addend followed by the optional
+/// subtrahend, then emits the operations at the same offset.
+#[derive(Debug)]
+#[doc(hidden)]
+pub struct StackRelocs {
+    /// Relocation that pushes a symbol plus addend.
+    pub symbol: u32,
+    /// Ordered (type, addend) pairs against symbol zero, including the
+    /// subtraction for a difference and the final field write.
+    pub operations: Vec<(u32, i64)>,
+}
+
 /// Initial target settings that source directives can change locally.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 #[non_exhaustive]
@@ -1274,6 +1287,19 @@ pub trait Architecture {
         _field: &crate::section::FixupKind,
         _selector: Option<crate::expr::UnOp>,
     ) -> Option<u32> {
+        None
+    }
+
+    /// A stack of ELF relocations for a reference a single relocation
+    /// cannot express. The selector, when present, has been recognised
+    /// by [`Architecture::implicit_reloc`].
+    #[doc(hidden)]
+    fn stack_relocs(
+        &self,
+        _field: &crate::section::FixupKind,
+        _selector: Option<crate::expr::UnOp>,
+        _difference: bool,
+    ) -> Option<StackRelocs> {
         None
     }
 
