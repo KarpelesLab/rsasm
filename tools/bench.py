@@ -28,6 +28,9 @@ def cases(n):
         for i in range(max(1, n // 4))
     )
     yield "arm", "-a arm -f bin", "mov r0,#42\nadd r1,r0,r2\nstr r1,[r3,#8]\n" * n
+    yield "aarch64", "-a aarch64 -f bin", "mov x0,#42\nadd x1,x0,x2\nstr x1,[x3,#8]\n" * n
+    yield "sve", "-a aarch64 -f bin", "ptrue p0.s\nld1w {z0.s},p0/z,[x0]\nfmla z1.s,p0/m,z0.s,z2.s\n" * n
+    yield "riscv", "-a riscv64 -f bin", "li a0,42\nadd a1,a0,a2\nsd a1,8(a3)\n" * n
     yield "powerpc", "-a powerpc -f bin", "li 3,12\naddi 4,3,1\nstw 4,8(1)\n" * n
     yield "m68k", "-a 68020 -f bin", " move.l (a0)+,d1\n add.l d1,d2\n move.w d0,8(a2,d3.w)\n" * n
     yield "m68k-bcc", "-a 68020 -f bin", "".join(
