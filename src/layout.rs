@@ -118,6 +118,8 @@ impl Assembler {
         if !self.assign_addresses() {
             return false;
         }
+        #[cfg(feature = "aarch64")]
+        self.check_movprfx();
         self.report_misaligned_data();
         self.report_uncontained_marks();
         if self.options.relocatable && self.options.format == crate::output::Format::Elf {

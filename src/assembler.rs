@@ -614,6 +614,9 @@ pub struct Assembler {
     ///
     /// [`Request::ImplicitIt`]: crate::arch::Request::ImplicitIt
     pub(crate) implicit_it_at: Option<(SectionId, u32)>,
+    /// Fragments with AArch64 MOVPRFX instructions to validate after layout.
+    #[cfg(feature = "aarch64")]
+    pub(crate) movprfx: Vec<(SectionId, u32)>,
     // A switch of backend starts a fresh instruction stream too.
     suspended: HashMap<(u32, SectionId), SectionState>,
     /// The mapping symbols of the finished object; see the crate's `mapping`
@@ -722,6 +725,8 @@ impl Assembler {
             literal_pools: HashMap::new(),
             literal_pool_align: HashMap::new(),
             implicit_it_at: None,
+            #[cfg(feature = "aarch64")]
+            movprfx: Vec::new(),
             suspended: HashMap::new(),
             mapping_symbols: Vec::new(),
             nasm: crate::nasm::State::default(),

@@ -253,6 +253,16 @@ impl Assembler {
                 // The statement's own bytes are already in the section's last
                 // fragment: the requests run after it is pushed, and only
                 // `AlignCode` is carried out in front of it.
+                #[cfg(feature = "aarch64")]
+                Request::CheckMovprfx => {
+                    // An .inst in a NOBITS section has already been
+                    // diagnosed and emitted no fragment.
+                    if self.section(self.cur).kind != crate::section::SectionKind::Nobits
+                        && let Some(frag) = self.cur_section().next_frag_index().checked_sub(1)
+                    {
+                        self.movprfx.push((self.cur, frag));
+                    }
+                }
                 Request::ImplicitIt => {
                     let frag = self.cur_section().next_frag_index().saturating_sub(1);
                     self.implicit_it_at = Some((self.cur, frag));

@@ -2778,3 +2778,78 @@ fn streaming_vector_arithmetic() {
         ),
     ]);
 }
+
+#[test]
+fn movprfx_checks_the_next_word_after_layout() {
+    fn diagnostics(src: &str) -> String {
+        let asm = assemble_for(ARCH, src);
+        let log = asm.diags.render(&asm.sm, false);
+        assert!(!asm.diags.has_errors(), "{src}\n{log}");
+        log
+    }
+    for src in [
+        "movprfx z0,z1\nadd z0.s,p7/m,z0.s,z1.s",
+        "movprfx z3.s,p2/z,z5.s\n.data\n.byte 0\n.text\nlabel: .p2align 2\nadd z3.s,p2/m,z3.s,z1.s",
+        "movprfx z1.d,p1/m,z3.d\ncpy z1.d,p1/m,x1",
+        "movprfx z7.s,p2/z,z0.s\nfcvt z7.h,p2/m,z3.s",
+        "movprfx z5.d,p2/m,z0.d\nfcvtx z5.s,p2/m,z1.d",
+        "movprfx z0.h,p1/z,z2.h\nasr z0.h,p1/m,z0.h,z2.d",
+        "movprfx z6.b,p2/z,z7.b\nlsl z6.b,p2/m,z6.b,#3",
+        "movprfx z8.h,p3/z,z1.h\nbfadd z8.h,p3/m,z8.h,z3.h",
+        "movprfx z8,z0\nfmla z8.h,z1.h,z0.h[1]",
+        "movprfx z1,z0\nsplice z1.s,p3,z1.s,z2.s",
+        ".inst 0x049028a3,0x04800823,0x0420bc83\nadd z3.d,z3.d,#10",
+    ] {
+        let log = diagnostics(src);
+        assert!(log.is_empty(), "{src}\n{log}");
+    }
+    // DDI 0602 defines these pairs as UNPREDICTABLE. Diagnose them
+    // without changing the instruction stream or refusing the object.
+    for (src, reason) in [
+        ("movprfx z0,z1\nnop", "compatible"),
+        ("movprfx z0,z1\nadd z0.s,z0.s,z2.s", "compatible"),
+        (
+            "movprfx z2,z0\nadd z1.h,p0/m,z1.h,z3.h",
+            "destination vector",
+        ),
+        ("movprfx z1,z2\nadd z1.s,p1/m,z1.s,z1.s", "overlaps"),
+        ("movprfx z1,z2\ncpy z1.d,p1/m,d1", "overlaps"),
+        ("movprfx z1,z2\nfmla z1.h,z0.h,z1.h[7]", "overlaps"),
+        ("movprfx z1,z2\nfmla z1.s,p3/m,z1.s,z0.s", "overlaps"),
+        ("movprfx z1.d,p1/m,z3.d\ncpy z1.d,p9/m,#12", "predicate"),
+        ("movprfx z1.d,p1/m,z3.d\ncpy z1.d,p1/z,#12", "compatible"),
+        (
+            "movprfx z1.s,p0/z,z3.s\nclasta z1.s,p0,z1.s,z2.s",
+            "unpredicated",
+        ),
+        (
+            "movprfx z1.s,p0/z,z3.s\nsplice z1.s,p0,z1.s,z2.s",
+            "unpredicated",
+        ),
+        (
+            "movprfx z8.s,p1/z,z3.s\nadd z8.s,p2/m,z8.s,z0.s",
+            "predicate",
+        ),
+        (
+            "movprfx z8.s,p1/z,z3.s\nfcvt z8.s,p1/m,z0.d",
+            "element size",
+        ),
+        (
+            "movprfx z6.h,p2/z,z7.h\nlsl z6.b,p2/m,z6.b,#3",
+            "element size",
+        ),
+        (
+            "movprfx z0,z1\n.p2align 3\nadd z0.s,p0/m,z0.s,z3.s",
+            "missing",
+        ),
+        (".inst 0x049028a3,0xd503201f", "compatible"),
+        ("movprfx z2,z1\n.data\n.long 0", "missing"),
+    ] {
+        let log = diagnostics(src);
+        assert!(
+            log.contains("unpredictable `movprfx`") && log.contains(reason),
+            "{src}\n{log}"
+        );
+    }
+    rejects(".bss\n.inst 0x0420bc83", &["cannot emit data"]);
+}

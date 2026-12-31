@@ -270,6 +270,10 @@ pub(crate) fn written_modifier(arch: &dyn Architecture, name: &str) -> String {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Request {
+    /// Validate an AArch64 prefix against the instruction at PC+4 once
+    /// alignment and layout are known.
+    #[cfg(feature = "aarch64")]
+    CheckMovprfx,
     /// Pads to a multiple of `align` bytes with zeros, even in code: GNU as's
     /// `frag_align (n, 0, 0)`, which ARM's `.arm` and literal pools use.
     AlignZero(u64),

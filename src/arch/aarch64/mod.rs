@@ -31,6 +31,8 @@ pub(crate) mod cpu;
 pub mod cpu_data;
 pub mod encode;
 pub mod insn;
+mod movprfx;
+mod movprfx_data;
 pub mod operand;
 pub mod reg;
 pub mod reloc;
@@ -424,6 +426,11 @@ impl Architecture for AArch64 {
         let mark = match name {
             ".inst" => {
                 cx.arm_inst_words(cur);
+                if let Some(crate::arch::Request::Emit { bytes, code: true }) = cx.requests.last()
+                    && movprfx::contains_prefix(&bytes.bytes)
+                {
+                    cx.requests.push(crate::arch::Request::CheckMovprfx);
+                }
                 return true;
             }
             ".ltorg" | ".pool" => {
@@ -509,7 +516,11 @@ impl Architecture for AArch64 {
             && (!insn::handwritten(&mnemonic)
                 || table::has_simd_operand(cx, req.operands, !insn::loads(&mnemonic)))
         {
-            return table::assemble(cx, &mnemonic, req.mnemonic_span, req.operands);
+            let encoded = table::assemble(cx, &mnemonic, req.mnemonic_span, req.operands)?;
+            if mnemonic == "movprfx" {
+                cx.requests.push(crate::arch::Request::CheckMovprfx);
+            }
+            return Some(encoded);
         }
         if !insn::handwritten(&mnemonic) {
             cx.error(

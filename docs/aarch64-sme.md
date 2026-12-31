@@ -181,3 +181,25 @@ MOP4 operands use even register numbers for both single registers
 and pairs. The first operand group uses Z0–Z15 and the second Z16–Z31.
 TMOP takes an aligned pair, one vector and a control segment. Choose
 a control register from Z20–Z23 or Z28–Z31 with an index from 0 to 3.
+
+## MOVPRFX
+
+```asm
+.arch armv8-a+sve
+movprfx z0, z1
+add z0.d, p0/m, z0.d, z2.d
+movprfx z3.s, p1/z, z4.s
+fcvt z3.h, p1/m, z5.s
+```
+
+The instruction at PC+4 must support the prefix and write the same Z
+register. No other source can overlap that register, including a scalar
+SIMD register with the same number. A predicated prefix also needs the
+same governing predicate and effective element size. The conversion
+above uses a word prefix because the input is wider than the result.
+
+Arm defines other pairings as unpredictable. rsasm issues a warning
+and preserves the requested bytes. This check runs after layout, so
+switching sections and back is fine, while padding between the two
+instructions breaks the pair. It checks prefixes written with `.inst`
+as well as `movprfx`. A prefix at the end of a section also warns.

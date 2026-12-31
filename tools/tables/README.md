@@ -69,6 +69,9 @@ and checked against it.
   form of its own table, matching the form to the opcode row that encodes
   it, and `aarch64-sys.py` for the set of each system-instruction operand
   name.
+- `aarch64-movprfx.py` builds the mask table for SVE instructions
+  compatible with a [MOVPRFX prefix](../../docs/aarch64-sme.md#movprfx).
+  Use `table` to rebuild it and `check` to verify it.
 - `aarch64-sme.py` extracts 850 arithmetic forms from the binutils
   AArch64 opcode data. The field layouts and operand restrictions follow
   [Arm DDI 0602](https://developer.arm.com/documentation/ddi0602/latest/).

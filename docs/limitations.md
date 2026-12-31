@@ -24,9 +24,6 @@ and the relevant format guide before using compiler-generated input.
   use `.i16` or `.i32` on `vshrnb` and `vshrnt`. On unsigned suffixes rsasm
   and LLVM encode a plain narrowing shift, while GNU as 2.47 can emit a
   rounding shift.
-- AArch64 `movprfx` is assembled but its sequence is not checked, where llvm-mc
-  refuses an instruction that does not use the prefixed register and GNU as
-  warns
 - MSP430: the interrupt-state `NOP` warnings and insertion and the silicon
   errata options
 

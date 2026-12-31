@@ -354,6 +354,7 @@ jobs:
         run: |
           python3 tools/tables/m68k.py check
           python3 tools/tables/powerpc_classic.py check
+          python3 tools/tables/aarch64-movprfx.py check
           python3 tools/tables/aarch64-sme.py check
           python3 tools/tables/aarch64-sme.py upstream
           python3 tools/tables/arm-mve.py check
