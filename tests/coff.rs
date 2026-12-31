@@ -8,6 +8,8 @@
 
 #![cfg(feature = "x86")]
 
+mod common;
+
 use rsasm::arch;
 use rsasm::assembler::{Assembler, Options};
 use rsasm::lexer::Dialect;
@@ -892,13 +894,7 @@ fn codeview_case(arch: &str, name: &str) -> Vec<u8> {
         "x86-64" => include_str!("../tools/coff-diff/x86-64-codeview.txt"),
         _ => unreachable!(),
     };
-    let source = corpus
-        .split("=== ")
-        .filter_map(|s| s.split_once('\n'))
-        .find(|(title, _)| *title == name)
-        .unwrap()
-        .1;
-    coff(arch, source)
+    coff(arch, common::corpus_case(corpus, name))
 }
 
 fn codeview_stream(obj: &[u8]) -> (&[u8], &[[u8; 10]]) {

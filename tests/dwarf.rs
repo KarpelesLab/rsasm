@@ -165,16 +165,23 @@ fn cfi_is_an_error_where_the_reference_has_none() {
     assert!(e.contains("CFI is not supported for this target"), "{e}");
 }
 
+#[test]
+fn corpus_headers_accept_both_checkout_line_endings() {
+    for newline in ["\n", "\r\n"] {
+        let source = format!(".ascii \"=== text\"{newline}");
+        let corpus = format!("=== first{newline}{source}=== second{newline}nop");
+        assert_eq!(corpus_case(&corpus, "first"), source);
+        assert_eq!(corpus_case(&corpus, "second"), "nop");
+    }
+}
+
 #[cfg(feature = "x86")]
 #[test]
 fn cfi_labels_point_into_the_frame_and_encoded_values_relocate() {
-    let source = include_str!("../tools/dwarf-diff/x86-64.txt")
-        .split_once("=== labels and encoded register values\n")
-        .unwrap()
-        .1
-        .split("=== ")
-        .next()
-        .unwrap();
+    let source = corpus_case(
+        include_str!("../tools/dwarf-diff/x86-64.txt"),
+        "labels and encoded register values",
+    );
     let asm = assemble_with("x86-64", source, false);
     let eh = section(&asm, ".eh_frame");
     assert_eq!(&eh[41..49], &[0x0e, 24, 0x41, 0x16, 3, 6, 0xf1, 0x1b]);
@@ -199,13 +206,10 @@ fn cfi_labels_point_into_the_frame_and_encoded_values_relocate() {
 #[cfg(feature = "aarch64")]
 #[test]
 fn cfi_address_spaces_and_aarch64_cie_augmentations_match_llvm() {
-    let source = include_str!("../tools/dwarf-diff/aarch64.txt")
-        .split_once("=== address spaces, signed return addresses and tagged frames\n")
-        .unwrap()
-        .1
-        .split("=== ")
-        .next()
-        .unwrap();
+    let source = corpus_case(
+        include_str!("../tools/dwarf-diff/aarch64.txt"),
+        "address spaces, signed return addresses and tagged frames",
+    );
     let asm = assemble_with("aarch64", source, false);
     let eh = section(&asm, ".eh_frame");
     assert_eq!(&eh[9..13], b"zRG\0");

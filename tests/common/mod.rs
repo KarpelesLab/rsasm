@@ -9,6 +9,24 @@ use rsasm::arch;
 use rsasm::assembler::{Assembler, Options};
 use rsasm::section::SectionId;
 
+/// Read a named case from a differential test corpus. Git can check out
+/// the headers with LF or CRLF. Preserve the assembly source verbatim.
+#[track_caller]
+pub fn corpus_case<'a>(mut corpus: &'a str, name: &str) -> &'a str {
+    while let Some((line, body)) = corpus.split_once('\n') {
+        if line.trim_end_matches('\r').strip_prefix("=== ") == Some(name) {
+            let len = body
+                .split_inclusive('\n')
+                .take_while(|line| !line.starts_with("=== "))
+                .map(str::len)
+                .sum::<usize>();
+            return &body[..len];
+        }
+        corpus = body;
+    }
+    panic!("missing corpus case `{name}`");
+}
+
 /// Assembles `src` for `arch` and returns the bytes of its first section.
 pub fn text_for(arch: &str, src: &str) -> Vec<u8> {
     match try_text_for(arch, src) {
