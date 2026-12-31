@@ -126,6 +126,8 @@ impl Assembler {
         if !self.assign_addresses() {
             return false;
         }
+        #[cfg(feature = "retro")]
+        self.check_asm51_addresses();
         #[cfg(feature = "aarch64")]
         self.check_movprfx();
         self.report_misaligned_data();

@@ -43,7 +43,7 @@
 //! - **`.align` counts bytes,** as in ca65. vasm's `align` counts bits.
 //! - **On the 8051 and 8052, `.` is a bit number and `BIT` defines a name,** as in AS:
 //!   `P1.3` is one operand, and `BIT`, `DATA`, `IDATA`, `XDATA`, `CODE`,
-//!   `SFR` and `SFRB` work as `EQU` does; see `arch::retro::mcs51`.
+//!   `SFR` and `SFRB` also record the address space for operand checks.
 //! - **Only dotted names switch segments.** ca65's `.code`, `.data`,
 //!   `.rodata`, `.bss`, `.zeropage` and `.segment "NAME"` do; the bare word
 //!   `data` is vasm's byte directive in other assemblers and is not one here.

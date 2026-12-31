@@ -399,6 +399,119 @@ fn bit_symbols_are_defined_with_bit() {
 }
 
 #[test]
+fn asm51_typed_addresses_and_immediates() {
+    // AS takes the corresponding numeric EQU values for these ASM51 names.
+    check(
+        "Counter DATA 30H\nStack IDATA 60H\nBuffer XDATA 8000H\nEntry CODE 0100H\n MOV Counter,#0\n MOV SP,#Stack-1\n MOV DPTR,#Buffer\n MOVX A,@DPTR\n LJMP Entry\n",
+        "75 30 00 75 81 5f 90 80 00 e0 02 01 00",
+    );
+    check(
+        "Foo DATA 22H\nBar DATA 25H\n MOV A,Bar-Foo\n MOV A,Foo+2\n MOV A,1+Bar\n SETB Bar.1\n",
+        "e5 03 e5 24 e5 26 d2 29",
+    );
+    check(
+        "port DATA 32H\nvalue EQU port\n MOV A,value\nvalue SET 5\n MOV A,value\n",
+        "e5 32 e5 05",
+    );
+    check(
+        "Later CODE target\n LJMP Later\ntarget: ret\n",
+        "02 00 03 22",
+    );
+    check(
+        "Ram SFRB 2FH\nPort SFRB 0F8H\n SETB Ram.7\n SETB Port.7\n",
+        "d2 7f d2 ff",
+    );
+}
+
+#[test]
+fn asm51_checks_address_declarations_even_without_uses() {
+    for (kind, largest) in [
+        ("DATA", 255),
+        ("IDATA", 255),
+        ("BIT", 255),
+        ("SFR", 255),
+        ("XDATA", 65535),
+        ("CODE", 65535),
+    ] {
+        check(&format!("item {kind} {largest}\n NOP\n"), "00");
+        for n in [-1, largest + 1] {
+            refused(&format!("item {kind} {n}\n"), "out of range");
+        }
+    }
+    for address in ["1FH", "30H", "81H", "0FFH"] {
+        refused(&format!("item SFRB {address}\n"), "not bit addressable");
+    }
+    refused("item BIT P1.8\n", "bit number");
+    refused("item CODE missing\n", "undefined symbol");
+    refused("item DATA 2\nitem DATA 3\n", "already defined");
+    refused("base XDATA 20H\nitem DATA base\n", "found XDATA");
+    refused("item BIT base.1\nbase IDATA 20H\n", "requires a DATA byte");
+}
+
+#[test]
+fn asm51_operands_check_aliases_and_forward_references() {
+    // ABI- and space-specific rejections are rsasm's own checks.
+    for op in [
+        "MOV A,item",
+        "MOV item,#3",
+        "MOV 30H,item",
+        "MOV item,30H",
+        "INC item",
+        "DJNZ item,$",
+        "CJNE A,item,$",
+        "ORL A,item",
+        "PUSH item",
+    ] {
+        refused(&format!(" {op}\nitem BIT 20H\n"), "expected a DATA address");
+    }
+    for op in [
+        "SETB item",
+        "CLR item",
+        "CPL item",
+        "MOV item,C",
+        "MOV C,item",
+        "ANL C,/item",
+        "ORL C,item",
+        "JB item,$",
+        "JBC item,$",
+    ] {
+        refused(&format!("item DATA 20H\n {op}\n"), "expected a BIT address");
+    }
+    for op in [
+        "SJMP item",
+        "JNZ item",
+        "JNB P1.0,item",
+        "AJMP item",
+        "LJMP item",
+        "ACALL item",
+        "LCALL item",
+        "JMP item",
+        "CALL item",
+        "DJNZ R0,item",
+        "CJNE A,#1,item",
+    ] {
+        refused(
+            &format!(" {op}\nitem XDATA 20H\n"),
+            "expected a CODE address",
+        );
+    }
+    for src in [
+        " MOV A,Alias\nAlias EQU Flag+1\nFlag BIT 2\n",
+        "Flag BIT 20H\nAlias EQU Flag\n MOV A,Alias\nAlias SET 5\n",
+        " MOV A,TR0\n",
+        " MOV A,ACC.0\n",
+        " MOV A,here\nhere: nop\n",
+        "buf IDATA 32H\n MOV A,buf\n",
+    ] {
+        refused(src, "expected a DATA address");
+    }
+    refused(" SETB P1\n", "expected a BIT address");
+    refused(" SETB port.2\nport XDATA 20H\n", "requires a DATA byte");
+    refused(" MOV A,P1+P2\n", "cannot add two");
+    refused(" MOV A,P1-TR0\n", "different MCS-51 spaces");
+}
+
+#[test]
 fn cy_is_the_carry_where_c_could_stand() {
     check(
         "\tCLR CY\n\tSETB CY\n\tCPL CY\n\tMOV CY,21H.0\n\tMOV 21H.1,CY\n\tANL CY,/CY\n\tJNB CY,$\n",

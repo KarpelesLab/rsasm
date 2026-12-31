@@ -2234,6 +2234,10 @@ impl Assembler {
                             self.bind_set_values(mark);
                         }
                         self.set_symbol(*name, e, *span);
+                        #[cfg(feature = "retro")]
+                        if self.asm51_active() {
+                            self.asm51_declaration(stmt, *name, e);
+                        }
                         // Only `.SET` names may be defined again (CC-RL page
                         // 502; CC-RH page 436), and CC-RX has no `.SET`.
                         if self.options.dialect.renesas_cc() && !is_set {
@@ -2297,7 +2301,11 @@ impl Assembler {
                 && let Some(v) = self.eval_ref(e).ok().and_then(|v| v.as_abs())
             {
                 self.symbols.get_mut(id).used = true;
-                self.exprs.nodes[i].kind = ExprKind::Int(v as u64);
+                let _bound = self.exprs.bind_constant(i, v as u64);
+                #[cfg(feature = "retro")]
+                if self.asm51_active() {
+                    self.asm51_bind_type(_bound, e);
+                }
             }
         }
     }

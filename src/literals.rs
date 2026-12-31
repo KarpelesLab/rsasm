@@ -158,6 +158,8 @@ impl Assembler {
     pub(crate) fn run_requests(&mut self, requests: Vec<Request>, span: Span) {
         for r in requests {
             match r {
+                #[cfg(feature = "retro")]
+                Request::CheckMcs51Address(e, space) => self.asm51.operand(e, space),
                 Request::AlignZero(align) => {
                     if align > 1 {
                         if self.arch.align_padding_is_code() {

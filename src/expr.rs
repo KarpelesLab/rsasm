@@ -246,6 +246,13 @@ impl ExprArena {
         self.nodes[r.0 as usize].kind = kind;
     }
 
+    /// Snapshot a constant while walking the arena in statement order.
+    /// Return the node so the backend can retain its address space.
+    pub(crate) fn bind_constant(&mut self, index: usize, value: u64) -> ExprRef {
+        self.nodes[index].kind = ExprKind::Int(value);
+        ExprRef(index as u32)
+    }
+
     pub fn span(&self, r: ExprRef) -> Span {
         self.nodes[r.0 as usize].span
     }

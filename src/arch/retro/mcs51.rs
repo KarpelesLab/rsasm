@@ -57,6 +57,7 @@
 //! - `SETB A` is refused, where AS assembles `DA A`.
 
 mod asm51;
+pub use asm51::AddressSpace;
 pub(crate) use asm51::{NOMOD51, State};
 
 use super::common::{self, Enc};
@@ -304,7 +305,11 @@ pub fn assemble(cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>, m: &str) -> Option<
     for part in insn.cursor().comma_slices() {
         args.push(parse_operand(cx, part, insn.span)?);
     }
-    encode(cx, insn, m, &args)
+    let variants = encode(cx, insn, m, &args)?;
+    if cx.dialect == crate::lexer::Dialect::EightBit {
+        asm51::check_operands(cx, m, &args);
+    }
+    Some(variants)
 }
 
 fn encode(
@@ -781,13 +786,8 @@ pub fn is_mnemonic(name: &str) -> bool {
 /// The words that define a symbol where a label would go, which ASM51 spells
 /// `BIT`, `DATA`, `IDATA`, `XDATA` and `CODE` after the name.
 ///
-/// Each names an address space as well as a value, and a real MCS-51
-/// toolchain checks that a symbol is used in the space it was declared in.
-/// Nothing here can: the output is a flat image with no relocations, and
-/// neither reference records the space either — AS's `SFR` and `BIT` are the
-/// only two it has, and `sdas8051` has none. So all five define a plain
-/// constant, exactly as `EQU` does, and AS's own `SFR` and `SFRB` are
-/// accepted under the same rule so that its MCS-51 headers read.
+/// AS also has `SFR` and `SFRB` for directly addressed bytes. The
+/// assembler checks the spaces before writing the selected image.
 pub const EQUATES: &[&str] = &["bit", "data", "idata", "xdata", "code", "sfr", "sfrb"];
 
 /// Walks the whole 8051 instruction set, calling `f` with each (mnemonic,
@@ -1057,10 +1057,10 @@ pub(super) fn prelude_for(dialect: crate::lexer::Dialect, timer2: bool) -> Strin
     // Both profiles share the base names. Switching with `.arch`
     // must preserve overrides.
     let mut out = String::from(".ifndef .Lrsasm_mcs51\n.set .Lrsasm_mcs51,1\n");
-    let define = |out: &mut String, name: &str, value: u8| {
+    let define = |out: &mut String, name: &str, directive: &str, value: u8| {
         for n in [name.to_string(), name.to_ascii_lowercase()] {
             let _ = if eight_bit {
-                writeln!(out, "{n} EQU {value}")
+                writeln!(out, "{n} {directive} {value}")
             } else {
                 writeln!(out, ".set {n}, {value}")
             };
@@ -1068,7 +1068,7 @@ pub(super) fn prelude_for(dialect: crate::lexer::Dialect, timer2: bool) -> Strin
     };
     let definitions = |out: &mut String, registers: &[(&str, u8)], bits: &[(&str, &str, u8)]| {
         for (name, addr) in registers {
-            define(out, name, *addr);
+            define(out, name, "DATA", *addr);
         }
         for (name, register, bit) in bits {
             let addr = REGISTERS
@@ -1077,13 +1077,13 @@ pub(super) fn prelude_for(dialect: crate::lexer::Dialect, timer2: bool) -> Strin
                 .find(|(n, _)| n == register)
                 .map(|(_, a)| *a)
                 .expect("a bit's register is in the table");
-            define(out, name, addr + bit);
+            define(out, name, "BIT", addr + bit);
         }
     };
     definitions(&mut out, REGISTERS, BITS);
     if eight_bit {
         for bank in 0..4 {
-            define(&mut out, &format!("BANK{bank}"), bank);
+            define(&mut out, &format!("BANK{bank}"), "EQU", bank);
             let _ = writeln!(out, "Bank{bank} EQU {bank}");
         }
     }
@@ -1091,7 +1091,7 @@ pub(super) fn prelude_for(dialect: crate::lexer::Dialect, timer2: bool) -> Strin
     if timer2 {
         definitions(&mut out, TIMER2_REGISTERS, TIMER2_BITS);
         for bit in 0..8 {
-            define(&mut out, &format!("T2CON_{bit}"), 0xc8 + bit);
+            define(&mut out, &format!("T2CON_{bit}"), "BIT", 0xc8 + bit);
         }
     }
     out

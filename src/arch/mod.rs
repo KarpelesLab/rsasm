@@ -359,6 +359,9 @@ pub(crate) fn written_modifier(arch: &dyn Architecture, name: &str) -> String {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Request {
+    /// Check an 8051 operand once forward address declarations are known.
+    #[cfg(feature = "retro")]
+    CheckMcs51Address(ExprRef, retro::mcs51::AddressSpace),
     /// Validate an AArch64 prefix against the instruction at PC+4 once
     /// alignment and layout are known.
     #[cfg(feature = "aarch64")]

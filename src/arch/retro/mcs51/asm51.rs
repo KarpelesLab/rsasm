@@ -1,6 +1,12 @@
-//! Intel ASM51 controls and register banks for the 8-bit dialect.
+//! Intel ASM51 controls, register banks and typed addresses.
 
+use std::collections::HashMap;
+
+use super::{Arg, Operand, bit_branch_op, branch_op};
+use crate::arch::{AsmCtx, Request};
 use crate::assembler::Assembler;
+use crate::expr::{BinOp, ExprKind, ExprRef, UnOp, eval_bit_address};
+use crate::intern::Name;
 use crate::lexer::{Dialect, Punct};
 use crate::parser::{Body, Statement};
 use crate::source::Span;
@@ -10,11 +16,79 @@ use crate::symbol::{SymbolId, SymbolValue};
 /// register C remains available for instructions that take the carry.
 pub(crate) const NOMOD51: u64 = 1;
 
+/// ASM51 distinguishes addresses that have the same numerical value but
+/// require different instructions. SFR and SFRB both name DATA bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddressSpace {
+    Data,
+    Idata,
+    Xdata,
+    Code,
+    Bit,
+    Sfr,
+    Sfrb,
+}
+
+impl AddressSpace {
+    fn from_word(word: &str) -> Option<Self> {
+        Some(match word.to_ascii_lowercase().as_str() {
+            "data" => Self::Data,
+            "idata" => Self::Idata,
+            "xdata" => Self::Xdata,
+            "code" => Self::Code,
+            "bit" => Self::Bit,
+            "sfr" => Self::Sfr,
+            "sfrb" => Self::Sfrb,
+            _ => return None,
+        })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Data => "DATA",
+            Self::Idata => "IDATA",
+            Self::Xdata => "XDATA",
+            Self::Code => "CODE",
+            Self::Bit => "BIT",
+            Self::Sfr => "SFR",
+            Self::Sfrb => "SFRB",
+        }
+    }
+
+    fn space(self) -> Self {
+        match self {
+            Self::Sfr | Self::Sfrb => Self::Data,
+            other => other,
+        }
+    }
+
+    fn limit(self) -> i64 {
+        match self {
+            Self::Code | Self::Xdata => 0xffff,
+            _ => 0xff,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Check {
+    expr: ExprRef,
+    space: AddressSpace,
+    declaration: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) prelude: Span,
     module: Option<bool>,
     started: bool,
+    // Associate a type with a definition, so replacing one of the
+    // predefined symbols also replaces its type.
+    types: HashMap<ExprRef, AddressSpace>,
+    // The value captured at a reference to a redefinable EQU alias can
+    // have a different type from the declaration that uses it.
+    bound: HashMap<ExprRef, Result<AddressSpace, &'static str>>,
+    checks: Vec<Check>,
 }
 
 impl State {
@@ -24,6 +98,45 @@ impl State {
 
     fn predefined(&self, span: Span) -> bool {
         (self.prelude.lo..self.prelude.hi).contains(&span.lo)
+    }
+
+    pub(crate) fn operand(&mut self, expr: ExprRef, space: AddressSpace) {
+        self.checks.push(Check {
+            expr,
+            space,
+            declaration: false,
+        });
+    }
+}
+
+/// Only addresses require a particular space. An immediate can load the
+/// address of any object, e.g. MOV DPTR,#buffer for an XDATA buffer.
+pub(super) fn check_operands(cx: &mut AsmCtx<'_>, m: &str, args: &[Operand]) {
+    use AddressSpace::*;
+    for (i, arg) in args.iter().enumerate() {
+        let (Arg::Value(e) | Arg::NotBit(e) | Arg::Cy(e)) = arg.arg else {
+            continue;
+        };
+        if matches!(cx.exprs.get(e).kind, ExprKind::Int(_)) {
+            continue;
+        }
+        let space = match m {
+            "ljmp" | "ajmp" | "jmp" | "lcall" | "acall" | "call" => Code,
+            "djnz" | "cjne" if i + 1 == args.len() => Code,
+            _ if branch_op(m).is_some() => Code,
+            _ if bit_branch_op(m).is_some() => {
+                if i == 0 {
+                    Bit
+                } else {
+                    Code
+                }
+            }
+            "clr" | "cpl" | "setb" => Bit,
+            "mov" if args.iter().any(Operand::is_c) => Bit,
+            "anl" | "orl" if args[0].is_c() => Bit,
+            _ => Data,
+        };
+        cx.requests.push(Request::CheckMcs51Address(e, space));
     }
 }
 
@@ -107,6 +220,136 @@ impl Assembler {
             for prefix in ["AR", "ar"] {
                 let name = self.interner.intern(&format!("{prefix}{n}"));
                 self.set_symbol(name, value, stmt.span);
+            }
+        }
+    }
+
+    pub(crate) fn asm51_declaration(&mut self, stmt: &Statement, name: Name, expr: ExprRef) {
+        let Some(space) = stmt
+            .toks
+            .get(..stmt.args)
+            .and_then(|args| args.last())
+            .and_then(|t| t.ident())
+            .and_then(|n| AddressSpace::from_word(self.interner.get(n)))
+        else {
+            return;
+        };
+        self.asm51.types.insert(expr, space.space());
+        if self.asm51.predefined(stmt.span) {
+            return;
+        }
+        if let Some(id) = self.symbols.lookup(name) {
+            self.symbols.get_mut(id).redefinable = false;
+        }
+        self.asm51.checks.push(Check {
+            expr,
+            space,
+            declaration: true,
+        });
+    }
+
+    pub(crate) fn asm51_bind_type(&mut self, bound: ExprRef, value: ExprRef) {
+        let space = match self.asm51.types.get(&value) {
+            Some(&space) => Ok(space),
+            None => match self.asm51_space(value, 0).transpose() {
+                Some(space) => space,
+                None => return,
+            },
+        };
+        self.asm51.bound.insert(bound, space);
+    }
+
+    /// An address plus a constant stays in its address space. A difference
+    /// within one space, or an extracted byte, is an ordinary number.
+    fn asm51_space(&self, e: ExprRef, depth: usize) -> Result<Option<AddressSpace>, &'static str> {
+        if depth > 64 {
+            return Err("circular MCS-51 address expression");
+        }
+        let symbol = |id| match self.symbols.get(id).value {
+            SymbolValue::Expr(value) => match self.asm51.types.get(&value) {
+                Some(&space) => Ok(Some(space)),
+                None => self.asm51_space(value, depth + 1),
+            },
+            SymbolValue::Label { section, .. } if self.section(section).flags.exec => {
+                Ok(Some(AddressSpace::Code))
+            }
+            _ => Ok(None),
+        };
+        let space = |expr| self.asm51_space(expr, depth + 1);
+        match self.exprs.get(e).kind {
+            ExprKind::Int(_) => self.asm51.bound.get(&e).copied().transpose(),
+            ExprKind::Sym(n) => self.symbols.lookup(n).map_or(Ok(None), symbol),
+            ExprKind::SymId(id) => symbol(id),
+            ExprKind::Unary(UnOp::Plus, a) => space(a),
+            ExprKind::Binary(BinOp::BitAddr, base, bit) => {
+                if space(base)?.is_some_and(|s| s != AddressSpace::Data) {
+                    return Err("a bit selector requires a DATA byte");
+                }
+                if space(bit)?.is_some() {
+                    return Err("a bit number must be an absolute number");
+                }
+                Ok(Some(AddressSpace::Bit))
+            }
+            ExprKind::Binary(BinOp::Add, a, b) => match (space(a)?, space(b)?) {
+                (Some(_), Some(_)) => Err("cannot add two MCS-51 addresses"),
+                (left, right) => Ok(left.or(right)),
+            },
+            ExprKind::Binary(BinOp::Sub, a, b) => match (space(a)?, space(b)?) {
+                (left, None) => Ok(left),
+                (left, right) if left == right => Ok(None),
+                _ => Err("cannot subtract addresses in different MCS-51 spaces"),
+            },
+            _ => Ok(None),
+        }
+    }
+
+    pub(crate) fn check_asm51_addresses(&mut self) {
+        for Check {
+            expr,
+            space,
+            declaration,
+        } in std::mem::take(&mut self.asm51.checks)
+        {
+            let span = self.exprs.span(expr);
+            match self.asm51_space(expr, 0) {
+                Err(message) => self.diags.error(span, message),
+                Ok(Some(found)) if found != space.space() => self.diags.error(
+                    span,
+                    format!(
+                        "expected a {} address, found {}",
+                        space.space().name(),
+                        found.name()
+                    ),
+                ),
+                _ if declaration => {
+                    let value = match self.eval_ref(expr) {
+                        Ok(v) => self.resolve_value(v),
+                        Err(err) => {
+                            self.diags.emit(err.into_diagnostic());
+                            continue;
+                        }
+                    };
+                    let Some(value) = value else {
+                        self.diags
+                            .error(span, "unresolved MCS-51 address declaration");
+                        continue;
+                    };
+                    if !(0..=space.limit()).contains(&value) {
+                        self.diags.error(
+                            span,
+                            format!(
+                                "{} address {value} is out of range (0 to {})",
+                                space.name(),
+                                space.limit()
+                            ),
+                        );
+                    } else if space == AddressSpace::Sfrb
+                        && let Err(err) = eval_bit_address(value, 0, span)
+                    {
+                        self.diags.emit(err.into_diagnostic());
+                    }
+                }
+                _ => {}
             }
         }
     }

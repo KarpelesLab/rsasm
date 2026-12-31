@@ -157,8 +157,6 @@ $ rsasm -a 8051 -f ihex --hex blink.asm
   `AR0`–`AR7` as direct addresses from `n * 8` through `n * 8 + 7`.
   Under `$MOD51` you can also write `USING Bank2`. The directive emits
   no instructions. Set the PSW bank bits separately at run time.
-- `BIT`, `DATA`, `IDATA`, `XDATA` and `CODE`, and AS's `SFR` and `SFRB`,
-  define a name.
 - The 8052 adds `T2CON`, `RCAP2L`, `RCAP2H`, `TL2` and `TH2`. Timer 2
   exposes pins `T2` and `T2EX`, interrupt bits `ET2` and `PT2`, and control
   bits `CPRL2`, `CT2`, `TR2`, `EXEN2`, `TCLK`, `RCLK`, `EXF2` and `TF2`.
@@ -177,6 +175,25 @@ $ rsasm -a 8051 -f ihex --hex blink.asm
 - **`DW` is low byte first,** as in AS; sdas8051's `.dw` is high byte first.
   A 16-bit instruction operand, `LJMP 1234H` or `MOV DPTR,#1234H`, is high
   byte first in every assembler, as the CPU reads it.
+
+#### ASM51 address declarations
+
+| Declaration | Address range | Use |
+|---|---|---|
+| `count DATA 30H` | 00H–FFH | Direct byte, as in `INC count` |
+| `stack IDATA 60H` | 00H–FFH | Internal RAM pointer, as in `MOV R0,#stack` |
+| `buffer XDATA 8000H` | 0000H–FFFFH | External RAM pointer, as in `MOV DPTR,#buffer` |
+| `entry CODE 0100H` | 0000H–FFFFH | Jump or call target |
+| `led BIT P1.3` | 00H–FFH | Bit operand, as in `SETB led` |
+| `port SFR 99H` | 00H–FFH | AS spelling for a directly addressed byte |
+| `latch SFRB 90H` | 20H–2FH or an SFR at a multiple of eight | Direct byte with addressable bits |
+
+rsasm checks the declaration range even for unused names. It checks
+instruction operands after forward references resolve. `MOV A,led`
+requires a byte, while `MOV C,led` reads the declared bit. An immediate
+can load an address in any space if the value fits. An `EQU` alias or
+an offset such as `buffer+3` keeps the address space. A difference within
+one space is a number. Numeric literals remain valid in any space.
 
 ## Renesas CC-RL, CC-RH and CC-RX
 

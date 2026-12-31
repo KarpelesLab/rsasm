@@ -91,9 +91,8 @@ and the relevant format guide before using compiler-generated input.
   `.sizeof` references are an rsasm extension. Conditions, repeat counts
   and field declarations still require a known size when read.
 - [8051 and 8052](dialects.md#intel-8051-and-8052) lack the extended
-  80C320, 80C390 and 80251 instructions. `DATA`, `BIT`, `CODE` and related
-  declarations define plain values without tracking address spaces.
-  ASM51 segments and OMF-51 files are unsupported.
+  80C320, 80C390 and 80251 instructions. ASM51 segments and OMF-51 files
+  are unsupported.
 - [Apollo 68080](classic-variants.md#apollo-ac68080) has selected AMMX, banked
   register and floating-point forms. Check the guide for the current subset.
 - In the Z80 GNU dialect, use `.byte`, `.word` and `.space`. The 8-bit dialect
