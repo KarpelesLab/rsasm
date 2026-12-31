@@ -833,6 +833,34 @@ impl Assembler {
         self.cur = id;
     }
 
+    /// Diagnose unfinished blocks once their backend's instruction
+    /// stream ends. Section switches and includes can resume a block.
+    pub(crate) fn warn_open_instruction_blocks(&mut self) {
+        let mask = self.arch.section_state_mask();
+        let active = self.arch_state.private & mask;
+        if mask == 0 || (active == 0 && self.suspended.is_empty()) {
+            return;
+        }
+        let mut sections: Vec<_> = self
+            .suspended
+            .iter()
+            .filter_map(|(&(slot, id), state)| (slot == self.arch_slot).then_some((id, state.bits)))
+            .collect();
+        sections.push((self.cur, active));
+        sections.sort_unstable_by_key(|(id, _)| id.0);
+        for (id, bits) in sections {
+            if let Some(block) = self.arch.open_instruction_block(bits) {
+                let section = &self.sections[id.0 as usize];
+                let name = self.interner.get(section.name);
+                let span = section.frags.last().map_or(Span::DUMMY, |f| f.span);
+                self.diags.warning(
+                    span,
+                    format!("section `{name}` ends with an open {block} block"),
+                );
+            }
+        }
+    }
+
     pub(crate) fn swap_previous(&mut self) {
         if let Some(prev) = self.previous {
             self.set_section(prev);
@@ -1737,6 +1765,7 @@ impl Assembler {
     /// fragments it emitted: layout resolves their fixups in its byte order
     /// and pads their alignment with its no-ops, whatever is active by then.
     pub(crate) fn switch_arch(&mut self, arch: Box<dyn Architecture>) {
+        self.warn_open_instruction_blocks();
         // A literal pool belongs to the backend whose instructions load from
         // it, and its entries are that backend's data, so a pool still open
         // is written out before another backend takes over.

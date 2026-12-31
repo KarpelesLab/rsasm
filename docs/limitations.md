@@ -27,9 +27,8 @@ and the relevant format guide before using compiler-generated input.
   enables Thumb-1 shorthand but still accepts some unified suffixes.
   `-mimplicit-it=never` and `=thumb` can warn about a conditional ARM
   instruction that GNU as accepts silently in divided source.
-- In [ARMv8.1-M vector code](armv8-m.md#mve-vectors-and-predication), a
-  VPT block that runs past the end of its section receives no diagnostic.
-  Use `.i16` or `.i32` on `vshrnb` and `vshrnt`. On unsigned suffixes rsasm
+- In [ARMv8.1-M vector code](armv8-m.md#mve-vectors-and-predication),
+  use `.i16` or `.i32` on `vshrnb` and `vshrnt`. On unsigned suffixes rsasm
   and LLVM encode a plain narrowing shift, while GNU as 2.47 can emit a
   rounding shift.
 - [AArch64 SME](aarch64-sme.md) lacks multi-vector ZA arithmetic,

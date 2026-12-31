@@ -154,7 +154,8 @@ const AUTO_OPEN: u64 = 0x800;
 
 /// Written and inferred IT masks describe contiguous instruction streams.
 /// A section change leaves that stream in place while another one grows.
-pub(super) const SECTION_STATE: u64 = (0xff << IT_SHIFT) | (AUTO_BITS << AUTO_SHIFT);
+pub(super) const WRITTEN_IT: u64 = 0xff << IT_SHIFT;
+pub(super) const SECTION_STATE: u64 = WRITTEN_IT | (AUTO_BITS << AUTO_SHIFT);
 
 /// An `it` block made up for a conditional instruction, as `now_pred` holds
 /// one while it is open.

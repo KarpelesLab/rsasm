@@ -1161,6 +1161,12 @@ pub trait Architecture {
         0
     }
 
+    /// An explicitly opened instruction block that requires more
+    /// instructions in this section when assembly ends.
+    fn open_instruction_block(&self, _section_state: u64) -> Option<&'static str> {
+        None
+    }
+
     fn supports_syntax(&self, syntax: Syntax) -> bool;
 
     /// `EM_*` value for ELF output.

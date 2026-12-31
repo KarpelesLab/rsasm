@@ -335,6 +335,16 @@ impl Architecture for Arm {
         thumb::SECTION_STATE | mve::SECTION_STATE
     }
 
+    fn open_instruction_block(&self, bits: u64) -> Option<&'static str> {
+        if bits & thumb::WRITTEN_IT != 0 {
+            Some("IT")
+        } else if bits & mve::SECTION_STATE != 0 {
+            Some("VPT/VPST")
+        } else {
+            None
+        }
+    }
+
     fn initial_state(&self) -> ArchState {
         let mut state = ArchState {
             bits: if self.thumb { THUMB_BITS } else { 32 },

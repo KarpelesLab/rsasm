@@ -167,7 +167,9 @@ example after `vctp.32 r0`. The first instruction takes a `t` suffix.
 Each additional `t` or `e` on the block opener specifies the suffix of
 one more instruction. Use `t` for matching lanes and `e` for the remaining
 lanes. The suffix precedes the element type. Blocks are tracked separately
-in each section. An IT block cannot contain a vector operation.
+in each section. An IT block cannot contain a vector operation. Assembly
+warns if a written IT, VPT or VPST block is incomplete at the end of a
+section. A section switch suspends the block until you return to it.
 
 ### Shifts, conversions and complex arithmetic
 

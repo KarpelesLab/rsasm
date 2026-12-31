@@ -453,3 +453,24 @@ fn interleaved_structure_transfers() {
         rejects(MVE, src);
     }
 }
+
+#[test]
+fn warn_on_incomplete_written_blocks_in_active_and_suspended_sections() {
+    let src = format!("{MVE}\nvpste\nvaddt.i32 q0,q1,q2\n.section .text.other,\"ax\"\nit ne");
+    let asm = assemble_for("thumb", &src);
+    let warning = asm.diags.render(&asm.sm, false);
+    assert!(!asm.diags.has_errors(), "{warning}");
+    assert!(
+        warning.contains("section `.text` ends with an open VPT/VPST block"),
+        "{warning}"
+    );
+    assert!(
+        warning.contains("section `.text.other` ends with an open IT block"),
+        "{warning}"
+    );
+    let asm = assemble_for(
+        "thumb",
+        &format!("{src}\nmovne r0,r1\n.text\nvsube.i32 q0,q1,q2"),
+    );
+    assert_eq!(asm.diags.render(&asm.sm, false), "");
+}

@@ -67,6 +67,7 @@ impl Assembler {
     /// Resolves everything and prepares the sections for output. Returns false
     /// if errors were reported.
     pub fn finish(&mut self) -> bool {
+        self.warn_open_instruction_blocks();
         #[cfg(feature = "arm")]
         if let Some(frame) = &self.arm_frame {
             self.diags
