@@ -114,8 +114,54 @@ section has type `SHT_ARM_EXIDX`, carries `SHF_LINK_ORDER` and links
 to its code section. Each entry contains a place-relative reference
 to the function and one more word. That word holds the value 1 for
 `.cantunwind`, a compact program of up to three bytes, or an
-`R_ARM_PREL31` reference to a longer program in `.ARM.extab*`.
-An `R_ARM_NONE` relocation records the dependency on the required
-personality routine. See [EHABI32](https://github.com/ARM-software/abi-aa/blob/main/ehabi32/ehabi32.rst)
-for instruction meanings and [limitations](limitations.md#unwind-data-and-linking)
-for the supported subset.
+`R_ARM_PREL31` reference into `.ARM.extab*`. Both tables follow the code
+section's COMDAT group. For `.gnu.linkonce.t.key` the matching names are
+`.gnu.linkonce.armexidx.key` and `.gnu.linkonce.armextab.key`.
+
+### Personalities and exception descriptors
+
+By default rsasm selects the first compact personality that fits. Use
+`.personalityindex` to choose a specific format.
+
+| Index | Unwind byte capacity | Descriptor format |
+| --- | --- | --- |
+| 0 | 3 | Short, 16-bit scope fields |
+| 1 | 2 plus up to 255 extra words | Short, 16-bit scope fields |
+| 2 | 2 plus up to 255 extra words | Long, 32-bit scope fields |
+
+Compact entries have an `R_ARM_NONE` dependency on the corresponding
+`__aeabi_unwind_cpp_prN`. Without explicit descriptors, index 0 fits in
+the index entry itself and indices 1 and 2 get an empty descriptor list
+in the handling table.
+
+For a custom personality, use `.personality routine`. Its handling table
+entry starts with a PREL31 reference to the routine, followed by an extra
+word count, three unwind bytes and up to 255 more instruction words.
+As in LLVM, the assembler adds no descriptor terminator to this format.
+
+`.handlerdata` ends the unwind annotations and switches to the handling
+table immediately after the instruction words. Supply the full descriptor
+sequence expected by the personality, including any required terminator.
+Labels, alignment, `.uleb128` and relocations such as `.long typeinfo(target2)`
+and LLVM's `.word landing_pad(prel31)` work here. The next table entry
+starts at a word boundary. `.fnend` restores the code section.
+
+```asm
+.text
+g:
+    .fnstart
+    .save {r4, lr}
+    push {r4, lr}
+    bl work
+    pop {r4, pc}
+    .personality my_personality
+    .handlerdata
+    .word 7                 @ descriptor defined by my_personality
+    .fnend
+.size g, .-g
+```
+
+Use only one of `.cantunwind`, `.personality` and `.personalityindex` per
+function. A function marked `.cantunwind` cannot have handler data.
+See [EHABI32](https://github.com/ARM-software/abi-aa/blob/main/ehabi32/ehabi32.rst)
+for opcode meanings and descriptor layouts.

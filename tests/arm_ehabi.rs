@@ -1,5 +1,5 @@
 //! Verify the Arm EHABI32 object producer interface, including the
-//! associated code section and the semantics of both compact formats.
+//! associated code section, compact formats and generic personalities.
 #![cfg(feature = "arm")]
 
 mod common;
@@ -110,6 +110,110 @@ fn long_program_uses_prel31_and_a_terminated_descriptor_list() {
 }
 
 #[test]
+fn custom_personality_and_language_data_share_an_extab_entry() {
+    let asm = object(
+        ".thumb\n.thumb_func\nf:\n.fnstart\n.save {r4-r7, lr}\n.pad #32\n.save {r8-r10}\n\
+         .Lcall:\nbl work\n.Lend:\nbx lr\n.personality __gxx_personality_v0\n.handlerdata\n\
+         .uleb128 .Ltypes-.Lheader\n.Lheader:\n.uleb128 .Lend-.Lcall\n.p2align 2\n\
+         .Ltypes:\n.long _ZTIi(target2)\n.word handler(prel31)\n.fnend\n\
+         g:\n.fnstart\nbx lr\n.personality custom\n.fnend\n",
+    );
+    // Generic routines get a PREL31 pointer and a three-byte first word,
+    // without the standard personality dependency or descriptor terminator.
+    assert_eq!(words(&section(&asm, ".ARM.exidx")), [0, 0, 6, 24]);
+    assert_eq!(
+        words(&section(&asm, ".ARM.extab")),
+        [0, 0x0180_7007, 0xabb0_b0b0, 0x0403, 0, 0, 0, 0x00b0_b0b0]
+    );
+    assert_eq!(section(&asm, ".text").len(), 8);
+    let ext = asm
+        .sections
+        .iter()
+        .find(|s| asm.interner.get(s.name) == ".ARM.extab")
+        .unwrap();
+    let relocs: Vec<_> = asm
+        .relocs
+        .iter()
+        .filter(|r| r.section == ext.id)
+        .map(|r| {
+            (
+                r.offset,
+                r.kind,
+                asm.interner.get(asm.symbols.get(r.symbol.unwrap()).name),
+            )
+        })
+        .collect();
+    assert_eq!(
+        relocs,
+        [
+            (0, 42, "__gxx_personality_v0"),
+            (16, 41, "_ZTIi"),
+            (20, 42, "handler"),
+            (24, 42, "custom"),
+        ]
+    );
+    assert!(asm.relocs.iter().all(|r| r.kind != 0));
+}
+
+#[test]
+fn compact_personality_selection_and_descriptor_alignment() {
+    let asm = object(
+        ".fnstart\nbx lr\n.personalityindex 0\n.fnend\n\
+         .fnstart\nbx lr\n.personalityindex 1\n.fnend\n\
+         .fnstart\nbx lr\n.personalityindex (1+1)\n.handlerdata\n.byte 1\n.fnend\n\
+         .fnstart\nbx lr\n.handlerdata\n.byte 2\n.fnend\n",
+    );
+    assert_eq!(
+        words(&section(&asm, ".ARM.exidx")),
+        [0, 0x80b0_b0b0, 4, 0, 8, 8, 12, 16]
+    );
+    let ext = section(&asm, ".ARM.extab");
+    // PR1 gets its empty descriptor list. The other two provide their own
+    // data. Only the beginning of an entry is padded to a word boundary.
+    assert_eq!(words(&ext), [0x8100_b0b0, 0, 0x8200_b0b0, 1, 0x80b0_b0b0]);
+    assert_eq!(&ext[20..], [2]);
+    let refs: Vec<_> = asm
+        .relocs
+        .iter()
+        .filter(|r| r.kind == 0)
+        .map(|r| asm.interner.get(asm.symbols.get(r.symbol.unwrap()).name))
+        .collect();
+    assert_eq!(
+        refs,
+        [
+            "__aeabi_unwind_cpp_pr0",
+            "__aeabi_unwind_cpp_pr1",
+            "__aeabi_unwind_cpp_pr2",
+            "__aeabi_unwind_cpp_pr0"
+        ]
+    );
+}
+
+#[test]
+fn tables_inherit_the_code_group_or_gnu_linkonce_key() {
+    let asm = object(
+        ".section .text.f,\"axG\",%progbits,f,comdat\nf:\n.fnstart\nbx lr\n\
+         .personality foo\n.handlerdata\n.word 0\n.fnend\n\
+         .section .gnu.linkonce.t.g,\"ax\"\ng:\n.fnstart\nbx lr\n.personalityindex 2\n.fnend\n",
+    );
+    for name in [".ARM.exidx.text.f", ".ARM.extab.text.f"] {
+        let table = asm
+            .sections
+            .iter()
+            .find(|s| asm.interner.get(s.name) == name)
+            .unwrap();
+        assert!(table.flags.group);
+        assert_eq!(asm.interner.get(table.group.unwrap()), "f");
+    }
+    assert_eq!(words(&section(&asm, ".gnu.linkonce.armexidx.g")), [0, 0]);
+    assert_eq!(
+        words(&section(&asm, ".gnu.linkonce.armextab.g")),
+        [0x8200_b0b0, 0]
+    );
+    rsasm::output::elf::build(&asm).unwrap();
+}
+
+#[test]
 fn malformed_or_unrepresentable_annotations_are_errors() {
     for src in [
         ".fnend",
@@ -125,6 +229,23 @@ fn malformed_or_unrepresentable_annotations_are_errors() {
         ".fnstart\n.setfp r4,r5\n.fnend",
         ".fnstart\n.vsave {s0-s3}\n.fnend",
         ".fnstart\n.pad #-300000\n.fnend",
+        ".personality f",
+        ".personalityindex 1",
+        ".handlerdata",
+        ".fnstart\n.personalityindex unknown\n.fnend",
+        ".fnstart\n.personalityindex -1\n.fnend",
+        ".fnstart\n.personalityindex 3\n.fnend",
+        ".fnstart\n.personality 1\n.fnend",
+        ".fnstart\n.personality routine+4\n.fnend",
+        ".fnstart\n.personality f\n.personalityindex 0\n.fnend",
+        ".fnstart\n.cantunwind\n.personality f\n.fnend",
+        ".fnstart\n.personalityindex 1\n.cantunwind\n.fnend",
+        ".fnstart\n.cantunwind\n.handlerdata\n.fnend",
+        ".fnstart\n.handlerdata\n.handlerdata\n.fnend",
+        ".fnstart\n.handlerdata\n.save {r4}\n.fnend",
+        ".fnstart\n.handlerdata\n.personality f\n.fnend",
+        ".fnstart\n.personalityindex 0\n.save {r8}\n.save {r9}\n.fnend",
+        ".fnstart\n.personalityindex 0\n.save {r8}\n.save {r9}\n.handlerdata\n.fnend",
     ] {
         errors_for("arm", src);
     }

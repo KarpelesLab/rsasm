@@ -125,6 +125,7 @@ pub fn modifier(name: &str, size: u8, pcrel: bool) -> Option<u32> {
         "sbrel" => SBREL32,
         "target1" => TARGET1,
         "target2" => TARGET2,
+        "prel31" => PREL31,
         "plt" => ABS32,
         "tlsgd" => TLS_GD32,
         "tlsldm" => TLS_LDM32,

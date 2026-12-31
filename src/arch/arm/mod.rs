@@ -236,6 +236,7 @@ const DATA_SUFFIXES: &[&str] = &[
     "sbrel",
     "target1",
     "target2",
+    "prel31",
     "plt",
     "tlsgd",
     "tlsldm",
@@ -485,11 +486,8 @@ impl Architecture for Arm {
         reloc::data(size, pcrel)
     }
 
-    /// The suffixes `s_arm_elf_cons` reads after a symbol in a `.word`, of
-    /// which these are the ones this backend has a relocation for; see
-    /// [`reloc::modifier`]. GNU as knows more — `(TARGET1)`, `(TARGET2)`,
-    /// `(SBREL)` and the FDPIC ones — and refuses anything not in its table,
-    /// which is what an unlisted name gets here.
+    /// GNU as's `s_arm_elf_cons` suffixes and LLVM's `(PREL31)` for
+    /// references in exception descriptors. See [`reloc::modifier`].
     fn data_paren_modifiers(&self) -> &'static [&'static str] {
         DATA_SUFFIXES
     }
@@ -1068,7 +1066,8 @@ impl Architecture for Arm {
 
     fn directive(&self, cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -> bool {
         match name {
-            ".fnstart" | ".fnend" | ".cantunwind" | ".save" | ".vsave" | ".pad" | ".setfp" => {
+            ".fnstart" | ".fnend" | ".cantunwind" | ".save" | ".vsave" | ".pad" | ".setfp"
+            | ".personality" | ".personalityindex" | ".handlerdata" => {
                 if let Some(op) = ehabi::parse(cx, name, cur) {
                     cx.requests.push(Request::ArmUnwind(op));
                 }

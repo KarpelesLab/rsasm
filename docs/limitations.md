@@ -121,9 +121,9 @@ and the relevant format guide before using compiler-generated input.
 
 ## Unwind data and linking
 
-- The [Arm ELF writer](elf.md#arm-exception-handling) supports compact
-  unwinding and `.cantunwind`. Custom personalities, handler data and
-  language-specific exception descriptors are outside this subset.
+- The [Arm ELF writer](elf.md#arm-exception-handling) accepts compact
+  and generic unwind entries. The caller supplies the language-specific
+  descriptors in `.handlerdata` and is responsible for their format.
 - The built-in linker supports x86-64 and AArch64 ELF and PE32+.
   See [linking](linking.md) for APX and TLS limitations.
 

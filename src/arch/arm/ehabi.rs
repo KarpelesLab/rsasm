@@ -1,6 +1,7 @@
 //! Arm EHABI32, "The object producer interface" and "Frame unwinding
 //! instructions". Each annotated function contributes an eight-byte index
-//! entry in code order. Longer programs live in a separate handling table.
+//! entry in code order. Longer programs, custom personality references and
+//! language-specific descriptors live in a separate handling table.
 //! <https://github.com/ARM-software/abi-aa/blob/main/ehabi32/ehabi32.rst>
 
 use super::operand::{OperandKind, Parser, VecKind};
@@ -9,8 +10,10 @@ use crate::arch::AsmCtx;
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
 use crate::expr::ExprKind;
+use crate::intern::Name;
+use crate::lexer::TokKind;
 use crate::output::Format;
-use crate::section::{FixupKind, SectionFlags, SectionId, SectionKind};
+use crate::section::{FixupKind, FragKind, Fragment, SectionFlags, SectionId, SectionKind};
 use crate::source::Span;
 use crate::symbol::SymbolId;
 
@@ -18,10 +21,18 @@ const EXIDX: SectionKind = SectionKind::Elf(0x7000_0001);
 const FINISH: u8 = 0xb0;
 
 #[derive(Clone, Copy, Debug)]
+pub enum Personality {
+    CantUnwind,
+    Compact(u8),
+    Generic(Name),
+}
+
+#[derive(Clone, Copy, Debug)]
 pub enum Directive {
     Start,
     End,
-    CantUnwind,
+    Personality(Personality),
+    HandlerData,
     Save(u16),
     VSave(u8, u8),
     Pad(i32),
@@ -29,13 +40,30 @@ pub enum Directive {
 }
 
 pub(super) fn parse(cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -> Option<Directive> {
+    let span = cur.remaining_span();
     match name {
         ".fnstart" => return Some(Directive::Start),
         ".fnend" => return Some(Directive::End),
-        ".cantunwind" => return Some(Directive::CantUnwind),
+        ".handlerdata" => return Some(Directive::HandlerData),
+        ".cantunwind" => return Some(Directive::Personality(Personality::CantUnwind)),
+        ".personality" => {
+            if let TokKind::Ident(symbol) = cur.peek().kind {
+                cur.advance();
+                return Some(Directive::Personality(Personality::Generic(symbol)));
+            }
+            cx.error(span, "`.personality` expects a routine name");
+            return None;
+        }
+        ".personalityindex" => {
+            let expr = cx.expr_parser().parse(cur)?;
+            if let Some(index @ 0..=2) = cx.constant(expr) {
+                return Some(Directive::Personality(Personality::Compact(index as u8)));
+            }
+            cx.error(span, "`.personalityindex` expects 0, 1 or 2");
+            return None;
+        }
         _ => {}
     }
-    let span = cur.remaining_span();
     let ops = Parser { cx, suffixes: &[] }.parse_list(cur, name)?;
     let offset = |arg: &super::Operand| {
         let n = i32::try_from(cx.constant(arg.imm()?)?).ok()?;
@@ -99,7 +127,8 @@ pub(crate) struct Frame {
     pub(crate) span: Span,
     section: SectionId,
     start: SymbolId,
-    cant_unwind: bool,
+    personality: Option<Personality>,
+    handler: Option<SectionId>,
     prologue: Vec<Directive>,
 }
 
@@ -122,33 +151,63 @@ impl Assembler {
                 span,
                 section: self.cur,
                 start: self.anon_label(span),
-                cant_unwind: false,
+                personality: None,
+                handler: None,
                 prologue: Vec::new(),
             });
             return;
         }
-        let Some(frame) = &mut self.arm_frame else {
+        let Some(mut frame) = self.arm_frame.take() else {
             self.diags
                 .error(span, "unwind directive outside `.fnstart`");
             return;
         };
-        if frame.section != self.cur {
-            self.diags.error(
+        match op {
+            _ if frame.section != self.cur && frame.handler != Some(self.cur) => self.diags.error(
                 span,
                 "unwind directive in a different section from `.fnstart`",
-            );
-            return;
-        }
-        match op {
+            ),
             Directive::End => {
-                let frame = self.arm_frame.take().unwrap();
-                if let Err(msg) = self.emit_arm_unwind(&frame) {
+                if frame.handler.is_some() {
+                    self.change_section(frame.section);
+                } else if let Err(msg) = self.emit_arm_unwind(&frame, false) {
                     self.diags.error(span, msg);
                 }
+                return;
             }
-            Directive::CantUnwind => frame.cant_unwind = true,
+            _ if frame.handler.is_some() => {
+                self.diags
+                    .error(span, "unwind annotations must precede `.handlerdata`");
+            }
+            Directive::Personality(personality) => {
+                if frame.personality.is_some() {
+                    self.diags.error(
+                        span,
+                        "multiple unwind personalities or `.cantunwind` directives",
+                    );
+                } else {
+                    frame.personality = Some(personality);
+                }
+            }
+            Directive::HandlerData => {
+                if matches!(frame.personality, Some(Personality::CantUnwind)) {
+                    self.diags
+                        .error(span, "`.handlerdata` conflicts with `.cantunwind`");
+                } else {
+                    // The caller's data immediately follows the unwind words.
+                    // Leave labels and expressions to the normal data parser.
+                    match self.emit_arm_unwind(&frame, true) {
+                        Ok(ext) => {
+                            self.change_section(ext);
+                            frame.handler = Some(ext);
+                        }
+                        Err(msg) => self.diags.error(span, msg),
+                    }
+                }
+            }
             _ => frame.prologue.push(op),
         }
+        self.arm_frame = Some(frame);
     }
 
     fn unwind_section(
@@ -158,16 +217,15 @@ impl Assembler {
     ) -> Result<SectionId, &'static str> {
         let section = self.section(code);
         let (group, comdat) = (section.group, section.comdat);
-        let suffix = match self.interner.get(section.name) {
-            ".text" => "",
-            s => s,
-        };
-        let prefix = if kind == EXIDX {
-            ".ARM.exidx"
+        let suffix = self.interner.get(section.name);
+        let table = if kind == EXIDX { "exidx" } else { "extab" };
+        let name = if let Some(key) = suffix.strip_prefix(".gnu.linkonce.t.") {
+            format!(".gnu.linkonce.arm{table}.{key}")
         } else {
-            ".ARM.extab"
+            let suffix = if suffix == ".text" { "" } else { suffix };
+            format!(".ARM.{table}{suffix}")
         };
-        let name = self.interner.intern(&format!("{prefix}{suffix}"));
+        let name = self.interner.intern(&name);
         let flags = SectionFlags {
             group: group.is_some(),
             ..SectionFlags::rodata()
@@ -182,65 +240,96 @@ impl Assembler {
         if kind == EXIDX {
             s.link_order = Some(code);
         }
+        let previous = std::mem::replace(&mut self.cur, id);
+        self.map_data_frag();
+        self.cur = previous;
         Ok(id)
     }
 
-    fn emit_arm_unwind(&mut self, frame: &Frame) -> Result<(), &'static str> {
+    /// Emit the index entry and return the section containing the program.
+    /// Requesting descriptors always puts the program in the handling table.
+    fn emit_arm_unwind(&mut self, frame: &Frame, handler: bool) -> Result<SectionId, &'static str> {
         let span = frame.span;
         let idx = self.unwind_section(frame.section, EXIDX)?;
         let prel = FixupKind::pcrel(4, 0)
             .with_field(31, 1)
             .with_reloc(reloc::PREL31);
         let start = self.exprs.alloc(ExprKind::SymId(frame.start), span);
-        if frame.cant_unwind {
+        if matches!(frame.personality, Some(Personality::CantUnwind)) {
             self.section_mut(idx).emit_fixup(4, start, prel, span);
             self.section_mut(idx).emit_bytes(&1u32.to_le_bytes(), span);
-            return Ok(());
+            return Ok(idx);
         }
 
         let ops = program(&frame.prologue)?;
-        let long = ops.len() > 3;
-        let personality = if long {
-            "__aeabi_unwind_cpp_pr1"
-        } else {
-            "__aeabi_unwind_cpp_pr0"
+        let personality = frame
+            .personality
+            .unwrap_or(Personality::Compact(u8::from(ops.len() > 3)));
+        let mut data = match personality {
+            Personality::CantUnwind => unreachable!(),
+            Personality::Compact(0) if ops.len() > 3 => {
+                return Err("ARM personality 0 permits at most three unwind bytes");
+            }
+            Personality::Compact(0) => vec![0x80],
+            Personality::Compact(i) => vec![0x80 | i, extra_words(ops.len(), 2)?],
+            Personality::Generic(_) => vec![extra_words(ops.len(), 3)?],
         };
-        let name = self.interner.intern(personality);
-        let expr = self.exprs.alloc(ExprKind::Sym(name), span);
-        self.section_mut(idx)
-            .emit_fixup(0, expr, FixupKind::data(0).linker_only(), span);
+        if let Personality::Compact(i) = personality {
+            let name = self.interner.intern(&format!("__aeabi_unwind_cpp_pr{i}"));
+            let expr = self.exprs.alloc(ExprKind::Sym(name), span);
+            self.section_mut(idx)
+                .emit_fixup(0, expr, FixupKind::data(0).linker_only(), span);
+        }
         self.section_mut(idx).emit_fixup(4, start, prel, span);
-        // EHABI orders instruction bytes from the most significant byte of
-        // each word. Both ARM backends currently write little-endian words.
-        let (target, mut data) = if long {
-            let more = (ops.len() - 2).div_ceil(4);
+        let target = if !handler && matches!(personality, Personality::Compact(0)) {
+            idx
+        } else {
             let ext = self.unwind_section(frame.section, SectionKind::Progbits)?;
+            // A previous function's descriptors can end mid-word.
+            self.section_mut(ext).push(Fragment::new(
+                FragKind::Align {
+                    align: 4,
+                    fill: vec![0],
+                    max_skip: None,
+                    pad: 0,
+                    nop_state: None,
+                },
+                span,
+            ));
             let previous = self.cur;
             self.cur = ext;
             let here = self.anon_label(span);
             self.cur = previous;
             let expr = self.exprs.alloc(ExprKind::SymId(here), span);
             self.section_mut(idx).emit_fixup(4, expr, prel, span);
-            (ext, vec![0x81, more as u8])
-        } else {
-            (idx, vec![0x80])
+            if let Personality::Generic(name) = personality {
+                let routine = self.exprs.alloc(ExprKind::Sym(name), span);
+                self.section_mut(ext).emit_fixup(4, routine, prel, span);
+            }
+            ext
         };
+        // EHABI orders instruction bytes from the most significant byte of
+        // each word. Both ARM backends currently write little-endian words.
         data.extend(ops);
         data.resize(data.len().next_multiple_of(4), FINISH);
-        if long {
+        if !handler && target != idx && matches!(personality, Personality::Compact(_)) {
             data.extend([0; 4]); // empty descriptor list
         }
         for word in data.as_chunks_mut::<4>().0 {
             word.reverse();
         }
         self.section_mut(target).emit_bytes(&data, span);
-        Ok(())
+        Ok(target)
     }
 }
 
-// The long form has two bytes in the first word and an eight-bit word count.
-const MAX_PROGRAM: usize = 2 + 4 * 255;
-const TOO_LONG: &str = "ARM unwind program exceeds the compact model word count";
+// The generic model fits one more byte in the first word than PR1 and PR2.
+const MAX_PROGRAM: usize = 3 + 4 * 255;
+const TOO_LONG: &str = "ARM unwind program exceeds the eight-bit word count";
+
+fn extra_words(len: usize, first: usize) -> Result<u8, &'static str> {
+    u8::try_from(len.saturating_sub(first).div_ceil(4)).map_err(|_| TOO_LONG)
+}
 
 fn adjust(out: &mut Vec<u8>, mut bytes: i64) -> Result<(), &'static str> {
     if bytes >= 0x204 {

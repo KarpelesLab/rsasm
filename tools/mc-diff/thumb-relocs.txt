@@ -178,3 +178,24 @@ f:      ldr     r0, .Lgd
         .word   tv(TLSLDM) + (. - .LPIC0 - 4)
         .word   tv(TLSLDO), tv(GOTTPOFF), tv(TPOFF), tv(TLSDESC)
         .word   tv(tlsgd), tv(tlsldo) + 4, tv(tpoff) - 8
+=== EHABI generic entry with type information and inline compact entry
+        .text
+        .globl __gxx_personality_v0, _ZTIi
+        .p2align 2
+        .thumb_func
+f:
+        .fnstart
+        .save {r4,lr}
+        push {r4,lr}
+        bl work
+        pop {r4,pc}
+        .personality __gxx_personality_v0
+        .handlerdata
+        .long _ZTIi(target2)
+        .fnend
+        .thumb_func
+g:
+        .fnstart
+        nop
+        bx lr
+        .fnend

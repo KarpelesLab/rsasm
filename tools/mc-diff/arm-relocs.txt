@@ -184,3 +184,56 @@ f:      ldr     r0, .Lgd
         .word   tv(TLSLDO), tv(GOTTPOFF), tv(TPOFF), tv(TLSDESC)
         .word   tv(tlsgd), tv(tlsldo) + 4, tv(tpoff) - 8
         .word   tv(TLSDESC) + (. - .LPIC0 - 8)
+=== EHABI generic entry with an exception descriptor and a landing pad
+        .text
+        .globl f
+        .type f,%function
+f:
+        .fnstart
+        .save {r4-r7,lr}
+        push {r4-r7,lr}
+        .pad #4
+        sub sp,sp,#4
+.Lcall: bl work
+.Lend:  add sp,sp,#4
+        pop {r4-r7,pc}
+.Lpad:  bl handler
+        .personality __gxx_personality_v0
+        .handlerdata
+        .byte 0xff, 0
+        .uleb128 .Ltypes-.Lbase
+.Lbase:
+        .byte 1
+        .uleb128 .Lcall-f
+        .uleb128 .Lend-.Lcall
+        .uleb128 .Lpad-f
+        .p2align 2
+.Ltypes:
+        .long _ZTIi(target2)
+        .fnend
+        .size f,.-f
+=== EHABI short and long descriptors and an aligned generic entry
+        .text
+        .globl handler
+        .type handler,%function
+        .fnstart
+        bx lr
+        .personalityindex 0
+        .handlerdata
+        .byte 1
+        .fnend
+        .fnstart
+        bx lr
+        .personalityindex 2
+        .handlerdata
+        .word 8, 0, handler(prel31), 0
+        .fnend
+        .fnstart
+        bx lr
+        .personality custom
+        .fnend
+=== refused: handler data on a cantunwind function
+        .fnstart
+        .cantunwind
+        .handlerdata
+        .fnend

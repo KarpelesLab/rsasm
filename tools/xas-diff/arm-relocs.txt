@@ -1365,3 +1365,36 @@ l1:     vldr    d0, =l1-l0
 	.syntax unified
 	.arch	armv42
 	nop
+=== EHABI generic entry, type information and a cantunwind function
+        .syntax unified
+        .text
+        .fnstart
+        .save {r11,lr}
+        push {r11,lr}
+        bl work
+        pop {r11,pc}
+        .personality __gxx_personality_v0
+        .handlerdata
+        .long _ZTIi(target2)
+        .fnend
+        .fnstart
+        bx lr
+        .cantunwind
+        .fnend
+=== refused: EHABI personality 0 would truncate unwind opcodes
+        .text
+        .fnstart
+        .save {r8}
+        .save {r9}
+        .personalityindex 0
+        .fnend
+=== EHABI GNU linkonce key
+        .syntax unified
+        .section .gnu.linkonce.t.shared,"ax",%progbits
+shared:
+        .fnstart
+        bx lr
+        .personality custom
+        .handlerdata
+        .word 0
+        .fnend
