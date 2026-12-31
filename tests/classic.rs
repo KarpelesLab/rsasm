@@ -271,6 +271,11 @@ done:
     );
     check(
         "spc700",
+        " .equ n,2\n set1 0x12.n\n or1 c,0x1234.n\n not1 0x1111.n+1\n",
+        "42 12 0a 34 52 ea 11 71",
+    );
+    check(
+        "spc700",
         "mov a,here\nmov a,!$10\nmov $11,#$ff\nhere: mov x,$10+y\nmov a,$1234+x\n.p1\nmov $112,a\nmov a,$80\np0\nmov a,$00\n",
         "e4 08 e5 10 00 8f ff 11 f9 10 f5 34 12 c4 12 e5 80 00 e4 00",
     );
@@ -280,6 +285,9 @@ done:
             "mov a,#256",
             "mov x,(x)",
             "set1 1.8",
+            "or1 c,$20",
+            "mov a,#$20.1",
+            "not1 $20.1.2",
             "mov1 c,$2000.1",
             "tcall 16",
             "bbc $33.7,131",

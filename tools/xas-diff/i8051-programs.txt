@@ -385,3 +385,9 @@ DONE    SJMP    DONE
         NOP
         END
         NOP
+=== named bit numbers and expressions
+n       EQU     2
+flag    BIT     20H.n+1
+        SETB    P1.n
+        CLR     (20H+1).n
+        SETB    flag

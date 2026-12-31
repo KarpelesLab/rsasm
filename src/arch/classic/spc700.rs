@@ -78,7 +78,6 @@ impl<'a> Arg<'a> {
             [t, v @ ..] if is(t, Slash) => ("/b", v),
             [v @ .., p, r] if is(p, Plus) && reg(r, "x") => ("d+x", v),
             [v @ .., p, r] if is(p, Plus) && reg(r, "y") => ("d+y", v),
-            _ if ts.iter().any(|t| is(t, Dot)) => ("b", ts),
             _ => ("d", ts),
         };
         if let [bang, value @ ..] = value
@@ -101,6 +100,9 @@ impl<'a> Arg<'a> {
 
     fn accepts(&self, kind: &str) -> bool {
         match kind {
+            // A named bit number such as `.pin` lexes as a single name.
+            // Let the expression parser recognize the separator.
+            "b" => self.mode == "d" && !self.wide,
             "w" => self.mode == "d",
             "w+x" => self.mode == "d+x",
             "w+y" => self.mode == "d+y",
@@ -122,12 +124,19 @@ fn direct(cx: &mut AsmCtx<'_>, v: &mut Variant, e: ExprRef, span: Span) {
 }
 
 fn bit(cx: &mut AsmCtx<'_>, v: &mut Variant, ts: &[Token], span: Span, dp: bool) -> Option<()> {
-    let Some(idx) = ts.iter().rposition(|t| t.is_punct(Punct::Dot)) else {
+    let mut cur = crate::cursor::Cursor::new(ts);
+    let (e, n) = cx.expr_parser().parse_bit_operand(&mut cur)?;
+    let Some(n) = n else {
         cx.error(span, "expected address.bit");
         return None;
     };
-    let e = expr_of(cx, &ts[..idx], span)?;
-    let n = expr_of(cx, &ts[idx + 1..], span)?;
+    if !cur.at_end() {
+        cx.error(
+            cur.remaining_span(),
+            "unexpected tokens after the bit number",
+        );
+        return None;
+    }
     if dp {
         field(
             v,

@@ -1236,7 +1236,7 @@ impl Assembler {
             config.equates = self.arch.equates();
         }
         config.primed_registers = self.arch.primed_registers();
-        config.bit_dot = self.arch.bit_addressing();
+        config.bit_dot = self.arch.bit_operands();
         config
     }
 

@@ -2225,6 +2225,12 @@ pub trait Architecture {
         false
     }
 
+    /// Whether the lexer should separate the byte and bit number in
+    /// `A.B`. The SPC700 uses this syntax only in bit instructions.
+    fn bit_operands(&self) -> bool {
+        self.bit_addressing()
+    }
+
     /// Whether the 8-bit dialect uses Intel's 16-bit word operators and
     /// byte operand range, as on the 8080 and 8085.
     fn intel_word_operators(&self) -> bool {

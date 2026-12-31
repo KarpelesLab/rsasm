@@ -513,6 +513,23 @@ fn asm51_operands_check_aliases_and_forward_references() {
 }
 
 #[test]
+fn asm51_bit_numbers_accept_named_constants_and_expressions() {
+    check(
+        "n EQU 2\nflag BIT 20H.n+1\n SETB P1.n\n CLR (20H+1).n\n SETB flag\n",
+        "d2 92 c2 0a d2 03",
+    );
+    check(
+        " SETB P1 .pin\n SETB P1. pin\n SETB P1 . pin\npin EQU 3\n",
+        "d2 93 d2 93 d2 93",
+    );
+    refused("n EQU 8\n SETB P1.n\n", "a bit number must be 0 to 7");
+    refused(
+        "index DATA 2\n SETB P1.index\n",
+        "a bit number must be an absolute number",
+    );
+}
+
+#[test]
 fn asm51_bit_selectors_check_the_byte_even_outside_bit_instructions() {
     for src in [
         "buf XDATA 20H\n MOV A,#buf.3\n",

@@ -772,22 +772,52 @@ pub struct ExprParser<'a> {
 
 impl<'a> ExprParser<'a> {
     pub fn parse(&mut self, cur: &mut Cursor<'_>) -> Option<ExprRef> {
-        let mut e = self.parse_bp(cur, 0)?;
-        // On a bit-addressing target a `.` splits the whole operand into a
-        // byte and a bit number, as AS splits an operand at its last `.`: so
-        // `20H+1.3` is bit 3 of 21H, and `P1.1+2` bit 3 of P1.
-        if self.bit_dot && cur.check_punct(Punct::Dot) {
-            cur.advance();
-            let bit = self.parse_bp(cur, 0)?;
-            let span = self.arena.span(e).to(self.arena.span(bit));
-            e = self
-                .arena
-                .alloc(ExprKind::Binary(BinOp::BitAddr, e, bit), span);
-        }
+        let e = if self.bit_dot {
+            let (byte, bit) = self.parse_bit_operand(cur)?;
+            if let Some(bit) = bit {
+                let span = self.arena.span(byte).to(self.arena.span(bit));
+                self.arena
+                    .alloc(ExprKind::Binary(BinOp::BitAddr, byte, bit), span)
+            } else {
+                byte
+            }
+        } else {
+            self.parse_bp(cur, 0)?
+        };
         if self.dialect == Dialect::Nasm {
             return self.nasm_wrt(cur, e);
         }
         Some(e)
+    }
+
+    /// A dot splits the whole operand, so `20H+1.3` is bit 3 of 21H and
+    /// `P1.1+2` bit 3 of P1. The MCS-51 numbers bit addresses, while the
+    /// SPC700 encodes the two expressions independently.
+    pub(crate) fn parse_bit_operand(
+        &mut self,
+        cur: &mut Cursor<'_>,
+    ) -> Option<(ExprRef, Option<ExprRef>)> {
+        let byte = self.parse_bp(cur, 0)?;
+        let bit = if cur.eat_punct(Punct::Dot).is_some() {
+            self.parse_bp(cur, 0)?
+        } else if let Some(n) = cur.peek().ident()
+            && let Some(index) = self.interner.get(n).strip_prefix('.')
+        {
+            // The lexer keeps `.name` intact for directives and local
+            // labels. After the byte it starts a bit number, which can
+            // itself be an expression, as in `P1.pin+1`.
+            let name = if let Some(name) = self.interner.lookup(index) {
+                name
+            } else {
+                let index = index.to_owned();
+                self.interner.intern(&index)
+            };
+            let first = self.arena.alloc(ExprKind::Sym(name), cur.advance().span);
+            self.parse_infix(cur, first, 0)?
+        } else {
+            return Some((byte, None));
+        };
+        Some((byte, Some(bit)))
     }
 
     /// NASM's `expr wrt ..plt`, which applies to the whole expression before
@@ -864,7 +894,16 @@ impl<'a> ExprParser<'a> {
     }
 
     fn parse_bp(&mut self, cur: &mut Cursor<'_>, min_prec: u8) -> Option<ExprRef> {
-        let mut lhs = self.parse_prefix(cur)?;
+        let lhs = self.parse_prefix(cur)?;
+        self.parse_infix(cur, lhs, min_prec)
+    }
+
+    fn parse_infix(
+        &mut self,
+        cur: &mut Cursor<'_>,
+        mut lhs: ExprRef,
+        min_prec: u8,
+    ) -> Option<ExprRef> {
         // A modifier binds to the term it follows, so `foo@GOT+4` is the
         // symbol's GOT entry plus four.
         lhs = self.parse_postfix(cur, lhs);

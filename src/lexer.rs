@@ -201,7 +201,7 @@ pub struct LexConfig {
     pub primed_registers: &'static [&'static str],
     /// Whether `.` separates a bit number from the byte it belongs to, as it
     /// does on the MCS-51; see
-    /// [`crate::arch::Architecture::bit_addressing`]. A `.` is then never
+    /// [`crate::arch::Architecture::bit_operands`]. A `.` is then never
     /// part of an identifier, and starts one only before a letter, so `P1.3`
     /// and `20H.3` come out as three tokens while ca65's `.byte` stays one.
     pub bit_dot: bool,

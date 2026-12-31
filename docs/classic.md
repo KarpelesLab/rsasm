@@ -129,6 +129,8 @@ processor's P flag separately with `CLRP` or `SETP`.
 done:   ret
 ```
 
+The bit number can be a named constant. For example, with `.equ pin,2`,
+`set1 $24.pin` sets bit 2 of direct-page byte $24.
 Carry operations pack the bit number into the top three bits of a
 16-bit field. Direct-page bit branches pack it into the opcode.
 `TCALL` takes an index from 0 to 15. `PCALL` takes the low byte of

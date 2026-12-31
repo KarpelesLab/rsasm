@@ -181,7 +181,7 @@ impl Architecture for Target {
     fn mnemonics(&self) -> Option<fn(&str) -> bool> {
         self.mnemonic
     }
-    fn bit_addressing(&self) -> bool {
+    fn bit_operands(&self) -> bool {
         self.name == "spc700"
     }
     fn directive(

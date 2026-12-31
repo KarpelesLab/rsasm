@@ -196,7 +196,9 @@ can load an address in any space if the value fits. An `EQU` alias or
 an offset such as `buffer+3` keeps the address space. A difference within
 one space is a number. Numeric literals remain valid in any space.
 The byte in a `byte.bit` selector must be a direct address, even when
-the result is used in an immediate or data list.
+the result is used in an immediate or data list. The bit number can be
+any absolute expression from 0 to 7. With `pin EQU 2`, `SETB P1.pin+1`
+sets bit 3 of P1.
 
 #### ASM51 absolute segments
 
