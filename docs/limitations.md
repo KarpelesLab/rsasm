@@ -24,8 +24,6 @@ and the relevant format guide before using compiler-generated input.
   use `.i16` or `.i32` on `vshrnb` and `vshrnt`. On unsigned suffixes rsasm
   and LLVM encode a plain narrowing shift, while GNU as 2.47 can emit a
   rounding shift.
-- MSP430: the interrupt-state `NOP` warnings and insertion and the silicon
-  errata options
 
 ## RISC-V, TLS and MIPS
 

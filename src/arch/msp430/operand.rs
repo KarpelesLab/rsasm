@@ -231,6 +231,9 @@ pub fn src(
                 out_of_range(cx, x.span, v, rules.wide);
                 return None;
             }
+            if r == reg::SP && v & 1 != 0 {
+                super::checks::check_operand(cx, x.span, super::option::Issue::Cpu8);
+            }
             // A zero displacement is register-indirect, with no word.
             if v == 0 {
                 return Some(Operand::reg_mode(r, 2, span));
@@ -340,6 +343,9 @@ fn immediate(cx: &mut AsmCtx<'_>, toks: &[Token], span: Span, rules: Rules) -> O
     let narrow = if rules.wide { v } else { v as i16 as i64 };
     if !rules.constants {
         return Some(op);
+    }
+    if rules.push && matches!(narrow, 4 | 8) {
+        super::checks::check_operand(cx, op.span, super::option::Issue::Cpu4);
     }
     let cg = match narrow {
         0 => Some((reg::CG, 0)),

@@ -20,7 +20,7 @@ fn with_options(arch: &str, flags: &[&str], src: &str) -> Assembler {
     let mut options = Options::new();
     for arg in flags {
         let flag = Msp430Flag::parse(arg).unwrap().unwrap();
-        assert_eq!(TargetFlag::Msp430(flag).flag(), *arg);
+        assert!(arg.starts_with(TargetFlag::Msp430(flag).flag()));
         options = options.with_target_flag(TargetFlag::Msp430(flag));
     }
     let mut asm = Assembler::new(rsasm::arch::lookup(arch).unwrap(), options);
@@ -416,6 +416,168 @@ fn movx_a_relaxes_only_when_mova_can_preserve_the_operands() {
     assert_eq!(section(&asm, ".text"), text_for("msp430x", src));
     let asm = with_options("msp430x", &["-mQ"], "movx.a -32768(r6),r5\n");
     assert_eq!(hex(&section(&asm, ".text")), "35 06 00 80");
+    // Binutils 2.47 accepts the equivalent 0x8000 index spelling.
+    check(
+        "msp430x",
+        &[
+            ("bra -32768(r5)", "30 05 00 80"),
+            ("mov.a -32768(r5),r6", "36 05 00 80"),
+            ("mova r6,-32768(r5)", "75 06 00 80"),
+        ],
+    );
+    errors_for("msp430x", "mova -32769(r5),r6\n");
+}
+
+#[test]
+fn interrupt_nops_protect_real_changes_and_keep_operand_relocations_in_place() {
+    let src = "dint\nmov #sym,r5\neint\nmov #other,r6\ndint\neint\nnop\neint\n";
+    for (arch, expected, other) in [
+        (
+            "msp430",
+            "32 c2 03 43 35 40 00 00 32 d2 36 40 00 00 32 c2 03 43 32 d2 03 43 32 d2",
+            12,
+        ),
+        (
+            "msp430x",
+            "32 c2 03 43 35 40 00 00 03 43 32 d2 03 43 36 40 00 00 32 c2 03 43 32 d2 03 43 32 d2 03 43",
+            16,
+        ),
+        (
+            "msp430xv2",
+            "32 c2 03 43 35 40 00 00 03 43 32 d2 03 43 36 40 00 00 32 c2 03 43 32 d2 03 43 32 d2 03 43",
+            16,
+        ),
+    ] {
+        let asm = with_options(arch, &["-mn", "-mY"], src);
+        assert!(asm.diags.is_empty(), "{}", asm.diags.render(&asm.sm, false));
+        assert_eq!(hex(&section(&asm, ".text")), expected);
+        assert_eq!(
+            asm.relocs.iter().map(|r| r.offset).collect::<Vec<_>>(),
+            [6, other]
+        );
+        let warned = with_options(arch, &["-mN", "-my"], src);
+        assert_eq!(warned.diags.len(), if arch == "msp430" { 2 } else { 5 });
+        assert_eq!(section(&warned, ".text").len(), 20);
+    }
+    let src = "bic #8,sr\nbis #8,sr\nnop\nclr sr\nnop\nmov #8,sr\n";
+    let asm = with_options("msp430x", &["-mn", "-my"], src);
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        "32 c2 03 43 32 d2 03 43 02 43 03 43 32 42 03 43"
+    );
+    assert_eq!(asm.diags.len(), 2);
+}
+
+#[test]
+fn uncertain_interrupt_changes_and_end_of_section_nops_are_independent() {
+    for source in ["mov r7,sr", "mov &foo,sr", "mov #ext,sr", "pop sr"] {
+        let src = format!("{source}\nret\n");
+        let asm = with_options("msp430x", &["-mn", "-mu"], &src);
+        assert_eq!(asm.diags.len(), 2, "{src}");
+        let bytes = section(&asm, ".text");
+        assert!(bytes.starts_with(&[0x03, 0x43]));
+        assert!(bytes.ends_with(&[0x03, 0x43, 0x30, 0x41]));
+        let off = with_options("msp430x", &["-mn", "-mU"], &src);
+        assert!(off.diags.is_empty());
+        assert_eq!(section(&off, ".text").len() + 4, bytes.len());
+    }
+    let src = "dint\n.data\n.word 0x7777\n.section .text.more,\"ax\"\neint\n.data\n";
+    let asm = with_options("msp430x", &["-mn", "-mY"], src);
+    assert_eq!(hex(&section(&asm, ".text")), "32 c2 03 43");
+    assert_eq!(hex(&section(&asm, ".text.more")), "03 43 32 d2 03 43");
+    assert_eq!(hex(&section(&asm, ".data")), "77 77");
+    let asm = with_options("msp430x", &["-mn", "-mN", "-mY"], src);
+    assert_eq!(hex(&section(&asm, ".text")), "32 c2");
+    assert_eq!(hex(&section(&asm, ".text.more")), "32 d2");
+    assert!(asm.diags.is_empty());
+    let asm = with_options(
+        "msp430x",
+        &["-mn", "-mY", "-mQ"],
+        "dint\nbeq label\nlabel: nop\n",
+    );
+    assert_eq!(hex(&section(&asm, ".text")), "32 c2 03 43 00 24 03 43");
+    assert_eq!(asm.relocs[0].offset, 4);
+    assert_eq!(asm.relocs[0].kind, 19);
+}
+
+#[test]
+fn silicon_errata_diagnostics_cover_aliases_and_both_operands() {
+    let warn = "-msilicon-errata-warn=cpu4,CPU8,cpu11,Cpu13";
+    let fix = [
+        "-msilicon-errata=cpu8,cpu11",
+        "-msilicon-errata=cpu13",
+        "-mY",
+    ];
+    for (issue, instruction) in [
+        ("CPU8", "mov 3(sp),r5"),
+        ("CPU8", "mov r5,-1(r1)"),
+        ("CPU8", "mov #3,sp"),
+        ("CPU11", "add #3,pc"),
+        ("CPU11", "inc pc"),
+        ("CPU11", "cmp r4,pc"),
+        ("CPU13", "addc #3,sr"),
+        ("CPU13", "adc r2"),
+        ("CPU13", "rla sr"),
+        ("CPU13", "sxt sr"),
+        ("CPU13", "rra sr"),
+        ("CPU13", "inv sr"),
+    ] {
+        let src = format!("{instruction}\n");
+        let warned = with_options("msp430", &[warn, "-mY"], &src);
+        assert!(!warned.diags.has_errors());
+        assert!(
+            warned.diags.render(&warned.sm, false).contains(issue),
+            "{src}"
+        );
+        let rejected = with_options("msp430", &fix, &src);
+        assert!(rejected.diags.has_errors(), "{src}");
+    }
+    let asm = with_options(
+        "msp430",
+        &fix,
+        "mov 2(sp),r5\nmov #1,pc\nbic #1,pc\nbis #2,pc\n",
+    );
+    assert!(asm.diags.is_empty());
+    let asm = with_options(
+        "msp430",
+        &[warn, "-msilicon-errata=cpu4"],
+        "push #4\npush #8\n",
+    );
+    assert_eq!(asm.diags.len(), 2);
+    assert_eq!(hex(&section(&asm, ".text")), "30 12 04 00 30 12 08 00");
+    let asm = with_options("msp430x", &[warn], "push #4\npush #8\n");
+    assert!(asm.diags.is_empty());
+    for arg in [
+        "-msilicon-errata=cpu4,",
+        "-msilicon-errata=cpu7",
+        "-msilicon-errata-warn=",
+    ] {
+        assert!(Msp430Flag::parse(arg).is_err(), "{arg}");
+    }
+}
+
+#[test]
+fn silicon_errata_insert_a_single_required_nop_even_at_end_of_file() {
+    let src = "cmp &200,pc\nbit r1,pc\nbis #0x10,r2\nmov #0x10,r2\nxor #0x10,r2\nnop\n";
+    let fix = "-msilicon-errata=cpu12,cpu19";
+    let warn = "-msilicon-errata-warn=cpu12,cpu19";
+    let asm = with_options("msp430", &[fix], src);
+    assert!(asm.diags.is_empty(), "{}", asm.diags.render(&asm.sm, false));
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        concat!(
+            "10 92 c8 00 03 43 00 b1 03 43 32 d0 10 00 03 43 ",
+            "32 40 10 00 03 43 32 e0 10 00 03 43"
+        )
+    );
+    let warnings = with_options("msp430", &[warn], src);
+    assert_eq!(warnings.diags.len(), 4);
+    assert_eq!(section(&warnings, ".text").len(), 20);
+    let both = with_options("msp430", &[fix, warn, "-mn"], src);
+    assert_eq!(section(&both, ".text"), section(&asm, ".text"));
+    assert_eq!(both.diags.len(), 4);
+    let end = with_options("msp430", &[fix, "-mY"], "cmp &200,pc\n");
+    assert_eq!(hex(&section(&end, ".text")), "10 92 c8 00 03 43");
 }
 
 /// Checks a whole table, reporting every mismatch rather than the first.

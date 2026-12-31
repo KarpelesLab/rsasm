@@ -346,6 +346,10 @@ def run(cases, isa):
                     if isa != "430":
                         text = re.sub(r"(?m)^\tbltn [#$]?(L\d+|ext)$",
                                       r"\tjn $+4 { jmp $+6 { bra \1", text)
+                        # TI SLAU208Q §6.4.2.4 gives MOVA a signed 16-bit
+                        # index. GNU accepts the low endpoint in hex only.
+                        text = re.sub(r"(?im)^(\t(?:br|mov)\.?a\s+(?:[^,\n]+,\s*)?)-32768(?=\()",
+                                      r"\g<1>0x8000", text)
                     # GNU as sees the initial 0..15 in 5*2 as a register
                     # and drops the multiplication. Force it to parse the
                     # complete symbolic operand, preserving the same value.

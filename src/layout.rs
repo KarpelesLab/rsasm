@@ -73,6 +73,7 @@ impl Assembler {
             self.diags
                 .error(frame.span, "missing `.fnend` after `.fnstart`");
         }
+        self.finish_instructions();
         self.flush_all_literals();
         self.bind_section_names();
         self.report_undefined_locals();

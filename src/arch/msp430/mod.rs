@@ -76,12 +76,8 @@
 //! * A bare number is a register (`mov 5, r6` moves `r5`) by value here and by
 //!   spelling in the reference, which reads `0b101` and `0x0` as numbers and
 //!   `010` as octal.
-//!
-//! # Not implemented
-//!
-//! The interrupt-state `NOP` warnings and insertion (`-mn`, `-my`), the silicon
-//! errata options.
 
+mod checks;
 pub(crate) mod encode;
 pub(crate) mod insn;
 mod mcu;
@@ -112,6 +108,7 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
     };
     Some(Box::new(Msp430 {
         isa: Cell::new(isa),
+        checks: checks::Tracker::default(),
     }))
 }
 
@@ -171,6 +168,7 @@ pub struct Msp430 {
     // relocation table, including for earlier fixups and DWARF records.
     // The relocation hooks do not receive per-instruction ArchState.
     isa: Cell<Isa>,
+    checks: checks::Tracker,
 }
 
 impl Architecture for Msp430 {
@@ -195,7 +193,7 @@ impl Architecture for Msp430 {
         ArchState {
             bits: 16,
             syntax: Syntax::Att,
-            features: 0,
+            features: option::WARN_NOP | option::UNKNOWN_NOP,
             cpu_features: [0; 3],
             intel_register_prefix: false,
             used: 0,
@@ -478,7 +476,18 @@ impl Architecture for Msp430 {
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
         let mnemonic = cx.name(req.mnemonic).to_ascii_lowercase();
-        insn::assemble(cx, req, &mnemonic, self.isa.get())
+        let isa = self.isa.get();
+        let mut variants = insn::assemble(cx, req, &mnemonic, isa)?;
+        self.checks.observe(cx, req.span, isa, &mut variants);
+        Some(variants)
+    }
+
+    fn finish_instructions(
+        &self,
+        state: &ArchState,
+        diags: &mut crate::diag::DiagBag,
+    ) -> Vec<(crate::section::SectionId, crate::source::Span, Vec<u8>)> {
+        self.checks.finish(state.features, diags)
     }
 }
 

@@ -46,6 +46,12 @@ options:
                      RISC-V: warn about unavailable or read-only CSRs (off by default)
   -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
                      addresses (default). -fPIC is also accepted
+  -mn / -mN          MSP430: insert NOPs around interrupt changes (default off)
+  -my / -mY          MSP430: warn about these NOPs (default on)
+  -mu / -mU          MSP430: include uncertain interrupt changes (default on)
+  -msilicon-errata=<list>, -msilicon-errata-warn=<list>
+                     MSP430: fix or warn for CPU4, CPU8, CPU11, CPU12,
+                     CPU13 and CPU19 (comma-separated)
   -mP, -mQ           MSP430: accept polymorphic branches (default) and
                      optionally shorten branches and MOVX.A instructions
   -mmcu=<device>     MSP430: select the processor by TI device name

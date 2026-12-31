@@ -43,7 +43,10 @@ pub(crate) mod motorola;
 #[cfg(feature = "msp430")]
 pub(crate) mod msp430;
 #[cfg(feature = "msp430")]
-pub use msp430::{Isa as Msp430Cpu, option::Msp430Flag};
+pub use msp430::{
+    Isa as Msp430Cpu,
+    option::{Msp430Errata, Msp430Flag},
+};
 #[cfg(feature = "powerpc")]
 pub(crate) mod powerpc;
 #[cfg(feature = "riscv")]
@@ -1922,6 +1925,18 @@ pub trait Architecture {
     /// first; layout picks among them. Returns `None` after reporting a
     /// diagnostic.
     fn assemble(&self, cx: &mut AsmCtx<'_>, insn: &InsnRequest<'_>) -> Option<Vec<Variant>>;
+
+    /// Complete pending instruction sequences before layout or a backend
+    /// switch. Each entry names its original section, the triggering source
+    /// span and the bytes to append. MSP430 can need a trailing NOP even
+    /// when there is no next instruction.
+    fn finish_instructions(
+        &self,
+        _state: &ArchState,
+        _diags: &mut DiagBag,
+    ) -> Vec<(SectionId, Span, Vec<u8>)> {
+        Vec::new()
+    }
 
     /// Whether an instruction's operands refer to the instruction's own
     /// address without spelling it `.`, so that [`Architecture::assemble`]

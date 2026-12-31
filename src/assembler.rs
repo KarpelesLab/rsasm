@@ -1877,6 +1877,17 @@ impl Assembler {
         self.include_depth -= 1;
     }
 
+    /// Flush instruction sequences before moving away from their backend.
+    pub(crate) fn finish_instructions(&mut self) {
+        for (section, span, bytes) in self
+            .arch
+            .finish_instructions(&self.arch_state, &mut self.diags)
+        {
+            self.section_mut(section)
+                .emit_variants(vec![crate::section::Variant::new(bytes)], span);
+        }
+    }
+
     /// Switches the active architecture backend mid-file.
     ///
     /// The backend switched away from is kept, with its state, for the
@@ -1884,6 +1895,7 @@ impl Assembler {
     /// and pads their alignment with its no-ops, whatever is active by then.
     pub(crate) fn switch_arch(&mut self, arch: Box<dyn Architecture>) {
         self.warn_open_instruction_blocks();
+        self.finish_instructions();
         // A literal pool belongs to the backend whose instructions load from
         // it, and its entries are that backend's data, so a pool still open
         // is written out before another backend takes over.
