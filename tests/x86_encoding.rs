@@ -769,3 +769,107 @@ fn enclave_instructions_and_trust_domains_keep_mandatory_prefixes() {
     enc("vmmcall", "0f 01 d9");
     enc("vmgexit", "f3 0f 01 d9");
 }
+
+/// Intel SDM Vol. 2A, BNDCL–BNDSTX. The BND register uses ModRM.reg
+/// outside the register-to-register store form of BNDMOV.
+#[test]
+fn mpx_fields_address_widths_and_mib_roles() {
+    enc(".arch .mpx\nbndmov %bnd3,%bnd1", "66 0f 1a cb");
+    enc("{store} bndmov %bnd3,%bnd1", "66 0f 1b d9");
+    enc("bndmk 3(%r11,%rax,2),%bnd1", "f3 41 0f 1b 4c 43 03");
+    enc("bndmov %bnd1,0x10(%rip)", "66 0f 1b 0d 10 00 00 00");
+    enc("bndcl %r15,%bnd3", "f3 41 0f 1a df");
+    enc("bndcu %r31,%bnd3", "f2 d5 91 1a df");
+    enc("bndcn 4(%rcx),%bnd2", "f2 0f 1b 51 04");
+    enc("bndldx (%r12,%rbx),%bnd1", "41 0f 1a 0c 1c");
+    enc("bndstx %bnd2,12(%r13,%r9)", "43 0f 1b 54 0d 0c");
+    enc32("bndstx %bnd2,3(%ebx,1)", "0f 1b 53 03");
+    enc16("bndmk (0x399),%bnd1", "67 f3 0f 1b 0d 99 03 00 00");
+    // Outside long mode the two bounds are each 32 bits (m64).
+    enc32(
+        ".intel_syntax noprefix\nbndmov qword ptr [eax],bnd1",
+        "66 0f 1b 08",
+    );
+    let asm = assemble("bndldx (%r12,%rbx,4),%bnd1");
+    assert!(!asm.diags.has_errors());
+    assert!(
+        asm.diags
+            .render(&asm.sm, false)
+            .contains("ignores index scaling")
+    );
+    for bad in [
+        "bndmov %bnd4,%bnd1",
+        "bndmov (%eax),%bnd2",
+        "bndmk (%rip),%bnd3",
+        "bndldx (%rip),%bnd1",
+        "bndstx %bnd2,(%rip)",
+        "bndcu %eax,%bnd3",
+        ".intel_syntax noprefix\nbndldx bnd1,[rax+rsp]",
+        ".intel_syntax noprefix\nbndmov qword ptr [rax],bnd1",
+    ] {
+        errors(bad);
+    }
+    errors_for("i386", "bndmov (%bx),%bnd0");
+    errors_for("i686", "bndcl %esi,%bnd0");
+}
+
+#[test]
+fn bnd_only_prefixes_near_branches() {
+    enc("bnd jmp .", "f2 eb fd");
+    enc("bnd je .", "f2 74 fd");
+    enc("bnd {disp32} je .", "f2 0f 84 f9 ff ff ff");
+    enc("bnd call .", "f2 e8 fa ff ff ff");
+    enc("bnd jmp *%r11", "f2 41 ff e3");
+    enc("bnd call *(%rax)", "f2 ff 10");
+    enc("bnd ret $12", "f2 c2 0c 00");
+    for bad in [
+        "bnd nop",
+        "bnd loop .",
+        "bnd jrcxz .",
+        "bnd lret",
+        "bnd iret",
+    ] {
+        assert!(errors(bad).contains("near call"));
+    }
+    errors("rep bnd ret");
+    errors_for("i386", "bnd ljmp $1,$2");
+}
+
+#[test]
+fn padlock_repeat_prefix_and_hyphenated_aliases() {
+    enc("xstore", "0f a7 c0");
+    enc("xstore-rng", "0f a7 c0");
+    enc("rep xstorerng", "f3 0f a7 c0");
+    enc("xcrypt-ecb", "f3 0f a7 c8");
+    enc("rep xcryptecb", "f3 0f a7 c8");
+    enc("repe xcrypt-CBC", "f3 0f a7 d0");
+    enc("{rex2} xsha256", "f3 d5 80 a6 d0");
+    enc("rep xsha512", "f3 0f a6 e0");
+    enc32("xmodexp", "f3 0f a6 f8");
+    for bad in [
+        "repne xstore",
+        "repne xsha1",
+        "data16 xsha1",
+        "xstore - rng",
+        "xcrypt-unknown",
+    ] {
+        errors(bad);
+    }
+}
+
+#[test]
+fn att_parenthesized_displacements_and_index_widths() {
+    enc("mov (2+3)(%rcx),%eax", "8b 41 05");
+    enc("mov (%rcx,1),%eax", "8b 01");
+    enc("mov (%rcx,%rdx,),%eax", "8b 04 11");
+    for bad in [
+        "mov (%rax,%ecx),%eax",
+        "mov (%eax,%rcx),%eax",
+        "mov (%rcx,,4),%eax",
+        "mov 4(),%eax",
+        ".intel_syntax noprefix\nmov eax,[rax+ecx]",
+        ".intel_syntax noprefix\nmov eax,[rax*3]",
+    ] {
+        errors(bad);
+    }
+}

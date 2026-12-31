@@ -230,6 +230,9 @@ pub struct OperandParser<'c, 'a> {
     /// The instruction has a relative form, so `short` and `near` name a
     /// displacement width here rather than being names of their own.
     pub relative: bool,
+    /// The instruction gives the base and index different roles, as in
+    /// a tile base and its row stride. Neither can stand in for the other.
+    pub preserve_base: bool,
 }
 
 impl OperandParser<'_, '_> {
@@ -596,7 +599,11 @@ impl OperandParser<'_, '_> {
         let mut m = Mem::empty(start);
         m.addr_size = self.addr_size;
 
-        if !cur.check_punct(Punct::LParen) {
+        // A parenthesized expression is still a displacement. An address
+        // tuple starts with a register or a comma, e.g. (,%rax,2).
+        if !cur.check_punct(Punct::LParen)
+            || !(cur.nth(1).is_punct(Punct::Percent) || cur.nth(1).is_punct(Punct::Comma))
+        {
             m.disp = Some(self.expr(cur)?);
         }
 
@@ -605,6 +612,10 @@ impl OperandParser<'_, '_> {
             return Some(m);
         }
         m.bracketed = true;
+        if cur.check_punct(Punct::RParen) {
+            self.cx.error(cur.peek().span, "empty memory address");
+            return None;
+        }
 
         // base
         if cur.check_punct(Punct::Percent) {
@@ -634,11 +645,22 @@ impl OperandParser<'_, '_> {
                 m.index = Some(r);
                 note_addr_size(&mut m, r);
             }
-            if cur.eat_punct(Punct::Comma).is_some() {
+            // GNU as also accepts (base,scale) and ignores the scale
+            // when there is no index. A comma after a real index can
+            // leave the scale implicit.
+            if m.index.is_none()
+                || cur.eat_punct(Punct::Comma).is_some() && !cur.check_punct(Punct::RParen)
+            {
                 let tok = cur.peek();
                 let e = self.expr(cur)?;
                 match self.cx.constant(e) {
-                    Some(s @ (1 | 2 | 4 | 8)) => m.scale = s as u8,
+                    Some(s @ (1 | 2 | 4 | 8)) if m.index.is_some() => m.scale = s as u8,
+                    Some(1) => {}
+                    Some(2 | 4 | 8) => {
+                        self.cx
+                            .diags
+                            .warning(tok.span, "scale ignored without an index register");
+                    }
                     _ => {
                         self.cx.error(tok.span, "scale must be 1, 2, 4 or 8");
                         return None;
@@ -996,6 +1018,7 @@ impl OperandParser<'_, '_> {
         // `[esi*2+eax]` does have a base and must keep the scale it was
         // written with.
         if self.cx.dialect == crate::lexer::Dialect::Nasm
+            && !self.preserve_base
             && m.base.is_none()
             && let Some(r) = m.index
             && !r.is_vector()
@@ -1111,6 +1134,8 @@ impl OperandParser<'_, '_> {
                     // `reg + reg*2/4/8` when there is no base yet, since
                     // those scales have no encoding of their own.
                     if let Some(s @ (3 | 5 | 9)) = self.cx.constant(e)
+                        && self.cx.dialect == crate::lexer::Dialect::Nasm
+                        && !self.preserve_base
                         && m.base.is_none()
                         && m.index.is_none()
                         && r.valid_index()
@@ -1163,7 +1188,7 @@ impl OperandParser<'_, '_> {
                     if !r.valid_index() {
                         // `[rax + rsp]` is invalid, but `[rsp + rax]` is fine:
                         // swap so the unusable register becomes the base.
-                        if m.base.is_some_and(|b| b.valid_index()) {
+                        if !self.preserve_base && m.base.is_some_and(|b| b.valid_index()) {
                             m.index = m.base;
                             m.base = Some(r);
                         } else {

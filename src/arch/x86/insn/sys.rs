@@ -496,7 +496,35 @@ fn install_msr(t: &mut Tbl) {
     }
 }
 
+/// VIA and Zhaoxin PadLock. XSTORE permits the F3 repeat prefix and
+/// the other operations require it. Store the fixed ModRM separately
+/// so a REX2 prefix, when requested, can absorb the 0F escape.
+fn install_padlock(t: &mut Tbl) {
+    for (name, map, byte) in [
+        ("xstore", 0xa7, 0xc0),
+        ("xstorerng", 0xa7, 0xc0),
+        ("xcryptecb", 0xa7, 0xc8),
+        ("xcryptcbc", 0xa7, 0xd0),
+        ("xcryptctr", 0xa7, 0xd8),
+        ("xcryptcfb", 0xa7, 0xe0),
+        ("xcryptofb", 0xa7, 0xe8),
+        ("xrng2", 0xa7, 0xf8),
+        ("montmul", 0xa6, 0xc0),
+        ("xsha1", 0xa6, 0xc8),
+        ("xsha256", 0xa6, 0xd0),
+        ("xsha384", 0xa6, 0xd8),
+        ("xsha512", 0xa6, 0xe0),
+        ("montmul2", 0xa6, 0xf0),
+        ("xmodexp", 0xa6, 0xf8),
+    ] {
+        let pp = if name.starts_with("xstore") { 0 } else { 0xf3 };
+        let row = d(vec![], &[0x0f, map], ModRm::None, 0).pfx(pp).suffix(byte);
+        add(t, name, vec![row.flags(super::REP_OK)]);
+    }
+}
+
 pub fn install(t: &mut Tbl) {
+    install_padlock(t);
     install_fixed(t);
     install_registers(t);
     install_memory(t);

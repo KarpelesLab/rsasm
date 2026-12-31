@@ -21,6 +21,8 @@ pub struct Prefixes {
     pub lock: bool,
     /// 0xF3 (`rep`/`repe`) or 0xF2 (`repne`), whichever was written.
     pub rep: Option<u8>,
+    /// MPX `bnd` occupies the F2 slot but only qualifies a near branch.
+    pub(crate) bnd: bool,
     /// A segment override written as a standalone prefix, as in `fs movq ...`.
     pub seg: Option<u8>,
     /// `data16`/`data32` and `addr16`/`addr32`, which ask for the operand or
@@ -419,9 +421,58 @@ pub fn encode(
         );
         return None;
     }
-    if prefixes.rep.is_some() && def.flags & super::insn::REP_OK == 0 {
+    if prefixes.bnd
+        && !(def.enc == Enc::Legacy
+            && match def.opcode.as_slice() {
+                [0xc2 | 0xc3 | 0xe8 | 0xe9 | 0xeb | 0x70..=0x7f] | [0x0f, 0x80..=0x8f] => true,
+                [0xff] => matches!(def.modrm, ModRm::Ext(2 | 4)),
+                _ => false,
+            })
+    {
+        cx.error(span, "`bnd` requires a near call, jump or return");
+        return None;
+    }
+    if !prefixes.bnd && prefixes.rep.is_some() && def.flags & super::insn::REP_OK == 0 {
         cx.error(span, "invalid instruction after repeat prefix");
         return None;
+    }
+    if matches!(def.opcode.as_slice(), [0x0f, 0xa6 | 0xa7])
+        && def.flags & super::insn::REP_OK != 0
+        && (prefixes.data || prefixes.rep == Some(0xf2))
+    {
+        cx.error(
+            span,
+            "PadLock instructions do not accept REPNE or an operand size prefix",
+        );
+        return None;
+    }
+    if roles.reg.is_some_and(|r| r.class == RegClass::Bnd) {
+        if (bits != 16 && prefixes.addr)
+            || mem
+                .as_ref()
+                .is_some_and(|m| m.addr_size != if bits == 64 { 8 } else { 4 })
+        {
+            cx.error(
+                span,
+                "MPX requires 64-bit addressing in long mode and 32-bit addressing elsewhere",
+            );
+            return None;
+        }
+        if let Some(m) = &mem {
+            let mib = def.pfx == 0; // BNDLDX / BNDSTX
+            let mk = def.pfx == 0xf3 && def.opcode == [0x0f, 0x1b];
+            if m.rip_relative && (mib || mk) {
+                cx.error(
+                    m.span,
+                    "this MPX instruction cannot use RIP-relative addressing",
+                );
+                return None;
+            }
+            if mib && m.scale != 1 {
+                cx.diags
+                    .warning(m.span, "MPX ignores index scaling on BNDLDX and BNDSTX");
+            }
+        }
     }
     if prefixes.seg.is_some() && mem.as_ref().is_some_and(|m| m.seg.is_some()) {
         cx.error(span, "same type of prefix used twice");
@@ -553,6 +604,16 @@ pub fn encode(
         }
     }
     if let Some(m) = &mem {
+        if let (Some(base), Some(index)) = (m.base, m.index)
+            && index.is_gpr()
+            && base.size != index.size
+        {
+            cx.error(
+                m.span,
+                "base and index registers must have the same address size",
+            );
+            return None;
+        }
         let uses_regs = m.base.is_some() || m.index.is_some();
         let native = bits / 8;
         if uses_regs && prefixes.addr && m.addr_size == native {
@@ -695,7 +756,7 @@ pub fn encode(
                 bytes.push(0x66);
             }
             push_rep_lock(&mut bytes, prefixes);
-            if def.pfx != 0 {
+            if def.pfx != 0 && prefixes.rep != Some(def.pfx) {
                 bytes.push(def.pfx);
             }
 

@@ -22,6 +22,7 @@ pub(crate) mod fma;
 pub(crate) mod fp16;
 pub(crate) mod lenalias;
 pub mod mmx;
+pub(crate) mod mpx;
 pub mod sse;
 pub(crate) mod sys;
 pub(crate) mod vexext;
@@ -46,6 +47,8 @@ pub enum Vk {
     K,
     /// The AMX tile registers `tmm0`-`tmm7`.
     Tmm,
+    /// MPX bounds registers `bnd0`–`bnd3`.
+    Bnd,
 }
 
 impl Vk {
@@ -56,7 +59,7 @@ impl Vk {
             Vk::Mm | Vk::K => 8,
             // A tile has no fixed size, and neither has its memory operand.
             Vk::Tmm => 0,
-            Vk::Xmm => 16,
+            Vk::Xmm | Vk::Bnd => 16,
             Vk::Ymm => 32,
             Vk::Zmm => 64,
         }
@@ -70,6 +73,7 @@ impl Vk {
             Vk::Zmm => RegClass::Zmm,
             Vk::K => RegClass::Mask,
             Vk::Tmm => RegClass::Tmm,
+            Vk::Bnd => RegClass::Bnd,
         }
     }
 
@@ -662,6 +666,7 @@ fn build() -> Tbl {
     avx::install(&mut t);
     vexext::install(&mut t);
     bmi::install(&mut t);
+    mpx::install(&mut t);
     sys::install(&mut t);
     virt::install(&mut t);
     amx::install(&mut t);

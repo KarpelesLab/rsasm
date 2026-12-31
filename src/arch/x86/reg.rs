@@ -21,6 +21,8 @@ pub enum RegClass {
     Mask,
     /// AMX tile registers `tmm0`-`tmm7`.
     Tmm,
+    /// Intel MPX bounds registers.
+    Bnd,
     Mmx,
     Control,
     Debug,
@@ -172,6 +174,9 @@ static REGS: &[Entry] = &{
         e("k2", Mask, 2, 8, false), e("k3", Mask, 3, 8, false),
         e("k4", Mask, 4, 8, false), e("k5", Mask, 5, 8, false),
         e("k6", Mask, 6, 8, false), e("k7", Mask, 7, 8, false),
+        // Intel MPX lower and upper bounds.
+        e("bnd0", Bnd, 0, 16, false), e("bnd1", Bnd, 1, 16, false),
+        e("bnd2", Bnd, 2, 16, false), e("bnd3", Bnd, 3, 16, false),
         // AMX tile registers, whose size is set by the tile configuration.
         e("tmm0", Tmm, 0, 0, false), e("tmm1", Tmm, 1, 0, false),
         e("tmm2", Tmm, 2, 0, false), e("tmm3", Tmm, 3, 0, false),

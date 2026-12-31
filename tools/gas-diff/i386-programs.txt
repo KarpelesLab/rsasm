@@ -139,3 +139,12 @@ far16:
     fcomip %st(1), %st
     fcmovne %st(1), %st
     ffreep %st(0)
+
+=== MPX 32-bit addresses in both modes
+.arch .mpx
+bndstx %bnd2,3(%ebx,1)
+bndcl %eax,%bnd2
+.code16
+bndmk (0x399),%bnd1
+bndldx (%eax),%bnd2
+bndmov %bnd1,(%eax)

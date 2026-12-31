@@ -118,6 +118,11 @@ impl Architecture for X86 {
                         | ".apx_f"
                         | ".user_msr"
                         | ".msr_imm"
+                        | ".mpx"
+                        | ".padlock"
+                        | ".padlockrng2"
+                        | ".padlockphe2"
+                        | ".padlockxmodx"
                         | ".se1"
                         | ".vmx"
                         | ".vmfunc"
@@ -718,6 +723,7 @@ pub const CODE16GCC: u64 = 1 << 0;
 enum PrefixKind {
     Lock,
     Rep(u8),
+    Bnd,
     Segment(u8),
     /// `data16`/`data32`: the operand size override, with its size.
     Data(u8),
@@ -751,6 +757,7 @@ fn prefix_kind(mnemonic: &str) -> Option<PrefixKind> {
         "{noimm8s}" => PrefixKind::NoImm8s,
         "{nooptimize}" => PrefixKind::NoOptimize,
         "lock" => PrefixKind::Lock,
+        "bnd" => PrefixKind::Bnd,
         "rep" | "repe" | "repz" => PrefixKind::Rep(0xf3),
         "repne" | "repnz" => PrefixKind::Rep(0xf2),
         "es" | "cs" | "ss" | "ds" | "fs" | "gs" => {
@@ -803,7 +810,9 @@ fn assemble_inner(
     if let Some(kind) = prefix_kind(mnemonic) {
         let bits = cx.state.bits;
         let repeated = match kind {
-            PrefixKind::Lock | PrefixKind::Rep(_) => prefixes.lock || prefixes.rep.is_some(),
+            PrefixKind::Lock | PrefixKind::Rep(_) | PrefixKind::Bnd => {
+                prefixes.lock || prefixes.rep.is_some()
+            }
             PrefixKind::Segment(_) => prefixes.seg.is_some(),
             PrefixKind::Data(_) => prefixes.data,
             PrefixKind::Addr(_) => prefixes.addr,
@@ -823,6 +832,14 @@ fn assemble_inner(
         match kind {
             PrefixKind::Lock => prefixes.lock = true,
             PrefixKind::Rep(r) => prefixes.rep = Some(r),
+            PrefixKind::Bnd => {
+                if cx.state.cpu_features[0] != 0 {
+                    cx.error(req.mnemonic_span, "`bnd` requires MPX");
+                    return None;
+                }
+                prefixes.rep = Some(0xf2);
+                prefixes.bnd = true;
+            }
             PrefixKind::Segment(s) => prefixes.seg = Some(s),
             PrefixKind::Encoding(e) => {
                 // `{rex2}` wins over `{rex}` whichever order the two were
@@ -936,6 +953,22 @@ fn assemble_inner(
     let bits = cx.state.bits;
 
     let mut cur = req.cursor();
+    // VIA spells these mnemonics both with and without a hyphen.
+    // Keep ordinary subtraction in the operand list intact.
+    let joined;
+    let mnemonic = if matches!(mnemonic, "xcrypt" | "xstore")
+        && cur.check_punct(Punct::Minus)
+        && let Some(suffix) = cur.nth(1).ident()
+        && cur.peek().span.lo == req.mnemonic_span.hi
+        && cur.nth(1).span.lo == cur.peek().span.hi
+    {
+        joined = format!("{mnemonic}{}", cx.name(suffix).to_ascii_lowercase());
+        cur.advance();
+        cur.advance();
+        joined.as_str()
+    } else {
+        mnemonic
+    };
     let mut far_width = None;
     let lookup = if cx.dialect == crate::lexer::Dialect::Nasm
         && matches!(mnemonic, "call" | "jmp")
@@ -980,6 +1013,7 @@ fn assemble_inner(
             syntax,
             addr_size,
             relative: false,
+            preserve_base: false,
         };
         if let Some(found) = p.dfv_suffix(&mut cur) {
             prefixes.dfv = Some(found?);
@@ -989,6 +1023,8 @@ fn assemble_inner(
         .defs
         .iter()
         .any(|d| d.ops.first().is_some_and(|o| matches!(o, Op::Rel(_))));
+    let preserve_base = matches!(mnemonic, "bndmk" | "bndldx" | "bndstx")
+        || resolved.defs.iter().any(|d| d.flags & insn::SIBMEM != 0);
     // Most instructions have two operands. Stream comma-delimited spans
     // directly into the parser instead of collecting a second vector.
     let mut ops = Vec::with_capacity(if cur.is_empty() { 0 } else { 2 });
@@ -1003,6 +1039,7 @@ fn assemble_inner(
             syntax,
             addr_size,
             relative,
+            preserve_base,
         };
         let o = p.parse(&mut pc)?;
         if !pc.at_end() && !pc.is_empty() {
@@ -1023,6 +1060,19 @@ fn assemble_inner(
     }
     for o in &mut ops {
         fold_operand(cx, o);
+    }
+    // MPX has no 16-bit effective address. For a displacement-only
+    // address in .code16 GNU as supplies an address-size override.
+    if bits == 16 && mnemonic.starts_with("bnd") {
+        for operand in &mut ops {
+            if let OperandKind::Mem(m) = &mut operand.kind
+                && m.base.is_none()
+                && m.index.is_none()
+            {
+                m.addr_size = 4;
+                prefixes.addr = true;
+            }
+        }
     }
 
     // The table is written in Intel order, so AT&T operands are reversed —
@@ -2093,7 +2143,10 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
                 } else {
                     msz
                 };
-                o.size_hint.is_none_or(|h| h == w)
+                // Outside long mode BNDMOV transfers two dwords. Accept
+                // the architectural m64 spelling and GNU as's xmmword.
+                o.size_hint
+                    .is_none_or(|h| h == w || (k == insn::Vk::Bnd && bits != 64 && h == 8))
             }
             _ => false,
         },

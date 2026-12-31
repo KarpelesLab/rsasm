@@ -202,3 +202,45 @@ tconjtfp16 tmm2,tmm1
 tconjtcmmimfp16ps tmm2,tmm1,tmm0
 ttcmmimfp16ps tmm2,tmm1,tmm0
 ttcmmrlfp16ps tmm2,tmm1,tmm0
+
+=== MPX bounds and branch prefixes
+.arch .mpx
+bndmov %bnd3,%bnd1
+{store} bndmov %bnd3,%bnd1
+bndmk 3(%r11,%rax,2),%bnd1
+bndmov %bnd1,0x10(%rip)
+bndcl %r15,%bnd3
+bndcu %r31,%bnd3
+bndcn 4(%rcx),%bnd2
+bndldx (%r12,%rbx),%bnd1
+bndstx %bnd2,12(%r13,%r9)
+bnd jmp .
+bnd je .
+bnd call .
+bnd jmp *%r11
+bnd call *(%rax)
+bnd ret $12
+
+=== Parenthesized displacements and omitted index/scale
+mov (2+3)(%rcx),%eax
+mov (%rcx,1),%eax
+mov (%rcx,%rdx,),%eax
+
+=== VIA and Zhaoxin PadLock
+xstore
+xstore-rng
+rep xstorerng
+xcrypt-ecb
+rep xcryptecb
+repe xcrypt-cbc
+xcryptctr
+xcrypt-cfb
+xcrypt-ofb
+montmul
+xsha1
+{rex2} xsha256
+xsha384
+rep xsha512
+xrng2
+montmul2
+xmodexp

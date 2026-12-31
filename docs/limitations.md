@@ -20,7 +20,6 @@ and the relevant format guide before using compiler-generated input.
 
 ## ISA extensions and debugging
 
-- x86 support for MPX and VIA PadLock is incomplete.
 - DWARF lacks compressed debug sections and `.debug_macro` and `.debug_names` generation.
 - In [ARMv8.1-M vector code](armv8-m.md#mve-vectors-and-predication),
   use `.i16` or `.i32` on `vshrnb` and `vshrnt`. On unsigned suffixes rsasm
