@@ -538,6 +538,8 @@ pub struct Assembler {
     pub(crate) ca65_labels: dialect::ca65::Labels,
     #[cfg(feature = "retro")]
     pub(crate) asm51: crate::arch::retro::mcs51::State,
+    #[cfg(feature = "retro")]
+    pub(crate) macro11: dialect::macro11::State,
     cond: Vec<Cond>,
     /// Guards against runaway `.include` recursion.
     include_depth: u32,
@@ -712,6 +714,8 @@ impl Assembler {
             ca65_labels: dialect::ca65::Labels::default(),
             #[cfg(feature = "retro")]
             asm51: crate::arch::retro::mcs51::State::default(),
+            #[cfg(feature = "retro")]
+            macro11: dialect::macro11::State::default(),
             #[cfg(feature = "avr")]
             avrasm: crate::arch::avr::asm2::State::default(),
             cond: Vec::new(),
@@ -790,6 +794,12 @@ impl Assembler {
                 asm.sections[0].align = 16;
             }
             asm.nasm_prelude();
+        }
+        if asm.options.dialect == Dialect::Macro11
+            && (asm.arch.name() != "pdp11" || !cfg!(feature = "retro"))
+        {
+            asm.diags
+                .error(Span::DUMMY, "MACRO-11 requires the PDP-11 backend");
         }
         if asm.options.dialect == Dialect::AvrAsm2 {
             if asm.arch.elf_machine() != 83 || !cfg!(feature = "avr") {
@@ -1112,7 +1122,7 @@ impl Assembler {
             Some(n) => format!("{n}"),
             None => {
                 let raw = self.interner.get(s.name);
-                if let Some(name) = dialect::ca65::local_name(raw) {
+                if let Some(name) = dialect::local_name(raw) {
                     return name.to_string();
                 }
                 match raw.split('\u{0}').next() {
@@ -1230,6 +1240,10 @@ impl Assembler {
     pub(crate) fn next_statement(&mut self, reader: &mut Reader) -> Option<Statement> {
         if self.diags.saturated() {
             return None;
+        }
+        #[cfg(feature = "retro")]
+        if self.options.dialect == Dialect::Macro11 {
+            return self.macro11_next(reader);
         }
         if reader.epoch != self.lex_epoch {
             *reader.parser.config_mut() = self.lex_config();
@@ -1414,6 +1428,10 @@ impl Assembler {
         closes: &[&str],
         open_span: Span,
     ) -> Option<String> {
+        #[cfg(feature = "retro")]
+        if self.options.dialect == Dialect::Macro11 {
+            return self.macro11_capture(reader, opens, closes, open_span);
+        }
         // Whole lines, from just past the opening statement: in Motorola
         // source the indentation is what makes `dc.b` an instruction rather
         // than a label, and a comment by the rules here may be code by the
@@ -1447,7 +1465,7 @@ impl Assembler {
 
     /// The source text of a statement's arguments, which is what the macro
     /// machinery works in.
-    fn arg_text(&self, stmt: &Statement) -> String {
+    pub(crate) fn arg_text(&self, stmt: &Statement) -> String {
         let rest = &stmt.toks[stmt.args.min(stmt.toks.len())..];
         match (rest.first(), rest.last()) {
             (Some(a), Some(b)) => self
@@ -1542,7 +1560,7 @@ impl Assembler {
         let cc = self.options.dialect.renesas_cc();
         match kind {
             RepeatKind::Rept => {
-                let count = if cc {
+                let count = if cc || self.options.dialect == Dialect::Macro11 {
                     self.eval_count(stmt)
                 } else {
                     self.eval_text_count(&header, stmt.span)
@@ -2229,7 +2247,7 @@ impl Assembler {
                     };
                     if let Some(v) = value {
                         e = v;
-                        if self.options.dialect == Dialect::Gas {
+                        if matches!(self.options.dialect, Dialect::Gas | Dialect::Macro11) {
                             // Bind the right-hand side before changing the left.
                             self.bind_set_values(mark);
                         }
@@ -2240,7 +2258,10 @@ impl Assembler {
                         }
                         // Only `.SET` names may be defined again (CC-RL page
                         // 502; CC-RH page 436), and CC-RX has no `.SET`.
-                        if self.options.dialect.renesas_cc() && !is_set {
+                        if (self.options.dialect.renesas_cc() && !is_set)
+                            || (self.options.dialect == Dialect::Macro11
+                                && self.sm.span_text(*span).ends_with(':'))
+                        {
                             let id = self.symbols.intern(*name, *span);
                             self.symbols.get_mut(id).redefinable = false;
                         }
@@ -2256,7 +2277,10 @@ impl Assembler {
                 let mut cur = stmt.arg_cursor();
                 if let Some(e) = self.parse_expr(&mut cur) {
                     // `* = $1000` is `ORG $1000` to the 8-bit references.
-                    if self.options.dialect == Dialect::EightBit {
+                    if self.options.dialect == Dialect::EightBit
+                        || (self.options.dialect == Dialect::Macro11
+                            && self.eval_ref(e).is_ok_and(|v| v.as_abs().is_some()))
+                    {
                         self.origin(e, *span);
                     } else {
                         self.emit_org(e, 0, *span);
@@ -2374,7 +2398,8 @@ impl Assembler {
             }
         }
         let dialect = self.options.dialect;
-        if dialect.is_cc() || matches!(dialect, Dialect::Gas | Dialect::EightBit) {
+        if dialect.is_cc() || matches!(dialect, Dialect::Gas | Dialect::EightBit | Dialect::Macro11)
+        {
             self.bind_set_values(mark);
         }
         let Assembler {
@@ -2557,7 +2582,7 @@ impl Assembler {
             );
             return false;
         }
-        if self.options.dialect == Dialect::Gas
+        if matches!(self.options.dialect, Dialect::Gas | Dialect::Macro11)
             && let SymbolValue::Expr(e) = sym.value
         {
             self.save_assignment_uses(id, e);
@@ -2699,12 +2724,14 @@ impl Assembler {
             scopes.finish(self);
             self.ca65_labels.scopes = Some(scopes);
         }
-        // Unlike ordinary undefined references, a local ca65 label cannot
+        // Unlike ordinary undefined references, a scoped label cannot
         // be supplied by another object. Flat fixups diagnose these already.
-        if self.options.relocatable && self.ca65_labels.used {
+        if self.options.relocatable
+            && (self.ca65_labels.used || self.options.dialect == Dialect::Macro11)
+        {
             for node in &self.exprs.nodes {
                 if let ExprKind::Sym(n) = node.kind
-                    && let Some(local) = dialect::ca65::local_name(self.interner.get(n))
+                    && let Some(local) = dialect::local_name(self.interner.get(n))
                     && !self
                         .symbols
                         .lookup(n)

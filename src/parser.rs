@@ -462,7 +462,7 @@ impl Builder {
     /// alone, which is also all NASM itself has.
     fn is_equate_word(&self, word: &str) -> bool {
         match self.dialect {
-            Dialect::Gas | Dialect::AvrAsm2 => false,
+            Dialect::Gas | Dialect::AvrAsm2 | Dialect::Macro11 => false,
             Dialect::Nasm => word.eq_ignore_ascii_case("equ"),
             Dialect::Motorola | Dialect::Renesas => {
                 word.eq_ignore_ascii_case("equ") || word.eq_ignore_ascii_case("set")
@@ -565,7 +565,9 @@ impl Builder {
             let is_directive = match self.dialect {
                 // GAS spells every directive with a leading dot. A bare `.` is
                 // the location counter and was handled above.
-                Dialect::Gas | Dialect::AvrAsm2 => text.starts_with('.') && text.len() > 1,
+                Dialect::Gas | Dialect::AvrAsm2 | Dialect::Macro11 => {
+                    text.starts_with('.') && text.len() > 1
+                }
                 // NASM directives are bare words; the assembler resolves them
                 // against its directive table and falls back to an instruction.
                 Dialect::Nasm => false,

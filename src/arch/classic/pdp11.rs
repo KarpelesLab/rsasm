@@ -56,6 +56,11 @@ fn address(cx: &mut AsmCtx<'_>, v: &mut Variant, arg: &[Token], span: Span) -> O
             }
             (0o60 | indirect | r, offset, FixupKind::data(2))
         }
+        // MACRO-11 .ENABL AMA changes mode 67 to absolute mode 37.
+        // An explicitly deferred operand still uses mode 77.
+        _ if !deferred && cx.dialect == Dialect::Macro11 && cx.state.private != 0 => {
+            (0o37, ts, FixupKind::data(2))
+        }
         // The PC has advanced past this particular extension word when
         // the processor evaluates the offset. Source comes before destination.
         // The 16-bit PC wraps. Either direction around the address

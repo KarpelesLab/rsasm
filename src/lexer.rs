@@ -57,6 +57,8 @@ pub enum Dialect {
     /// Microchip AVR Assembler (AVRASM2), with word-addressed program
     /// memory and byte-addressed SRAM and EEPROM.
     AvrAsm2,
+    /// DEC MACRO-11 for PDP-11.
+    Macro11,
 }
 
 impl Dialect {
@@ -64,6 +66,7 @@ impl Dialect {
         Some(match name.to_ascii_lowercase().as_str() {
             "gas" | "gnu" | "att" => Dialect::Gas,
             "nasm" => Dialect::Nasm,
+            "macro11" | "macro-11" => Dialect::Macro11,
             "avrasm" | "avrasm2" => Dialect::AvrAsm2,
             "motorola" | "mot" | "vasm" | "devpac" | "mri" => Dialect::Motorola,
             "renesas" | "ca78k0" | "nec" => Dialect::Renesas,
@@ -215,6 +218,15 @@ pub struct LexConfig {
 impl LexConfig {
     pub fn for_dialect(d: Dialect) -> LexConfig {
         match d {
+            Dialect::Macro11 => LexConfig {
+                dialect: d,
+                line_comment: vec![";"],
+                block_comment: false,
+                stmt_sep: vec![],
+                local_label_refs: false,
+                dollar_starts_ident: true,
+                ..LexConfig::for_dialect(Dialect::Gas)
+            },
             Dialect::AvrAsm2 => LexConfig {
                 dialect: d,
                 line_comment: vec![";", "//"],

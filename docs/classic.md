@@ -55,7 +55,9 @@ GPU and DSP instruction descriptions.
 The `pdp11` target enables the PDP-11/40 integer instruction set, extended
 integer instructions (EIS), stack floating-point instructions (FIS) and
 the FP11 floating-point processor. Use `R0` to `R7`, with `SP` and `PC`
-denoting R6 and R7. Directives use GAS syntax.
+denoting R6 and R7. GAS syntax is the default. Select
+[`-d macro11`](macro11.md) for DEC syntax, octal numbers, local symbol
+blocks and MACRO-11 data directives.
 
 ```asm
         mov #4,r0

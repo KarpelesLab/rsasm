@@ -19,6 +19,11 @@ impl Assembler {
     pub(crate) fn directive(&mut self, stmt: &Statement, name: Name) {
         let text = self.interner.get(name).to_string();
 
+        #[cfg(feature = "retro")]
+        if self.options.dialect == Dialect::Macro11 && self.macro11_directive(stmt, &text) {
+            return;
+        }
+
         // Renesas's newer assemblers dot their directives (`.DB`, `.CSEG`).
         // Those are the vendor table's words, and take priority over a GNU as
         // directive of the same name, which would read their arguments wrongly.

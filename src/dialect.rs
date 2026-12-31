@@ -49,6 +49,18 @@
 //!   `data` is vasm's byte directive in other assemblers and is not one here.
 
 pub(crate) mod ca65;
+#[cfg(feature = "retro")]
+pub(crate) mod macro11;
+
+/// The internal block number on a scoped symbol isn't part of its name
+/// in diagnostics or in user source.
+pub(crate) fn local_name(name: &str) -> Option<&str> {
+    ca65::local_name(name).or_else(|| {
+        name.strip_prefix(".L\0macro11.")?
+            .split_once('.')
+            .map(|(_, local)| local)
+    })
+}
 
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
@@ -187,6 +199,7 @@ pub(crate) fn lookup(dialect: Dialect, word: &str) -> Option<Alias> {
         | Dialect::CcRh
         | Dialect::CcRx
         | Dialect::AvrAsm2
+        | Dialect::Macro11
         | Dialect::EightBit => None,
     }
 }

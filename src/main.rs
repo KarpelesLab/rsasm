@@ -28,7 +28,8 @@ options:
   -s, --syntax <s>   initial operand syntax: att (default) or intel
   -d, --dialect <d>  source dialect: gas, nasm, motorola, renesas (CA78K0),
                      ccrl (Renesas CC-RL), ccrh (Renesas CC-RH),
-                     ccrx (Renesas CC-RX), avrasm2 (Microchip AVR)
+                     ccrx (Renesas CC-RX), avrasm2 (Microchip AVR),
+                     macro11 (DEC PDP-11)
                      or 8bit (e.g. 6502, Z80, 6809)
                      (default: the architecture's usual one)
       --march=<name> select the instruction set on targets with CPU profiles
@@ -302,7 +303,7 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                 let v = next(&mut i, arg)?;
                 let dialect = Dialect::from_name(&v).ok_or_else(|| {
                     format!(
-                        "unknown dialect `{v}`; expected gas, nasm, motorola, renesas, ccrl, ccrh, ccrx, avrasm2 or 8bit"
+                        "unknown dialect `{v}`; expected gas, nasm, motorola, renesas, ccrl, ccrh, ccrx, avrasm2, macro11 or 8bit"
                     )
                 })?;
                 edit(&mut a.options, |o| o.with_dialect(dialect));
@@ -528,6 +529,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
         // class, however the source is written, names the x86 machine.
         None => match (args.options.dialect(), args.format, args.format_bits) {
             (Dialect::Nasm, Format::Binary | Format::IntelHex, _) => arch::lookup("i8086"),
+            (Dialect::Macro11, _, _) => arch::lookup("pdp11"),
             (Dialect::AvrAsm2, _, _) => arch::lookup("avr"),
             // `-f elf32`, `-f win32` and their 64-bit spellings name the x86
             // machine as well as the format, as they do in NASM.

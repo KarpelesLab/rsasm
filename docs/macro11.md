@@ -1,0 +1,81 @@
+# PDP-11 MACRO-11 source
+
+[Documentation](README.md) · [PDP-11 instructions](classic.md#dec-pdp-11)
+
+Use `rsasm -d macro11 -f bin -o sum.bin sum.mac` to assemble DEC-style
+source. The alias `-d macro-11` selects the same dialect. Both select
+the PDP-11 backend automatically. With `-a pdp11` alone, rsasm reads
+GAS source.
+
+```asm
+        .TITLE  SUM
+        . = 1000
+START:: MOV     #TABLE,R1
+        MOV     #4,R0
+        CLR     R2
+10$:    ADD     (R1)+,R2
+        SOB     R0,10$
+        RTS     PC
+TABLE:  .WORD   10,10.,^B1010,^X0A
+        .END    START
+```
+
+The image starts at octal 1000. The first table entry is octal 10
+(eight), and each of the other three entries is decimal ten. The loop
+leaves 38 in R2. A leading absolute `. = address` selects the load address
+in flat output. Later assignments can advance the location counter,
+including `. = . + count` to leave space. `.END` stops assembly. Its
+optional entry point has no representation in a raw binary.
+
+## Expressions and symbols
+
+- The initial radix is eight. `.RADIX 2`, `.RADIX 8`, `.RADIX 10` and
+  `.RADIX 16` change it. A bare `.RADIX` restores octal. Prefix a term
+  with `^B`, `^O`, `^D` or `^X` to override the radix. A hexadecimal value
+  must start with a digit, as in `^X0FF`. A trailing period selects decimal.
+- Binary `+`, `-`, `*`, `/`, `&` and `!` (inclusive OR) have equal precedence.
+  Word arithmetic wraps at 16 bits. Division is signed. `^C` complements a
+  term. Use angle brackets to group terms. `1+2*3` gives 9 and `1+<2*3>`
+  gives 7.
+- Symbols use letters, digits, periods and dollar signs. The first six
+  characters are significant and case folds to uppercase. A semicolon
+  starts a comment outside a literal. `NAME:` defines a label and
+  `NAME::` exports it. Use `.GLOBL` or `.WEAK` for binding declarations.
+- `N=4` assigns a value and `N==4` also exports it. `N=:4` and `N==:4`
+  protect against reassignment.
+- `1$` to `65535$` are decimal local symbols. Each nonlocal label starts
+  a fresh block. `.ENABL LSB` starts a block that spans nonlocal labels.
+  `.DSABL LSB` restores normal block boundaries.
+- Use `%0` to `%7` or the usual register names. `PTR=%1` defines a register
+  alias usable in operands such as `(PTR)+`. `.ENABL AMA` changes ordinary
+  PC-relative addressing to absolute addressing. `.DSABL AMA` restores
+  PC-relative addressing.
+
+## Storage and source controls
+
+| Form | Effect |
+|---|---|
+| `.BYTE 1,,3`, `.WORD 1,2` | Emit a list of bytes or little-endian words. Each empty entry gives zero. |
+| `.BLKB n`, `.BLKW n` | Reserve bytes or words. The count must already be known and defaults to one. |
+| `.EVEN`, `.ODD` | Add one zero byte if needed to reach the requested address parity. |
+| `.WORD 'A,"AB` | Pack one or two characters, first character in the low byte. No closing quote is needed. |
+| `.ASCII /Hello/<15><12>` | Emit a delimited string followed by carriage return and line feed. Strings and bracketed byte codes can alternate. |
+| `.ASCIZ /A//B/` | Emit the entire string list followed by one zero byte. |
+| `.RAD50 /ABC/`, `.WORD ^RABC` | Pack three characters into one word, octal 3223 here. Short groups are padded with spaces. |
+| `.PACKED -1234,LEN` | Emit packed decimal digits with a final sign nibble and assign the optional symbol the digit count. Up to 31 digits are accepted. |
+| `.INCLUDE "file.mac"` | Read a source file using the current dialect and radix. |
+
+`.DSABL LC` folds input to uppercase, including strings, until
+`.ENABL LC`. `.ENABL CDR` ignores text after column 72 until `.DSABL CDR`.
+Listing controls `.TITLE`, `.SBTTL`, `.IDENT`, `.LIST`, `.NLIST`, `.PAGE`
+and the cross-reference switch `CRF` have no effect on the emitted image.
+
+## Scope and references
+
+This is a source dialect for the [PDP-11 backend](classic.md#dec-pdp-11).
+DEC object records, absolute-loader files, task building, macro libraries
+and DEC listings are outside its scope. The input is UTF-8. Use numeric
+codes for bytes from the DEC Multinational Character Set.
+
+The syntax follows the [PDP-11 MACRO-11 Language Reference Manual](https://bitsavers.trailing-edge.com/pdf/dec/pdp11/ias/v3.4/AA-KX10A-TC_PDP-11_MACRO-11_Language_Reference_Manual_198805.pdf),
+DEC order AA-KX10A-TC, May 1988, chapters 2, 3 and 6.

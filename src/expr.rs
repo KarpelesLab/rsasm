@@ -35,6 +35,9 @@ pub enum UnOp {
     IntelWord,
     /// `LOWW`: bits 0 to 15.
     LowW,
+    /// MACRO-11 arithmetic wraps at word width. Relocatable values
+    /// retain their symbol and addend until placement.
+    PdpWord,
     /// CC-RH `HIGHW1`: bits 16 to 31 plus bit 15, the high half that pairs
     /// with a sign-extended `LOWW`.
     HighW1,
@@ -56,6 +59,7 @@ impl UnOp {
             UnOp::HighW => "HIGHW",
             UnOp::IntelWord => "16-bit arithmetic",
             UnOp::LowW => "LOWW",
+            UnOp::PdpWord => "16-bit arithmetic",
             UnOp::HighW1 => "HIGHW1",
             UnOp::Abs => "ABS",
             UnOp::Log2 => "LOG2",
@@ -112,6 +116,8 @@ impl BinOp {
     fn precedence(self, dialect: Dialect) -> u8 {
         use BinOp::*;
         match dialect {
+            // MACRO-11 evaluates all binary operators from left to right.
+            Dialect::Macro11 => 1,
             // GNU as, "Infix Operators". Shifts share the multiplicative
             // tier, and all three bitwise operators bind above addition.
             Dialect::Gas => match self {
@@ -364,7 +370,7 @@ pub fn eval(arena: &ExprArena, r: ExprRef, cx: &mut dyn EvalCtx) -> Result<Value
         ExprKind::Unary(op, inner) => {
             let v = eval(arena, *inner, cx)?;
             let Some(a) = v.as_abs() else {
-                if matches!(op, UnOp::Plus | UnOp::IntelWord) {
+                if matches!(op, UnOp::Plus | UnOp::IntelWord | UnOp::PdpWord) {
                     return Ok(v);
                 }
                 return Err(EvalError::new(
@@ -387,6 +393,7 @@ pub fn eval(arena: &ExprArena, r: ExprRef, cx: &mut dyn EvalCtx) -> Result<Value
                 UnOp::Bank => (a >> 16) & 0xff,
                 UnOp::HighW => (a >> 16) & 0xffff,
                 UnOp::IntelWord | UnOp::LowW => a & 0xffff,
+                UnOp::PdpWord => i64::from(a as i16),
                 // Wraps to 0 when the high half is 0xffff and bit 15 is set
                 // (CC-RH §5.1.8, page 416).
                 UnOp::HighW1 => (((a >> 16) & 0xffff) + ((a >> 15) & 1)) & 0xffff,
@@ -882,8 +889,21 @@ impl<'a> ExprParser<'a> {
                 lhs = self.intel_word(lhs);
                 rhs = self.intel_word(rhs);
             }
+            if self.dialect == Dialect::Macro11 && op == BinOp::Div {
+                // Both operands of / are signed words, including literals
+                // such as 177776 (DEC MACRO-11 table 3-5).
+                lhs = self
+                    .arena
+                    .alloc(ExprKind::Unary(UnOp::PdpWord, lhs), self.arena.span(lhs));
+                rhs = self
+                    .arena
+                    .alloc(ExprKind::Unary(UnOp::PdpWord, rhs), self.arena.span(rhs));
+            }
             let span = self.arena.span(lhs).to(self.arena.span(rhs));
             lhs = self.arena.alloc(ExprKind::Binary(op, lhs, rhs), span);
+            if self.dialect == Dialect::Macro11 {
+                lhs = self.arena.alloc(ExprKind::Unary(UnOp::PdpWord, lhs), span);
+            }
             // GAS comparisons and Intel's relational words set every
             // bit on success. The 8-bit punctuation operators still give 1.
             if (self.dialect == Dialect::Gas || intel)
@@ -1145,6 +1165,9 @@ impl<'a> ExprParser<'a> {
                 _ => (op, inner),
             };
             let e = self.arena.alloc(ExprKind::Unary(op, inner), span);
+            if self.dialect == Dialect::Macro11 {
+                return Some(self.arena.alloc(ExprKind::Unary(UnOp::PdpWord, e), span));
+            }
             return Some(if self.intel_words && matches!(op, UnOp::Neg | UnOp::Not) {
                 self.arena.alloc(ExprKind::Unary(UnOp::IntelWord, e), span)
             } else {
