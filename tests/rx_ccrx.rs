@@ -502,8 +502,6 @@ fn macpara_and_macrep_are_zero_outside_macros() {
 
 #[test]
 fn what_elf_cannot_carry_is_refused_with_a_reason() {
-    fails(" .LWORD SIZEOF P\n", "optimizing linker");
-    fails(" .LWORD TOPOF P\n", "optimizing linker");
     fails(" .FLOAT 5E2\n", "floating-point");
     fails(" .DOUBLE 5E2\n", "floating-point");
     fails(" .SWITCH\n", "compiler output");
@@ -906,4 +904,40 @@ _rvfunc:
             .render(&flat.sm, false)
             .contains("linker placement")
     );
+}
+
+#[test]
+fn section_terms_follow_relaxation_and_the_load_address() {
+    let src = "
+ .SECTION C,ROMDATA
+ .LWORD TOPOF P
+ .LWORD SIZEOF P
+ .LWORD TOPOF P + SIZEOF P
+ .SECTION P,CODE
+ NOP
+ BRA ?+
+ NOP
+?:
+ RTS
+";
+    let a = assemble_flat_dialect("rx", CcRx, src, 0x12000);
+    assert!(!a.diags.has_errors(), "{}", a.diags.render(&a.sm, false));
+    assert_eq!(
+        hex(&a.section_bytes(rsasm::section::SectionId(1))),
+        "0c 20 01 00 05 00 00 00 11 20 01 00"
+    );
+    let obj = asm(src);
+    let refs: Vec<_> = obj
+        .relocs
+        .iter()
+        .map(|r| {
+            (
+                r.offset,
+                obj.interner.get(obj.symbols.get(r.symbol.unwrap()).name),
+            )
+        })
+        .collect();
+    assert_eq!(refs, [(0, "__start_P"), (4, "__size_P"), (8, "__stop_P")]);
+    fails(" .LWORD TOPOF(P)", "invalid `TOPOF`");
+    fails(" .LWORD STARTOF(P)", "invalid `STARTOF`");
 }

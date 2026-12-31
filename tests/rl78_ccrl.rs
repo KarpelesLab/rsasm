@@ -358,8 +358,6 @@ fn a_bare_word_is_never_a_directive() {
 
 #[test]
 fn what_elf_cannot_carry_is_refused_with_a_reason() {
-    fails(" .DB4 STARTOF(.text)\n", "optimizing linker");
-    fails(" .DB2 SIZEOF(.data)\n", "optimizing linker");
     fails(" MOVW AX, #MIRLW(0x1000)\n", "mirror area");
     fails("B .EQU 0xFFE20\n .DB DATAPOS(B)\n", "bit symbol");
     fails(" .BSEG\n", "bit symbols");
@@ -556,4 +554,45 @@ _intfunc:
     fails(" .VECTOR 6", "handler name");
     fails("_f .VECTOR 8\n_g .VECTOR 8", "already exists");
     fails(".vect14 .CSEG\n_f .VECTOR 0x14", "already exists");
+}
+
+#[test]
+fn section_operators_use_the_final_image_or_linker_script() {
+    let src = include_str!("../examples/renesas/bounds.asm");
+    let a = assemble_flat_dialect("rl78", CcRl, src, 0x12000);
+    assert!(!a.diags.has_errors(), "{}", a.diags.render(&a.sm, false));
+    assert_eq!(
+        hex(&a.section_bytes(SectionId(0))),
+        "10 20 01 00 04 00 00 00 14 20 01 00 14 20 01"
+    );
+    let obj = assemble_dialect("rl78", CcRl, src);
+    assert!(
+        !obj.diags.has_errors(),
+        "{}",
+        obj.diags.render(&obj.sm, false)
+    );
+    let refs: Vec<_> = obj
+        .relocs
+        .iter()
+        .filter_map(|r| {
+            r.symbol
+                .map(|id| (r.offset, obj.interner.get(obj.symbols.get(id).name)))
+        })
+        .collect();
+    assert_eq!(
+        refs,
+        [
+            (0, "__start_TBL"),
+            (4, "__size_TBL"),
+            (8, "__stop_TBL"),
+            (12, "__stop_TBL"),
+            (14, "__start_TBL")
+        ]
+    );
+    let a = assemble_flat_dialect("rl78", CcRl, " .DB4 STARTOF(missing)", 0);
+    assert!(a.diags.render(&a.sm, false).contains("unknown section"));
+    fails(" .DB4 STARTOF(.data)+2", "only STARTOF");
+    fails(" .DB4 STARTOF(.data)+SIZEOF(.text)", "only STARTOF");
+    fails(" .DB4 SIZEOF()", "invalid `SIZEOF`");
+    fails(" .DB4 TOPOF P", "invalid `TOPOF`");
 }

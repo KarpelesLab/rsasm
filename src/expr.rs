@@ -977,12 +977,8 @@ impl<'a> ExprParser<'a> {
     /// CC-RH §5.1.7-5.1.8, pages 410-416), which are reserved words and
     /// apply to the one term after them, like any unary operator.
     ///
-    /// The operators that only the Renesas linker can evaluate — `STARTOF`,
-    /// `SIZEOF`, the mirror-area `MIRHW`/`MIRLW`/`SMRLW`, and the bit-symbol
-    /// `DATAPOS`/`BITPOS` — are refused here with the reason, rather than
-    /// being read as a call to a symbol of that name. Returns `None` after
-    /// reporting one of those. CC-RX has no separators, but its `SIZEOF` and
-    /// `TOPOF` (R20UT3248EJ0115 Table 5.7, page 461) are the linker's too.
+    /// Section terms are expanded after macro substitution. A remaining
+    /// section operator here has an invalid argument or dialect.
     fn renesas_operator(&mut self, n: Name, span: Span) -> Option<Option<UnOp>> {
         let word = self.interner.get(n).to_ascii_uppercase();
         let cc = self.dialect.is_cc();
@@ -993,12 +989,14 @@ impl<'a> ExprParser<'a> {
             "LOWW" if cc => UnOp::LowW,
             "HIGHW1" if self.dialect == Dialect::CcRh => UnOp::HighW1,
             "STARTOF" | "SIZEOF" | "TOPOF" => {
+                let syntax = if self.dialect == Dialect::CcRx {
+                    "TOPOF section or SIZEOF section"
+                } else {
+                    "STARTOF(section) or SIZEOF(section)"
+                };
                 self.diags.error(
                     span,
-                    format!(
-                        "`{word}` is evaluated by the Renesas optimizing linker, and no ELF \
-                         relocation can carry it; use a linker-defined symbol instead"
-                    ),
+                    format!("invalid `{word}` expression, expected {syntax}"),
                 );
                 return None;
             }

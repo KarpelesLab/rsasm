@@ -500,3 +500,27 @@ fn floating_point_initializers() {
     fails(" .double external\n", "absolute");
     fails(" .float 1.2.3\n", "invalid floating-point");
 }
+
+#[test]
+fn section_operators_are_word_directive_values() {
+    let src = "
+ .dw STARTOF(TBL)
+ .dw SIZEOF(TBL)
+ .dw STARTOF(TBL) + SIZEOF(TBL)
+TBL .cseg const
+ .db 1,2,3
+";
+    let a = assemble_flat_dialect("rh850", CcRh, src, 0x12000);
+    assert!(!a.diags.has_errors(), "{}", a.diags.render(&a.sm, false));
+    assert_eq!(
+        hex(&a.section_bytes(SectionId(0))),
+        "0c 20 01 00 04 00 00 00 10 20 01 00"
+    );
+    let a = assemble_dialect("rh850", CcRh, src);
+    assert!(!a.diags.has_errors(), "{}", a.diags.render(&a.sm, false));
+    assert_eq!(a.relocs.len(), 3);
+    assert!(a.relocs.iter().all(|r| r.kind == 0x33));
+    fails(" .dhw STARTOF(.text)", "require `.dw`");
+    fails(" mov SIZEOF(.text),r1", "require `.dw`");
+    fails(" .dw STARTOF(.text)+2", "only STARTOF");
+}

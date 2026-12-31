@@ -88,6 +88,7 @@ impl Assembler {
         // directive still enters it.
         self.finish_codeview();
         self.pad_section_tails();
+        self.bind_cc_section_refs();
         self.add_attributes_section();
         // Which references a Mach-O object resolves depends on where its
         // atoms start, which is settled once every label has been read.
@@ -3456,7 +3457,7 @@ impl Assembler {
     ///
     /// Its name cannot be spelled in source, like the labels behind `1:`, and
     /// the ELF writer gives it a printable one.
-    fn fragment_label(&mut self, section: SectionId, frag: u32, span: Span) -> SymbolId {
+    pub(crate) fn fragment_label(&mut self, section: SectionId, frag: u32, span: Span) -> SymbolId {
         let n = self.symbols.len();
         let name = self.interner.intern(&format!(".L\u{0}frag.{n}"));
         let id = self.symbols.intern(name, span);

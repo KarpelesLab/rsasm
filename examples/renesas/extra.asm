@@ -1,0 +1,2 @@
+TBL .CSEG CONST
+ .DB 4,5

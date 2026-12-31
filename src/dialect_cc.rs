@@ -17,16 +17,17 @@
 //! what rsasm chose.
 //!
 //! What cannot be expressed in an ELF object from rsasm is refused with the
-//! reason: bit symbols and the linker-evaluated
-//! section operators. A directive is accepted and ignored only when it cannot
-//! change a byte: debugging information, warning control, the size an
+//! reason, including external bit symbols. Ignored directives cover
+//! debugging information, warning control and the size an
 //! `.extern` declares. Absolute placement (`.ORG`, `AT` attributes) is the
 //! exception worth knowing about: the section gets the name the manual
 //! gives it, but its address is left to the linker, as the CA78K0 dialect
 //! already does for `CSEG AT`.
 
+mod sections;
 mod strings;
 mod vectors;
+pub(crate) use sections::SectionRef;
 
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;

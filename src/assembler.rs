@@ -574,6 +574,8 @@ pub struct Assembler {
     pub(crate) cc_bare_labels: Vec<ExprRef>,
     /// Generated vector sections and the handlers they reference.
     pub(crate) cc_vectors: Vec<(SectionId, SymbolId, Span)>,
+    /// Flat-image STARTOF, TOPOF and SIZEOF references to bind at layout.
+    pub(crate) cc_section_refs: Vec<crate::dialect_cc::SectionRef>,
     /// Numbers the symbols a CC-RL/CC-RH `.LOCAL` renames, across the module.
     cc_local_counter: u64,
     /// CC-RX `.DEFINE` strings, by name; see `Assembler::ccrx_apply_defines`.
@@ -721,6 +723,7 @@ impl Assembler {
             attr_overrides: Vec::new(),
             cc_bare_labels: Vec::new(),
             cc_vectors: Vec::new(),
+            cc_section_refs: Vec::new(),
             cc_local_counter: 0,
             ccrx_defines: Vec::new(),
             ccrx_sections: HashMap::new(),
@@ -1327,6 +1330,9 @@ impl Assembler {
             }
         }
 
+        if self.options.dialect.renesas_cc() && self.cond_active() {
+            self.cc_section_terms(stmt);
+        }
         self.process(stmt);
         !(self.exiting_macro || self.end_of_source || self.diags.saturated())
     }
