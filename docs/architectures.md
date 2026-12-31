@@ -279,7 +279,7 @@ form by form and in random whole programs as well.
 - AArch64 the same way: literal pools (`ldr x0, =0x123456789`, `ldr w0, =sym`,
   `.ltorg`, `.pool`) with `$x`/`$d` mapping symbols, and the system
   instructions with every operand name GNU as knows — `dc`, `ic`, `at`,
-  `tlbi`, `sys`/`sysl`, 1,619 `mrs`/`msr` registers and the PSTATE fields.
+  `tlbi`, `sys`/`sysl`, [1,619 named registers and 12 PSTATE fields](#aarch64-system-registers).
   The 128-bit `mrrs` and `msrr` instructions take an even X register followed
   by its neighbour, including `x30, xzr`. `sysp` and `tlbip` also accept
   `xzr, xzr` and allow an implied second register. `sysp` can omit both.
@@ -583,3 +583,29 @@ pacbti r12, lr, sp
 aut r12, lr, sp
 bx lr
 ```
+
+## AArch64 system registers
+
+Use `.arch`, `.cpu`, `-march=` or `-mcpu=` to check register names against
+a particular architecture. Without a profile selection, rsasm accepts both
+A-profile and R-profile register names. Extension switches still apply.
+
+```asm
+.arch armv8.4-a+memtag
+mrs x0, rgsr_el1
+msr tco, #1
+mrs x1, dit
+msr dit, #0
+```
+
+Both paths to a PSTATE field require the same feature. UAO requires
+Armv8.2-A, DIT requires Armv8.4-A and ALLINT requires Armv8.8-A.
+Use `+brbe` for branch record buffer registers. The 128-bit register
+instructions check the named register as well as the instruction.
+For example, `mrrs x0, x1, rcwmask_el1` needs both `+d128` and `+the`.
+
+The raw form `mrs x0, s3_0_c1_c0_5` selects the five encoding fields
+directly. It can address an implementation-specific register without
+using a name. The assembler cannot establish runtime privilege levels
+or trap configuration. Check the register description in
+[Arm DDI 0487](https://developer.arm.com/documentation/ddi0487/latest/).

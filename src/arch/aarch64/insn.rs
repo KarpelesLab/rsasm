@@ -3374,7 +3374,8 @@ fn msr(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
         && i.op(1).is_some_and(|o| o.reg().is_none())
     {
         let text = cx.name(n).to_ascii_lowercase();
-        if let Some((word, lsb, max)) = sysreg::pstate_field(&text) {
+        if let Some((word, lsb, max, gate)) = sysreg::pstate_field(&text) {
+            sysreg::check_feature(cx, dst.span, &text, gate)?;
             // The field decides how much of `CRm` the immediate is: a bit
             // for the one-bit fields and for SME's mode switches, all four
             // for `daifset` and `daifclr`.

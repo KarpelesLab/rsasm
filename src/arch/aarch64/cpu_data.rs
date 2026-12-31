@@ -2660,6 +2660,10 @@ pub const DEFAULT: Set = [0xfffffffffff4ffff, 0xffffffffffffffff, 0xfffff];
 pub const SME: Set = [0x4000000, 0x0, 0x0];
 pub const SVE_SVE2: Set = [0x10000200000, 0x0, 0x0];
 
+/// Profile and architecture version bits for system register names.
+pub const REGISTER_PROFILES: Set = [0xfffff, 0x0, 0x0];
+/// A-profile feature bit, absent on ARMv8-R.
+pub const V8A: Set = [0x40000, 0x0, 0x0];
 /// `V8R`, which `src/arch/aarch64/sysreg.rs` asks about by
 /// name: an ARMv8-R core has no EL3, so none of the
 /// system-instruction operands that address it is available

@@ -84,9 +84,9 @@ and the relevant format guide before using compiler-generated input.
   wide form to `movw` immediates.
 - AArch64 checks the shared requirements of a mnemonic for some
   handwritten encodings. Generated encodings and matrix instructions
-  check the specific form. System register names and PSTATE fields do
-  not yet have individual extension checks.
-
+  check the specific form. [System register names](architectures.md#aarch64-system-registers)
+  check known extension and profile requirements. An architecture version
+  alone cannot predict which optional system registers a chip implements.
 
 ## 8-bit targets, m68k and AVR
 

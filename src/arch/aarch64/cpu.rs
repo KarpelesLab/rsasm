@@ -147,6 +147,18 @@ pub(crate) fn supports(state: &ArchState, feats: Set) -> bool {
     has_all(variant(state), feats)
 }
 
+// Distinguish an explicit A-profile selection from the permissive default,
+// which accepts register names from both the A and R profiles.
+const PROFILE_SELECTED: u64 = 1;
+
+pub(crate) fn supports_register(state: &ArchState, need: Set) -> bool {
+    let mut available = variant(state);
+    if state.private & PROFILE_SELECTED == 0 {
+        available = union(available, super::cpu_data::REGISTER_PROFILES);
+    }
+    has_all(available, need)
+}
+
 /// What a mnemonic [`super::insn`] encodes by hand needs: the feature set
 /// every row of GNU as's opcode table under that name has in common, which
 /// is the most a mnemonic alone can say.
@@ -164,25 +176,29 @@ pub(crate) fn mnemonic_feats(name: &str) -> Set {
 /// extension to the reader.
 pub(crate) fn unsupported(state: &ArchState, name: &str, feats: Set) -> String {
     let missing = without(feats, variant(state));
-    let names: Vec<&str> = NAMES
+    let mut names = NAMES
         .iter()
         .filter(|(bit, _)| has_any(*bit, missing))
-        .map(|&(_, n)| n)
-        .collect();
-    let what = match names.len() {
-        0 => "another processor".to_string(),
-        1 => format!("`+{}`", names[0]),
-        n => format!(
-            "{} and `+{}`",
-            names[..n - 1]
-                .iter()
-                .map(|n| format!("`+{n}`"))
-                .collect::<Vec<_>>()
-                .join(", "),
-            names[n - 1]
-        ),
+        .map(|&(_, n)| match n.as_bytes() {
+            b"v8" | b"v8a" => "`armv8-a`".to_owned(),
+            b"v8r" => "`armv8-r`".to_owned(),
+            b"v9a" => "`armv9-a`".to_owned(),
+            [b'v', major, b'_', minor, b'a'] => {
+                format!("`armv{}.{}-a`", *major as char, *minor as char)
+            }
+            _ if n.starts_with("sve") && n.contains("_sme") => {
+                let (a, b) = n.split_once('_').unwrap();
+                format!("`+{a}` or `+{b}`")
+            }
+            _ => format!("`+{n}`"),
+        })
+        .collect::<Vec<_>>();
+    let what = match names.pop() {
+        None => "another processor".to_owned(),
+        Some(last) if names.is_empty() => last,
+        Some(last) => format!("{} and {last}", names.join(", ")),
     };
-    format!("`{name}` needs {what}, which this target has not")
+    format!("`{name}` needs {what}, which this target lacks")
 }
 
 /// One name from a `+`-separated list, applied to `set`.
@@ -267,6 +283,7 @@ fn select(state: &mut ArchState, cpu: bool, arg: &str, directive: bool) -> Resul
         });
     };
     state.cpu_features = parse_features(base, exts, false)?;
+    state.private |= PROFILE_SELECTED;
     Ok(())
 }
 

@@ -12,9 +12,8 @@ Those tables also say which extension a `dc`/`ic`/`at`/`tlbi` operand name
 needs -- GNU as refuses one the selected processor does not have -- and that
 comes from them too, through the bit numbering `tools/tables/a64feat.py`
 reads. The `mrs`/`msr` register names and the PSTATE fields carry a feature
-set as well, and GNU as 2.47 never tests it: its `sysreg_checking_p` is zero
-and nothing turns it on, so every name it knows assembles whatever the
-processor is.
+set as well. Apply these requirements even when GNU as accepts the name
+for an older CPU, with the Arm feature corrections in register_features.
 
     tools/tables/aarch64-sys.py table   # rewrite the table and the corpora
     tools/tables/aarch64-sys.py check   # exit 1 if either is out of date
@@ -171,6 +170,34 @@ def fields(text, at):
     return [f.strip() for f in out]
 
 
+def register_features(model):
+    """Named register and MSR-immediate permissions in Arm DDI 0487.
+
+    Binutils 2.47 does not enable sysreg_checking_p. The two input tables
+    even disagree about the version of UAO, DIT and ALLINT. These require
+    FEAT_UAO (8.2), FEAT_DIT (8.4) and FEAT_NMI (8.8) in either spelling.
+    FEAT_BRBE has a separate switch, as do the FP control registers.
+    """
+    defs = a64feat.read(os.path.join(BINUTILS, "opcodes", "aarch64-sys-regs.def"))
+    opc = a64feat.read(os.path.join(BINUTILS, "opcodes", "aarch64-opc.c"))
+    pstate = _body(opc, "aarch64_pstatefields [")
+    regs, imm = {}, {}
+    for m in re.finditer(r'SYSREG\s*(?=\(\s*")', defs):
+        name, _, _, feat = fields(defs, m.end())
+        name = name.strip('"')
+        if name.startswith("brb"):
+            feat = "AARCH64_FEATURE (BRBE)"
+        elif name in ("fpcr", "fpsr"):
+            feat = "AARCH64_FEATURE (FP)"
+        regs[name] = model.features(feat)
+    for m in re.finditer(r'\{\s*"', pstate):
+        name, _, _, feat = fields(pstate, m.start())
+        imm[name.strip('"')] = model.features(feat)
+    for name in ("uao", "dit", "allint"):
+        regs[name] = imm[name]
+    return regs, imm
+
+
 def binutils_features(model):
     """What each `dc`/`ic`/`at`/`tlbi` operand name needs, as a feature set:
     the last field of its row in `aarch64-opc.c`.
@@ -179,9 +206,6 @@ def binutils_features(model):
     rows at once, with a set of their own for the `nxs` spelling, and are
     redefined as the table goes, so the one in force is tracked by hand.
 
-    The `mrs`/`msr` register names and the PSTATE fields have such a set too
-    and are not read here, because GNU as 2.47 does not read theirs: its
-    `sysreg_checking_p` is zero and nothing turns it on.
     """
     opc = open(os.path.join(BINUTILS, "opcodes", "aarch64-opc.c")).read()
 
@@ -421,6 +445,7 @@ def rust(regs, pstate, ins, hints, sys_words):
     # table the names come from. The sets are deduplicated: most need
     # nothing.
     model = a64feat.Model()
+    reg_feats, pstate_feats = register_features(model)
     ins_feats = binutils_features(model)
     opcodes = a64feat.Opcodes(model)
     pool, sets = {(0, 0, 0): 0}, [(0, 0, 0)]
@@ -458,8 +483,8 @@ def rust(regs, pstate, ins, hints, sys_words):
 
     # The rows first: each asks `want` for an index, which is what fills the
     # feature table that goes above them.
-    reg_rows = rows(f'("{n}", {b:#010x}, {f}),' for n, b, f in regs)
-    pstate_rows = rows(f'("{n}", {w:#010x}, {lsb}, {top}),'
+    reg_rows = rows(f'("{n}", {b:#010x}, {f}, {index(reg_feats[n])}),' for n, b, f in regs)
+    pstate_rows = rows(f'("{n}", {w:#010x}, {lsb}, {top}, {index(pstate_feats[n])}),'
                        for n, w, lsb, top in pstate)
     ins_rows = rows(f'("{m}", "{n}", {w:#010x}, {x}, '
                     f'{want(m, n, x, True)}, {want(m, n, x, False)}),'
@@ -474,12 +499,9 @@ def rust(regs, pstate, ins, hints, sys_words):
 //! binutils and checks encodings with `aarch64-elf-as` (GICR follows Arm DDI 0601);
 //! do not edit. The names are sorted, and looked up by binary search.
 //!
-//! A `dc`/`ic`/`at`/`tlbi` operand name also carries which instruction-set
-//! features the target needs for it, as an index into [`FEATS`]: GNU as
-//! refuses one the selected processor does not have, and this table is where
-//! it reads that from. The `mrs`/`msr` names carry no such gate because GNU
-//! as 2.47 applies none; see `tools/tables/aarch64-sys.py`. See
-//! [`super::cpu`].
+//! Named registers, PSTATE fields and system operations carry an index
+//! into [`FEATS`]. See `register_features` in the generator for differences
+//! from the binutils feature tables.
 
 use super::cpu::Set;
 
@@ -498,13 +520,13 @@ pub(super) static FEATS: &[Set] = &[
 {feat_rows}];
 
 /// `mrs`/`msr` register names: the `o0:op1:CRn:CRm:op2` bits of the word,
-/// already in place, and what the register allows.
-pub(super) static REGS: &[(&str, u32, u8)] = &[
+/// already in place, the access flags and the feature index.
+pub(super) static REGS: &[(&str, u32, u8, u8)] = &[
 {reg_rows}];
 
 /// PSTATE fields, which `msr` writes with an immediate: the word of
-/// `msr <field>, #0`, the bit the immediate starts at and its largest value.
-pub(super) static PSTATE: &[(&str, u32, u8, u8)] = &[
+/// `msr <field>, #0`, the immediate shift, largest value and feature index.
+pub(super) static PSTATE: &[(&str, u32, u8, u8, u8)] = &[
 {pstate_rows}];
 
 /// The register operand takes no `Xt`.

@@ -16,23 +16,40 @@ use crate::source::Span;
 
 /// The `o0:op1:CRn:CRm:op2` bits of an `mrs`/`msr` word, already shifted
 /// into place, and the restrictions the architecture puts on the register.
-///
-/// Which extension a register name belongs to is in GNU as's table and GNU
-/// as 2.47 never reads it: its `sysreg_checking_p` starts at zero and
-/// nothing turns it on, so every name it knows assembles whatever the
-/// processor is. The named operands of the system instructions are gated;
-/// see [`sys_ins`].
-pub(crate) fn lookup(name: &str) -> Option<(u32, u8)> {
+/// The last field indexes the required features. Numeric encodings
+/// deliberately carry no named extension requirement.
+fn lookup(name: &str) -> Option<(u32, u8, u8)> {
     match data::REGS.binary_search_by(|e| e.0.cmp(name)) {
-        Ok(i) => Some((data::REGS[i].1, data::REGS[i].2)),
-        Err(_) => generic(name).map(|bits| (bits, 0)),
+        Ok(i) => {
+            let (_, bits, flags, gate) = data::REGS[i];
+            Some((bits, flags, gate))
+        }
+        Err(_) => generic(name).map(|bits| (bits, 0, 0)),
     }
+}
+
+fn r_profile(cx: &AsmCtx<'_>) -> bool {
+    super::cpu::supports(cx.state, super::cpu_data::V8R)
+        && !super::cpu::supports(cx.state, super::cpu_data::V8A)
+}
+
+pub(super) fn check_feature(cx: &mut AsmCtx<'_>, span: Span, name: &str, gate: u8) -> Option<()> {
+    if name.ends_with("_el3") && r_profile(cx) {
+        cx.error(span, format!("`{name}` addresses EL3, which ARMv8-R lacks"));
+        return None;
+    }
+    let need = data::FEATS[usize::from(gate)];
+    if !super::cpu::supports_register(cx.state, need) {
+        cx.error(span, super::cpu::unsupported(cx.state, name, need));
+        return None;
+    }
+    Some(())
 }
 
 /// Parses a named system register.
 #[allow(dead_code)]
 pub fn by_name(name: &str) -> Option<u32> {
-    lookup(name).map(|(bits, _)| bits)
+    lookup(name).map(|(bits, _, _)| bits)
 }
 
 /// The `S<op0>_<op1>_C<CRn>_C<CRm>_<op2>` escape hatch.
@@ -75,7 +92,7 @@ pub(crate) fn register(
         return None;
     };
     let text = cx.name(n).to_ascii_lowercase();
-    let Some((bits, flags)) = lookup(&text) else {
+    let Some((bits, flags, gate)) = lookup(&text) else {
         cx.error(
             op.span,
             format!(
@@ -92,6 +109,7 @@ pub(crate) fn register(
         );
         return None;
     }
+    check_feature(cx, op.span, &text, gate)?;
     let complaint = match writing {
         Some(true) if flags & data::READ_ONLY != 0 => Some("cannot be written to"),
         Some(false) if flags & data::WRITE_ONLY != 0 => Some("cannot be read from"),
@@ -108,17 +126,17 @@ pub(crate) fn register(
 /// A PSTATE field, which `msr` writes with an immediate rather than a
 /// register: the word of `msr <field>, #0`, the bit the immediate starts at
 /// and the largest value it may take.
-pub(crate) fn pstate_field(name: &str) -> Option<(u32, u32, i64)> {
+pub(crate) fn pstate_field(name: &str) -> Option<(u32, u32, i64, u8)> {
     data::PSTATE
         .iter()
         .find(|e| e.0 == name)
-        .map(|&(_, word, lsb, max)| (word, u32::from(lsb), i64::from(max)))
+        .map(|&(_, word, lsb, max, gate)| (word, u32::from(lsb), i64::from(max), gate))
 }
 
 /// The `op1`/`op2` pair of a PSTATE field.
 #[allow(dead_code)]
 pub fn pstate(name: &str) -> Option<(u32, u32)> {
-    let (word, _, _) = pstate_field(name)?;
+    let (word, _, _, _) = pstate_field(name)?;
     Some(((word >> 16) & 7, (word >> 5) & 7))
 }
 
@@ -164,7 +182,7 @@ pub(crate) fn sys_ins(
     };
     // An ARMv8-R core has no EL3, so none of the names that address it is
     // available there however the rest of the target reads.
-    if name.ends_with("_el3") && super::cpu::supports(cx.state, super::cpu_data::V8R) {
+    if name.ends_with("_el3") && r_profile(cx) {
         cx.error(
             span,
             format!("`{name}` addresses EL3, which this target has not"),
@@ -256,7 +274,7 @@ mod tests {
                 .all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1))
         );
         // A name from each table, found the way the encoders find it.
-        assert!(lookup("ctr_el0").is_some_and(|(_, f)| f & data::READ_ONLY != 0));
+        assert!(lookup("ctr_el0").is_some_and(|(_, f, _)| f & data::READ_ONLY != 0));
         // `dc civac` needs nothing of the target and `dc cgdsw` memory
         // tagging, which is the gate the last column carries.
         let feats = |m, n| {

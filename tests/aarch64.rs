@@ -2182,8 +2182,7 @@ fn the_architecture_selected_decides_what_assembles() {
         (".cpu cortex-a57\naese v0.16b, v1.16b", "`+aes`"),
         // A system instruction's named operand is gated by feature too,
         // which is a different thing from a name GNU as has never heard of.
-        // The `mrs`/`msr` register names are not: GNU as 2.47 carries the
-        // extension each belongs to and never tests it.
+        (".arch armv8-a\nmrs x0, rgsr_el1", "`+memtag`"),
         (".arch armv8-a\ndc cgdsw, x0", "`+memtag`"),
         (".arch armv8-a\ntlbi alle1is, x0", "`+tlbid`"),
     ] {
@@ -2231,11 +2230,11 @@ fn the_architecture_selected_decides_what_assembles() {
         errors_for(ARCH, ".arch_extension nosuchextension\nnop")
             .contains("unknown architectural extension")
     );
-    // `S<op0>_...` names no register, only the five numbers, and the named
-    // registers are not gated either, so an ARMv8-A reaches both.
+    // Numeric syntax selects raw fields even on a core without a name
+    // for this encoding. The symbolic spelling needs memory tagging.
     check(&[
         (".arch armv8-a\nmrs x0, s3_0_c1_c0_5", "a0 10 38 d5"),
-        (".arch armv8-a\nmrs x0, rgsr_el1", "a0 10 38 d5"),
+        (".arch armv8-a+memtag\nmrs x0, rgsr_el1", "a0 10 38 d5"),
     ]);
 }
 
@@ -2852,4 +2851,72 @@ fn movprfx_checks_the_next_word_after_layout() {
         );
     }
     rejects(".bss\n.inst 0x0420bc83", &["cannot emit data"]);
+}
+
+#[test]
+fn named_system_registers_and_fields_follow_the_selected_isa() {
+    // Arm DDI 0487 defines the same FEAT_UAO, FEAT_DIT and FEAT_NMI
+    // requirements on the named register and MSR (immediate).
+    for (old, needed, name, read, write) in [
+        (
+            "armv8.1-a",
+            "armv8.2-a",
+            "uao",
+            "80 42 38 d5",
+            "7f 41 00 d5",
+        ),
+        (
+            "armv8.3-a",
+            "armv8.4-a",
+            "dit",
+            "a0 42 3b d5",
+            "5f 41 03 d5",
+        ),
+        (
+            "armv8.7-a",
+            "armv8.8-a",
+            "allint",
+            "00 43 38 d5",
+            "1f 41 01 d5",
+        ),
+    ] {
+        for (op, bytes) in [
+            (format!("mrs x0,{name}"), read),
+            (format!("msr {name},#1"), write),
+        ] {
+            rejects(&format!(".arch {old}\n{op}"), &[name, needed]);
+            check(&[(&format!(".arch {needed}\n{op}"), bytes)]);
+        }
+    }
+    for (ext, op, bytes) in [
+        ("brbe", "mrs x0,brbcr_el1", "00 90 31 d5"),
+        ("memtag", "msr tco,#1", "9f 41 03 d5"),
+        ("sme", "msr svcrsm,#1", "7f 43 03 d5"),
+        ("rng", "mrs x0,rndr", "00 24 3b d5"),
+        ("ssbs", "msr ssbs,#1", "3f 41 03 d5"),
+        ("sve", "mrs x0,zcr_el1", "00 12 38 d5"),
+        ("sme", "mrs x0,svcr", "40 42 3b d5"),
+        ("pan", "msr pan,#1", "9f 41 00 d5"),
+        ("pauth", "msr apiakeylo_el1,x2", "02 21 18 d5"),
+    ] {
+        rejects(&format!(".arch armv8-a\n{op}"), &[&format!("+{ext}")]);
+        check(&[(&format!(".arch armv8-a+{ext}\n{op}"), bytes)]);
+    }
+    rejects(".arch armv9.5-a\nmrs x0,hcrmask_el2", &["armv9.6-a"]);
+    rejects(".arch_extension nofp\nmrs x0,fpcr", &["+fp"]);
+    rejects(".arch armv8-a+nofp\nmrs x0,fpcr", &["+fp"]);
+    rejects(".cpu cortex-a53\nmrs x0,svcr", &["+sme"]);
+    rejects(".arch armv8-r\nmrs x0,sctlr_el3", &["EL3"]);
+    rejects(".arch armv8-a\nmrs x0,prbar_el1", &["armv8-r"]);
+    rejects(".arch armv8-a+d128\nmrrs x0,x1,rcwmask_el1", &["+the"]);
+    check(&[
+        ("mrs x0,hcrmask_el2", "c0 15 3c d5"),
+        (".arch armv9.6-a\nmrs x0,hcrmask_el2", "c0 15 3c d5"),
+        ("mrs x0,prbar_el1", "00 68 38 d5"),
+        (".arch armv8-r\nmrs x0,prbar_el1", "00 68 38 d5"),
+        (
+            ".arch armv8-a+the+d128\nmrrs x0,x1,rcwmask_el1",
+            "c0 d0 78 d5",
+        ),
+    ]);
 }

@@ -86,7 +86,9 @@ and checked against it.
 - `aarch64-sys.py` does the same for the system instructions against the
   other reference: the names come from binutils' `aarch64-sys-regs.def` and
   the `aarch64_sys_regs_*` tables in `aarch64-opc.c`, and each encoding from
-  assembling that name with `aarch64-elf-as`. The GICR result bit follows
+  assembling that name with `aarch64-elf-as`. The generator also extracts
+  profile and extension requirements for [register names and PSTATE
+  fields](../../docs/architectures.md#aarch64-system-registers). The GICR result bit follows
   [Arm DDI 0601](../../docs/verification.md#primary-specifications). It writes
   `src/arch/aarch64/sysreg_data.rs` and a line per name to
   `tools/mc-diff/aarch64-sys-words.txt` (where llvm-mc agrees) or

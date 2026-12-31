@@ -600,6 +600,14 @@ def render(model):
     out.append("pub const SME: Set = %s;\n" % rust_set(model.bit("SME")))
     out.append("pub const SVE_SVE2: Set = %s;\n\n"
                % rust_set(union(model.bit("SVE"), model.bit("SVE2"))))
+    profiles = NONE
+    for name in model.bits:
+        if re.fullmatch(r"V[89](_[0-9])?[AR]?", name):
+            profiles = union(profiles, model.bit(name))
+    out.append("/// Profile and architecture version bits for system register names.\n")
+    out.append("pub const REGISTER_PROFILES: Set = %s;\n" % rust_set(profiles))
+    out.append("/// A-profile feature bit, absent on ARMv8-R.\n")
+    out.append("pub const V8A: Set = %s;\n" % rust_set(model.bit("V8A")))
     out.append("/// `V8R`, which `src/arch/aarch64/sysreg.rs` asks about by\n"
                "/// name: an ARMv8-R core has no EL3, so none of the\n"
                "/// system-instruction operands that address it is available\n"
