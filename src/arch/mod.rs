@@ -263,7 +263,7 @@ pub(crate) fn written_modifier(arch: &dyn Architecture, name: &str) -> String {
     if arch.expr_modifiers().contains(&name) {
         format!("`{name}()`")
     } else if arch.percent_modifiers(".xword").contains(&name) {
-        format!("`%{name}()`")
+        format!("`%{}()`", name.trim_start_matches('%'))
     } else if arch.data_paren_modifiers().contains(&name) {
         format!("`({name})`")
     } else {
@@ -1341,7 +1341,8 @@ pub trait Architecture {
     /// `.xword %dtprel(sym)`, which it reads in `.word`, `.long`, `.xword`
     /// and `.dword` alone. Written only in lower case, and only as the whole
     /// value. [`Architecture::modifier_reloc`] then says which relocation
-    /// each picks, and in which widths.
+    /// each picks, and in which widths. Include a leading `%` to keep the
+    /// operator distinct from an `@name` suffix in the expression tree.
     fn percent_modifiers(&self, _directive: &str) -> &'static [&'static str] {
         &[]
     }

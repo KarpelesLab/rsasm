@@ -31,6 +31,9 @@ pub const WDISP16: u32 = 40;
 /// V9 predicted branch: a 19-bit field.
 pub const WDISP19: u32 = 41;
 pub const DISP64: u32 = 46;
+/// Address of a procedure linkage table entry, plus the addend.
+pub const PLT32: u32 = 24;
+pub const PLT64: u32 = 47;
 
 // ---- thread-local access models -------------------------------------------
 //
@@ -78,6 +81,9 @@ pub const TLS_IE_ADD: u32 = 71;
 pub const TLS_LE_HIX22: u32 = 72;
 /// `%tle_lox10()`: the low 10 bits of the same.
 pub const TLS_LE_LOX10: u32 = 73;
+/// Offset in a module's TLS block, independent of the instruction sequences.
+pub const TLS_DTPOFF32: u32 = 76;
+pub const TLS_DTPOFF64: u32 = 77;
 
 /// The absolute relocation for an `n`-byte data reference.
 pub fn abs(n: u8) -> Option<u32> {

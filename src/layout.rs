@@ -2194,6 +2194,17 @@ impl Assembler {
                         }
                         kind = k;
                     }
+                    if kind.requires_symbol
+                        && self
+                            .eval_ref(e)
+                            .is_ok_and(|v| v.plus.is_none() || v.minus.is_some())
+                    {
+                        self.diags.error(
+                            span,
+                            "relocation requires a symbol with an optional constant addend",
+                        );
+                        continue;
+                    }
                     let mut value = self.fixup_value(e, &kind, id, fi, at);
                     // A reference a relaxing linker may have to work out
                     // again picks the instruction from the distance as it

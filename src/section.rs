@@ -252,6 +252,9 @@ pub struct FixupKind {
     /// relocates MSP430's `calla #addr`. Unlike [`FixupKind::always_reloc`],
     /// a flat binary still resolves it.
     pub object_reloc: bool,
+    /// Require a single symbol plus addend, even if a forward definition
+    /// later turns the symbol into an absolute value.
+    pub requires_symbol: bool,
     /// What the value is, beyond the target itself; see [`LinkValue`].
     pub link: LinkValue,
     /// Resolve the expression with every symbol in it taken to be zero, so
@@ -389,6 +392,7 @@ impl FixupKind {
             reloc_symbol: RelocSymbol::Section,
             always_reloc: false,
             object_reloc: false,
+            requires_symbol: false,
             link: LinkValue::Plain,
             without_symbol: false,
             pc_align: 1,

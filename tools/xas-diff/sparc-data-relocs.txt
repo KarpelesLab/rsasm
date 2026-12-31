@@ -1,0 +1,22 @@
+=== Explicit displacement relocations for external and local symbols
+        .balign 4
+here:   nop
+        .byte %r_disp8(ext+1), %r_disp8(here+1)
+        .half %r_disp16(ext+2)
+        .word %r_disp32(ext-1), %r_disp32(here+3)
+
+=== A PLT address with signed addend
+        .balign 4
+        .word %r_plt32(fn-8), %r_plt32(fn+4)
+
+=== Thread offsets mark the symbol as TLS
+        .balign 4
+        .word %r_tls_dtpoff32(tv+12), %r_tls_dtpoff32(tv-1)
+
+=== refused: displacement has the wrong width
+        .balign 4
+        .word %r_disp16(fn)
+
+=== refused: symbol difference would subtract the place twice
+        .balign 4
+        .word %r_disp32(ext-.)

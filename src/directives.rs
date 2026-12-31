@@ -643,7 +643,7 @@ impl Assembler {
                 self.arch
                     .percent_modifiers(directive)
                     .iter()
-                    .find(|m| text == **m)
+                    .find(|m| text == m.strip_prefix('%').unwrap_or(m))
                     .copied()
             })
         {
@@ -803,6 +803,10 @@ impl Assembler {
                             field_offset = size - width;
                         }
                     }
+                    // A %name(symbol) data relocation must survive constant
+                    // folding until its symbol and addend can be validated.
+                    kind.requires_symbol = directive
+                        .is_some_and(|d| self.arch.percent_modifiers(d).contains(&name.as_str()));
                     // A thread-local model names a variable, whose offset
                     // only the linker lays out; a number has none. llvm-mc
                     // refuses one, and GNU as refuses it or, for PowerPC,
@@ -824,10 +828,16 @@ impl Assembler {
                     // One that takes part of the value writes the field
                     // itself; the value it takes that part of is what has
                     // to fit.
-                    if let crate::arch::FlatModifier::Field { write, unit } =
-                        self.arch.flat_modifier(&name)
-                    {
-                        kind = kind.with_field(63, unit).scatter(write);
+                    match self.arch.flat_modifier(&name) {
+                        crate::arch::FlatModifier::Field { write, unit } => {
+                            kind = kind.with_field(63, unit).scatter(write);
+                        }
+                        crate::arch::FlatModifier::PcRelative
+                            if kind.requires_symbol && !self.options.relocatable =>
+                        {
+                            kind = kind.signed();
+                        }
+                        _ => {}
                     }
                 }
                 None => {
@@ -855,12 +865,13 @@ impl Assembler {
         // GNU as calls `5@SIZE`, and `n@SIZE` after `.set n, 7`, invalid
         // expressions. Leaving them to the fixup, which has no symbol to
         // name, is what refuses them.
-        if let Some(v) = self
-            .eval_ref(e)
-            .ok()
-            .and_then(|v| v.as_abs())
-            .or_else(|| self.macho_fixed_difference(e))
-            .filter(|_| !self.names_size_modifier(e))
+        if !kind.requires_symbol
+            && let Some(v) = self
+                .eval_ref(e)
+                .ok()
+                .and_then(|v| v.as_abs())
+                .or_else(|| self.macho_fixed_difference(e))
+                .filter(|_| !self.names_size_modifier(e))
         {
             if !kind.fits(v as i128) {
                 let espan = self.exprs.span(e);

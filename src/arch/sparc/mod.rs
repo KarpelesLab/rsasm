@@ -129,6 +129,50 @@ impl Architecture for Sparc {
         }
     }
 
+    /// A SPARC data operator explicitly requests a relocation, even when
+    /// the referenced label is in this section. Retain the percent sign
+    /// to distinguish these calls from a spurious `symbol@r_disp32`.
+    fn percent_modifiers(&self, _directive: &str) -> &'static [&'static str] {
+        &[
+            "%r_disp8",
+            "%r_disp16",
+            "%r_disp32",
+            "%r_disp64",
+            "%r_plt32",
+            "%r_plt64",
+            "%r_tls_dtpoff32",
+            "%r_tls_dtpoff64",
+        ]
+    }
+
+    fn modifier_reloc(&self, name: &str, size: u8, pcrel: bool) -> Option<u32> {
+        if pcrel {
+            return None;
+        }
+        Some(match (name, size) {
+            ("%r_disp8", 1) => reloc::DISP8,
+            ("%r_disp16", 2) => reloc::DISP16,
+            ("%r_disp32", 4) => reloc::DISP32,
+            ("%r_disp64", 8) => reloc::DISP64,
+            ("%r_plt32", 4) => reloc::PLT32,
+            ("%r_plt64", 8) => reloc::PLT64,
+            ("%r_tls_dtpoff32", 4) => reloc::TLS_DTPOFF32,
+            ("%r_tls_dtpoff64", 8) => reloc::TLS_DTPOFF64,
+            _ => return None,
+        })
+    }
+
+    fn flat_modifier(&self, name: &str) -> crate::arch::FlatModifier {
+        use crate::arch::FlatModifier;
+        // SPARC ELF specifies L + A for PLT32 and PLT64. A static image
+        // uses the function itself in place of its PLT entry.
+        match name {
+            "%r_plt32" | "%r_plt64" => FlatModifier::Plain,
+            "%r_disp8" | "%r_disp16" | "%r_disp32" | "%r_disp64" => FlatModifier::PcRelative,
+            _ => FlatModifier::LinkerOnly,
+        }
+    }
+
     /// Every thread-local operator makes its target `STT_TLS`, the marks
     /// included: GNU as sets the type from the relocation it wrote, whatever
     /// the symbol was before. The two call marks also put `__tls_get_addr` in
@@ -140,7 +184,11 @@ impl Architecture for Sparc {
     /// SPARC has no `@` modifier of its own for the core to pass here.
     fn modifier_symbols(&self, name: &str) -> ModifierSymbols {
         let Some(op) = operand::tls_op(name) else {
-            return ModifierSymbols::default();
+            return ModifierSymbols {
+                tls: matches!(name, "%r_tls_dtpoff32" | "%r_tls_dtpoff64"),
+                names_target: matches!(name, "%r_plt32" | "%r_plt64"),
+                ..ModifierSymbols::default()
+            };
         };
         ModifierSymbols {
             needs: matches!(op.name, "tgd_call" | "tldm_call").then_some(operand::TLS_GET_ADDR),
@@ -157,8 +205,11 @@ impl Architecture for Sparc {
     fn fixup_modifier_reloc(
         &self,
         name: &str,
-        _kind: &crate::section::FixupKind,
+        kind: &crate::section::FixupKind,
     ) -> crate::arch::FixupModifier {
+        if let Some(reloc) = self.modifier_reloc(name, kind.size, kind.pcrel) {
+            return crate::arch::FixupModifier::Reloc(reloc);
+        }
         match operand::tls_op(name) {
             Some(_) => crate::arch::FixupModifier::Encoded,
             None => crate::arch::FixupModifier::Unknown,

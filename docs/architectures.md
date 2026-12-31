@@ -42,7 +42,7 @@ for the ISA and ABI checks and [limitations](limitations.md) for known gaps.
 | [RISC-V RV32/RV64 I/E, M, A, F, D, C, B, V and scalar extensions](riscv.md) | `riscv32` `riscv64` | llvm-mc | 603 |
 | PowerPC 32-bit big-endian and 64-bit in both byte orders, with AltiVec, VSX, decimal floating point, [POWER8–10 system instructions, MMA and VSX AES](verification.md#powerpc) | `powerpc` `powerpc64` `powerpc64le` | llvm-mc, GNU as | 13008 |
 | MIPS 32/64, both endians | `mips` `mipsel` `mipsn32` `mipsn32el` `mips64` `mips64el` | llvm-mc, GNU as | 908 |
-| SPARC V8 / V9 | `sparc` `sparcv9` | llvm-mc | 344 |
+| [SPARC V8 / V9](#sparc-data-relocations) | `sparc` `sparcv9` | llvm-mc, GNU as | 354 |
 | m68k: 68000–68060, CPU32, 68881/68882, 68851, ColdFire, GNU and Motorola syntax | `m68k` `68000` … `68060` `cpu32` `5475` … | GNU as, vasm | 3791 |
 | SuperH SH-1 to SH-4A, both endians | `sh` `shl` | GNU as | 1285 |
 | Renesas RX (RXv1), GNU and CC-RX syntax | `rx` | GNU as | 647 |
@@ -609,3 +609,25 @@ directly. It can address an implementation-specific register without
 using a name. The assembler cannot establish runtime privilege levels
 or trap configuration. Check the register description in
 [Arm DDI 0487](https://developer.arm.com/documentation/ddi0487/latest/).
+
+## SPARC data relocations
+
+Both `sparc` and `sparcv9` accept explicit ELF relocation operators.
+Write the operator around one symbol and an optional constant addend.
+The suffix must match the field width in bits.
+
+```asm
+.word  %r_disp32(target+4), %r_plt32(func)
+.xword %r_tls_dtpoff64(thread_variable)
+```
+
+| Operator | Bits | Value |
+|---|---|---|
+| `%r_disp` | 8, 16, 32, 64 | Symbol plus addend minus address of this field |
+| `%r_plt` | 32, 64 | Address of the procedure linkage table entry plus addend |
+| `%r_tls_dtpoff` | 32, 64 | Offset in the module's TLS block plus addend |
+
+Explicit displacement relocations survive in an ELF object even for
+local labels in the same section. In flat output, displacements are
+signed, PLT references resolve to the function itself and TLS offsets
+require a linker. See the [SPARC ELF relocation tables](https://docs.oracle.com/cd/E26505_01/html/E26506/chapter6-54839.html).

@@ -123,6 +123,8 @@ m68k-54455|54455|gas|m68k-elf-as -mcpu=54455|elf:.text
 m68k-54455-mot|54455|motorola|m68k-elf-as --mri -mcpu=54455|elf:.text
 m68k-5208|5208|gas|m68k-elf-as -mcpu=5208|elf:.text
 m68k-5208-mot|5208|motorola|m68k-elf-as --mri -mcpu=5208|elf:.text
+sparc-data|sparc|gas|sparc64-elf-as -32 -Av8|elf:.text
+sparcv9-data|sparcv9|gas|sparc64-elf-as -64 -Av9 -TSO|elf:.text
 mips-abi|mips|gas|mips64-elf-as -32 -march=mips32|elf:.text
 mips64-abi|mips64el|gas|mips64-elf-as -64 -EL -march=mips64|elf:.text
 v850|v850|gas|v850-elf-as|elf:.text

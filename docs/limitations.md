@@ -31,16 +31,9 @@ and the relevant format guide before using compiler-generated input.
   can encode. ISA changes must keep the target width. Vector register
   groups depend on runtime SEW and LMUL. rsasm checks only constraints
   implied by the instruction itself.
-- thread-local storage on the other targets: the symbols and sections are
-  right everywhere, and every target with a thread-local model reads the
-  access-model operands. SPARC's data operators — `%r_disp32()`, `%r_plt32()`
-  and the thread-local `%r_tls_dtpoff32()`/`%r_tls_dtpoff64()`, which GNU as
-  reads in `.word` and `.xword` — are not there either; llvm-mc, which is what the
-  SPARC harnesses compare against, has none of them. ELF's access models are
-  ELF's own, so an AArch64 thread-local operator in a Mach-O or PE object is
-  refused as llvm-mc refuses it; Mach-O has a descriptor for each variable
-  instead (see [Mach-O objects](macho.md)), and PE/COFF's own idea of
-  the same thing is not there
+- ELF thread-local relocation operators require ELF output.
+  [Mach-O](macho.md) uses a descriptor for each thread-local variable.
+  PE/COFF lacks dedicated thread-local storage syntax.
 - MIPS: the `.module` options
   that would change which instructions are accepted (the ISA names, the
   application-specific extensions), where the ones that only describe the

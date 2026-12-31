@@ -1,0 +1,24 @@
+=== Explicit 32-bit and 64-bit relocation requests
+        .balign 4
+        .word %r_plt32(fn+4), %r_tls_dtpoff32(tv+8)
+        .xword %r_disp64(ext), %r_plt64(fn), %r_tls_dtpoff64(tv-1)
+
+=== Label in the same section
+        .balign 4
+here:   .xword %r_disp64(here), %r_disp64(here+8)
+
+=== Thread-local definition
+        .balign 4
+        .section .tdata,"awT",@progbits
+        .globl tv
+tv:     .xword 0
+        .text
+        .xword %r_tls_dtpoff64(tv)
+
+=== refused: a PLT address does not fit in a halfword
+        .balign 4
+        .half %r_plt16(fn)
+
+=== refused: a TLS offset needs a symbol
+        .balign 4
+        .xword %r_tls_dtpoff64(12)

@@ -1120,3 +1120,104 @@ fn bang_comments_and_first_column_hash_comments() {
     );
     assert_eq!(hex(&text_for("sparc", "# 1 \"x.c\"\nnop\n")), "01 00 00 00");
 }
+
+#[test]
+fn explicit_data_relocations_preserve_width_addend_and_tls_type() {
+    use rsasm::symbol::SymType;
+    for target in ["sparc", "sparcv9"] {
+        let asm = assemble_for(
+            target,
+            "
+            here: nop
+            .byte %r_disp8(ext+1), %r_disp8(here+1)
+            .half %r_disp16(ext+2)
+            .word %r_disp32(ext-1), %r_disp32(here+3)
+            .word %r_plt32(fn+4), %r_tls_dtpoff32(tv+12)
+            .xword %r_disp64(ext), %r_plt64(fn), %r_tls_dtpoff64(tv-1)
+        ",
+        );
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let got: Vec<_> = asm
+            .relocs
+            .iter()
+            .map(|r| (r.offset, r.kind, r.addend))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (4, 4, 1),
+                (5, 4, 1),
+                (6, 5, 2),
+                (8, 6, -1),
+                (12, 6, 3),
+                (16, 24, 4),
+                (20, 76, 12),
+                (24, 46, 0),
+                (32, 47, 0),
+                (40, 77, -1),
+            ]
+        );
+        let tv = asm.symbols.get(asm.relocs[6].symbol.unwrap());
+        assert_eq!(tv.ty, SymType::Tls);
+        assert_eq!(asm.interner.get(tv.name), "tv");
+        assert_eq!(section(&asm, ".text")[4..], [0; 44]);
+    }
+}
+
+#[test]
+fn sparc_data_operators_in_a_static_image() {
+    // SPARC ELF: DISP is S + A - P. PLT is L + A, and the entry
+    // resolves to the function itself in a static image.
+    let asm = assemble_flat_for(
+        "sparcv9",
+        "
+        start: .word %r_disp32(end), %r_plt32(end+4)
+        .xword %r_disp64(start)
+        .byte %r_disp8(start), %r_disp8(end)
+        .half %r_disp16(start)
+        end: nop
+    ",
+        0x4000,
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        "00 00 00 14 00 00 40 18 ff ff ff ff ff ff ff f8 f0 03 ff ee 01 00 00 00"
+    );
+    for src in [
+        ".byte %r_disp8(f)\n.space 127\nf: nop",
+        "a: .space 129\n.byte %r_disp8(a)",
+        ".xword %r_tls_dtpoff64(tv)\n.section .tdata,\"awT\",%progbits\ntv: .word 0",
+    ] {
+        let asm = assemble_flat_for("sparcv9", src, 0);
+        assert!(asm.diags.has_errors(), "unexpectedly accepted {src}");
+    }
+}
+
+#[test]
+fn sparc_data_operators_require_one_symbol_and_the_right_field() {
+    for src in [
+        ".byte %r_disp16(s)",
+        ".word %r_plt64(s)",
+        ".word %r_plt16(s)",
+        ".xword %r_tls_dtpoff32(s)",
+        ".word %r_tls_dtpoff32(10)",
+        ".word %r_tls_dtpoff32(s)\ns: .word 0",
+        ".word %r_disp32(x-.)",
+        ".word %r_disp32(x)\n.set x,17",
+        ".word %r_plt32(42)",
+        ".word target@r_disp32",
+        ".word %r_plt32(s)+4",
+        ".word %r_disp32(s@got)",
+    ] {
+        errors_for("sparc", src);
+    }
+}
