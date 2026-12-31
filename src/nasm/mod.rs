@@ -24,6 +24,7 @@
 //! Every behaviour here was checked against NASM 2.16.03; see
 //! `tools/nasm-diff`.
 
+pub(crate) mod omf;
 pub(crate) mod pp;
 pub(crate) mod stdmac;
 pub(crate) mod stmt;
@@ -130,6 +131,7 @@ pub(crate) struct Absolute {
 /// Everything the NASM dialect keeps between lines.
 #[derive(Default)]
 pub(crate) struct State {
+    pub omf: omf::State,
     pub smacros: HashMap<String, Vec<SMacro>>,
     /// `%idefine` macros, by lowercased name.
     pub ismacros: HashMap<String, Vec<SMacro>>,

@@ -22,8 +22,9 @@ options:
                      e.g. `x86_64-apple-macos10.6`, `arm64-apple-ios17`
                      or `arm64-apple-ios17-simulator`
   -f, --format <fmt> output format: elf (default), elf32, elf64, coff,
-                     win64, win32, macho, vobj, o65, bin or ihex. An explicit word
-                     size must agree with the selected architecture
+                     win64, win32, macho, vobj, o65, omf, omf16, omf32, bin or ihex.
+                     NASM also accepts obj for OMF. An explicit word size
+                     must agree with the selected architecture
   -s, --syntax <s>   initial operand syntax: att (default) or intel
   -d, --dialect <d>  source dialect: gas, nasm, motorola, renesas (CA78K0),
                      ccrl (Renesas CC-RL), ccrh (Renesas CC-RH),
@@ -218,6 +219,7 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
         format_given: false,
     };
     let mut base = None;
+    let mut obj_alias = false;
     let mut mips_abi = None;
     let mut kpic = false;
     let mut i = 0;
@@ -270,8 +272,10 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                 let v = next(&mut i, arg)?;
                 a.format = Format::from_name(&v).ok_or_else(|| format!("unknown format `{v}`"))?;
                 a.format_given = true;
+                obj_alias = v == "obj";
                 a.format_bits = match v.as_str() {
-                    "elf32" | "win32" => Some(32),
+                    "omf16" => Some(16),
+                    "elf32" | "win32" | "omf32" => Some(32),
                     "elf64" | "win64" | "macho64" => Some(64),
                     _ => None,
                 };
@@ -474,6 +478,9 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                 .into(),
         );
     }
+    if obj_alias && a.options.dialect() == Dialect::Nasm {
+        a.format = Format::Omf;
+    }
     if a.link.shared && a.link.pie {
         return Err("`-shared` and `-pie` ask for different kinds of output".into());
     }
@@ -503,7 +510,8 @@ fn run(args: Args) -> Result<ExitCode, String> {
             (Dialect::AvrAsm2, _, _) => arch::lookup("avr"),
             // `-f elf32`, `-f win32` and their 64-bit spellings name the x86
             // machine as well as the format, as they do in NASM.
-            (_, Format::Elf | Format::Coff, Some(32)) => arch::lookup("i386"),
+            (_, Format::Omf, None | Some(16)) => arch::lookup("i8086"),
+            (_, Format::Elf | Format::Coff | Format::Omf, Some(32)) => arch::lookup("i386"),
             (_, Format::Elf | Format::Coff, Some(64)) => arch::lookup("x86-64"),
             _ => None,
         }
@@ -544,6 +552,9 @@ fn run(args: Args) -> Result<ExitCode, String> {
             "no ELF machine for `{}`. Use `-f bin`, `-f ihex` or `-f vobj`",
             arch.name()
         ));
+    }
+    if args.format == Format::Omf && !output::omf::supports(&*arch) {
+        return Err("OMF requires an i8086 or i386 target".into());
     }
     if args.format == Format::O65 && !output::o65::supports(&*arch) {
         return Err(format!("no o65 writer for `{}`", arch.name()));
@@ -605,6 +616,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
         Format::Elf => output::elf::build(&asm).map_err(|e| e.to_string())?,
         Format::Coff => output::coff::build(&asm).map_err(|e| e.to_string())?,
         Format::MachO => output::macho::build(&asm).map_err(|e| e.to_string())?,
+        Format::Omf => output::omf::build(&asm).map_err(|e| e.to_string())?,
         Format::O65 => output::o65::build(&asm).map_err(|e| e.to_string())?,
         Format::Vobj => output::vobj::build(&asm).map_err(|e| e.to_string())?,
         Format::Binary => output::raw::build(&asm).map_err(|e| e.to_string())?,
@@ -668,6 +680,7 @@ fn format_name(format: Format) -> &'static str {
         Format::Elf => "elf",
         Format::Coff => "coff",
         Format::MachO => "macho",
+        Format::Omf => "omf",
         Format::O65 => "o65",
         Format::Vobj => "vobj",
         Format::Binary => "bin",

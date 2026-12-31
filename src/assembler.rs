@@ -776,7 +776,7 @@ impl Assembler {
             if asm.options.syntax.is_none() {
                 asm.arch_state.syntax = Syntax::Intel;
             }
-            if asm.options.relocatable {
+            if asm.options.relocatable && asm.options.format != crate::output::Format::Omf {
                 asm.sections[0].align = 16;
             }
             asm.nasm_prelude();
@@ -2388,6 +2388,7 @@ impl Assembler {
             intel_words: self.options.dialect == Dialect::EightBit
                 && self.arch.intel_word_operators(),
             strings: Some(&self.pool),
+            omf: self.options.format == crate::output::Format::Omf,
             quoted_symbols: self.options.format.is_coff() && self.options.dialect == Dialect::Gas,
             paren_modifiers: suffixes,
             upper_modifiers: self.arch.uppercase_modifiers(),

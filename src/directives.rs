@@ -768,6 +768,11 @@ impl Assembler {
         if let Some(name) = self.modifier_chain(e)
             && !self.macho_object()
         {
+            if self.options.format == crate::output::Format::Omf {
+                let espan = self.exprs.span(e);
+                self.cur_section().emit_fixup(size, e, kind, espan);
+                return;
+            }
             // COFF's own modifiers (`@IMGREL`) are the format's, not the
             // backend's: they name what the field holds, not a relocation
             // number; see `crate::coff::modifier_class`.

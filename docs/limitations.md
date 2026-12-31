@@ -7,8 +7,8 @@ and the relevant format guide before using compiler-generated input.
 
 ## Source and object formats
 
-- NASM source supports flat 16-bit programs, but there is no OMF object
-  writer. A deferred `times` count requires a fixed pattern. Immediates
+- The [OMF writer](omf.md) omits debug records, overlays and absolute segments.
+- A deferred NASM `times` count requires a fixed pattern. Immediates
   inside that pattern keep their full width when their value is still unknown.
 - in CC-RL and CC-RH source: bit symbols, `$label`/`%label` gp- and
   ep-relative references, `STARTOF`/`SIZEOF`, and CC-RL's `HIGH`/`LOWW` of a

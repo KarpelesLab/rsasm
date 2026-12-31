@@ -859,6 +859,7 @@ impl AsmCtx<'_> {
             bit_dot: self.bit_dot,
             intel_words: self.intel_words,
             strings: Some(self.pool),
+            omf: self.format == crate::output::Format::Omf,
             quoted_symbols: self.format.is_coff() && self.dialect == crate::lexer::Dialect::Gas,
             paren_modifiers: &[],
             upper_modifiers: self.upper_modifiers,
@@ -888,6 +889,9 @@ impl AsmCtx<'_> {
     /// Backends use this to choose an encoding width, so `.set n, 1` followed
     /// by `add $n, %rax` gets the same short form as `add $1, %rax`.
     pub fn constant(&self, e: crate::expr::ExprRef) -> Option<i64> {
+        if self.format == crate::output::Format::Omf && self.find_modifier_for(e).is_some() {
+            return None;
+        }
         crate::expr::SymbolEnv::new(self.exprs, self.symbols).constant(e)
     }
 

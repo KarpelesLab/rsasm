@@ -273,8 +273,8 @@ it (CC-RX) as the manual says, but the start address is not recorded.
 
 ## NASM
 
-`-d nasm` reads source written for NASM, the flat-binary and ELF assembler most
-x86 hand-written code targets. It supports these features.
+`-d nasm` reads NASM source, including [OMF segments, groups, selector
+expressions and far calls](omf.md). It supports these features.
 
 - a preprocessor run a line at a time as NASM's is — `%define`/`%xdefine`/
   `%assign`/`%undef`, `%macro` with parameter ranges, defaults, greedy `+`

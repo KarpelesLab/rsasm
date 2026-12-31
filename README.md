@@ -53,6 +53,7 @@ SuperH and [embedded and retro processors](docs/architectures.md#processor-selec
 |---|---|
 | ELF object | `-f elf` (default) |
 | Windows or Darwin object | `-f coff` or `-f macho` |
+| 16-bit or 32-bit x86 OMF | [`-f omf`](docs/omf.md) |
 | Retro object for vlink | [`-f vobj`](docs/vobj.md) or [`-f o65`](docs/o65.md) |
 | Flat binary or Intel HEX | `-f bin` or `-f ihex`, optionally with `--base` |
 | Executable for x86-64 or AArch64 | `--link` with ELF or PE32+ |

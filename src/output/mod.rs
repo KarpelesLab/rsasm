@@ -5,6 +5,7 @@ pub mod elf;
 pub mod ihex;
 pub mod macho;
 pub mod o65;
+pub mod omf;
 pub mod raw;
 pub(crate) mod retro;
 pub mod vobj;
@@ -51,6 +52,8 @@ pub enum Format {
     Vobj,
     /// o65 relocatable object for the 6502 family.
     O65,
+    /// Intel/Microsoft 16-bit or 32-bit relocatable object.
+    Omf,
     /// A flat image of the allocatable sections, with no metadata.
     Binary,
     /// The flat image as Intel HEX records; see [`ihex`].
@@ -73,6 +76,7 @@ impl Format {
             "macho" | "macho64" | "mach-o" => Format::MachO,
             "vobj" => Format::Vobj,
             "o65" => Format::O65,
+            "omf" | "omf16" | "omf32" => Format::Omf,
             "bin" | "binary" | "raw" => Format::Binary,
             "ihex" | "hex" | "intel-hex" => Format::IntelHex,
             _ => return None,

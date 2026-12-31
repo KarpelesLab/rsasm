@@ -146,8 +146,13 @@ impl Assembler {
             }
         };
         if text.starts_with("..") && !text.starts_with("..@") {
-            // `..start` and the other special symbols mean something only to
-            // object formats rsasm does not write.
+            if text == "..start"
+                && self.options.format == crate::output::Format::Omf
+                && self.nasm.absolute.is_none()
+            {
+                self.define_label(&LabelDef::Named(full, span));
+                return;
+            }
             self.diags.error(
                 span,
                 format!("`{text}` is a special symbol and cannot be defined here"),
@@ -722,7 +727,10 @@ impl Assembler {
                 return None;
             }
             self.nasm_bind_positional(mark, here);
-            if let Some(v) = self.eval_ref(e).ok().and_then(|v| v.as_abs()) {
+            if !(self.options.format == crate::output::Format::Omf
+                && self.find_modifier(e).is_some())
+                && let Some(v) = self.eval_ref(e).ok().and_then(|v| v.as_abs())
+            {
                 let kind = crate::section::FixupKind::data(width);
                 if !kind.fits(v as i128) {
                     let espan = self.exprs.span(e);
@@ -921,6 +929,9 @@ impl Assembler {
         let args = &toks[2..close];
         match word.as_str() {
             "section" | "segment" => self.nasm_section(args, span),
+            "group" if self.options.format == crate::output::Format::Omf => {
+                self.omf_group(args, span)
+            }
             "absolute" => self.nasm_absolute(args, span),
             "bits" => self.nasm_bits(args, span),
             "global" => self.nasm_symbol_directive(args, span, Binding::Global),
@@ -1031,6 +1042,10 @@ impl Assembler {
                 .span_text(first.span.to(args[end - 1].span))
                 .to_string(),
         };
+        if self.options.format == crate::output::Format::Omf {
+            self.omf_segment(name, &args[end..], span);
+            return;
+        }
         if self.options.format.is_coff() {
             self.nasm_coff_section(name, &args[end..], span);
             return;
@@ -1371,7 +1386,7 @@ impl Assembler {
     }
 
     fn nasm_extern(&mut self, args: &[Token], span: Span) {
-        let Some((name, _)) = self.nasm_symbol_name(args, span) else {
+        let Some((name, spec)) = self.nasm_symbol_name(args, span) else {
             return;
         };
         let id = self.symbols.intern(name, span);
@@ -1381,6 +1396,25 @@ impl Assembler {
             return;
         }
         self.symbols.get_mut(id).binding = Binding::Global;
+        if self.options.format == crate::output::Format::Omf
+            && let Some(spec) = spec
+        {
+            let [wrt, target] = spec else {
+                self.diags
+                    .error(span, "expected `wrt group` after OMF extern");
+                return;
+            };
+            if wrt
+                .ident()
+                .is_some_and(|n| self.interner.get(n).eq_ignore_ascii_case("wrt"))
+                && let Some(frame) = target.ident()
+            {
+                self.nasm.omf.frames.insert(id, frame);
+            } else {
+                self.diags
+                    .error(span, "expected `wrt group` after OMF extern");
+            }
+        }
         self.nasm.externs.insert(name);
     }
 
@@ -1402,8 +1436,32 @@ impl Assembler {
         let Some(size) = self.eval_absolute(e, "`common` size") else {
             return;
         };
+        self.expect_end(&mut cur);
         let mut align = 0;
-        if let Some(a) = align_toks {
+        let mut near = false;
+        if self.options.format == crate::output::Format::Omf {
+            if size < 0 {
+                self.diags
+                    .error(span, "OMF common allocation cannot be negative");
+                return;
+            }
+            if let Some(a) = align_toks {
+                match a
+                    .first()
+                    .and_then(Token::ident)
+                    .map(|n| self.interner.get(n).to_ascii_lowercase())
+                    .as_deref()
+                {
+                    Some("near") if a.len() == 1 => near = true,
+                    Some("far") if a.len() == 1 => {}
+                    _ => {
+                        self.diags
+                            .error(span, "expected `near` or `far` on an OMF common");
+                        return;
+                    }
+                }
+            }
+        } else if let Some(a) = align_toks {
             let mut cur = Cursor::new(a);
             let Some(e) = self.parse_expr(&mut cur) else {
                 return;
@@ -1421,6 +1479,9 @@ impl Assembler {
             align = v as u64;
         }
         let id = self.symbols.intern(n, span);
+        if near {
+            self.nasm.omf.near.insert(id);
+        }
         let sym = self.symbols.get_mut(id);
         sym.value = SymbolValue::Common {
             size: size.max(0) as u64,
@@ -1443,6 +1504,7 @@ impl Assembler {
             if sym.is_defined()
                 || sym.local_number.is_some()
                 || self.nasm.externs.contains(&sym.name)
+                || self.nasm.omf.selectors.contains(&sym.name)
             {
                 continue;
             }

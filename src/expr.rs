@@ -737,6 +737,8 @@ pub struct ExprParser<'a> {
     /// The string literals, where a quoted string can stand for a number: in
     /// NASM, `'ab'` is `0x6261`.
     pub strings: Option<&'a crate::lexer::LitPool>,
+    /// NASM OMF segment selectors and frame overrides.
+    pub omf: bool,
     /// Quoted symbol names in Windows assembly, including names with `@`.
     pub quoted_symbols: bool,
     /// Relocation modifiers written as a suffix in parentheses after the term
@@ -775,7 +777,7 @@ impl<'a> ExprParser<'a> {
     /// becomes the same [`ExprKind::Modifier`], named without the dots. The
     /// segment form, `wrt seg`, only means something to 16-bit object formats
     /// rsasm does not write, and is refused.
-    fn nasm_wrt(&mut self, cur: &mut Cursor<'_>, e: ExprRef) -> Option<ExprRef> {
+    pub(crate) fn nasm_wrt(&mut self, cur: &mut Cursor<'_>, e: ExprRef) -> Option<ExprRef> {
         let tok = cur.peek();
         let Some(n) = tok.ident() else {
             return Some(e);
@@ -785,6 +787,16 @@ impl<'a> ExprParser<'a> {
         }
         cur.advance();
         let target = cur.peek();
+        if self.omf
+            && let Some(frame) = target.ident()
+        {
+            cur.advance();
+            let span = self.arena.span(e).to(target.span);
+            let name = self
+                .interner
+                .intern(&format!("\0wrt:{}", self.interner.get(frame)));
+            return Some(self.arena.alloc(ExprKind::Modifier(name, e), span));
+        }
         let name = target
             .ident()
             .map(|t| self.interner.get(t).to_ascii_lowercase())
@@ -1014,6 +1026,18 @@ impl<'a> ExprParser<'a> {
 
     fn parse_prefix(&mut self, cur: &mut Cursor<'_>) -> Option<ExprRef> {
         let tok = cur.peek();
+        if self.omf
+            && self.dialect == Dialect::Nasm
+            && tok
+                .ident()
+                .is_some_and(|n| self.interner.get(n).eq_ignore_ascii_case("seg"))
+        {
+            cur.advance();
+            let inner = self.parse_prefix(cur)?;
+            let span = tok.span.to(self.arena.span(inner));
+            let op = self.interner.intern("\0seg");
+            return Some(self.arena.alloc(ExprKind::Modifier(op, inner), span));
+        }
         let unop = match tok.kind {
             TokKind::Punct(Punct::Minus) => Some(UnOp::Neg),
             TokKind::Punct(Punct::Tilde) => Some(UnOp::Not),
@@ -1427,6 +1451,7 @@ mod tests {
                 bit_dot: false,
                 intel_words: false,
                 strings: None,
+                omf: false,
                 quoted_symbols: false,
                 paren_modifiers: &[],
                 upper_modifiers: false,

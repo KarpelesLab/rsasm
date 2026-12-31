@@ -19,6 +19,7 @@
 | [PE/COFF](coff.md) | Sections, symbols, CodeView, i386 SafeSEH and x86-64 and ARM64 unwind records |
 | [Mach-O](macho.md) | Darwin symbols, deployment targets and [compact unwind](macho.md#compact-unwind) |
 | [o65](o65.md) | 6502-family objects, zero-page placement and 65816 bank relocations |
+| [OMF](omf.md) | 16-bit and 32-bit x86 segments, groups, far pointers and JWlink |
 | [VOBJ](vobj.md) | Relocatable retro code, address selectors and linking with vlink |
 | [Debug information](debug.md) | DWARF, source locations and call frame information |
 | [Linking](linking.md) | Executables and shared libraries with qld, supported targets and relocations |

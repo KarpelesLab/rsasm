@@ -1,0 +1,74 @@
+# OMF objects for x86
+
+[Documentation](README.md) · [NASM syntax](dialects.md#nasm)
+
+Assemble a 16-bit DOS program and link it with [JWlink](https://github.com/Baron-von-Riedesel/JWlink).
+
+```sh
+rsasm -d nasm -f obj tools/omf-check/entry.asm -o entry.obj
+rsasm -d nasm -f obj tools/omf-check/respond.asm -o respond.obj
+jwlink format dos name demo.exe file entry.obj,respond.obj
+```
+
+`-f omf` defaults to `i8086`. Use `-f omf16` or `-f omf32` to select the
+initial 16-bit or 32-bit target explicitly. Both support mixed-width
+segments. With `-d nasm`, `-f obj` selects OMF and `__OUTPUT_FORMAT__`
+expands to `obj`. Other dialects retain the generic `obj` alias for ELF.
+The Rust API uses `Format::Omf` and `output::omf::build`.
+
+## Segments and frames
+
+```nasm
+segment _TEXT public class=CODE use16 align=16
+group DGROUP _DATA _BSS
+extern print
+..start:
+    mov ax, seg message
+    mov ds, ax
+    mov dx, message
+    call print
+    mov ax, 4c00h
+    int 21h
+
+segment _DATA class=DATA
+message db 'Hello', 13, 10, '$'
+pointer dw message, seg message
+
+segment _BSS class=BSS
+buffer resb 512
+segment STACK stack class=STACK align=16
+resb 1024
+```
+
+- `segment` and `section` accept `use16` or `use32`, a class name,
+  `private`, `public` (default), `stack` or `common` combination, and
+  alignment of 1, 2, 4, 16 or 256 bytes. Reopening a segment restores
+  its declared instruction width. `bits` changes the instruction width
+  within the segment.
+- `group` lists the segments sharing a frame. In the example,
+  `seg message` and `DGROUP` both refer to the group selector.
+  `message` is an offset from that frame. To address it through the
+  segment's own selector, use `_DATA` and `message wrt _DATA`.
+- `global` exports a symbol. `extern` imports one and can specify its
+  default frame with `extern symbol:wrt DGROUP`. `common symbol 64:near`
+  allocates a near communal object. The default is far.
+- Direct `call far name` and `jmp far name` generate offset and selector
+  fixups. Use a far return for a procedure entered by a far call.
+  The special label `..start` supplies the initial CS and IP or EIP.
+- NASM storage reservations leave holes in the object. A 16-bit
+  segment may span exactly 65536 bytes. A larger segment needs `use32`.
+
+## Interoperability
+
+The writer follows the [TIS Portable Formats Specification 1.1](https://refspecs.linuxfoundation.org/elf/TIS1.1.pdf),
+Relocatable Object Module Format. It uses Microsoft 32-bit fixup
+locations, explicit frames or the target's frame, and addends in data.
+The output omits debugger records. Absolute segments, overlays, DLL
+imports and exports and COMDAT selection are outside this subset.
+Use an OMF linker to combine modules. The built-in `--link` handles
+[other formats](linking.md).
+
+Run `cargo test --test omf` for record-level checks. With JWlink 2.1
+installed, run `cargo build` and `tools/omf-check/run.sh`. Set `JWLINK`
+to the linker path if needed. The test checks the linked DOS load
+image, MZ relocation sites, and PE32 code and data addresses.

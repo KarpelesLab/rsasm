@@ -34,6 +34,7 @@ register names and floating-point modes.
 | `elf` (default), `elf32`, `elf64` | Relocatable object with target-specific metadata | [ELF](elf.md) |
 | `coff`, `win32`, `win64` | Windows object for i386, x86-64 or ARM64 | [PE/COFF](coff.md) |
 | `macho` | Darwin object for i386, x86-64, ARMv7, Thumb-2 or arm64 | [Mach-O](macho.md) |
+| `omf`, `omf16`, `omf32` | 16-bit or 32-bit x86 relocatable module | [OMF](omf.md) |
 | `o65` | Relocatable 6502-family object | [o65](o65.md) |
 | `vobj` | Relocatable object for retro processors | [VOBJ](vobj.md) |
 | `bin`, `ihex` | Binary image or Intel HEX records | [Flat images](#flat-images) |
@@ -72,8 +73,9 @@ options:
                      e.g. `x86_64-apple-macos10.6`, `arm64-apple-ios17`
                      or `arm64-apple-ios17-simulator`
   -f, --format <fmt> output format: elf (default), elf32, elf64, coff,
-                     win64, win32, macho, vobj, o65, bin or ihex. An explicit word
-                     size must agree with the selected architecture
+                     win64, win32, macho, vobj, o65, omf, omf16, omf32, bin or ihex.
+                     NASM also accepts obj for OMF. An explicit word size
+                     must agree with the selected architecture
   -s, --syntax <s>   initial operand syntax: att (default) or intel
   -d, --dialect <d>  source dialect: gas, nasm, motorola, renesas (CA78K0),
                      ccrl (Renesas CC-RL), ccrh (Renesas CC-RH),
@@ -97,6 +99,26 @@ options:
                      RISC-V: warn about unavailable or read-only CSRs (off by default)
   -fpic, -fno-pic    RISC-V: use GOT loads for `la` or direct PC-relative
                      addresses (default). -fPIC is also accepted
+  -mgcc-isr          AVR: synthesize interrupt prologues and epilogues
+  -mall-opcodes      AVR: accept instructions outside the selected core
+  -mrmw              AVR: enable atomic read-modify-write instructions
+  -mno-skip-bug      AVR: suppress skip-over-two-word warnings
+  -mno-wrap          AVR: reject out-of-range relative jumps and calls
+  -mlink-relax, -mno-link-relax
+                     AVR: prepare objects for linker relaxation (default on)
+  -mno-dollar-line-separator
+                     AVR: allow $ in names instead of separating statements
+  -mn / -mN          MSP430: insert NOPs around interrupt changes (default off)
+  -my / -mY          MSP430: warn about these NOPs (default on)
+  -mu / -mU          MSP430: include uncertain interrupt changes (default on)
+  -msilicon-errata=<list>, -msilicon-errata-warn=<list>
+                     MSP430: fix or warn for CPU4, CPU8, CPU11, CPU12,
+                     CPU13 and CPU19 (comma-separated)
+  -mP, -mQ           MSP430: accept polymorphic branches (default) and
+                     optionally shorten branches and MOVX.A instructions
+  -mmcu=<device>     AVR or MSP430: select a core by device name
+  -ml                MSP430: large code and data models (default small)
+  -mdata-region=<r>  MSP430: lower (default), upper, either or none
   -mabi=<abi>        MIPS ABI, 32 (o32), n32 or 64 (n64)
   -mips<isa>         MIPS ISA, e.g. -mips32r2 or -mips64r6
   -msoft-float       MIPS floating-point ABI, also -mhard-float,

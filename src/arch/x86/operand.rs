@@ -976,6 +976,18 @@ impl OperandParser<'_, '_> {
                     }
                 });
             }
+            // A trailing WRT applies to the entire displacement even
+            // when the last term in brackets was a register.
+            if self.cx.format == crate::output::Format::Omf
+                && self.cx.dialect == crate::lexer::Dialect::Nasm
+                && let Some(e) = disp
+                && cur
+                    .peek()
+                    .ident()
+                    .is_some_and(|n| self.cx.name(n).eq_ignore_ascii_case("wrt"))
+            {
+                disp = Some(self.cx.expr_parser().nasm_wrt(cur, e)?);
+            }
             match cur.peek().kind {
                 TokKind::Punct(Punct::Plus) => {
                     cur.advance();

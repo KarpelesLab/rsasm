@@ -75,7 +75,13 @@ impl Assembler {
         }
         self.finish_instructions();
         self.flush_all_literals();
-        self.bind_section_names();
+        // NASM uses a segment name as a selector, independently of the
+        // offset of its first byte. GAS section references are offsets.
+        if self.options.format != crate::output::Format::Omf
+            || self.options.dialect != crate::lexer::Dialect::Nasm
+        {
+            self.bind_section_names();
+        }
         self.report_undefined_locals();
         self.check_cc_bare_labels();
         // The CodeView string table is placed where `.cv_stringtable` asked
@@ -502,7 +508,7 @@ impl Assembler {
     fn pad_section_tails(&mut self) {
         // Mach-O aligns each section start separately. Padding the preceding
         // section would change its last atom and any end-of-section label.
-        if self.macho_object() {
+        if self.macho_object() || self.options.format == crate::output::Format::Omf {
             return;
         }
         for si in 0..self.sections.len() {
@@ -2010,6 +2016,13 @@ impl Assembler {
         fill: ExprRef,
         count: u64,
     ) -> Option<(u32, FixupKind)> {
+        // A NASM RES directive reserves a hole in OMF. Retain the
+        // Space fragment so the writer can skip it even between data.
+        if self.options.format == crate::output::Format::Omf
+            && self.options.dialect == crate::lexer::Dialect::Nasm
+        {
+            return None;
+        }
         let span = self.exprs.span(fill);
         if count == 0 {
             return None;
@@ -2216,7 +2229,12 @@ impl Assembler {
                         );
                         continue;
                     }
-                    let mut value = self.fixup_value(e, &kind, id, fi, at);
+                    let omf = self.options.format == crate::output::Format::Omf;
+                    let mut value = if omf && self.find_modifier(e).is_some() {
+                        None
+                    } else {
+                        self.fixup_value(e, &kind, id, fi, at)
+                    };
                     // A reference a relaxing linker may have to work out
                     // again picks the instruction from the distance as it
                     // stands and is then left to the linker; see
@@ -2277,6 +2295,9 @@ impl Assembler {
                                 desc: RelocDesc::of(&kind),
                             });
                             relocs.extend(marker_relocation(&kind, id, at));
+                        }
+                        None if omf => {
+                            crate::output::omf::relocate(self, id, at, e, &kind, &mut relocs);
                         }
                         None if matches!(
                             self.options.format,
@@ -3467,27 +3488,29 @@ impl Assembler {
         }
         out.reserve(s.size as usize);
         for f in &s.frags {
-            match &f.kind {
-                FragKind::Bytes { variants, chosen } => {
-                    out.extend_from_slice(&variants[*chosen].bytes)
-                }
-                FragKind::Fill { pattern, size }
-                | FragKind::Align {
-                    fill: pattern,
-                    pad: size,
-                    ..
-                } => {
-                    crate::section::append_pattern(out, pattern, *size as usize);
-                }
-                FragKind::Repeat {
-                    pattern, resolved, ..
-                } => {
-                    crate::section::append_pattern(out, &pattern.bytes, *resolved as usize);
-                }
-                FragKind::Org { fill, size, .. } => out.resize(out.len() + *size as usize, *fill),
-                FragKind::Space { .. } | FragKind::Leb128 { .. } => {
-                    out.resize(out.len() + f.size() as usize, 0)
-                }
+            Self::append_fragment(f, out);
+        }
+    }
+
+    pub(crate) fn append_fragment(f: &crate::section::Fragment, out: &mut Vec<u8>) {
+        match &f.kind {
+            FragKind::Bytes { variants, chosen } => out.extend_from_slice(&variants[*chosen].bytes),
+            FragKind::Fill { pattern, size }
+            | FragKind::Align {
+                fill: pattern,
+                pad: size,
+                ..
+            } => {
+                crate::section::append_pattern(out, pattern, *size as usize);
+            }
+            FragKind::Repeat {
+                pattern, resolved, ..
+            } => {
+                crate::section::append_pattern(out, &pattern.bytes, *resolved as usize);
+            }
+            FragKind::Org { fill, size, .. } => out.resize(out.len() + *size as usize, *fill),
+            FragKind::Space { .. } | FragKind::Leb128 { .. } => {
+                out.resize(out.len() + f.size() as usize, 0)
             }
         }
     }

@@ -650,6 +650,10 @@ impl Architecture for X86 {
         match name {
             ".code16" | ".code32" | ".code64" => {
                 let bits: u8 = name[5..].parse().expect("literal is numeric");
+                if bits == 64 && cx.format == crate::output::Format::Omf {
+                    cx.error(cur.peek().span, "OMF does not support 64-bit code");
+                    return true;
+                }
                 cx.state.bits = bits;
                 cx.state.features &= !CODE16GCC;
                 true
@@ -774,7 +778,7 @@ fn prefix_kind(mnemonic: &str) -> Option<PrefixKind> {
 
 /// NASM places FAR on either side of the offset size. A far memory
 /// reference uses the same FF /3 or /5 rows as AT&T lcall or ljmp.
-fn nasm_far_memory(cx: &AsmCtx<'_>, cur: &mut Cursor<'_>) -> Option<u8> {
+fn nasm_far_width(cx: &AsmCtx<'_>, cur: &mut Cursor<'_>) -> Option<u8> {
     let word = |i| cur.nth(i).ident().map(|n| cx.name(n)).unwrap_or("");
     let far_first = word(0).eq_ignore_ascii_case("far");
     if !far_first && !word(1).eq_ignore_ascii_case("far") {
@@ -972,7 +976,7 @@ fn assemble_inner(
     let mut far_width = None;
     let lookup = if cx.dialect == crate::lexer::Dialect::Nasm
         && matches!(mnemonic, "call" | "jmp")
-        && let Some(w) = nasm_far_memory(cx, &mut cur)
+        && let Some(w) = nasm_far_width(cx, &mut cur)
     {
         far_width = Some(w);
         if mnemonic == "call" { "lcall" } else { "ljmp" }
@@ -1049,7 +1053,18 @@ fn assemble_inner(
         ops.push(o);
     }
     if let Some(width) = far_width {
-        if !matches!(ops.as_slice(), [o] if o.is_mem() && o.size_hint.is_none()) {
+        if cx.format == crate::output::Format::Omf
+            && let [o] = ops.as_mut_slice()
+            && let OperandKind::Imm(off) | OperandKind::Rel(off) = o.kind
+            && o.size_hint.is_none()
+        {
+            // The segment half uses the same preferred frame as SEG label.
+            let op = cx.interner.intern("\0seg");
+            let seg = cx
+                .exprs
+                .alloc(crate::expr::ExprKind::Modifier(op, off), o.span);
+            o.kind = OperandKind::FarPtr { seg, off };
+        } else if !matches!(ops.as_slice(), [o] if o.is_mem() && o.size_hint.is_none()) {
             cx.error(
                 req.span,
                 "`far` needs a memory pointer, use `segment:offset` for a direct branch",

@@ -72,6 +72,8 @@ impl Assembler {
         let mut text = super::stdmac::COMMON.to_string();
         if !self.options.relocatable {
             text.push_str(super::stdmac::BIN);
+        } else if self.options.format == crate::output::Format::Omf {
+            text.push_str(super::stdmac::OMF);
         }
         let file = self.sm.add("<nasm standard macros>", text);
         self.assemble_file(file);
@@ -1062,12 +1064,17 @@ impl Assembler {
 
     /// The name NASM's `-f` would give the output being written.
     pub(crate) fn nasm_format(&self) -> &'static str {
-        if !self.options.relocatable {
-            "bin"
-        } else if crate::output::elf::is_elf64(self.target()) {
-            "elf64"
-        } else {
-            "elf32"
+        use crate::output::Format;
+        let wide = crate::output::elf::is_elf64(self.target());
+        match self.options.format {
+            _ if !self.options.relocatable => "bin",
+            Format::Omf => "obj",
+            Format::Coff if wide => "win64",
+            Format::Coff => "win32",
+            Format::MachO if wide => "macho64",
+            Format::MachO => "macho32",
+            _ if wide => "elf64",
+            _ => "elf32",
         }
     }
 
