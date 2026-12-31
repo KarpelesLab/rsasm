@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1](https://github.com/KarpelesLab/rsasm/compare/v0.2.0...v0.2.1) - 2026-12-31
+
+### Other
+
+- Support consecutive and strided AArch64 vector transfers, SEL and SVE AES2
+- support VMX, SGX, TDX, SVM and SEV-SNP instructions
+- Warn about incomplete IT and VPT blocks in active and suspended sections
+- Emit GNU MIPS compact exception entries, inline LSDA programs and fallback FDEs
+- Encode ARMv8.1-M register clearing and context transfers
+- Scan common decimal literals and UTF-8 identifiers without rescanning
+- add AMX memory, arithmetic and row operations and Xeon Phi register groups
+- Emit runs of integer data directly into the section buffer
+- Honor Thumb-1 rewrites, ARMv8-M Baseline widths and branch relocations
+- Emit fixed-width literal AArch64 and A32 instructions from .inst
+- check VEX and APX map 7 invariants in the table tests
+- encode USER_MSR and map 7 MSR immediates with their APX forms
+- Add CFI frame labels, encoded register values and LLVM address-space and AArch64 rules
+- Check MVE encodings against the binutils ARM testsuite
+- Emit .inst directives in ARM and Thumb instruction order
+- Support ARM and AArch64 register aliases with .req and .unreq
+- honor GNU displacement, direction and immediate pseudo-prefixes
+- Share LLVM extension flags across AArch64 byte and Mach-O comparisons
+- Assemble MVE contiguous, gather, scatter and interleaved memory operations
+- support ZA outer products, tile transfers and SME memory operations
+- Update platform guides for Windows unwind, SafeSEH and CodeView support
+- Compare live Clang CodeView assembly and verify linked PDBs
+- Emit i386 CodeView frame data and postfix unwind programs
+- Support MVE modified immediates and scalar and lane transfers
+- encode predicate counters, indexed selects and SME tile masks
+- Assemble MVE shifts, stride duplicates, complex arithmetic and conversions
+- Encode CodeView inline sites and attribute nested rows to their callers
+- place TLS and split address relocations in the correct ABI fields
+- Encode MVE register arithmetic, reductions, compares and VPT blocks
+- Stream ELF comparisons and distinguish expected diagnostics from tool failures
+- Write CodeView variable definition ranges with gaps and split long spans
+- cover POWER system, cache, synchronization and transactional instructions
+- Support AArch64 paired system instructions, BRBE, GICv5 and ARMv8-R DFB
+- Parse quoted COFF symbols and preserve LLVM symbol and string offsets
+- Derive ARM FP, SIMD, DSP and MVE tags from enabled features and honor CPU defaults
+- implement branches through TAR and check target hints
+- Write ARMv7 and Thumb Mach-O objects with interworking, paired fixups, unwind and literal regions
+- Emit packed and full ARM64 Windows unwind records with epilogues and exception handlers
+- Add ARMv8-M custom datapath core and vector operations and gate coprocessor assignments
+- support decimal floating point and quadword GPR loads and stores
+- assemble MMA, paired AES and Galois-field instructions
+- Encode ARMv8.1-M loops, tail predication, conditional selection and branch future relocations
+
 ## [0.2.0](https://github.com/KarpelesLab/rsasm/compare/v0.1.3...v0.2.0) - 2026-12-30
 
 ### Other
