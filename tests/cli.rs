@@ -50,12 +50,15 @@ fn explicit_base_is_only_for_flat_images() {
 
 #[cfg(feature = "riscv")]
 #[test]
-fn riscv_names_do_not_promise_unsupported_profiles() {
+fn riscv_target_names_select_their_initial_isa() {
     for width in [32, 64] {
-        for profile in ["i", "g"] {
-            assert!(rsasm::arch::lookup(&format!("rv{width}{profile}")).is_none());
+        for (profile, flags) in [("i", 0), ("e", 8), ("g", 4), ("gc", 5), ("imac", 1)] {
+            let target = rsasm::arch::lookup(&format!("rv{width}{profile}")).unwrap();
+            let state = target.initial_state();
+            assert_eq!(state.bits, width);
+            assert_eq!(target.elf_flags(&state), flags);
         }
-        assert!(rsasm::arch::lookup(&format!("rv{width}gc")).is_some());
+        assert!(rsasm::arch::lookup(&format!("rv{width}i_zunknown")).is_none());
     }
 }
 

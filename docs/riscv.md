@@ -2,6 +2,8 @@
 
 Select the register width with `-a riscv32` or `-a riscv64`. Use `-march` for a
 particular ISA. The width in the ISA string must match the target.
+A complete ISA or profile can also stand alone as the target, so
+`-a rv32imac` is short for `-a riscv32 -march=rv32imac`.
 
 ```sh
 rsasm -a riscv32 -march=rv32imac -o start.o start.s

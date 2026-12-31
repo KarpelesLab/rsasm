@@ -15,8 +15,9 @@ With no `-a`, the `elf32` and `win32` formats select i386, while `elf64` and
 the requested width must match the target. NASM flat images default to
 16-bit mode. The [RISC-V backends](riscv.md) default to IMAFDC with a
 double-float ABI. Select an ISA with `-march=rv32imac` or `-march=rv64gc`.
-Use `riscv32` or `riscv64` (also `rv32gc` or `rv64gc`). The narrower
-`rv32i`, `rv64i`, `rv32g` and `rv64g` profiles are unsupported.
+A complete ISA or profile also works as the target name, for example
+`-a rv32i`, `-a rv64g` or `-a rva23u64`. An explicit `-march` takes
+precedence and must have the same register width.
 
 ## Output
 

@@ -50,19 +50,42 @@ use pseudo::Handled;
 pub const NAMES: &[&str] = &["riscv32", "riscv64"];
 
 pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
-    let xlen = match name {
-        "riscv32" | "rv32" | "rv32gc" => 32,
-        "riscv64" | "rv64" | "rv64gc" | "riscv" => 64,
-        _ => return None,
+    let (xlen, select_isa) = match name {
+        "riscv32" | "rv32" => (32, false),
+        "riscv64" | "rv64" | "riscv" => (64, false),
+        _ if name.starts_with("rv32") => (32, true),
+        _ if name.starts_with("rv64") => (64, true),
+        _ => {
+            let (_, base) = isa_data::PROFILES
+                .iter()
+                .find(|(n, _)| name.starts_with(n))?;
+            (if base.starts_with("rv32") { 32 } else { 64 }, true)
+        }
     };
+    let mut initial = ArchState {
+        bits: xlen,
+        syntax: Syntax::Att,
+        features: 0,
+        cpu_features: isa::default_set(xlen),
+        intel_register_prefix: false,
+        used: 1, // EF_RISCV_RVC
+        private: 0,
+    };
+    let mut tags = Vec::new();
+    if select_isa {
+        let isa = Isa::parse(name, xlen).ok()?;
+        isa.select(&mut initial, true);
+        tags.push(isa.canonical(xlen));
+        initial.private = 1;
+    }
     Some(Box::new(Riscv {
-        xlen,
-        tags: Default::default(),
+        initial,
+        tags: std::sync::Mutex::new(tags),
     }))
 }
 
 pub struct Riscv {
-    xlen: u8,
+    initial: ArchState,
     // Command-line ISA tags can contain arbitrary extension versions.
     // Keep these immutable strings local to the backend, indexed by the
     // selecting ArchState. Instruction assembly only reads its bit set.
@@ -86,7 +109,7 @@ fn relax_enabled(state: &ArchState) -> bool {
 
 impl Architecture for Riscv {
     fn name(&self) -> &'static str {
-        if self.xlen == 64 {
+        if self.initial.bits == 64 {
             "riscv64"
         } else {
             "riscv32"
@@ -94,7 +117,11 @@ impl Architecture for Riscv {
     }
 
     fn aliases(&self) -> &'static [&'static str] {
-        &["rv32", "rv64", "riscv", "rv32gc", "rv64gc"]
+        if self.initial.bits == 32 {
+            &["rv32", "rv32i", "rv32e", "rv32g", "rv32gc"]
+        } else {
+            &["rv64", "riscv", "rv64i", "rv64e", "rv64g", "rv64gc"]
+        }
     }
 
     fn endian(&self) -> Endian {
@@ -102,19 +129,11 @@ impl Architecture for Riscv {
     }
 
     fn pointer_bytes(&self, _state: &ArchState) -> u8 {
-        self.xlen / 8
+        self.initial.bits / 8
     }
 
     fn initial_state(&self) -> ArchState {
-        ArchState {
-            bits: self.xlen,
-            syntax: Syntax::Att,
-            features: 0,
-            cpu_features: isa::default_set(self.xlen),
-            intel_register_prefix: false,
-            used: 1, // EF_RISCV_RVC
-            private: 0,
-        }
+        self.initial.clone()
     }
 
     fn select_option(
@@ -130,9 +149,9 @@ impl Architecture for Riscv {
                 self.name()
             ));
         }
-        let isa = Isa::parse(name, self.xlen)?;
+        let isa = Isa::parse(name, self.initial.bits)?;
         let mut tags = self.tags.lock().unwrap();
-        tags.push(isa.canonical(self.xlen));
+        tags.push(isa.canonical(self.initial.bits));
         state.private = tags.len() as u64;
         isa.select(state, true);
         Ok(())
@@ -172,12 +191,14 @@ impl Architecture for Riscv {
             .checked_sub(1)
             .and_then(|n| self.tags.lock().unwrap().get(n as usize).cloned());
         let arch = selected.unwrap_or_else(|| {
-            let default = if self.xlen == 32 {
+            let default = if self.initial.bits == 32 {
                 "rv32imafdc"
             } else {
                 "rv64imafdc"
             };
-            Isa::parse(default, self.xlen).unwrap().canonical(self.xlen)
+            Isa::parse(default, self.initial.bits)
+                .unwrap()
+                .canonical(self.initial.bits)
         });
         vec![crate::arch::AttrSection::attributes(
             ".riscv.attributes",
@@ -307,7 +328,7 @@ impl Architecture for Riscv {
     /// it writes each one as a `R_RISCV_ADD`/`R_RISCV_SUB` pair for the linker
     /// to fix up, as GNU as does even with `-mno-relax`.
     fn dwarf(&self, _state: &ArchState, _format: crate::output::Format) -> DwarfTarget {
-        let wide = self.xlen == 64;
+        let wide = self.initial.bits == 64;
         DwarfTarget {
             cfi: Some(CfiTarget {
                 data_align: if wide { -8 } else { -4 },
@@ -366,7 +387,7 @@ impl Architecture for Riscv {
         let cur = req.cursor();
         let ops = Operands::parse(&cur, req.span);
         let relax = relax_enabled(cx.state);
-        let mut a = Asm::new(cx, self.xlen, rvc, relax, req.span);
+        let mut a = Asm::new(cx, self.initial.bits, rvc, relax, req.span);
 
         if let Some(short) = mnemonic.strip_prefix("c.") {
             compress::explicit::encode(&mut a, short, &ops)?;
@@ -382,7 +403,7 @@ impl Architecture for Riscv {
             Handled::No => {}
         }
 
-        let (base, ordering) = split_ordering(&mnemonic, self.xlen);
+        let (base, ordering) = split_ordering(&mnemonic, self.initial.bits);
         // A three-operand mnemonic whose last operand is not a register is
         // the immediate form: `and a0, a1, 4` is `andi`, `csrrs a0, frm, 3`
         // is `csrrsi` (see `insn::immediate_alias`).
@@ -390,7 +411,7 @@ impl Architecture for Riscv {
             Some(alias) if ops.len() == 3 && !ops.is_reg(a.cx, 2) => alias,
             _ => base,
         };
-        let Some(def) = insn::lookup(base, self.xlen) else {
+        let Some(def) = insn::lookup(base, self.initial.bits) else {
             a.error(
                 req.mnemonic_span,
                 format!("unknown instruction `{mnemonic}`"),

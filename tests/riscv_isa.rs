@@ -414,3 +414,31 @@ fn scalar_width_subset_and_immediate_checks() {
     let src = ".option arch,rv64i\nsext.h a0,a1\n.option arch,+zbb\nsext.h a0,a1";
     assert_eq!(text_for("riscv64", src).len(), 12);
 }
+
+#[test]
+fn a_target_isa_matches_explicit_march_and_can_be_overridden() {
+    for isa in [
+        "rv32i",
+        "rv32imac",
+        "rv32g",
+        "rv64i",
+        "rv64gc",
+        "rv64i_zmmul",
+        "rva23u64",
+    ] {
+        let implicit = assemble_for(isa, "nop");
+        let explicit = object(isa, "nop");
+        assert_eq!(arch_tag(&implicit), arch_tag(&explicit), "{isa}");
+        assert_eq!(flags(&implicit), flags(&explicit), "{isa}");
+        assert_eq!(
+            implicit.section_bytes(SectionId(0)),
+            explicit.section_bytes(SectionId(0)),
+            "{isa}"
+        );
+    }
+    errors_for("rv64i", "mul a0,a1,a2");
+    assert_eq!(text_for("rv64g", "mul a0,a1,a2").len(), 4);
+    let asm = assemble("rv64gc", "rv64i", "nop");
+    assert_eq!(flags(&asm), 0);
+    assert_eq!(arch_tag(&asm), "rv64i2p1");
+}
