@@ -14,7 +14,8 @@
 //! Where one mnemonic covers two opcodes the choice is by operand, as every
 //! 68000 assembler makes it: `add` to an address register is `ADDA`, and
 //! `add #imm` to memory is `ADDI`, because `ADD` itself can only reach memory
-//! from a data register. `add #imm,d0` stays `ADD` with an immediate source,
+//! from a data register. On ColdFire only the quick form reaches memory
+//! with an immediate. `add #imm,d0` stays `ADD` with an immediate source,
 //! as vasm `-no-opt` assembles it.
 
 use super::branch::{self, BranchSize};
@@ -281,15 +282,7 @@ impl Asm<'_, '_> {
                 let (src, dst) = self.two(&ops)?;
                 self.immed(src, dst, base, sz)
             }
-            Quick(base) => {
-                let size = sz.unwrap_or(Sz::W);
-                let (src, dst) = self.two(&ops)?;
-                let q = self.constant(src, 1, 8, "quick immediate")? as u16;
-                self.check(dst, ALTERABLE, "destination")?;
-                self.no_byte_areg(dst, size)?;
-                let p = self.low(dst, size)?;
-                Some(build(base | (q & 7) << 9 | size.bits() << 6, vec![p]))
-            }
+            Quick(base) => self.quick(&ops, base, sz.unwrap_or(Sz::W)),
             X(base, sized) => {
                 let size = sz.unwrap_or(if sized { Sz::W } else { Sz::B });
                 let (src, dst) = self.two(&ops)?;
@@ -640,11 +633,28 @@ impl Asm<'_, '_> {
 
     // ---- arithmetic -------------------------------------------------------
 
+    fn quick(&mut self, ops: &[Operand], base: u16, size: Sz) -> Option<Vec<Variant>> {
+        let (src, dst) = self.two(ops)?;
+        let q = self.constant(src, 1, 8, "quick immediate")? as u16;
+        self.check(dst, ALTERABLE, "destination")?;
+        self.no_byte_areg(dst, size)?;
+        let p = self.low(dst, size)?;
+        Some(build(base | (q & 7) << 9 | size.bits() << 6, vec![p]))
+    }
+
     fn addsub(&mut self, ops: &[Operand], base: u16, size: Sz) -> Option<Vec<Variant>> {
         let (src, dst) = self.two(ops)?;
         let immed = if base == 0xd000 { 0x0600 } else { 0x0400 };
         match (&src.mode, &dst.mode) {
             (_, Mode::AReg(_)) => self.adda(src, dst, base | 0xc0, size),
+            (Mode::Imm(..), _)
+                if self.cpu.coldfire() && size == Sz::L && encode::class(dst) & MEM_ALT != 0 =>
+            {
+                // ColdFire dropped ADDI/SUBI to memory. The generic ADD/SUB
+                // mnemonics still have the quick encoding for constants 1..8.
+                let quick = if base == 0xd000 { 0x5000 } else { 0x5100 };
+                self.quick(ops, quick, size)
+            }
             (Mode::Imm(..), m) if !matches!(m, Mode::DReg(_)) => {
                 self.immed(src, dst, immed, Some(size))
             }

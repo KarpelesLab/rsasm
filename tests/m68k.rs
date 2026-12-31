@@ -1495,6 +1495,25 @@ fn cpus_refuse_what_they_lack_and_say_what_it_needs() {
 }
 
 #[test]
+fn coldfire_immediate_arithmetic_to_memory_uses_the_quick_encoding() {
+    let src = " addl #5,%a0@\n sub.l #8,-(%a7)\n add.l #1,4(%a0,%d1.l)\n sub.l #7,ext\n";
+    for cpu in ["5206", "5208", "5407", "54455", "5475"] {
+        assert_eq!(
+            obj(cpu, Gas, src),
+            "5a 90 51 a7 52 b0 18 04 5f b9 00 00 00 00"
+        );
+        assert_eq!(relocs(cpu, Gas, src), vec![(10, 1, 0)]);
+        assert_eq!(obj(cpu, Motorola, " add.l #5,(a0)+\n"), "5a 98");
+        err(cpu, Gas, " add.l #9,(%a0)\n", "quick immediate");
+        err(cpu, Gas, " sub.l #0,(%a0)\n", "quick immediate");
+        err(cpu, Gas, " sub.l #x,(%a0)\n", "must be a constant");
+    }
+    // Where there is a full form, preserve it even for small constants.
+    assert_eq!(obj("5475", Gas, " add.l #5,%d0\n"), "d0 bc 00 00 00 05");
+    mot(" add.l #5,(a0)\n", "06 90 00 00 00 05");
+}
+
+#[test]
 fn coldfire_refuses_the_68000_modes_it_dropped() {
     // m68k-elf-as -mcpu=5475 refuses each of these; the 68000 encodings
     // rsasm would otherwise write are not ColdFire instructions.

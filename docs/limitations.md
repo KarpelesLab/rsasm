@@ -100,8 +100,6 @@ and the relevant format guide before using compiler-generated input.
   controls (`$MOD51`, `$NOMOD51`), segments and OMF-51 files are unsupported.
 - [Apollo 68080](classic-variants.md#apollo-ac68080) has selected AMMX, banked
   register and floating-point forms. Check the guide for the current subset.
-- The [ColdFire backend](classic-variants.md#coldfire) requires explicit
-  `addq.l` and `subq.l` for quick immediate arithmetic on memory.
 - In the Z80 GNU dialect, use `.byte`, `.word` and `.space`. The 8-bit dialect
   also accepts `db`, `dw` and `ds`.
 

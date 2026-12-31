@@ -191,6 +191,12 @@ and `isac`. Options include `mac`, `emac`, `div`, `usp` and `float`.
         movclr.l acc2,d2
 ```
 
+ColdFire encodes `add.l` and `sub.l` with an immediate and a memory
+destination using `addq.l` and `subq.l`. The immediate must be a known
+constant from 1 through 8. The explicit `addi.l` and `subi.l` instructions
+require a data register destination, as in GNU as 2.47. When a regular
+instruction is available, rsasm preserves its encoding.
+
 Use an EMAC part for the four accumulators and their extension registers.
 For GNU syntax the half-register suffix attaches directly to its name,
 for example `macw %d1u,%a2l,(%a4),%d5,%acc3`. The [ColdFire Programmer’s Reference Manual](https://www.nxp.com/docs/en/reference-manual/CFPRM.pdf),
