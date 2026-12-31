@@ -118,7 +118,7 @@ impl<'t> Operands<'t> {
         self.pieces.is_empty()
     }
 
-    fn piece(&self, i: usize) -> Option<&'t [Token]> {
+    pub(super) fn piece(&self, i: usize) -> Option<&'t [Token]> {
         self.pieces.get(i).copied()
     }
 

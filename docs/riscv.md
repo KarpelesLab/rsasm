@@ -67,6 +67,29 @@ Zilsd register pairs, RV32 `amocas.d` and RV64 `amocas.q` require even
 register numbers. The byte and halfword forms of compare-and-swap require
 both Zabha and Zacas.
 
+## Compressed instructions
+
+With C or Zca, rsasm automatically uses 16-bit encodings when possible.
+Explicit `c.` spellings such as `c.lwsp a0,4(sp)`, `c.addi a0,-1` and
+`c.jr ra` require operands that fit their form. Branches and jumps
+participate in relaxation, so a distant target can still require a wider
+encoding. `c.jal` is RV32-only. RV64 uses its encoding for `c.addiw`.
+
+- Zcb adds byte and halfword transfers, `c.not`, extension operations and
+  `c.mul`. The multiply needs Zmmul. Sign extension and `c.zext.h` need
+  Zbb, and `c.zext.w` needs RV64 with Zba.
+- Zclsd supplies compressed register-pair loads and stores on RV32.
+- Zcmp supplies `cm.push`, `cm.pop`, `cm.popret`, `cm.popretz` and paired
+  moves. Save `{ra}`, `{ra,s0}` or a range from s0 through s1–s9 or s11.
+  The encoding for a list ending at s11 also includes s10. The stack
+  adjustment is the register space rounded up to 16 bytes, plus 0, 16,
+  32 or 48 bytes. Negate it on a push.
+- Zcmt supplies `cm.jt` for jump-table indices 0 through 31 and `cm.jalt`
+  for indices 32 through 255. Zcmp and Zcmt reuse encodings from Zcd
+  and cannot be combined with it.
+- Zcmop supplies `c.mop.1` through `c.mop.15` at odd indices. With Zicfiss
+  it also provides `c.sspush ra` and `c.sspopchk t0`.
+
 ## Local changes
 
 `.option arch` changes the instructions accepted from that point on.

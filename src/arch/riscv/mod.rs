@@ -11,11 +11,13 @@
 //! function (see [`encode`]) that runs whether the value is known now or
 //! arrives from the linker.
 //!
-//! *The C extension is a rewrite, not a set of new mnemonics.* Source says
+//! *Compression can be implicit or explicit.* Source says
 //! `add a0, a0, a1`; the assembler emits two bytes because a compressed form
 //! of exactly that instruction exists. [`compress`] does that as a peephole
 //! over finished words, and branches — whose displacement is not known until
 //! layout runs — instead offer both widths as relaxation candidates.
+//! Explicit C mnemonics have their own operand checks and use the same
+//! field encoders.
 
 pub mod asm;
 pub mod compress;
@@ -361,6 +363,14 @@ impl Architecture for Riscv {
         let relax = relax_enabled(cx.state);
         let mut a = Asm::new(cx, self.xlen, rvc, relax, req.span);
 
+        if let Some(short) = mnemonic.strip_prefix("c.") {
+            compress::explicit::encode(&mut a, short, &ops)?;
+            return Some(a.finish());
+        }
+        if let Some(short) = mnemonic.strip_prefix("cm.") {
+            compress::macros::encode(&mut a, short, &ops)?;
+            return Some(a.finish());
+        }
         match pseudo::expand(&mut a, &mnemonic, &ops) {
             Handled::Done => return Some(a.finish()),
             Handled::Failed => return None,

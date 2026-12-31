@@ -11,6 +11,9 @@
 //! jumps get their compressed form from the relaxation candidates instead,
 //! since only layout knows whether the displacement fits.
 
+pub(super) mod explicit;
+pub(super) mod macros;
+
 use super::reg::Reg;
 
 /// Sign-extends the low `bits` of `v`.
@@ -209,6 +212,51 @@ fn uimm(v: i64, max: i64, align: i64) -> bool {
     v >= 0 && v <= max && v % align == 0
 }
 
+/// Zcb scatters the low offset bits in reverse order.
+fn zcb_mem(base: u32, rt: u32, rn: u32, imm: i64) -> u16 {
+    let imm = imm as u32;
+    (base | (p(rn) << 7) | ((imm & 1) << 6) | ((imm & 2) << 4) | (p(rt) << 2)) as u16
+}
+
+fn zcb_unary(code: u32, rd: u32) -> u16 {
+    (0x9c61 | (p(rd) << 7) | (code << 2)) as u16
+}
+
+fn zcb(f: &Fields, word: u32, state: &crate::arch::ArchState) -> Option<u16> {
+    use super::isa::has;
+    use super::isa_data::Ext;
+    if matches!(f.opcode, 0x03 | 0x23) && popular(f.rs1) {
+        let (base, reg, imm, align) = match (f.opcode, f.funct3) {
+            (0x03, 4) => (0x8000, f.rd, f.imm_i, 1),
+            (0x03, 5) => (0x8400, f.rd, f.imm_i, 2),
+            (0x03, 1) => (0x8440, f.rd, f.imm_i, 2),
+            (0x23, 0) => (0x8800, f.rs2, f.imm_s, 1),
+            (0x23, 1) => (0x8c00, f.rs2, f.imm_s, 2),
+            _ => return None,
+        };
+        if popular(reg) && uimm(imm, 3, align) {
+            return Some(zcb_mem(base, reg, f.rs1, imm));
+        }
+    }
+    if f.opcode == 0x33 && f.funct7 == 1 && f.funct3 == 0 {
+        return commutative(f.rd, f.rs1, f.rs2, 1, 2);
+    }
+    if !popular(f.rd) || f.rd != f.rs1 {
+        return None;
+    }
+    let code = match word & !((31 << 7) | (31 << 15)) {
+        0x0ff0_7013 => 0, // andi rd, rd, 255
+        0x6040_1013 => 1, // sext.b
+        0x0800_4033 if state.bits == 32 && has(state, Ext::Zbb) => 2,
+        0x0800_403b if state.bits == 64 && has(state, Ext::Zbb) => 2,
+        0x6050_1013 => 3,                     // sext.h
+        0x0800_003b if state.bits == 64 => 4, // add.uw rd, rd, zero
+        0xfff0_4013 => 5,                     // xori rd, rd, -1
+        _ => return None,
+    };
+    Some(zcb_unary(code, f.rd))
+}
+
 /// The two-byte form of `word`, if the C extension has one.
 pub fn compress(word: u32, state: &crate::arch::ArchState) -> Option<u16> {
     use super::isa::has;
@@ -216,6 +264,11 @@ pub fn compress(word: u32, state: &crate::arch::ArchState) -> Option<u16> {
     let xlen = state.bits;
     let f = decode(word);
     let rv64 = xlen == 64;
+    if has(state, Ext::Zcb)
+        && let Some(short) = zcb(&f, word, state)
+    {
+        return Some(short);
+    }
     match (f.opcode, f.funct3) {
         // ---- addi: six different compressed spellings, in LLVM's order ----
         (0x13, 0b000) => {
@@ -282,7 +335,7 @@ pub fn compress(word: u32, state: &crate::arch::ArchState) -> Option<u16> {
             }
             (f.rd != 0 && f.rs1 == 2 && uimm(f.imm_i, 252, 4)).then(|| c_lwsp(0b010, f.rd, f.imm_i))
         }
-        (0x03, 0b011) if rv64 => {
+        (0x03, 0b011) if rv64 || has(state, Ext::Zclsd) => {
             if popular(f.rd) && popular(f.rs1) && uimm(f.imm_i, 248, 8) {
                 return Some(cl_double(0b011, f.rd, f.rs1, f.imm_i, 0b00));
             }
@@ -294,7 +347,7 @@ pub fn compress(word: u32, state: &crate::arch::ArchState) -> Option<u16> {
             }
             (f.rs1 == 2 && uimm(f.imm_s, 252, 4)).then(|| c_swsp(0b110, f.rs2, f.imm_s))
         }
-        (0x23, 0b011) if rv64 => {
+        (0x23, 0b011) if rv64 || has(state, Ext::Zclsd) => {
             if popular(f.rs2) && popular(f.rs1) && uimm(f.imm_s, 248, 8) {
                 return Some(cl_double(0b111, f.rs2, f.rs1, f.imm_s, 0b00));
             }

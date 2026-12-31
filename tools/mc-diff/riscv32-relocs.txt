@@ -418,3 +418,34 @@ tv:     .word   0
 === Removing M keeps the Zmmul subset
         .option arch, -m
         mul a0,a1,a2
+
+=== Compressed instructions under rv32gc starting with c.flw
+        .option push
+        .option arch, rv32gc
+        c.flw fa0,124(a1)
+        c.fsw fa0,124(a1)
+        c.flwsp f0,252(sp)
+        c.fswsp f31,252(sp)
+        c.fld fa0,248(a1)
+        c.fsdsp f31,504(sp)
+        .option pop
+
+=== Compressed instructions under rv32i_zclsd starting with ld
+        .option push
+        .option arch, rv32i_zclsd
+        ld a0,8(sp)
+        sd a0,8(sp)
+        c.ld a0,8(a1)
+        c.sd a0,8(a1)
+        c.ldsp a0,8(sp)
+        c.sdsp a0,8(sp)
+        .option pop
+
+=== Compressed instructions under rv32i_zcmp_zcmt starting with cm.push
+        .option push
+        .option arch, rv32i_zcmp_zcmt
+        cm.push {ra,s0-s2},-16
+        cm.pop {ra,s0-s2},16
+        cm.push {ra},-64
+        cm.popret {ra},64
+        .option pop

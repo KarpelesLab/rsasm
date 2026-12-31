@@ -537,3 +537,84 @@ tv:     .dword  0
 === Removing M keeps the Zmmul subset
         .option arch, -m
         mul a0,a1,a2
+
+=== Compressed instructions under rv64gc starting with c.unimp
+        .option push
+        .option arch, rv64gc
+        c.unimp
+        c.ebreak
+        c.nop
+        c.nop -1
+        c.li a0,31
+        c.addi a0,-32
+        c.addiw a1,0
+        c.slli a0,63
+        c.srai a0,32
+        c.srli a1,0
+        c.andi a2,-7
+        .option pop
+
+=== Compressed instructions under rv64gc starting with c.addi4spn
+        .option push
+        .option arch, rv64gc
+        c.addi4spn a0,sp,1020
+        c.addi16sp sp,-512
+        c.addi16sp sp,496
+        c.lui a0,0xfffff
+        c.mv a1,a0
+        c.add a1,a0
+        c.addw a1,a0
+        c.subw a1,a0
+        c.or a1,a0
+        c.xor a1,a0
+        c.and a1,a0
+        c.sub a1,a0
+        c.jr ra
+        c.jalr t1
+        .option pop
+
+=== Compressed instructions under rv64gc starting with c.lw
+        .option push
+        .option arch, rv64gc
+        c.lw a0,124(a1)
+        c.sw a0,124(a1)
+        c.ld a0,248(a1)
+        c.sd a0,248(a1)
+        c.ldsp t6,504(sp)
+        c.sdsp zero,0(sp)
+        c.lwsp t1,252(sp)
+        c.swsp t6,252(sp)
+        c.fldsp f0,8(sp)
+        c.fsd fa0,248(a1)
+        .option pop
+
+=== Compressed instructions under rv64ib_zcb_zmmul_zihintntl_zcmop starting with c.lbu
+        .option push
+        .option arch, rv64ib_zcb_zmmul_zihintntl_zcmop
+        c.lbu a0,3(a1)
+        c.lh a0,2(a1)
+        c.lhu a0,2(a1)
+        c.sb a0,3(a1)
+        c.sh a0,2(a1)
+        c.mul a0,a1
+        c.not a0
+        c.sext.b a0
+        c.sext.h a0
+        c.zext.b a0
+        c.zext.h a0
+        c.zext.w a0
+        c.ntl.pall
+        c.mop.15
+        .option pop
+
+=== Compressed instructions under rv64i_zcmp_zcmt starting with cm.push
+        .option push
+        .option arch, rv64i_zcmp_zcmt
+        cm.push {ra,s0-s11},-160
+        cm.mva01s s0,s7
+        cm.mvsa01 s7,s0
+        cm.popretz {x1,x8-x9,x18-x27},160
+        cm.jt 31
+        cm.jalt 32
+        cm.jalt 255
+        .option pop
