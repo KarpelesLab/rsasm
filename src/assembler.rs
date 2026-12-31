@@ -20,6 +20,7 @@ use std::path::PathBuf;
 /// A relocation the linker must apply.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct Relocation {
     pub section: SectionId,
     /// Offset within the section.

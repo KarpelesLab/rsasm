@@ -22,6 +22,7 @@ pub struct SectionId(pub u32);
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum SectionKind {
     /// Occupies space in the output file.
     Progbits,
@@ -43,6 +44,7 @@ impl SectionKind {
 
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct SectionFlags {
     pub alloc: bool,
     pub write: bool,
@@ -89,6 +91,7 @@ impl SectionFlags {
 /// comparing those says nothing useful.
 #[derive(Copy, Clone, Debug, Default)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum FieldEncoding {
     /// The value fills the field: it is written as an integer of `size` bytes
     /// in the target's byte order. This is what byte-oriented architectures
@@ -114,6 +117,7 @@ pub enum FieldEncoding {
 }
 
 #[derive(Copy, Clone, Debug, Default)]
+#[doc(hidden)]
 pub struct FieldPart {
     pub(crate) source: u8,
     pub(crate) width: u8,
@@ -137,6 +141,7 @@ impl FieldPart {
 /// assembly time anyway.
 #[derive(Copy, Clone, Debug, Default)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum LinkValue {
     /// `S + A`, or `S + A - P` for a PC-relative field: the value itself,
     /// fitted into the field by its range check and [`FieldEncoding`].
@@ -192,6 +197,7 @@ pub enum LinkValue {
 /// How a fixup's value is written into the output.
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct FixupKind {
     /// Field width in bytes: 1, 2, 4 or 8, or 0 for a relocation that marks
     /// an instruction rather than filling a field in it, as x86's
@@ -348,6 +354,7 @@ pub struct FixupKind {
 /// The symbol a relocation is written against.
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum RelocSymbol {
     /// The symbol in the expression, except that a local label is replaced
     /// by its section plus an offset, which is what linkers expect and what
@@ -639,6 +646,7 @@ impl FixupKind {
 
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct Fixup {
     /// Byte offset within the fragment's bytes.
     pub offset: u32,
@@ -650,6 +658,7 @@ pub struct Fixup {
 /// One possible encoding of a fragment.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct Variant {
     pub bytes: Vec<u8>,
     pub fixups: Vec<Fixup>,
@@ -668,6 +677,7 @@ impl Variant {
 /// layout settles, even if one of them evaluates to zero.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct Reservation {
     pub count: ExprRef,
     pub width: u8,
@@ -676,6 +686,7 @@ pub struct Reservation {
 
 #[derive(Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub enum FragKind {
     /// Literal bytes. Instructions that can be encoded several ways list all
     /// candidates smallest-first; layout raises `chosen` until every fixup
@@ -743,6 +754,7 @@ pub enum FragKind {
 
 #[derive(Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct Fragment {
     pub kind: FragKind,
     pub span: Span,
@@ -814,6 +826,7 @@ pub(crate) fn append_pattern(out: &mut Vec<u8>, pattern: &[u8], size: usize) {
 }
 
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct Section {
     pub id: SectionId,
     pub name: Name,

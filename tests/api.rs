@@ -4,18 +4,14 @@
 //! is enough to take `Send` away from every caller. Each line here is a
 //! promise, so removing one is a breaking change.
 
-use rsasm::arch::{
-    self, ArchState, Architecture, CommentSyntax, CpuOption, Endian, Syntax, TargetFlag,
-};
-use rsasm::assembler::{Assembler, DebugCompression, ImplicitIt, Options, Relocation};
+use rsasm::arch::{self, ArchState, Architecture, CpuOption, Endian, Syntax, TargetFlag};
+use rsasm::assembler::{Assembler, DebugCompression, ImplicitIt, Options};
 use rsasm::diag::{DiagBag, Diagnostic, Severity, SubDiag};
 use rsasm::lexer::Dialect;
 use rsasm::output::{Format, OutputError};
-use rsasm::section::{
-    Fixup, FixupKind, Fragment, Section, SectionFlags, SectionId, SectionKind, Variant,
-};
+use rsasm::section::SectionId;
 use rsasm::source::{FileId, LineCol, SourceFile, SourceMap, Span};
-use rsasm::symbol::{Binding, SymType, Symbol, SymbolId, SymbolTable, SymbolValue, Visibility};
+use rsasm::symbol::{Binding, SymType, SymbolValue, Visibility};
 use std::fmt::Debug;
 use std::hash::Hash;
 
@@ -36,22 +32,13 @@ const _: () = {
     send::<Box<dyn Architecture>>();
 
     send_sync::<Options>();
-    send_sync::<Relocation>();
     send_sync::<TargetFlag>();
     send_sync::<ArchState>();
-    send_sync::<CommentSyntax>();
     send_sync::<DiagBag>();
     send_sync::<Diagnostic>();
     send_sync::<SubDiag>();
     send_sync::<SourceMap>();
     send_sync::<SourceFile>();
-    send_sync::<Section>();
-    send_sync::<Fragment>();
-    send_sync::<Variant>();
-    send_sync::<Fixup>();
-    send_sync::<FixupKind>();
-    send_sync::<SymbolTable>();
-    send_sync::<Symbol>();
     send_sync::<SymbolValue>();
 
     error::<OutputError>();
@@ -68,7 +55,6 @@ const _: () = {
     default::<ImplicitIt>();
     default::<DebugCompression>();
     default::<Span>();
-    default::<SectionFlags>();
     default::<SymType>();
     default::<Visibility>();
 
@@ -81,23 +67,18 @@ const _: () = {
     value::<Dialect>();
     value::<Format>();
     value::<SectionId>();
-    value::<SectionKind>();
-    value::<SectionFlags>();
     value::<FileId>();
     value::<Span>();
     value::<LineCol>();
-    value::<SymbolId>();
     value::<Binding>();
     value::<SymType>();
     value::<Visibility>();
 
     hash::<SectionId>();
-    hash::<SymbolId>();
     hash::<FileId>();
     hash::<Span>();
     ord::<Severity>();
     ord::<SectionId>();
-    ord::<SymbolId>();
 };
 
 #[cfg(feature = "avr")]
@@ -144,4 +125,39 @@ fn assembles_on_another_thread() {
         let ok = std::thread::spawn(move || asm.finish()).join().unwrap();
         assert!(ok, "{name}");
     }
+}
+
+/// A method added to `Architecture` is a backend hook unless it is listed
+/// here, and a hook has to be `#[doc(hidden)]` or it becomes API.
+#[test]
+fn architecture_exposes_only_the_target_description() {
+    let source = include_str!("../src/arch/mod.rs");
+    let mut shown = Vec::new();
+    let mut previous = "";
+    for line in source
+        .lines()
+        .skip_while(|l| !l.starts_with("pub trait Architecture"))
+        .take_while(|l| *l != "}")
+    {
+        if let Some(rest) = line.strip_prefix("    fn ")
+            && previous.trim() != "#[doc(hidden)]"
+        {
+            shown.push(rest.split('(').next().unwrap());
+        }
+        previous = line;
+    }
+    shown.sort_unstable();
+    assert_eq!(
+        shown,
+        [
+            "aliases",
+            "default_dialect",
+            "elf_machine",
+            "endian",
+            "initial_state",
+            "name",
+            "pointer_bytes",
+            "supports_syntax",
+        ]
+    );
 }

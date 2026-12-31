@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct SymbolId(pub u32);
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -57,6 +58,7 @@ pub enum SymbolValue {
 
 #[derive(Clone, Debug)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct Symbol {
     pub name: Name,
     pub value: SymbolValue,
@@ -104,6 +106,7 @@ impl Symbol {
 
 #[derive(Default)]
 #[non_exhaustive]
+#[doc(hidden)]
 pub struct SymbolTable {
     syms: Vec<Symbol>,
     // The interner assigns dense indices. Using them directly keeps
