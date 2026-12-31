@@ -261,6 +261,8 @@ impl Assembler {
             }
             ".ascii" | ".asciz" | ".rad50" => self.macro11_text_data(stmt, op),
             ".packed" => self.macro11_packed(stmt),
+            ".flt2" => self.macro11_floats(stmt, 2),
+            ".flt4" => self.macro11_floats(stmt, 4),
             ".even" | ".odd" => {
                 self.expect_end(&mut cur);
                 self.macro11_parity(op == ".odd", span);
@@ -303,6 +305,7 @@ impl Assembler {
                         }
                         "LC" => self.macro11.uppercase = !enable,
                         "LCM" => self.macro11.lcm = enable,
+                        "FPT" => self.macro11.fpt = enable,
                         "CDR" => self.macro11.card = enable,
                         "AMA" => self.arch_state.private = u64::from(enable),
                         "CRF" => {}

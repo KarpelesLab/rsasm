@@ -36,6 +36,8 @@ pub(crate) mod avr;
 pub use avr::AvrFlag;
 #[cfg(feature = "retro")]
 mod classic;
+#[cfg(feature = "retro")]
+pub(crate) mod dec_float;
 #[cfg(feature = "m68k")]
 pub(crate) mod m68k;
 #[cfg(feature = "mips")]

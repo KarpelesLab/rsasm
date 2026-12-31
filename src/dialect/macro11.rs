@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 mod condition;
 mod data;
+mod float;
 mod macros;
 mod sections;
 use data::{rad50_code, rad50_word};
@@ -27,6 +28,7 @@ pub(crate) struct State {
     uppercase: bool,
     card: bool,
     lcm: bool,
+    fpt: bool,
     pub(crate) narg: Option<usize>,
     generated: u32,
     sections: sections::Sections,
@@ -354,8 +356,8 @@ impl Assembler {
                 )]
             }
             ".nchr" => self.macro11_nchr(&mut line)?,
-            ".packed" | ".radix" => line.raw(true),
-            _ => self.macro11_tokens(&mut line, matches!(op.as_str(), ".word" | ".byte"), false)?,
+            ".packed" | ".radix" | ".flt2" | ".flt4" => line.raw(true),
+            _ => self.macro11_operands(&mut line, &op)?,
         };
         if matches!(op.as_str(), ".error" | ".print") {
             line.take(line.rest.len());
@@ -481,6 +483,7 @@ impl Assembler {
                     let code = line.bump().unwrap_or_default().to_ascii_uppercase();
                     match code {
                         'C' => TokKind::Punct(Punct::Tilde),
+                        'F' => self.macro11_float_word(line)?,
                         'R' => {
                             let mut codes = Vec::with_capacity(3);
                             for b in line.word().bytes().take(3) {

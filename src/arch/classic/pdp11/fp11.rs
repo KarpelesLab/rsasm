@@ -8,6 +8,7 @@ fn accumulator(cx: &AsmCtx<'_>, arg: &[Token]) -> Option<u16> {
     let [t] = arg else { return None };
     match cx.name(t.ident()?).as_bytes() {
         [b'a' | b'A', b'c' | b'C', n @ b'0'..=b'9'] => Some((n - b'0') as u16),
+        [b'F' | b'f', n @ b'0'..=b'5'] if cx.dialect == Dialect::Macro11 => Some((n - b'0') as u16),
         _ => None,
     }
 }
@@ -78,15 +79,16 @@ pub(super) fn encode(
         cx.error(span, "expected a writable destination");
         return None;
     } else if floating
+        && cx.dialect != Dialect::Macro11
         && let [hash, rest @ ..] = arg
         && hash.is_punct(Punct::Hash)
-        && let Some((value, number)) = literal(cx.sources.span_text(span_of(rest, span)))
+        && let Some(number) = literal(cx.sources.span_text(span_of(rest, span)))
     {
-        let Some(word) = immediate_word(value, number) else {
+        let Some(word) = crate::arch::dec_float::encode(number, 1, false) else {
             cx.error(span, "invalid or out-of-range FP11 floating literal");
             return None;
         };
-        v.bytes.extend(word.to_le_bytes());
+        v.bytes.extend((word as u16).to_le_bytes());
         0o27
     } else {
         address(cx, &mut v, arg, span)?
@@ -98,31 +100,11 @@ pub(super) fn encode(
 
 // Preserve ordinary integer expressions as literal 16-bit words. A
 // decimal point or DEC's ^F prefix selects a floating-point value.
-fn literal(text: &str) -> Option<(f64, &str)> {
+fn literal(text: &str) -> Option<&str> {
     let number = text
         .strip_prefix("^F")
         .or_else(|| text.strip_prefix("^f"))
         .or_else(|| text.contains('.').then_some(text))?;
-    Some((number.parse().ok()?, number))
-}
-
-// PDP-11/45 Handbook (1973), §§7.4 and 7.7. PC autoincrement loads
-// only the high word even for doubles. Normalize to 0.5 <= |f| < 1,
-// bias by 128, then round the seven stored fraction bits, allowing
-// carry into the exponent.
-fn immediate_word(value: f64, number: &str) -> Option<u16> {
-    if value == 0.0 {
-        // A nonzero significand can underflow even during decimal parsing.
-        let significand = number.split(['e', 'E']).next()?;
-        return (!significand.bytes().any(|b| matches!(b, b'1'..=b'9'))).then_some(0);
-    }
-    let bits = value.to_bits();
-    let sign = (bits >> 48) as u16 & 0x8000;
-    let exponent = ((bits >> 52) & 0x7ff) as i32 - 1023 + 129;
-    if !(1..=255).contains(&exponent) {
-        return None;
-    }
-    let fraction = (((bits >> 44) & 0xff) as u16 + 1) >> 1;
-    let magnitude = ((exponent as u16) << 7) + fraction;
-    (magnitude <= 0x7fff).then_some(sign | magnitude)
+    // The decimal point could also belong to a local symbol.
+    number.parse::<f64>().ok().map(|_| number)
 }

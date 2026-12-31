@@ -70,6 +70,28 @@ optional entry point has no representation in a raw binary.
 Listing controls `.TITLE`, `.SBTTL`, `.IDENT`, `.LIST`, `.NLIST`, `.PAGE`
 and the cross-reference switch `CRF` have no effect on the emitted image.
 
+## FP11 floating point
+
+`.FLT2` and `.FLT4` take comma-separated decimal literals. Each value
+starts with its high word, with the low byte first inside each word.
+The conversion preserves all 56 significant bits of DEC D format.
+`^F` encodes a one-word floating point term. Rounding uses the first
+discarded bit. `.ENABL FPT` selects truncation and `.DSABL FPT` restores
+rounding.
+
+```asm
+        LDF     #1.5,F0
+        ADDF    #^O40200,F0
+        MOV     #^F-1.0,R0
+TABLE:  .FLT2   1.0,2.5E-1
+        .FLT4   3.14159265358979323846
+```
+
+Numeric immediate sources for floating point operations use decimal
+automatically. An explicit radix prefix instead supplies the raw word.
+Both `F0` through `F5` and `AC0` through `AC5` name accumulators. See
+[FP11 instructions](classic.md#fp11-floating-point) for operand modes.
+
 ## Program sections
 
 `.PSECT` and `.CSECT` enter a named program section and resume its

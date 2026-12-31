@@ -364,3 +364,57 @@ fn absolute_origin_and_image_limits() {
         errors_dialect("pdp11", Macro11, input);
     }
 }
+
+#[test]
+fn decimal_fp11_constants_and_mode_controls() {
+    // §6.4.2.3. Unary negation before ^F negates the encoded word.
+    words(
+        "ldf #8,f0\nldf #1.5,f1\nldf #1.00390625,f2\nldf #^o40200,f3\n\
+           mov #^F-1.0,r0\nmov #-^f1.0,r0\n.enabl fpt\nldf #1.00390625,AC2\n\
+           .word ^F1.00390625\n.dsabl fpt\n.word ^F1.99609375,^f.3e1,^f300e-2",
+        &[
+            0o172427, 0o41000, 0o172527, 0o40300, 0o172627, 0o40201, 0o172727, 0o40200, 0o012700,
+            0o140200, 0o012700, 0o137600, 0o172627, 0o40200, 0o40200, 0o40400, 0o40500, 0o40500,
+        ],
+    );
+}
+
+#[test]
+fn decimal_storage_keeps_low_bits_beyond_ieee_double() {
+    // The first D value is halfway between adjacent numbers at 1.0.
+    let midpoint = "1.00000000000000001387778780781445675529539585113525390625";
+    let src = format!(
+        ".flt4 {midpoint},0.1,3.1415926535897932384626433\n\
+                .flt2 -0,1.000000059604644775390625,-.1\n\
+                .enabl fpt\n.flt4 {midpoint}\n.flt2 1.000000059604644775390625\n"
+    );
+    words(
+        &src,
+        &[
+            0x4080, 0, 0, 1, 0x3ecc, 0xcccc, 0xcccc, 0xcccd, 0x4149, 0x0fda, 0xa221, 0x68c2, 0, 0,
+            0x4080, 1, 0xbecc, 0xcccd, 0x4080, 0, 0, 0, 0x4080, 0,
+        ],
+    );
+}
+
+#[test]
+fn fp11_literals_require_finite_decimals_within_range() {
+    for src in [
+        ".flt2 1E-40",
+        ".flt4 1E39",
+        ".flt4 <1>",
+        ".flt2 1,",
+        ".flt4 NaN",
+        ".word ^F",
+        ".word ^F+.",
+        "ldf #1.0+2,F2",
+        "ldf #1.7e38,AC1",
+        "ldf #1e-1000,f3",
+    ] {
+        errors_dialect("pdp11", Macro11, src);
+    }
+    words(
+        ".word ^F2.938735877055719e-39,^F1.6947656946257664e38",
+        &[0x0080, 0x7fff],
+    );
+}
