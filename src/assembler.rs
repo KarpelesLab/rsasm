@@ -157,6 +157,7 @@ pub struct Options {
     /// Directories searched by `.include`.
     pub(crate) include_paths: Vec<PathBuf>,
     pub(crate) dialect: Dialect,
+    pub(crate) warn_truncate: bool,
     pub(crate) syntax: Option<Syntax>,
     alternate: bool,
     pub(crate) sectname_subst: bool,
@@ -212,6 +213,7 @@ impl Default for Options {
             base_addr: 0,
             include_paths: Vec::new(),
             dialect: Dialect::Gas,
+            warn_truncate: false,
             syntax: None,
             alternate: false,
             sectname_subst: false,
@@ -296,6 +298,15 @@ impl Options {
     /// `.section` and `.pushsection` names.
     pub fn with_sectname_subst(mut self, yes: bool) -> Options {
         self.sectname_subst = yes;
+        self
+    }
+
+    /// Allow oversized constants in GNU integer data directives such as
+    /// `.byte` and `.short`. Keep the low bits and warn at each truncation.
+    /// By default an out-of-range value is an error. Instruction operands,
+    /// relocation modifiers and values deferred to layout keep their checks.
+    pub fn with_warn_truncate(mut self, yes: bool) -> Options {
+        self.warn_truncate = yes;
         self
     }
 
@@ -486,6 +497,12 @@ impl Options {
     /// The source dialect.
     pub fn dialect(&self) -> Dialect {
         self.dialect
+    }
+
+    /// Whether GNU integer data truncation warnings are enabled.
+    /// See [`Self::with_warn_truncate`].
+    pub fn warn_truncate(&self) -> bool {
+        self.warn_truncate
     }
 
     /// The initial operand syntax, if one was asked for.

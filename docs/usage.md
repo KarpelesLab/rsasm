@@ -65,6 +65,14 @@ passes `-W` to the assembler. Use `--warn` to undo `-W` or `--no-warn`.
 With `--fatal-warnings`, a visible assembly warning prevents output.
 Clang can use the same directory with `-B` and `-fno-integrated-as`.
 
+Oversized integer constants in GNU data directives normally stop assembly.
+For example, some versions of Clang emit `.byte 800` in debug information
+for `_BitInt`. Use `-Wa,--warn-truncate` with the external assembler to
+keep the low byte (`0x20`) and issue a warning. The affected debug entry
+can lose information or become unreadable. The Rust equivalent is
+`Options::new().with_warn_truncate(true)`. See the
+[GNU data directive rules](dialects.md#gnu-as).
+
 GCC preprocesses `.S` files and passes `--64` to rsasm for x86-64,
 `--32` for i386 and `--x32` for `-mx32`. An explicit `-a` target must
 support the selected mode. See the
@@ -134,6 +142,8 @@ options:
       --version      print the version and exit
   -W, --no-warn      suppress assembly warnings
       --warn         restore assembly warnings
+      --warn-truncate
+                     warn and truncate oversized GNU integer data constants
       --fatal-warnings
                      fail assembly if any warnings are issued
   --                 treat all following arguments as input paths

@@ -180,6 +180,15 @@ GNU PowerPC treats a leading quoted `.byte` operand as a single raw
 string. It copies backslashes literally and reads `""` inside the string as
 one quote. Use `.ascii` for portable string data.
 
+Integer data directives such as `.byte`, `.short`, `.word` and `.long`
+accept a signed or unsigned value that fits the field. For `.byte` the
+range is −128 through 255. With `--warn-truncate`, an out-of-range
+constant produces a warning and emits its low bits in target byte order.
+This includes expressions that fold to constants as the assembler reads
+the directive. Instruction operands, relocation modifiers and values
+that require later fixups keep their normal checks. The option applies
+only to GNU syntax. See [warning options](usage.md#using-rsasm-with-gcc-on-x86-64-linux).
+
 Write decimal floating-point constants with `.float` (also `.single` or
 `.dc.s`), `.double` (also `.dc.d`), `.hfloat` or `.bfloat16`. On x86,
 `.tfloat` and `.dc.x` emit ten bytes in x87 extended precision. Values

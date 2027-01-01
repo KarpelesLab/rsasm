@@ -1218,13 +1218,26 @@ impl Assembler {
         {
             if !kind.fits(v as i128) {
                 let espan = self.exprs.span(e);
-                let msg = if kind.value_align > 1 && v % kind.value_align as i64 != 0 {
-                    format!("value {v} is not a multiple of {}", kind.value_align)
+                // Only constants read by GNU data directives are eligible.
+                // Literal pools and modified fields can encode instructions
+                // or relocations, even when their expressions are absolute.
+                if self.options.warn_truncate
+                    && self.options.dialect == Dialect::Gas
+                    && directive.is_some()
+                    && self.find_modifier(e).is_none()
+                {
+                    let low = (v as u64) & (u64::MAX >> (64 - size * 8));
+                    self.diags
+                        .warning(espan, format!("value {v} truncated to {low:#x}"));
                 } else {
-                    format!("value {v} does not fit in {size} byte(s)")
-                };
-                self.diags.error(espan, msg);
-                return;
+                    let msg = if kind.value_align > 1 && v % kind.value_align as i64 != 0 {
+                        format!("value {v} is not a multiple of {}", kind.value_align)
+                    } else {
+                        format!("value {v} does not fit in {size} byte(s)")
+                    };
+                    self.diags.error(espan, msg);
+                    return;
+                }
             }
             let endian = self.arch.endian();
             let bytes = &mut self.cur_section().data_run(span).bytes;

@@ -5,6 +5,34 @@ mod common;
 use common::*;
 
 #[test]
+fn truncate_only_out_of_range_constants_and_folded_expressions() {
+    use rsasm::assembler::{Assembler, Options};
+
+    let options = Options::new();
+    assert!(!options.warn_truncate());
+    let options = options.with_warn_truncate(true);
+    assert!(options.warn_truncate());
+    let mut asm = Assembler::new(rsasm::arch::lookup("x86-64").unwrap(), options);
+    asm.assemble_str(
+        "constants.s",
+        "
+        .set limit, 255
+        .byte -128, 255, -129, +256, limit+2, -limit-2, 3
+        .short -32768, 65535, -32769, 65536+0x1234
+        .3byte 0x1abcdef
+        .long (1<<32)+7, -4294967299
+        .quad 0xffffffffffffffff
+    ",
+    );
+    assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+    assert_eq!(asm.diags.iter().count(), 9);
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        "80 ff 7f 00 01 ff 03 00 80 ff ff ff 7f 34 12 ef cd ab 07 00 00 00 fd ff ff ff ff ff ff ff ff ff ff ff"
+    );
+}
+
+#[test]
 fn absolute_fields_are_numbers_and_do_not_modify_output_sections() {
     let asm = assemble(
         "

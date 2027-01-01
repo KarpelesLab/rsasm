@@ -581,6 +581,62 @@ fn compiler_pipes_and_command_line_definitions() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn oversized_gnu_data_constants_follow_the_visible_warning_policy() {
+    // Clang has written these as DW_AT_const_value for _BitInt variables.
+    let source = ".byte 256, 800, 1088\n";
+    let strict = x86_binary(&["--no-warn"], source);
+    assert!(!strict.status.success());
+    assert!(strict.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&strict.stderr).contains("does not fit"));
+    let normal = x86_binary(&["--warn-truncate"], source);
+    assert!(normal.status.success(), "{normal:?}");
+    assert_eq!(normal.stdout, [0, 0x20, 0x40]);
+    let log = String::from_utf8_lossy(&normal.stderr);
+    assert_eq!(log.matches("warning:").count(), 3, "{log}");
+    assert!(log.contains("value 800 truncated to 0x20"), "{log}");
+    assert!(log.contains("<stdin>:1:12"), "{log}");
+    let fatal = x86_binary(&["--warn-truncate", "--fatal-warnings"], source);
+    assert!(!fatal.status.success());
+    assert!(fatal.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&fatal.stderr).contains("warnings treated as errors"));
+    let quiet = x86_binary(
+        &["--no-warn", "--warn-truncate", "--fatal-warnings"],
+        source,
+    );
+    assert!(quiet.status.success(), "{quiet:?}");
+    assert_eq!(quiet.stdout, normal.stdout);
+    assert!(quiet.stderr.is_empty());
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn warn_truncate_is_limited_to_unmodified_gnu_data_constants() {
+    for source in [
+        "ret $65536",
+        "loop far\n.space 300\nfar:",
+        ".set x,0x110000000\n.long x@GOT",
+        ".byte x\n.set x,800",
+        ".byte x\n.space 300\nx:",
+        ".byte 09",
+        ".byte 1/0",
+        ".bss\n.byte 256",
+        ".struct\n.byte 256",
+    ] {
+        let strict = x86_binary(&[], source);
+        let warn = x86_binary(&["--warn-truncate"], source);
+        assert!(!strict.status.success(), "{source}");
+        assert_eq!(warn, strict, "{source}");
+    }
+    let foreign = x86_binary(&["-d", "8bit", "--warn-truncate"], ".byte 256");
+    assert!(!foreign.status.success());
+    assert!(String::from_utf8_lossy(&foreign.stderr).contains("does not fit"));
+    let rel = pipe(&["--32", "--warn-truncate", "-o", "-"], b".byte ext+600\n");
+    assert!(!rel.status.success());
+    assert!(String::from_utf8_lossy(&rel.stderr).contains("field it is relocated in"));
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn warning_policy_applies_only_to_visible_warnings() {
     let assemble = |flags: &[&str], source: &[u8]| {
         let mut args = vec!["--64", "-f", "bin", "-o", "-"];

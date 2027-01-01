@@ -22,6 +22,8 @@ options:
       --version      print the version and exit
   -W, --no-warn      suppress assembly warnings
       --warn         restore assembly warnings
+      --warn-truncate
+                     warn and truncate oversized GNU integer data constants
       --fatal-warnings
                      fail assembly if any warnings are issued
   --                 treat all following arguments as input paths
@@ -371,6 +373,7 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             "-v" | "-V" | "-version" => eprintln!("rsasm {}", env!("CARGO_PKG_VERSION")),
             "-W" | "--no-warn" => a.warnings = false,
             "--warn" => a.warnings = true,
+            "--warn-truncate" => edit(&mut a.options, |o| o.with_warn_truncate(true)),
             "--fatal-warnings" => a.fatal_warnings = true,
             "-h" | "--help" => {
                 print!("{USAGE}");
