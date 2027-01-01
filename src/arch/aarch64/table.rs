@@ -358,14 +358,14 @@ fn z_name(letter: char, n: u8, e: u8) -> String {
 
 /// A register number, `0`..`31` with no leading zero.
 fn reg_number(s: &str) -> Option<u8> {
-    if s.is_empty() || s.len() > 2 || !s.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
+    match s.as_bytes() {
+        [n @ b'0'..=b'9'] => Some(n - b'0'),
+        [hi @ b'1'..=b'3', lo @ b'0'..=b'9'] => {
+            let n = (hi - b'0') * 10 + (lo - b'0');
+            (n <= 31).then_some(n)
+        }
+        _ => None,
     }
-    if s.len() == 2 && s.starts_with('0') {
-        return None;
-    }
-    let n: u8 = s.parse().ok()?;
-    (n <= 31).then_some(n)
 }
 
 fn elem_code(s: &str) -> Option<u8> {
@@ -1109,12 +1109,34 @@ fn apply(enc: Enc, v: Option<Val>, word: u32) -> Result<u32, String> {
     }
 }
 
+/// Only tied operands refer to earlier fields. Size their storage at
+/// compile time from the generated table, independent of input length.
+const TIE_FIELDS: usize = {
+    let mut n = 0;
+    let mut i = 0;
+    while i < SLOTS.len() * 2 {
+        let enc = if i.is_multiple_of(2) {
+            SLOTS[i / 2].a
+        } else {
+            SLOTS[i / 2].b
+        };
+        if let Enc::Tied(j) | Enc::TiedNext(j) = enc
+            && j as usize >= n
+        {
+            n = j as usize + 1;
+        }
+        i += 1;
+    }
+    n
+};
+
 /// Encodes one form, or explains which operand is out of its range.
 fn encode(form: Form, shape: &[u16], atoms: &[(Atom, Span)]) -> Result<u32, (Span, String)> {
     let mut word = form.2;
-    let mut values: Vec<Option<Val>> = Vec::with_capacity(atoms.len() * 2);
-    // Which operand each value came from, for a tie's diagnostic.
-    let mut owners: Vec<usize> = Vec::with_capacity(atoms.len() * 2);
+    // Values come from fields, which need not correspond one to one
+    // with operands. Keep the operand index for diagnostics.
+    let mut earlier = [(None, 0); TIE_FIELDS];
+    let mut fields = 0;
     for (k, (&slot, (atom, span))) in shape.iter().zip(atoms).enumerate() {
         let slot = SLOTS[slot as usize];
         let (a, b) = fits(slot.kind, atom).unwrap_or((None, None));
@@ -1122,35 +1144,32 @@ fn encode(form: Form, shape: &[u16], atoms: &[(Atom, Span)]) -> Result<u32, (Spa
             if matches!(enc, Enc::None) {
                 continue;
             }
-            if let Enc::Tied(j) = enc
-                && v.and_then(Val::int) != values[j as usize].and_then(Val::int)
-            {
-                return Err((
-                    *span,
-                    format!(
-                        "operand {} has to be the same register as operand {}",
-                        k + 1,
-                        owners[j as usize] + 1
-                    ),
-                ));
-            }
-            if let Enc::TiedNext(j) = enc
-                && v.and_then(Val::int) != values[j as usize].and_then(Val::int).map(|n| n + 1)
-            {
-                return Err((
-                    *span,
-                    format!(
-                        "operand {} has to be the register after operand {}",
-                        k + 1,
-                        owners[j as usize] + 1
-                    ),
-                ));
+            if let Enc::Tied(j) | Enc::TiedNext(j) = enc {
+                let (other, owner) = earlier[j as usize];
+                let (expected, relation) = match enc {
+                    Enc::TiedNext(_) => {
+                        (other.map(|n: i64| n.wrapping_add(1)), "the register after")
+                    }
+                    _ => (other, "the same register as"),
+                };
+                if v.and_then(Val::int) != expected {
+                    return Err((
+                        *span,
+                        format!(
+                            "operand {} has to be {relation} operand {}",
+                            k + 1,
+                            owner + 1
+                        ),
+                    ));
+                }
             }
             let v = wrapped(enc, v, form.3, form.4);
             word = apply(enc, v, word)
                 .map_err(|why| (*span, format!("operand {}{which}: {why}", k + 1)))?;
-            values.push(v);
-            owners.push(k);
+            if fields < TIE_FIELDS {
+                earlier[fields] = (v.and_then(Val::int), k);
+                fields += 1;
+            }
         }
     }
     Ok(word)
