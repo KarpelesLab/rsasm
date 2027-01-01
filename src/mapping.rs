@@ -205,43 +205,65 @@ impl Assembler {
 
     /// Places every recorded mapping symbol, now that the layout is final.
     pub(crate) fn place_mapping_symbols(&mut self) {
-        let mut out = Vec::new();
+        let mut out = Vec::<MappingSymbol>::new();
         for (si, s) in self.sections.iter().enumerate() {
             if s.map_events.is_empty() {
                 continue;
             }
             let data = self.frag_arch(si, 0).0.data_mapping();
             let start = |frag: u32| s.frags.get(frag as usize).map_or(s.size, |f| f.offset);
-            let mut placed: Vec<(u64, &'static str)> = Vec::new();
+            // Events are in layout order, including after order_subsections.
+            // A later event at the same address supersedes an empty range.
+            let first = out.len();
+            let mut place = |offset, name| {
+                if offset >= s.size {
+                    return;
+                }
+                if let Some(last) = out.last_mut()
+                    && last.section == s.id
+                {
+                    debug_assert!(last.offset <= offset);
+                    if last.offset == offset {
+                        last.name = name;
+                        return;
+                    }
+                }
+                out.push(MappingSymbol {
+                    section: s.id,
+                    offset,
+                    name,
+                });
+            };
             for ev in &s.map_events {
                 let at = start(ev.frag);
                 match ev.kind {
-                    MapEventKind::At => placed.push((at, ev.name)),
+                    MapEventKind::At => place(at, ev.name),
                     MapEventKind::OddPadding { unit } => {
                         let pad = s.frags.get(ev.frag as usize).map_or(0, |f| f.size());
                         let odd = pad % unit.max(1);
                         if odd != 0 {
-                            placed.push((at, data));
-                            placed.push((at + odd, ev.name));
+                            place(at, data);
+                            place(at + odd, ev.name);
                         }
                     }
                 }
             }
-            // A symbol followed by another at the same address says nothing,
-            // and neither does one at the end of the section.
-            let mut later = std::collections::HashSet::new();
-            let mut kept = Vec::new();
-            for &(at, name) in placed.iter().rev() {
-                if later.insert(at) && at != s.size {
-                    kept.push(MappingSymbol {
+            // An explicit data fragment (e.g. .space) can take over from
+            // unmarked initial data before the first instruction. AAELF32
+            // and AAELF64 require the ranges of a mixed section to cover
+            // the whole section, including that prefix.
+            if out.get(first).is_some_and(|m| m.offset != 0)
+                && out[first..].iter().any(|m| m.name != data)
+            {
+                out.insert(
+                    first,
+                    MappingSymbol {
                         section: s.id,
-                        offset: at,
-                        name,
-                    });
-                }
+                        offset: 0,
+                        name: data,
+                    },
+                );
             }
-            kept.reverse();
-            out.extend(kept);
         }
         self.mapping_symbols = out;
     }

@@ -176,3 +176,25 @@ fn a64_data_between_code_streams_has_its_own_range() {
         .collect();
     assert_eq!(ranges, [(0, "$x"), (4, "$d"), (8, "$x")]);
 }
+
+// AAELF32 and AAELF64 require full coverage, even if the first explicit
+// data event (.space here) follows some ordinary unmarked bytes.
+#[test]
+#[cfg(any(feature = "arm", feature = "aarch64"))]
+fn mixed_sections_are_mapped_all_the_way_back_to_zero() {
+    for (target, code) in [
+        #[cfg(feature = "arm")]
+        ("arm", "$a"),
+        #[cfg(feature = "aarch64")]
+        ("aarch64", "$x"),
+    ] {
+        let a = assemble_for(target, ".byte 1\n.space 3\nnop");
+        assert!(!a.diags.has_errors(), "{}", a.diags.render(&a.sm, false));
+        let ranges: Vec<_> = a
+            .mapping_symbols
+            .iter()
+            .map(|m| (m.offset, m.name))
+            .collect();
+        assert_eq!(ranges, [(0, "$d"), (1, "$d"), (4, code)]);
+    }
+}
