@@ -83,6 +83,7 @@ impl Assembler {
                 self.exprs.set_kind(r, ExprKind::SymId(end));
             }
         }
+        self.order_subsections();
         self.bind_ccrl_bits();
         #[cfg(feature = "retro")]
         if self.options.dialect == crate::lexer::Dialect::Macro11 {

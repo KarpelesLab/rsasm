@@ -876,6 +876,7 @@ pub struct Section {
     /// `Assembler::switch_arch`. Empty while every fragment is the first
     /// backend's, which is the case in any file without `.arch`.
     pub arch_marks: Vec<(u32, u32)>,
+    pub(crate) subsections: Option<Box<crate::subsections::Subsections>>,
     /// The mapping symbol in force where the section ends so far, or `None`
     /// before anything has been marked; see the crate's `mapping` module.
     pub map_state: Option<&'static str>,
@@ -923,6 +924,7 @@ impl Section {
             attached: false,
             link_order: None,
             arch_marks: Vec::new(),
+            subsections: None,
             map_state: None,
             map_events: Vec::new(),
             nop_state: None,

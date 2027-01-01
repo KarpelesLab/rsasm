@@ -496,6 +496,8 @@ pub(crate) struct Cond {
     pub(crate) span: Span,
 }
 
+pub(crate) type Subsection = (SectionId, u16);
+
 #[derive(Default)]
 struct SectionState {
     bits: u64,
@@ -548,8 +550,8 @@ pub struct Assembler {
     pub(crate) pending_link_order: Vec<(SectionId, Name, Span)>,
     pub(crate) cur: SectionId,
     /// Where `.previous` goes back to.
-    previous: Option<SectionId>,
-    section_stack: Vec<(SectionId, Option<SectionId>)>,
+    previous: Option<Subsection>,
+    section_stack: Vec<(Subsection, Option<Subsection>)>,
     /// Not API.
     #[doc(hidden)]
     pub arch: Box<dyn Architecture>,
@@ -654,14 +656,14 @@ pub struct Assembler {
     pub(crate) relocs_by_fragment: Vec<SectionId>,
     /// The literals each section's next pool will hold; see
     /// [`crate::literals`].
-    pub(crate) literal_pools: HashMap<SectionId, Vec<crate::arch::LiteralRequest>>,
+    pub(crate) literal_pools: HashMap<Subsection, Vec<crate::arch::LiteralRequest>>,
     /// How far each section's next literal pool is aligned, where that is
     /// more than the four bytes a pool starts out wanting. GNU as's ARM port
     /// keeps the alignment on the pool itself, and a pool that a `.ltorg`
     /// emptied keeps it: once a section has held an eight-byte entry, every
     /// later pool in it is aligned to eight as well. See
     /// [`crate::literals`].
-    pub(crate) literal_pool_align: HashMap<SectionId, u64>,
+    pub(crate) literal_pool_align: HashMap<Subsection, u64>,
     /// Where the `it` a [`Request::ImplicitIt`] marked went, as the section
     /// and the fragment holding its halfword, so that an instruction joining
     /// its block can have the mask written again; see [`ImplicitIt`].
@@ -672,7 +674,7 @@ pub struct Assembler {
     #[cfg(feature = "aarch64")]
     pub(crate) movprfx: Vec<(SectionId, u32)>,
     // A switch of backend starts a fresh instruction stream too.
-    suspended: HashMap<(u32, SectionId), SectionState>,
+    suspended: HashMap<(u32, Subsection), SectionState>,
     /// The mapping symbols of the finished object; see the crate's `mapping`
     /// module. Not API.
     #[doc(hidden)]
@@ -1023,16 +1025,31 @@ impl Assembler {
     /// section directive, so `.pushsection .foo` twice leaves `.previous`
     /// pointing at `.foo`, not at what came before the first one.
     pub(crate) fn set_section(&mut self, id: SectionId) {
-        self.previous = Some(self.cur);
-        self.change_section(id);
+        self.set_subsection(id, 0);
+    }
+
+    pub(crate) fn current_stream(&self) -> Subsection {
+        (self.cur, self.section(self.cur).subsection())
+    }
+
+    pub(crate) fn set_subsection(&mut self, id: SectionId, number: u16) {
+        self.previous = Some(self.current_stream());
+        self.change_subsection((id, number));
     }
 
     /// Enter a section without changing the .previous or .pushsection
     /// bookkeeping. Only open instruction blocks need storage.
+    #[cfg(any(feature = "avr", feature = "arm"))]
     pub(crate) fn change_section(&mut self, id: SectionId) {
-        if id == self.cur {
+        self.change_subsection((id, self.section(id).subsection()));
+    }
+
+    pub(crate) fn change_subsection(&mut self, stream: Subsection) {
+        let current = self.current_stream();
+        if current == stream {
             return;
         }
+        let (id, number) = stream;
         self.dwarf_section_switch();
         let mask = self.arch.section_state_mask();
         if mask != 0 {
@@ -1043,18 +1060,19 @@ impl Assembler {
                     .filter(|&(s, _)| s == self.cur)
                     .map(|(_, f)| f);
                 self.suspended.insert(
-                    (self.arch_slot, self.cur),
+                    (self.arch_slot, current),
                     SectionState { bits, it_fragment },
                 );
             }
             let saved = self
                 .suspended
-                .remove(&(self.arch_slot, id))
+                .remove(&(self.arch_slot, stream))
                 .unwrap_or_default();
             self.arch_state.private = (self.arch_state.private & !mask) | saved.bits;
             self.implicit_it_at = saved.it_fragment.map(|f| (id, f));
         }
         self.cur = id;
+        self.section_mut(id).select_subsection(number);
     }
 
     /// Diagnose unfinished blocks once their backend's instruction
@@ -1068,7 +1086,9 @@ impl Assembler {
         let mut sections: Vec<_> = self
             .suspended
             .iter()
-            .filter_map(|(&(slot, id), state)| (slot == self.arch_slot).then_some((id, state.bits)))
+            .filter_map(|(&(slot, (id, _)), state)| {
+                (slot == self.arch_slot).then_some((id, state.bits))
+            })
             .collect();
         sections.push((self.cur, active));
         sections.sort_unstable_by_key(|(id, _)| id.0);
@@ -1087,15 +1107,16 @@ impl Assembler {
 
     pub(crate) fn swap_previous(&mut self) {
         if let Some(prev) = self.previous {
-            self.set_section(prev);
+            self.set_subsection(prev.0, prev.1);
         }
     }
 
     pub(crate) fn push_section_stack(&mut self) {
-        self.section_stack.push((self.cur, self.previous));
+        self.section_stack
+            .push((self.current_stream(), self.previous));
     }
 
-    pub(crate) fn pop_section(&mut self) -> Option<SectionId> {
+    pub(crate) fn pop_section(&mut self) -> Option<Subsection> {
         let (cur, prev) = self.section_stack.pop()?;
         self.previous = prev;
         Some(cur)

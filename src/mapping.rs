@@ -185,9 +185,9 @@ impl Assembler {
             return;
         }
         // Code after unmarked data marks that data from the section start.
-        if s.map_state.is_none() && name != data && !s.frags.is_empty() {
+        if s.map_state.is_none() && name != data && s.next_frag_index() != s.stream_start() {
             s.map_events.push(MapEvent {
-                frag: 0,
+                frag: s.stream_start(),
                 name: data,
                 kind: MapEventKind::At,
             });

@@ -18,7 +18,7 @@ pub(super) struct Frame {
     /// An empty list of compact operations is itself a valid program.
     opcodes: Option<Vec<u8>>,
     /// Already written to .gnu_extab to be followed by an inline LSDA.
-    inline: Option<Pos>,
+    pub(super) inline: Option<Pos>,
 }
 
 impl Frame {

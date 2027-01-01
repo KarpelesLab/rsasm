@@ -97,15 +97,10 @@ CONDS = ["eq", "ne", "gt", "cs"]
 #     no relocation; GNU as writes a fixed value that is wrong wherever the
 #     linker puts the two sections, and rsasm refuses it. The generator does
 #     not write one, but reducing a finding can.
-#   * subsections (`.text 1`, `.subsection 2`) are not modelled: rsasm reads
-#     the number as trailing tokens. GNU as keeps a pool per subsection,
-#     which is why the generator writes them at all.
 KNOWN = [("does not fit in the 32-bit word", "literal wider than a word"),
          ("does not fit in the 64-bit", "literal wider than a doubleword"),
          ("no relocation exists for a 4-byte PC-relative reference",
-          "an `adr` out of its own section"),
-         ("unexpected trailing tokens", "a subsection"),
-         ("unknown directive `.subsection`", "a subsection")]
+          "an `adr` out of its own section")]
 
 # The other way round: what GNU as refuses and rsasm assembles, matched
 # against GNU as's message. An ARM `bl` or `b` must land on a word boundary,

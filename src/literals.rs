@@ -224,7 +224,11 @@ impl Assembler {
                         span,
                     ));
                 }
-                Request::Literal(lit) => self.literal_pools.entry(self.cur).or_default().push(lit),
+                Request::Literal(lit) => self
+                    .literal_pools
+                    .entry(self.current_stream())
+                    .or_default()
+                    .push(lit),
                 Request::FlushLiterals => self.flush_literals(span),
                 #[cfg(feature = "avr")]
                 Request::AvrIsr(expansion) => expansion.apply(self),
@@ -310,21 +314,21 @@ impl Assembler {
         }
     }
 
-    /// Writes every pool that is still open at the end of its section.
+    /// Writes each remaining pool at the end of its own subsection.
     pub(crate) fn flush_all_literals(&mut self) {
         let mut open: Vec<_> = self.literal_pools.keys().copied().collect();
         open.sort();
-        let saved = self.cur;
-        for id in open {
-            self.cur = id;
+        let saved = self.current_stream();
+        for stream in open {
+            self.change_subsection(stream);
             self.flush_literals(Span::DUMMY);
         }
-        self.cur = saved;
+        self.change_subsection(saved);
     }
 
     /// Writes the current section's pool here, and starts a new one.
     pub(crate) fn flush_literals(&mut self, span: Span) {
-        let Some(requests) = self.literal_pools.remove(&self.cur) else {
+        let Some(requests) = self.literal_pools.remove(&self.current_stream()) else {
             return;
         };
         // In Darwin ARM code the literal pool, including its leading
@@ -461,7 +465,11 @@ impl Assembler {
     ///   of the wrong bytes comes from. This follows GNU as.
     fn flush_literal_slots(&mut self, requests: Vec<LiteralRequest>, span: Span) {
         // GNU as's `pool->alignment`, as the byte alignment it means.
-        let mut align = self.literal_pool_align.get(&self.cur).copied().unwrap_or(4);
+        let mut align = self
+            .literal_pool_align
+            .get(&self.current_stream())
+            .copied()
+            .unwrap_or(4);
         let endian = self.arch.endian();
         let mut slots: Vec<Slot> = Vec::new();
         // Which slot each use points at, as its index: the labels of every
@@ -579,7 +587,7 @@ impl Assembler {
         // `s_ltorg`: align the pool, mark it as data, and write the slots.
         // `record_alignment (now_seg, 2)` raises the section's alignment to
         // four whatever the pool itself needs.
-        self.literal_pool_align.insert(self.cur, align);
+        self.literal_pool_align.insert(self.current_stream(), align);
         self.run_requests(vec![Request::AlignZero(align)], span);
         let s = self.cur_section();
         s.align = s.align.max(4);

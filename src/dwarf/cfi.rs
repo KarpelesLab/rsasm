@@ -125,6 +125,23 @@ pub struct CfiState {
     compact: bool,
 }
 
+impl CfiState {
+    pub(crate) fn remap_positions(&mut self, remap: impl Fn(&mut Pos)) {
+        for fde in &mut self.fdes {
+            remap(&mut fde.start);
+            if let Some(end) = &mut fde.end {
+                remap(end);
+            }
+            for (pos, _) in &mut fde.insns {
+                remap(pos);
+            }
+            if let Some(at) = fde.compact.as_mut().and_then(|c| c.inline.as_mut()) {
+                remap(at);
+            }
+        }
+    }
+}
+
 impl Default for CfiState {
     fn default() -> CfiState {
         CfiState {

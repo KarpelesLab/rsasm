@@ -173,7 +173,17 @@ impl Assembler {
             ".text" | ".data" | ".bss" | ".rodata" => {
                 let id = self.standard_section(&text);
                 self.section_mut(id).explicit = true;
-                self.set_section(id);
+                let number = if !cur.at_end() && self.options.dialect == Dialect::Gas {
+                    self.subsection_number(&mut cur)
+                } else {
+                    0
+                };
+                self.set_subsection(id, number);
+                true
+            }
+            ".subsection" if self.options.dialect == Dialect::Gas => {
+                let number = self.subsection_number(&mut cur);
+                self.set_subsection(self.cur, number);
                 true
             }
             ".section" => self.dir_section(&mut cur, span, false),
@@ -183,7 +193,7 @@ impl Assembler {
             }
             ".popsection" => {
                 match self.pop_section() {
-                    Some(id) => self.change_section(id),
+                    Some(stream) => self.change_subsection(stream),
                     // GNU as warns and carries on, which keeps a file that
                     // pops one section too many assembling.
                     None => self
@@ -1575,6 +1585,22 @@ impl Assembler {
 
     // ---- sections ---------------------------------------------------------
 
+    fn subsection_number(&mut self, cur: &mut Cursor<'_>) -> u16 {
+        let at = cur.peek().span;
+        let Some(n) = self
+            .parse_expr(cur)
+            .and_then(|e| self.eval_absolute(e, "subsection number"))
+        else {
+            return 0;
+        };
+        if !(0..=8192).contains(&n) {
+            self.diags
+                .error(at, "subsection number must be between 0 and 8192");
+            return 0;
+        }
+        n as u16
+    }
+
     fn dir_section(&mut self, cur: &mut Cursor<'_>, span: Span, push: bool) -> bool {
         let tok = cur.peek();
         let name = match tok.kind {
@@ -1614,6 +1640,19 @@ impl Assembler {
             self.refer_to_symbol(sym, tok.span);
         }
 
+        // ELF .pushsection permits an optional number before the flags.
+        // COFF .section also accepts a number in place of quoted flags.
+        let subsection = if (push || self.options.format.is_coff())
+            && cur.peek().is_punct(Punct::Comma)
+            && !matches!(cur.nth(1).kind, TokKind::Str(_))
+            && self.options.dialect == Dialect::Gas
+        {
+            cur.advance();
+            self.subsection_number(cur)
+        } else {
+            0
+        };
+
         // A COFF section's attributes are its own: flag letters that mean
         // different things, and a COMDAT selection where ELF has a type.
         if self.options.format.is_coff() {
@@ -1644,7 +1683,7 @@ impl Assembler {
             if push {
                 self.push_section_stack();
             }
-            self.set_section(id);
+            self.set_subsection(id, subsection);
             return true;
         }
 
@@ -1652,7 +1691,7 @@ impl Assembler {
             if push {
                 self.push_section_stack();
             }
-            self.set_section(id);
+            self.set_subsection(id, subsection);
             if self.dwarf.line.source.on {
                 self.dwarf_section_named(id);
             }
@@ -2150,8 +2189,8 @@ impl Assembler {
         span: Span,
     ) {
         let bss = self.standard_section(".bss");
-        let saved = self.cur;
-        self.set_section(bss);
+        let saved = self.current_stream();
+        self.change_subsection((bss, 0));
         // GNU as pads to the alignment with a fragment of zeros, which on ARM
         // and AArch64 is data the first time; the object itself it reserves
         // without marking anything.
@@ -2178,7 +2217,7 @@ impl Assembler {
             },
             span,
         ));
-        self.set_section(saved);
+        self.change_subsection(saved);
     }
 
     // ---- conditionals -----------------------------------------------------

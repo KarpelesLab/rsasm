@@ -109,6 +109,18 @@ point where `size` appears in a data directive.
 A later `.comm` declaration with a conflicting size keeps the established
 nonzero size. An unresolved `.size` expression is an error.
 
+Numbered [subsections](https://sourceware.org/binutils/docs/as/Sub_002dSections.html)
+collect noncontiguous code or data in one output section. For example,
+`.text 1` selects subsection 1 of `.text` and `.text` returns to 0.
+Use `.subsection n` to switch within the current section. Numbers range
+from 0 through 8192. The assembler concatenates the streams in numeric
+order before resolving branches and alignment. ARM and AArch64 keep a
+separate literal pool in each stream.
+
+`.previous` switches back to the preceding section and subsection.
+On ELF, `.pushsection .data,2,"aw"` saves the current and previous
+positions and opens subsection 2. Use `.popsection` to restore both.
+
 GAS [ignores `.extern`](https://sourceware.org/binutils/docs/as/Extern.html).
 Undefined references are already external. A declaration alone creates
 no symbol, and a later definition stays local unless exported.

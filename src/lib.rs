@@ -120,6 +120,7 @@ pub(crate) mod parser;
 pub(crate) mod reloc;
 pub mod section;
 pub mod source;
+pub(crate) mod subsections;
 // Not API: the integration tests read the symbol table through it.
 #[doc(hidden)]
 pub mod symbol;

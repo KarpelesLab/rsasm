@@ -1184,7 +1184,12 @@ pub(crate) fn fixed_distance(
         (to.1, from.1, -1)
     };
     let constant = |e| crate::expr::SymbolEnv::new(exprs, symbols).constant(e);
-    let frags = &sections[from.0.0 as usize].frags;
+    let section = &sections[from.0.0 as usize];
+    // Source order across subsection switches need not be layout order.
+    if !section.same_run(lo, hi) {
+        return None;
+    }
+    let frags = &section.frags;
     let mut total = 0i64;
     for f in frags.get(lo as usize..hi as usize)? {
         if f.relaxable {
