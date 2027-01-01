@@ -254,6 +254,11 @@ pub struct Form(pub u16, pub u16, pub u32, pub u8, pub u8, pub u16);
 /// size, a count, a lane index.
 #[derive(Clone, Debug)]
 enum Atom {
+    /// In Apple syntax the arrangement is written on the mnemonic.
+    /// A widening or narrowing form can use different sizes for each
+    /// operand. The matching table row determines the source sizes.
+    BareVec(u8),
+    BareVecIdx(u8, i64),
     /// `v0.16b`.
     Vec(u8, u8),
     /// `v0.s[1]`.
@@ -300,6 +305,8 @@ enum Atom {
 impl Atom {
     fn describe(&self) -> String {
         match self {
+            Atom::BareVec(n) => format!("v{n}"),
+            Atom::BareVecIdx(n, i) => format!("v{n}[{i}]"),
             Atom::Vec(n, a) => format!("v{n}.{}", ARRANGEMENTS[*a as usize]),
             Atom::VecIdx(n, e, i) => format!("v{n}.{}[{i}]", ELEMS[*e as usize]),
             Atom::VecIdxArr(n, a, i) => format!("v{n}.{}[{i}]", ARRANGEMENTS[*a as usize]),
@@ -369,6 +376,20 @@ fn arrangement_code(s: &str) -> Option<u8> {
     ARRANGEMENTS.iter().position(|a| *a == s).map(|i| i as u8)
 }
 
+pub(super) fn is_vector_suffix(s: &str) -> bool {
+    arrangement_code(s).is_some() || elem_code(s).is_some()
+}
+
+/// The first vector or lane operand determines the short-form suffix,
+/// including on reductions whose destination is a scalar register.
+fn vector_suffix(shape: &[u16]) -> Option<&'static str> {
+    shape.iter().find_map(|&i| match SLOTS[i as usize].kind {
+        Kind::Vec(a) | Kind::VecList(_, a) | Kind::VecIdxArr(a) => Some(ARRANGEMENTS[a as usize]),
+        Kind::VecIdx(e) | Kind::VecListIdx(_, e) => Some(ELEMS[e as usize]),
+        _ => None,
+    })
+}
+
 /// A register name with no index: every kind of register this grammar knows.
 fn register(name: &str) -> Option<Atom> {
     if let Some(r) = reg::lookup(name) {
@@ -424,7 +445,7 @@ fn span_of(toks: &[Token]) -> Span {
 
 /// Parses an operand list into atoms, with an address's pieces between its
 /// `Open` and `Close`.
-fn parse(cx: &mut AsmCtx<'_>, toks: &[Token]) -> Option<Vec<(Atom, Span)>> {
+fn parse(cx: &mut AsmCtx<'_>, toks: &[Token], suffix: Option<&str>) -> Option<Vec<(Atom, Span)>> {
     let cur = Cursor::new(toks);
     let mut out = Vec::new();
     if cur.at_end() {
@@ -435,23 +456,45 @@ fn parse(cx: &mut AsmCtx<'_>, toks: &[Token]) -> Option<Vec<(Atom, Span)>> {
             cx.error(cur.remaining_span(), "empty operand");
             return None;
         }
-        parse_operand(cx, piece, &mut out)?;
+        parse_operand(cx, piece, &mut out, suffix)?;
     }
     Some(out)
 }
 
-fn parse_operand(cx: &mut AsmCtx<'_>, toks: &[Token], out: &mut Vec<(Atom, Span)>) -> Option<()> {
+fn parse_operand(
+    cx: &mut AsmCtx<'_>,
+    toks: &[Token],
+    out: &mut Vec<(Atom, Span)>,
+    suffix: Option<&str>,
+) -> Option<()> {
     let span = span_of(toks);
     let first = toks[0];
     if first.is_punct(Punct::LBracket) {
         return parse_address(cx, toks, out);
     }
     if first.is_punct(Punct::LBrace) {
-        let atom = parse_list(cx, toks)?;
+        let atom = parse_list(cx, toks, suffix)?;
         out.push((atom, span));
         return Some(());
     }
     if let Some(word) = ident(cx, &first) {
+        if suffix.is_some()
+            && let Some(rest) = word.strip_prefix('v')
+        {
+            if let Some(n) = reg_number(rest)
+                && toks.len() == 1
+            {
+                out.push((Atom::BareVec(n), span));
+                return Some(());
+            }
+            if rest.contains('.') {
+                cx.error(
+                    span,
+                    "a vector arrangement is already present on the mnemonic",
+                );
+                return None;
+            }
+        }
         // `p0/m`, `p0/z`.
         if toks.len() == 3
             && toks[1].is_punct(Punct::Slash)
@@ -481,15 +524,16 @@ fn parse_operand(cx: &mut AsmCtx<'_>, toks: &[Token], out: &mut Vec<(Atom, Span)
                 }
             };
             let (letter, rest) = word.split_at_checked(1).unwrap_or(("", ""));
-            let (num, suffix) = match rest.split_once('.') {
+            let (num, explicit) = match rest.split_once('.') {
                 Some((n, s)) => (n, Some(s)),
                 None => (rest, None),
             };
             if let Some(n) = reg_number(num) {
-                let atom = match (letter, suffix) {
+                let atom = match (letter, explicit) {
                     ("v", Some(s)) => elem_code(s)
                         .map(|e| Atom::VecIdx(n, e, index))
                         .or_else(|| arrangement_code(s).map(|a| Atom::VecIdxArr(n, a, index))),
+                    ("v", None) if suffix.is_some() => Some(Atom::BareVecIdx(n, index)),
                     ("v", None) => Some(Atom::VecIdx(n, E_NONE, index)),
                     ("z", Some(s)) => elem_code(s).map(|e| Atom::ZIdx(n, e, index)),
                     ("z", None) => Some(Atom::ZIdx(n, E_NONE, index)),
@@ -615,7 +659,7 @@ pub(super) fn constant(cx: &mut AsmCtx<'_>, toks: &[Token], what: &str) -> Optio
 }
 
 /// `{ v0.16b, v1.16b }`, `{v0.16b-v3.16b}`, `{ v0.b }[3]`.
-fn parse_list(cx: &mut AsmCtx<'_>, toks: &[Token]) -> Option<Atom> {
+fn parse_list(cx: &mut AsmCtx<'_>, toks: &[Token], short: Option<&str>) -> Option<Atom> {
     let span = span_of(toks);
     let Some(close) = toks.iter().position(|t| t.is_punct(Punct::RBrace)) else {
         cx.error(span, "unterminated `{` in a register list");
@@ -646,7 +690,11 @@ fn parse_list(cx: &mut AsmCtx<'_>, toks: &[Token]) -> Option<Atom> {
             let parsed = match n {
                 [t] => ident(cx, t).and_then(|w| {
                     let (letter, rest) = w.split_at_checked(1)?;
-                    let (num, suffix) = rest.split_once('.')?;
+                    let (num, suffix) = match short {
+                        Some(s) if letter == "v" => (rest, s),
+                        Some(_) => return None,
+                        None => rest.split_once('.')?,
+                    };
                     let c = letter.chars().next()?;
                     matches!(c, 'v' | 'z' | 'p')
                         .then(|| reg_number(num).map(|n| (c, n, suffix.to_string())))?
@@ -764,7 +812,7 @@ fn parse_address(cx: &mut AsmCtx<'_>, toks: &[Token], out: &mut Vec<(Atom, Span)
                 continue;
             }
         }
-        parse_operand(cx, part, out)?;
+        parse_operand(cx, part, out, None)?;
     }
     out.push((
         if writeback {
@@ -801,6 +849,8 @@ fn fits(kind: Kind, atom: &Atom) -> Option<(Option<Val>, Option<Val>)> {
     let one = |v: i64| Some((Some(Int(v)), None));
     let two = |v: i64, i: i64| Some((Some(Int(v)), Some(Int(i))));
     match (kind, atom) {
+        (Kind::Vec(_), Atom::BareVec(n)) => one(*n as i64),
+        (Kind::VecIdx(_) | Kind::VecIdxArr(_), Atom::BareVecIdx(n, i)) => two(*n as i64, *i),
         (Kind::Vec(a), Atom::Vec(n, b)) if a == *b => one(*n as i64),
         (Kind::VecIdx(e), Atom::VecIdx(n, f, i)) if e == *f => two(*n as i64, *i),
         (Kind::VecIdxArr(a), Atom::VecIdxArr(n, b, i)) if a == *b => two(*n as i64, *i),
@@ -1184,8 +1234,18 @@ pub fn assemble(
     mnemonic: &str,
     mnemonic_span: Span,
     toks: &[Token],
+    suffix: Option<&str>,
 ) -> Option<Vec<Variant>> {
-    let mut atoms = parse(cx, toks)?;
+    let mut atoms = parse(cx, toks, suffix)?;
+    // The scalar destination also supplies the element size in
+    // Apple's `mov s0, v1[2]` spelling.
+    if suffix.is_none()
+        && mnemonic == "mov"
+        && let [(Atom::Scalar(_, e), _), (Atom::VecIdx(_, lane, _), _)] = atoms.as_mut_slice()
+        && *lane == E_NONE
+    {
+        *lane = *e;
+    }
     // A comparison of equal-sized vectors uses the reversed greater-than
     // form. The immediate and wide-element variants have their own words.
     if let [_, _, (Atom::Z(_, left), _), (Atom::Z(_, right), _)] = atoms.as_slice()
@@ -1222,6 +1282,7 @@ pub fn assemble(
     for &form in forms {
         let shape = SHAPES[form.1 as usize];
         if shape.len() != atoms.len()
+            || (suffix.is_some() && vector_suffix(shape) != suffix)
             || !shape
                 .iter()
                 .zip(&atoms)

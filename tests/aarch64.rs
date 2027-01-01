@@ -3088,3 +3088,35 @@ fn sve_indexed_quadword_broadcast() {
     rejects("dup z1.q,z8.q[4]", &["quadword index"]);
     assert!(!errors_for(ARCH, ".arch armv8-a\ndup z1.q,z8.q[0]").is_empty());
 }
+
+#[test]
+fn short_vector_syntax_gets_source_widths_from_the_instruction() {
+    for (short, long) in [
+        ("add.4s v0,v1,v2", "add v0.4s,v1.4s,v2.4s"),
+        ("sshll.2d v1,v1,#0", "sshll v1.2d,v1.2s,#0"),
+        ("smull2.2d v0,v1,v2", "smull2 v0.2d,v1.4s,v2.4s"),
+        ("xtn.4h v2,v2", "xtn v2.4h,v2.4s"),
+        ("umaxv.8h h0,v0", "umaxv h0,v0.8h"),
+        ("fmla.2d v0,v1,v2[1]", "fmla v0.2d,v1.2d,v2.d[1]"),
+        ("dup.4s v0,v1[3]", "dup v0.4s,v1.s[3]"),
+        ("mov s0,v1[2]", "mov s0,v1.s[2]"),
+        ("mov.s v0[3],wzr", "mov v0.s[3],wzr"),
+        ("mov.d x8,v3[1]", "mov x8,v3.d[1]"),
+        ("ld1.s {v0}[2],[x8]", "ld1 {v0.s}[2],[x8]"),
+        ("st2.16b {v0,v1},[x8]", "st2 {v0.16b,v1.16b},[x8]"),
+        ("ld4.8b {v0-v3},[x8]", "ld4 {v0.8b-v3.8b},[x8]"),
+    ] {
+        assert_eq!(text_for(ARCH, short), text_for(ARCH, long), "{short}");
+    }
+    for bad in [
+        "add.4s v0,v1.4s,v2",
+        "add.4s x0,x1,x2",
+        "add v0,v1,v2",
+        "dup.4s v0,v1[4]",
+        "ld1.s {v0}[4],[x8]",
+        "st2.16b {v0,v2},[x8]",
+        "mov.d w0,v1[1]",
+    ] {
+        assert!(!errors_for(ARCH, bad).is_empty());
+    }
+}

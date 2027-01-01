@@ -555,13 +555,27 @@ impl Architecture for AArch64 {
             && (!op.handwritten
                 || table::has_simd_operand(cx, req.operands, !insn::loads(mnemonic)))
         {
-            let encoded = table::assemble(cx, forms, mnemonic, req.mnemonic_span, req.operands)?;
+            let encoded =
+                table::assemble(cx, forms, mnemonic, req.mnemonic_span, req.operands, None)?;
             if mnemonic == "movprfx" {
                 cx.requests.push(crate::arch::Request::CheckMovprfx);
             }
             return Some(encoded);
         }
         if !op.handwritten {
+            if let Some((base, suffix)) = mnemonic.split_once('.')
+                && table::is_vector_suffix(suffix)
+                && let Some(forms) = table::forms_of(base)
+            {
+                return table::assemble(
+                    cx,
+                    forms,
+                    base,
+                    req.mnemonic_span,
+                    req.operands,
+                    Some(suffix),
+                );
+            }
             cx.error(
                 req.mnemonic_span,
                 format!("unknown instruction `{mnemonic}`"),

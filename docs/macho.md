@@ -322,3 +322,16 @@ Five differences remain, and the corpora leave them out:
   either way. For a routine the object does define, llvm-mc writes a
   `SECTDIFF` naming that label; rsasm has no label inside the frame table to
   name and refuses the frame with the reason.
+
+## Apple arm64 vector syntax
+
+The arm64 assembler accepts the short vector notation Clang emits for
+Darwin. The suffix on the instruction describes the first vector operand.
+For example, `add.4s v0, v1, v2` is equivalent to
+`add v0.4s, v1.4s, v2.4s`. In `sshll.2d v1, v1, #0` the source is
+`v1.2s` because the instruction widens its input.
+
+Lane transfers such as `mov.s v0[3], w1`, reductions such as
+`umaxv.8h h0, v0` and register lists such as `ld1.s {v0}[2], [x8]`
+use the same encoding checks as the forms with explicit register suffixes.
+In `mov s0, v1[2]` the scalar destination supplies the lane size.
