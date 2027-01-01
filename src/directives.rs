@@ -292,6 +292,23 @@ impl Assembler {
             ".sleb128" => self.dir_leb(&mut cur, true, span),
             ".uleb128" => self.dir_leb(&mut cur, false, span),
             ".zero" | ".space" | ".skip" => self.dir_space(&mut cur, span),
+            ".nop" if self.options.dialect == Dialect::Gas => {
+                let n = if cur.at_end() {
+                    Some(1)
+                } else {
+                    self.parse_expr(&mut cur)
+                        .and_then(|e| self.eval_absolute(e, "`.nop` size"))
+                };
+                if let Some(n) = n {
+                    if n > 1 << 28 {
+                        self.diags
+                            .error(span, "`.nop` would emit more than 256 MiB");
+                    } else {
+                        self.emit_nop(n.max(1) as usize, span);
+                    }
+                }
+                true
+            }
             ".fill" => self.dir_fill(&mut cur, span),
             ".incbin" => self.dir_incbin(&mut cur, span),
 

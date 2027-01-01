@@ -149,3 +149,46 @@ fn octa_uses_all_128_bits_and_addresses_follow_the_abi() {
         [x.to_be_bytes().as_slice(), &1f32.to_be_bytes()].concat()
     );
 }
+
+#[test]
+fn nop_emits_whole_instructions_and_consumes_a_location() {
+    assert_eq!(text(".nop\n.nop 0\n.nop -1\n.nop 1+3"), [0x90; 7]);
+    assert_eq!(text(".nop 513"), [0x90; 513]);
+    assert!(errors(".nop 0x10000001").contains("256 MiB"));
+    assert!(errors(".nop n\n.set n,4").contains("absolute"));
+    assert!(errors(".bss\n.nop 4").contains("cannot emit data"));
+    let emit = |items| {
+        let asm = assemble(&format!(
+            ".file 1 \"t.c\"\n.loc 1 9\n{items}\n.loc 1 10\nret"
+        ));
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        section(&asm, ".debug_line")
+    };
+    assert_eq!(emit(".nop 3"), emit("nop\nnop\nnop"));
+    for arch in [
+        "x86-64",
+        #[cfg(feature = "arm")]
+        "thumb",
+        #[cfg(feature = "arm")]
+        "arm",
+        #[cfg(feature = "aarch64")]
+        "aarch64",
+        #[cfg(feature = "powerpc")]
+        "powerpc",
+        #[cfg(feature = "riscv")]
+        "riscv64",
+        #[cfg(feature = "m68k")]
+        "68000",
+    ] {
+        let one = text_for(arch, "nop");
+        assert_eq!(
+            text_for(arch, ".nop 5"),
+            one.repeat(5usize.div_ceil(one.len())),
+            "{arch}"
+        );
+    }
+}

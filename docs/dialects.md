@@ -145,6 +145,11 @@ round directly to the destination precision with ties to even.
 `.octa` takes signed or unsigned 128-bit integer literals in target byte
 order. Use `.dc.a` for a pointer-sized address expression.
 
+`.nop` emits a NOP instruction and consumes a pending `.loc`.
+`.nop size` repeats whole instructions to cover at least that many bytes.
+The size must be known at assembly time. On x86, use `.nops size[,control]`
+for an exact number of bytes of padding without a debug line entry.
+
 `.balignw` and `.p2alignw` repeat a two-byte fill value. The corresponding
 `l` forms use four bytes. Choose a padding length divisible by the fill
 width for portable results. GNU as leaves partial fill units undefined.

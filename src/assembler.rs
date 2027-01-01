@@ -3112,11 +3112,33 @@ impl Assembler {
         mnemonic_span: Span,
         span: Span,
     ) {
-        let Some((variants, relaxable, mut requests)) =
+        let Some((variants, relaxable, requests)) =
             self.assemble_instruction(operands, mnemonic, mnemonic_span, span)
         else {
             return;
         };
+        self.emit_instruction(variants, relaxable, requests, span, 0);
+    }
+
+    /// GNU .nop uses the ordinary instruction, including the target's
+    /// current mode, code mapping, and a DWARF row at the first instruction.
+    pub(crate) fn emit_nop(&mut self, minimum: usize, span: Span) {
+        let nop = self.interner.intern("nop");
+        if let Some((variants, relaxable, requests)) =
+            self.assemble_instruction(&[], nop, span, span)
+        {
+            self.emit_instruction(variants, relaxable, requests, span, minimum);
+        }
+    }
+
+    fn emit_instruction(
+        &mut self,
+        variants: Vec<crate::section::Variant>,
+        relaxable: bool,
+        mut requests: Vec<crate::arch::Request>,
+        span: Span,
+        nop_minimum: usize,
+    ) {
         // Motorola syntax aligns code as well as data; see `motorola_align`.
         if self.options.dialect == Dialect::Motorola {
             let unit = self.arch.align_unit();
@@ -3150,8 +3172,24 @@ impl Assembler {
         // assembler still gave a fragment of its own.
         let settled = !relaxable && variants.len() == 1;
         self.cur_section().has_instructions = true;
-        let idx = self.cur_section().emit_variants(variants, span);
-        self.cur_section().frags[idx as usize].relaxable = relaxable;
+        if nop_minimum > 0 && variants.first().is_none_or(|v| v.bytes.len() < nop_minimum) {
+            let Some(nop) = variants
+                .first()
+                .filter(|v| settled && !v.bytes.is_empty() && v.fixups.is_empty())
+            else {
+                self.diags.error(
+                    span,
+                    "target does not have a fixed encoding for a sized `.nop`",
+                );
+                return;
+            };
+            let width = nop.bytes.len();
+            let size = nop_minimum.div_ceil(width) * width;
+            self.emit_pattern(nop.bytes.clone(), size, span);
+        } else {
+            let idx = self.cur_section().emit_variants(variants, span);
+            self.cur_section().frags[idx as usize].relaxable = relaxable;
+        }
         if settled && self.arch.pads_as_last_instruction() {
             let state = self.arch_state.clone();
             self.cur_section().nop_state = Some(state);
