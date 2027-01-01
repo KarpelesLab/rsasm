@@ -36,6 +36,7 @@ const SHT_INIT_ARRAY: u32 = 14;
 const SHT_FINI_ARRAY: u32 = 15;
 const SHT_PREINIT_ARRAY: u32 = 16;
 const SHT_GROUP: u32 = 17;
+const SHT_SYMTAB_SHNDX: u32 = 18;
 const GRP_COMDAT: u32 = 1;
 const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 const SHT_MIPS_DWARF: u32 = 0x7000_001e;
@@ -57,9 +58,11 @@ pub(crate) const SHF_GNU_MBIND: u64 = 1 << 24;
 pub(crate) const SHF_X86_64_LARGE: u64 = 1 << 28;
 pub(crate) const SHF_EXCLUDE: u64 = 0x8000_0000;
 
-const SHN_UNDEF: u16 = 0;
+const SHN_UNDEF: u32 = 0;
+const SHN_LORESERVE: u32 = 0xff00;
 const SHN_ABS: u16 = 0xfff1;
 const SHN_COMMON: u16 = 0xfff2;
+const SHN_XINDEX: u16 = 0xffff;
 
 const STB_LOCAL: u8 = 0;
 const STB_GLOBAL: u8 = 1;
@@ -286,6 +289,40 @@ struct Shdr {
     entsize: u64,
 }
 
+/// The ELF header has two independent 16-bit fields. The section count
+/// can reach SHN_LORESERVE while the last index is still one below it.
+fn section_numbers(count: u32, names: u32, null: &mut Shdr) -> (u16, u16) {
+    let shnum = if count >= SHN_LORESERVE {
+        null.size = u64::from(count);
+        0
+    } else {
+        count as u16
+    };
+    let shstrndx = if names >= SHN_LORESERVE {
+        null.link = names;
+        SHN_XINDEX
+    } else {
+        names as u16
+    };
+    (shnum, shstrndx)
+}
+
+fn section_index(headers: &[Shdr]) -> Result<u32, OutputError> {
+    u32::try_from(headers.len())
+        .map_err(|_| OutputError::Unsupported("too many ELF sections".into()))
+}
+
+/// Extended section indices do not extend ELF32's 24-bit relocation
+/// symbol index. Composite n32 relocations emit the higher types later.
+fn elf32_info(symbol: u32, kind: u32) -> Result<u32, OutputError> {
+    if symbol > 0x00ff_ffff {
+        return Err(OutputError::Unsupported(format!(
+            "ELF32 relocation symbol index {symbol} exceeds 24 bits"
+        )));
+    }
+    Ok((symbol << 8) | (kind & 0xff))
+}
+
 /// Compress the final bytes, leaving all symbols and relocation offsets
 /// relative to the original section. The header records the original size
 /// and alignment. Legacy GNU sections have a fixed big-endian size and
@@ -335,10 +372,31 @@ fn compress_debug_section(
 /// An SHT_GROUP header precedes its member sections. The contents are a
 /// flags word and a list of section indices, always 32-bit even in ELF64.
 struct Group {
-    index: u16,
+    index: u32,
     signature: SymbolId,
     comdat: bool,
     members: Vec<u32>,
+}
+
+/// A real section can occupy index 0xfff1 or 0xfff2. Preserve the
+/// distinction from SHN_ABS and SHN_COMMON until the symbol is encoded.
+#[derive(Clone, Copy)]
+enum SymbolSection {
+    Index(u32),
+    Absolute,
+    Common,
+}
+
+impl SymbolSection {
+    /// The symbol's st_shndx and its corresponding .symtab_shndx word.
+    fn fields(self) -> (u16, u32) {
+        match self {
+            Self::Index(i) if i >= SHN_LORESERVE => (SHN_XINDEX, i),
+            Self::Index(i) => (i as u16, 0),
+            Self::Absolute => (SHN_ABS, 0),
+            Self::Common => (SHN_COMMON, 0),
+        }
+    }
 }
 
 /// An assembler symbol that made it into the ELF symbol table.
@@ -348,7 +406,7 @@ struct OutSym {
     name: u32,
     info: u8,
     other: u8,
-    shndx: u16,
+    shndx: SymbolSection,
     value: u64,
     size: u64,
 }
@@ -431,8 +489,8 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                 .symbols
                 .lookup(name)
                 .ok_or_else(|| OutputError::Unsupported("missing ELF group signature".into()))?;
+            let index = section_index(&shdrs)?;
             let i = *group_index.entry(name).or_insert_with(|| {
-                let index = shdrs.len() as u16;
                 shdrs.push(Shdr {
                     name: shstrtab.add(".group"),
                     ty: SHT_GROUP,
@@ -455,9 +513,9 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                     asm.interner.get(name)
                 )));
             }
-            group.members.push(shdrs.len() as u32);
+            group.members.push(section_index(&shdrs)?);
         }
-        let idx = shdrs.len() as u16;
+        let idx = section_index(&shdrs)?;
         sec_index[s.id.0 as usize] = idx;
         emitted.push(s.id);
         let name = asm.interner.get(s.name);
@@ -513,7 +571,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                     "missing linked ELF section".into(),
                 ));
             }
-            header.link = u32::from(link);
+            header.link = link;
         }
     }
 
@@ -533,7 +591,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     for r in &asm.relocs {
         relocs_by_section[r.section.0 as usize].push(r);
     }
-    let mut rela_for: Vec<(SectionId, u16)> = Vec::new();
+    let mut rela_for: Vec<(SectionId, u32)> = Vec::new();
     for &sid in &emitted {
         let list = &relocs_by_section[sid.0 as usize];
         if list.is_empty() {
@@ -547,11 +605,11 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                 .get(&sid)
                 .map_or_else(|| asm.interner.get(asm.section(sid).name), |p| &p.0)
         );
-        let idx = shdrs.len() as u16;
+        let idx = section_index(&shdrs)?;
         rela_for.push((sid, idx));
         let mut flags = SHF_INFO_LINK;
         if let Some(name) = asm.section(sid).group {
-            groups[group_index[&name]].members.push(u32::from(idx));
+            groups[group_index[&name]].members.push(idx);
             flags |= SHF_GROUP;
         }
         shdrs.push(Shdr {
@@ -563,7 +621,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             size: 0, // Filled after emitting any composite n32 entries.
             // Patched below once the symtab index is known.
             link: 0,
-            info: target as u32,
+            info: target,
             addralign: class.table_align(),
             entsize: rel_size,
         });
@@ -580,7 +638,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         });
         idx
     });
-    let symtab_idx = shdrs.len() as u16;
+    let symtab_idx = section_index(&shdrs)?;
     shdrs.push(Shdr {
         name: shstrtab.add(".symtab"),
         ty: SHT_SYMTAB,
@@ -593,7 +651,23 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         addralign: class.table_align(),
         entsize: class.sym_size(),
     });
-    let strtab_idx = shdrs.len() as u16;
+    // One 32-bit word per symbol, including the null symbol. A large
+    // object needs this table only if a symbol actually uses SHN_XINDEX.
+    let symtab_shndx = (symtab_idx > SHN_LORESERVE && syms.iter().any(|s| s.shndx.fields().1 != 0))
+        .then(|| {
+            let idx = shdrs.len();
+            shdrs.push(Shdr {
+                name: shstrtab.add(".symtab_shndx"),
+                ty: SHT_SYMTAB_SHNDX,
+                size: (syms.len() as u64 + 1) * 4,
+                link: symtab_idx,
+                addralign: 4,
+                entsize: 4,
+                ..Shdr::default()
+            });
+            idx
+        });
+    let strtab_idx = section_index(&shdrs)?;
     shdrs.push(Shdr {
         name: shstrtab.add(".strtab"),
         ty: SHT_STRTAB,
@@ -606,7 +680,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         addralign: 1,
         entsize: 0,
     });
-    let shstrtab_idx = shdrs.len() as u16;
+    let shstrtab_idx = section_index(&shdrs)?;
     shdrs.push(Shdr {
         name: shstrtab.add(".shstrtab"),
         ty: SHT_STRTAB,
@@ -620,13 +694,10 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         entsize: 0,
     });
 
-    // Indices at or above SHN_LORESERVE need ELF extended section numbering.
-    if shdrs.len() >= 0xff00 {
-        return Err(OutputError::Unsupported("too many ELF sections".into()));
-    }
-    shdrs[symtab_idx as usize].link = strtab_idx as u32;
+    let (shnum, shstrndx) = section_numbers(section_index(&shdrs)?, shstrtab_idx, &mut shdrs[0]);
+    shdrs[symtab_idx as usize].link = strtab_idx;
     for (_, idx) in &rela_for {
-        shdrs[*idx as usize].link = symtab_idx as u32;
+        shdrs[*idx as usize].link = symtab_idx;
     }
 
     // ---- lay the file out -------------------------------------------------
@@ -640,7 +711,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
 
     for group in groups {
         let sh = &mut shdrs[group.index as usize];
-        sh.link = u32::from(symtab_idx);
+        sh.link = symtab_idx;
         sh.info = sym_index[group.signature.0 as usize];
         buf.pad_to(4);
         sh.offset = buf.len();
@@ -685,7 +756,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             match class {
                 // ELF32 packs the symbol index into the top 24 bits and the
                 // type into the low 8, not the 32/32 split ELF64 uses.
-                Class::Elf32 => buf.u32((sym << 8) | (r.kind & 0xff)),
+                Class::Elf32 => buf.u32(elf32_info(sym, r.kind)?),
                 // MIPS n64 splits the 64-bit info into a 32-bit symbol and
                 // four one-byte fields — the special symbol, the third type,
                 // the second type and the primary type — which is why the
@@ -724,7 +795,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
 
     if let Some(idx) = addrsig {
         let sh = &mut shdrs[idx];
-        sh.link = u32::from(symtab_idx);
+        sh.link = symtab_idx;
         sh.offset = buf.len();
         buf.out.extend(asm.addrsig.bytes(|id| {
             let i = sym_index[id.0 as usize];
@@ -749,16 +820,25 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                 buf.u32(s.size as u32);
                 buf.u8(s.info);
                 buf.u8(s.other);
-                buf.u16(s.shndx);
+                buf.u16(s.shndx.fields().0);
             }
             Class::Elf64 => {
                 buf.u32(s.name);
                 buf.u8(s.info);
                 buf.u8(s.other);
-                buf.u16(s.shndx);
+                buf.u16(s.shndx.fields().0);
                 buf.u64(s.value);
                 buf.u64(s.size);
             }
+        }
+    }
+
+    if let Some(idx) = symtab_shndx {
+        buf.pad_to(4);
+        shdrs[idx].offset = buf.len();
+        buf.u32(0);
+        for s in &syms {
+            buf.u32(s.shndx.fields().1);
         }
     }
 
@@ -821,8 +901,8 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     hdr.u16(0); // e_phentsize
     hdr.u16(0); // e_phnum
     hdr.u16(class.shdr_size() as u16);
-    hdr.u16(shdrs.len() as u16);
-    hdr.u16(shstrtab_idx);
+    hdr.u16(shnum);
+    hdr.u16(shstrndx);
     buf.out[..class.ehdr_size() as usize].copy_from_slice(&hdr.out);
 
     Ok(buf.out)
@@ -860,7 +940,7 @@ pub(crate) fn elf_flags(f: &crate::section::SectionFlags) -> u64 {
 /// symbol table's `sh_info`.
 fn collect_symbols<'a>(
     asm: &'a Assembler,
-    sec_index: &[u16],
+    sec_index: &[u32],
     strtab: &mut StrTab<'a>,
     groups: &[Group],
 ) -> (Vec<OutSym>, u32) {
@@ -880,7 +960,7 @@ fn collect_symbols<'a>(
         name: strtab.add(name),
         info: (STB_LOCAL << 4) | STT_FILE,
         other: 0,
-        shndx: SHN_ABS,
+        shndx: SymbolSection::Absolute,
         value: 0,
         size: 0,
     };
@@ -945,16 +1025,19 @@ fn collect_symbols<'a>(
                 if idx == SHN_UNDEF {
                     continue;
                 }
-                (idx, asm.symbol_addr(id).unwrap_or(0) as u64)
+                (
+                    SymbolSection::Index(idx),
+                    asm.symbol_addr(id).unwrap_or(0) as u64,
+                )
             }
-            SymbolValue::Common { align, .. } => (SHN_COMMON, *align),
+            SymbolValue::Common { align, .. } => (SymbolSection::Common, *align),
             // An alias of a label belongs to its section. An alias of an
             // undefined symbol has no value ELF can represent. GNU as
             // writes its target as undefined and omits the alias itself.
             SymbolValue::Expr(e) => match asm.symbol_target_section(id) {
                 Some((section, off)) => match sec_index[section.0 as usize] {
                     SHN_UNDEF => continue,
-                    idx => (idx, off),
+                    idx => (SymbolSection::Index(idx), off),
                 },
                 None => {
                     let Some(n) = asm
@@ -963,10 +1046,10 @@ fn collect_symbols<'a>(
                     else {
                         continue;
                     };
-                    (SHN_ABS, n as u64)
+                    (SymbolSection::Absolute, n as u64)
                 }
             },
-            SymbolValue::Undefined => (SHN_UNDEF, 0),
+            SymbolValue::Undefined => (SymbolSection::Index(SHN_UNDEF), 0),
         };
 
         let bind = match sym.binding {
@@ -1056,7 +1139,7 @@ fn collect_symbols<'a>(
                     name: strtab.add(asm.interner.get(asm.symbols.get(group.signature).name)),
                     info: (STB_LOCAL << 4) | STT_NOTYPE,
                     other: 0,
-                    shndx: group.index,
+                    shndx: SymbolSection::Index(group.index),
                     value: 0,
                     size: 0,
                 });
@@ -1083,7 +1166,7 @@ fn collect_symbols<'a>(
             name: strtab.add(m.name),
             info: (STB_LOCAL << 4) | ty,
             other: 0,
-            shndx,
+            shndx: SymbolSection::Index(shndx),
             value: m.offset,
             size: 0,
         });
@@ -1097,4 +1180,104 @@ fn collect_symbols<'a>(
     let first_global = locals.len() as u32;
     locals.extend(globals);
     (locals, first_global)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extended_section_count_and_name_index_have_separate_thresholds() {
+        for (count, expected, extended) in [
+            (0xfeff, (0xfeff, 0xfefe), (0, 0)),
+            (0xff00, (0, 0xfeff), (0xff00, 0)),
+            (0xff01, (0, SHN_XINDEX), (0xff01, 0xff00)),
+            (0x10001, (0, SHN_XINDEX), (0x10001, 0x10000)),
+        ] {
+            let mut null = Shdr::default();
+            assert_eq!(section_numbers(count, count - 1, &mut null), expected);
+            assert_eq!((null.size, null.link), extended);
+        }
+    }
+
+    #[test]
+    fn elf32_relocations_cannot_truncate_a_large_symbol_index() {
+        assert_eq!(elf32_info(0x00ff_ffff, 0x1234).unwrap(), 0xffff_ff34);
+        assert!(elf32_info(0x0100_0000, 1).is_err());
+    }
+
+    #[test]
+    fn reserved_symbol_indices_do_not_alias_real_sections() {
+        use SymbolSection::*;
+        assert_eq!(Index(0xfeff).fields(), (0xfeff, 0));
+        assert_eq!(Absolute.fields(), (SHN_ABS, 0));
+        assert_eq!(Common.fields(), (SHN_COMMON, 0));
+        for i in [0xff00, 0xfff1, 0xfff2, 0xffff, 0x10000] {
+            assert_eq!(Index(i).fields(), (SHN_XINDEX, i));
+        }
+    }
+
+    #[cfg(feature = "x86")]
+    #[test]
+    fn extended_groups_relocations_and_symbols_retain_their_full_indices() {
+        use crate::assembler::Options;
+        use crate::directives::elf::SectionKey;
+        use crate::section::SectionFlags;
+
+        let mut asm = Assembler::new(crate::arch::lookup("x86-64").unwrap(), Options::new());
+        // Keep section creation cheap and avoid parsing 65,535 directives.
+        let name = asm.interner.intern(".empty");
+        for i in 0..65535 {
+            let id = asm.get_or_create_keyed_section(
+                name,
+                SectionKind::Progbits,
+                SectionFlags::default(),
+                1,
+                SectionKey {
+                    unique: Some(i),
+                    ..Default::default()
+                },
+            );
+            asm.section_mut(id).explicit = true;
+        }
+        asm.assemble_str(
+            "large.s",
+            ".section .text.high,\"axG\",@progbits,group,comdat\n\
+             .globl high\nhigh: .long external\n",
+        );
+        assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+        let bytes = build(&asm).unwrap();
+        let half = |i: usize| u16::from_le_bytes(bytes[i..i + 2].try_into().unwrap());
+        let word = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+        let header = |i: usize| word(40) + 64 * i;
+        assert_eq!((half(60), half(62)), (0, SHN_XINDEX));
+        let count = word(header(0) + 32);
+        assert_eq!(header(count), bytes.len());
+        assert_eq!(word(header(0) + 40), count - 1);
+        let group = 65536;
+        let rela = group + 2;
+        let symtab = rela + 1;
+        let indices = symtab + 1;
+        assert_eq!(word(header(group) + 4), SHT_GROUP as usize);
+        let members = word(header(group) + 24);
+        assert_eq!((word(members + 4), word(members + 8)), (group + 1, rela));
+        assert_eq!(word(header(rela) + 40), symtab);
+        assert_eq!(word(header(rela) + 44), group + 1);
+        assert_eq!(word(header(indices) + 4), SHT_SYMTAB_SHNDX as usize);
+        assert_eq!(word(header(indices) + 40), symtab);
+        let start = word(header(indices) + 24);
+        let n = word(header(symtab) + 32) / 24;
+        assert_eq!(word(header(indices) + 32), 4 * n);
+        let mut extended = Vec::new();
+        for i in 0..n {
+            let section = half(word(header(symtab) + 24) + 24 * i + 6);
+            let index = word(start + 4 * i);
+            if section == SHN_XINDEX {
+                extended.push(index);
+            } else {
+                assert_eq!(index, 0);
+            }
+        }
+        assert_eq!(extended, [group, group + 1]);
+    }
 }

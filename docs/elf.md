@@ -143,6 +143,12 @@ making GNU ld subtract the field offset twice.
 
 ## Sections and groups
 
+ELF32 and ELF64 use extended numbering automatically once the object
+reaches 65,280 section headers. `readelf -h` then shows a zero count
+followed by the actual count in parentheses. Symbols in high-numbered
+sections use a companion `.symtab_shndx` table. Existing absolute and
+common symbols keep their special indices.
+
 Explicit declarations survive even if a section is empty. For example,
 `.section .note.GNU-stack,"",@progbits` tells a GNU linker that the file
 does not require an executable stack. `--noexecstack` adds this marker
