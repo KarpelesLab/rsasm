@@ -100,6 +100,11 @@ pub enum Op {
     Imm(u8),
     /// One immediate byte, sign-extended to the operation width.
     Imm8s,
+    /// A byte count or selector. GAS requires an unsigned constant when
+    /// narrower than the operation. NASM warns on unsigned overflow.
+    Imm8u,
+    /// Like Imm8u, but NASM also accepts negative byte spellings.
+    Imm8uGas,
     /// A strictly unsigned immediate such as an MSR number (1 to 4 bytes).
     UImm(u8),
     /// Branch displacement of this many bytes.
@@ -181,7 +186,7 @@ impl Op {
             | Op::UImm(w)
             | Op::IndirectRm(w)
             | Op::NdsR(w) => w,
-            Op::Imm8s => 1,
+            Op::Imm8s | Op::Imm8u | Op::Imm8uGas => 1,
             Op::Rel(w) => w,
             Op::One | Op::Three | Op::UnsizedMem => 0,
             Op::Fixed(_) => 0,

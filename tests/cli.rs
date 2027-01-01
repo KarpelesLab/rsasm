@@ -675,6 +675,25 @@ fn x86_narrow_immediates_follow_the_source_dialect() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn nasm_warns_when_an_unsigned_byte_control_wraps() {
+    let src = "shl al,-1\nshl eax,256\nint -1\nenter -1,-1\nxabort -1\nint 3\n";
+    let nasm = x86_binary(&["-d", "nasm"], src);
+    assert!(nasm.status.success(), "{nasm:?}");
+    assert_eq!(
+        nasm.stdout,
+        [
+            0xc0, 0xe0, 0xff, 0xc1, 0xe0, 0, 0xcd, 0xff, 0xc8, 0xff, 0xff, 0xff, 0xc6, 0xf8, 0xff,
+            0xcd, 3
+        ]
+    );
+    let log = String::from_utf8_lossy(&nasm.stderr);
+    assert_eq!(log.matches("warning:").count(), 4, "{log}");
+    let fatal = x86_binary(&["-d", "nasm", "--fatal-warnings"], src);
+    assert!(!fatal.status.success() && fatal.stdout.is_empty());
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn warn_truncate_is_limited_to_unmodified_gnu_data_constants() {
     for source in [
         "ret $65536",

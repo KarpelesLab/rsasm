@@ -95,9 +95,9 @@ struct Roles<'o> {
     nds: Option<Reg>,
     /// A register named by the top nibble of a trailing immediate byte.
     is4: Option<Reg>,
-    /// (expression, encoded width in bytes)
-    imm: Option<(ExprRef, u8)>,
-    imm2: Option<(ExprRef, u8)>,
+    /// Each immediate has its own encoding and range, even in `enter`.
+    imm: Option<(ExprRef, Op)>,
+    imm2: Option<(ExprRef, Op)>,
     rel: Option<(ExprRef, u8)>,
     /// The absolute address of a `moffs` form.
     moffs: Option<&'o Operand>,
@@ -256,17 +256,12 @@ fn assign_roles<'o>(def: &Def, ops: &'o [Operand]) -> Roles<'o> {
             // An encoding with no reg field puts its register in r/m instead.
             Op::R(_) if roles.rm.is_none() => roles.rm = Some(o),
             // `enter` has two immediates, written in the order they are encoded.
-            Op::Imm(w) | Op::UImm(w) => {
+            Op::Imm(_) | Op::UImm(_) | Op::Imm8s | Op::Imm8u | Op::Imm8uGas => {
                 if let OperandKind::Imm(e) = &o.kind {
                     match roles.imm {
-                        None => roles.imm = Some((*e, w)),
-                        Some(_) => roles.imm2 = Some((*e, w)),
+                        None => roles.imm = Some((*e, *pat)),
+                        Some(_) => roles.imm2 = Some((*e, *pat)),
                     }
-                }
-            }
-            Op::Imm8s => {
-                if let OperandKind::Imm(e) = &o.kind {
-                    roles.imm = Some((*e, 1));
                 }
             }
             Op::Rel(w) => {
@@ -1178,7 +1173,9 @@ pub fn encode(
     // An `is4` register and a small immediate share one byte (XOP's
     // `vpermil2ps`): the register in the top nibble, the value in the bottom.
     let mut imm = roles.imm;
-    if let (Some(r), Some((e, 1))) = (roles.is4, roles.imm) {
+    if let (Some(r), Some((e, op))) = (roles.is4, roles.imm)
+        && op.width() == 1
+    {
         let Some(v) = cx.constant(e).filter(|v| (0..=15).contains(v)) else {
             cx.error(
                 cx.exprs.span(e),
@@ -1189,7 +1186,8 @@ pub fn encode(
         bytes.push(((r.num & 0xf) << 4) | v as u8);
         imm = None;
     }
-    for (e, width) in imm.into_iter().chain(roles.imm2) {
+    for (e, op) in imm.into_iter().chain(roles.imm2) {
+        let width = op.width();
         let offset = bytes.len() as u32;
         // A size is something the file states about a symbol, so an
         // immediate that works out to a number is not one to read a size
@@ -1201,7 +1199,7 @@ pub fn encode(
             .filter(|_| modifier(cx, e).as_deref() != Some("size"));
         match folded {
             Some(v) => {
-                warn_immediate(cx, abi, def, e, width, v);
+                check_immediate(cx, abi, def, e, op, v)?;
                 bytes.extend_from_slice(&v.to_le_bytes()[..width as usize]);
             }
             None => {
@@ -1220,7 +1218,7 @@ pub fn encode(
                 };
                 let mut kind = FixupKind::data(width).with_reloc(r);
                 kind.signed = sign_extended;
-                if def.ops.contains(&Op::UImm(width)) {
+                if matches!(op, Op::UImm(_)) {
                     kind = kind.with_limits(0, (1_i64 << (8 * width)) - 1);
                 }
                 if sign_extended {
@@ -1391,26 +1389,48 @@ pub fn encode(
     Some(Variant { bytes, fixups })
 }
 
-/// The matcher permits full-width immediates to wrap. Diagnose the loss
-/// only for the selected encoding, after folding constants. Forward
-/// references still go through the ordinary fixup range checks.
-fn warn_immediate(
+/// Diagnose constants only for the selected encoding. Forward references
+/// still go through the ordinary fixup range checks.
+fn check_immediate(
     cx: &mut AsmCtx<'_>,
     abi: reloc::Abi,
     def: &Def,
     expr: ExprRef,
-    width: u8,
+    op: Op,
     value: i64,
-) {
+) -> Option<()> {
     use crate::lexer::Dialect;
+    let width = op.width();
+    if matches!(op, Op::Imm8u | Op::Imm8uGas) {
+        if cx.dialect == Dialect::Nasm {
+            let min = if op == Op::Imm8u { 0 } else { -255 };
+            if !(min..=255).contains(&value) {
+                cx.diags.warning(
+                    cx.exprs.span(expr),
+                    format!(
+                        "immediate {value} truncated to {:#x} in 8 bits",
+                        value as u8
+                    ),
+                );
+            }
+            return Some(());
+        }
+        if def.opsize != 8 && u8::try_from(value).is_err() {
+            cx.error(
+                cx.exprs.span(expr),
+                "immediate must be in the range 0 to 255",
+            );
+            return None;
+        }
+    }
     if width == 8 || i8::try_from(value).is_ok() {
-        return;
+        return Some(());
     }
     if width * 8 != def.opsize {
         // NASM's explicit byte qualifier can request an imm8s whose
         // sign extension changes the intended value. Automatic shortening
         // of e.g. 0xffff in a word operation preserves all operand bits.
-        if cx.dialect == Dialect::Nasm && def.ops.contains(&Op::Imm8s) {
+        if cx.dialect == Dialect::Nasm && op == Op::Imm8s {
             let signed = value as i8;
             let extended = (i64::from(signed) as u64) & (u64::MAX >> (64 - def.opsize));
             if value as u64 != extended {
@@ -1420,7 +1440,7 @@ fn warn_immediate(
                 );
             }
         }
-        return;
+        return Some(());
     }
     // GNU as recognizes both word and dword spellings of negative
     // constants before checking their magnitude. An i386 object's
@@ -1447,6 +1467,7 @@ fn warn_immediate(
             ),
         );
     }
+    Some(())
 }
 
 /// True for the `@` modifiers that name a thread-local access model.
@@ -1516,7 +1537,7 @@ fn check_tls(
         Some(e) => Some((e, TlsPlace::Disp)),
         None => roles
             .imm
-            .map(|(e, w)| (e, TlsPlace::Imm(w)))
+            .map(|(e, op)| (e, TlsPlace::Imm(op.width())))
             .or(roles.rel.map(|(e, _)| (e, TlsPlace::Branch))),
     };
     let Some((expr, place)) = found else {

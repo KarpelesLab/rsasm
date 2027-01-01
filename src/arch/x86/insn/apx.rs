@@ -232,7 +232,7 @@ fn install_shifts(t: &mut Tbl) {
         // The count the shift is written with, and the opcode it picks. The
         // form with no count at all is not promoted: GNU as refuses
         // `{evex} rol %rax` although `{evex} rol $1, %rax` is the same byte.
-        let counts: [(Op, u8); 3] = [(Op::One, 0xd0), (Op::Fixed("cl"), 0xd2), (Op::Imm(1), 0xc0)];
+        let counts: [(Op, u8); 3] = [(Op::One, 0xd0), (Op::Fixed("cl"), 0xd2), (Op::Imm8u, 0xc0)];
         let rows = |ndd: bool| {
             let nd = if ndd { APX_ND } else { 0 };
             let mut defs = Vec::new();
@@ -348,7 +348,7 @@ fn install_double_shifts(t: &mut Tbl) {
         let mut defs = Vec::new();
         for ndd in [false, true] {
             let nd = if ndd { APX_ND } else { 0 };
-            for (count, op) in [(Op::Imm(1), imm_op), (Op::Fixed("cl"), cl_op)] {
+            for (count, op) in [(Op::Imm8u, imm_op), (Op::Fixed("cl"), cl_op)] {
                 for w in WIDTHS {
                     let mut ops = vec![Op::Rm(w), Op::R(w), count];
                     if ndd {

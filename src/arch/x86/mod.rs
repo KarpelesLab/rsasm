@@ -2410,7 +2410,7 @@ fn prefer_imm_size<'d>(matches: Vec<&'d Def>, ops: &[Operand]) -> Vec<&'d Def> {
     let imm_width = |d: &Def| {
         d.ops
             .iter()
-            .find(|o| matches!(o, Op::Imm(_) | Op::Imm8s))
+            .find(|o| matches!(o, Op::Imm(_) | Op::Imm8s | Op::Imm8u | Op::Imm8uGas))
             .map(|o| o.width())
     };
     let want = u16::from(hint) * 8;
@@ -2455,7 +2455,8 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
         Op::M(w) => {
             matches!(o.kind, OperandKind::Mem(_)) && (w == 0 || o.size_hint.is_none_or(|h| h == w))
         }
-        Op::Imm(w) | Op::UImm(w) => {
+        Op::Imm(_) | Op::UImm(_) | Op::Imm8u | Op::Imm8uGas => {
+            let w = pat.width();
             let OperandKind::Imm(e) = &o.kind else {
                 return false;
             };
@@ -2464,6 +2465,12 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
                 && o.size_hint.is_some_and(|h| h != w && h != def.opsize / 8)
             {
                 return false;
+            }
+            // Check a count after selecting the operation size. Dropping
+            // the word and dword rows here would turn an unsuffixed
+            // `shl $-1, (%eax)` into a byte shift.
+            if matches!(pat, Op::Imm8u | Op::Imm8uGas) {
+                return true;
             }
             match cx.constant(*e) {
                 Some(v) if matches!(pat, Op::UImm(_)) => (0..1_i64 << (8 * w)).contains(&v),
@@ -2476,8 +2483,8 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
                         // An immediate as wide as the operation is truncated
                         // to it: GNU as warns and llvm-mc agrees on the
                         // bytes, so `movb $0x100, %al` stores zero. A narrower
-                        // field, like a shift count or the frame size of a
-                        // 32-bit `enter`, has to hold the value.
+                        // field, like the frame size of a 32-bit `enter`,
+                        // has to hold the value.
                         true
                     } else {
                         fits_unsigned_or_signed(v, w)

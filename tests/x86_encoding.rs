@@ -348,6 +348,35 @@ fn immediate_width_selection() {
 }
 
 #[test]
+fn unsigned_byte_controls_use_the_selected_operation_size() {
+    enc("int $3\nint $255", "cc cd ff");
+    enc("shll $255,%eax\nbtl $255,%eax", "c1 e0 ff 0f ba e0 ff");
+    enc("shlb $-1,%al\ninb $-1,%al", "c0 e0 ff e4 ff");
+    enc("enter $-1,$255", "c8 ff ff ff");
+    // GNU as applies the unsigned check to constants known when parsing.
+    enc("int $n\n.set n,-1", "cd ff");
+    for bad in [
+        "int $-1",
+        "int $256",
+        "enter $0,$-1",
+        "shll $-1,%eax",
+        "shl $-1,(%rax)",
+        "shl $256,(%rax)",
+        "{evex} shll $-1,%eax",
+        "shldl $-1,%eax,%edx",
+        "btq $-1,%rax",
+        "inw $-1,%ax",
+        "outl %eax,$-1",
+        "xabort $-1",
+        "hreset $-1",
+        ".intel_syntax noprefix\nshr edx,-1",
+    ] {
+        assert!(errors(bad).contains("0 to 255"), "{bad}");
+    }
+    assert!(errors_for("i386", "aam $-1").contains("0 to 255"));
+}
+
+#[test]
 fn explicit_no_index_sib_and_instruction_pointer_widths() {
     enc(".allow_index_reg\nmov (%rax,%riz,2),%eax", "8b 04 60");
     enc(".allow_index_reg\nmov (%r8,%riz,8),%eax", "41 8b 04 e0");

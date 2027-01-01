@@ -106,7 +106,7 @@ fn shift_group(table: &mut Tbl, mnems: &[&'static str], ext: u8) {
         ModRm::Ext(ext),
         8,
     ));
-    defs.push(d(vec![Op::Rm(1), Op::Imm(1)], &[0xc0], ModRm::Ext(ext), 8));
+    defs.push(d(vec![Op::Rm(1), Op::Imm8u], &[0xc0], ModRm::Ext(ext), 8));
     for w in WIDTHS {
         let bits = opsize_bits(w);
         defs.push(d(vec![Op::Rm(w), Op::One], &[0xd1], ModRm::Ext(ext), bits));
@@ -117,7 +117,7 @@ fn shift_group(table: &mut Tbl, mnems: &[&'static str], ext: u8) {
             bits,
         ));
         defs.push(d(
-            vec![Op::Rm(w), Op::Imm(1)],
+            vec![Op::Rm(w), Op::Imm8u],
             &[0xc1],
             ModRm::Ext(ext),
             bits,
@@ -580,7 +580,7 @@ fn install_arith(t: &mut Tbl) {
             vec![
                 // The base is an immediate byte, ten unless written.
                 d(vec![], &[op, 0x0a], ModRm::None, 0).flags(NO64),
-                d(vec![Op::Imm(1)], &[op], ModRm::None, 0).flags(NO64),
+                d(vec![Op::Imm8u], &[op], ModRm::None, 0).flags(NO64),
             ],
         );
     }
@@ -645,7 +645,7 @@ fn install_arith(t: &mut Tbl) {
     // Double-precision shifts: an immediate count, or `cl`.
     for (mnem, op) in [("shld", 0xa4u8), ("shrd", 0xac)] {
         let mut defs = all_widths(
-            |w| vec![Op::Rm(w), Op::R(w), Op::Imm(1)],
+            |w| vec![Op::Rm(w), Op::R(w), Op::Imm8u],
             &[0x0f, op],
             ModRm::Reg,
         );
@@ -673,7 +673,7 @@ fn install_bits(t: &mut Tbl) {
     ] {
         let mut defs = all_widths(|w| vec![Op::Rm(w), Op::R(w)], &[0x0f, op], ModRm::Reg);
         defs.extend(all_widths(
-            |w| vec![Op::Rm(w), Op::Imm(1)],
+            |w| vec![Op::Rm(w), Op::Imm8u],
             &[0x0f, 0xba],
             ModRm::Ext(ext),
         ));
@@ -786,7 +786,7 @@ fn install_stack(t: &mut Tbl) {
 
     t.insert(
         "enter",
-        stack_sizes(|_| vec![Op::Imm(2), Op::Imm(1)], &[0xc8], ModRm::None, 0),
+        stack_sizes(|_| vec![Op::Imm(2), Op::Imm8u], &[0xc8], ModRm::None, 0),
     );
     t.insert("leave", stack_sizes(|_| vec![], &[0xc9], ModRm::None, 0));
 }
@@ -897,7 +897,7 @@ fn install_branches(t: &mut Tbl) {
         "int",
         vec![
             d(vec![Op::Three], &[0xcc], ModRm::None, 0),
-            d(vec![Op::Imm(1)], &[0xcd], ModRm::None, 0),
+            d(vec![Op::Imm8u], &[0xcd], ModRm::None, 0),
         ],
     );
     t.insert("into", vec![d(vec![], &[0xce], ModRm::None, 0).flags(NO64)]);
@@ -985,7 +985,7 @@ fn install_strings(t: &mut Tbl) {
         let bits = opsize_bits(w);
         let wide = u8::from(w > 1);
         in_.push(d(
-            vec![Op::Fixed(acc), Op::Imm(1)],
+            vec![Op::Fixed(acc), Op::Imm8u],
             &[0xe4 + wide],
             ModRm::None,
             bits,
@@ -997,7 +997,7 @@ fn install_strings(t: &mut Tbl) {
             bits,
         ));
         out.push(d(
-            vec![Op::Imm(1), Op::Fixed(acc)],
+            vec![Op::Imm8u, Op::Fixed(acc)],
             &[0xe6 + wide],
             ModRm::None,
             bits,
@@ -1012,9 +1012,9 @@ fn install_strings(t: &mut Tbl) {
     // AT&T may leave the accumulator implied.
     for (w, bits) in [(0u8, 8u8), (1, 16), (1, 32)] {
         let implied = |ops: Vec<Op>, op: u8| d(ops, &[op + w], ModRm::None, bits).flags(ATT_ONLY);
-        in_.push(implied(vec![Op::Imm(1)], 0xe4));
+        in_.push(implied(vec![Op::Imm8u], 0xe4));
         in_.push(implied(vec![Op::Dx], 0xec));
-        out.push(implied(vec![Op::Imm(1)], 0xe6));
+        out.push(implied(vec![Op::Imm8u], 0xe6));
         out.push(implied(vec![Op::Dx], 0xee));
     }
     t.insert("in", in_);

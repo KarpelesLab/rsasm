@@ -116,7 +116,7 @@ fn install_fixed(t: &mut Tbl) {
     add(
         t,
         "xabort",
-        vec![d(vec![Op::Imm(1)], &[0xc6, 0xf8], ModRm::None, 0)],
+        vec![d(vec![Op::Imm8uGas], &[0xc6, 0xf8], ModRm::None, 0)],
     );
     add(
         t,
@@ -128,7 +128,7 @@ fn install_fixed(t: &mut Tbl) {
         t,
         "hreset",
         vec![pre(
-            vec![Op::Imm(1)],
+            vec![Op::Imm8uGas],
             0xf3,
             &[0x0f, 0x3a, 0xf0, 0xc0],
             ModRm::None,
