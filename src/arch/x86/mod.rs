@@ -1221,30 +1221,33 @@ fn assemble_inner(
     };
     // Hyphenated aliases, NASM far branches and unaligned moves can
     // change the lookup spelling after the first token.
+    let alternate;
     let dispatch = if lookup == entry.text {
-        entry.info
+        entry.info.as_ref()
     } else {
-        Dispatch::new(lookup, syntax)
+        alternate = Dispatch::new(lookup, syntax);
+        alternate.as_ref()
     };
     let gnu_intel = syntax == Syntax::Intel && cx.dialect == crate::lexer::Dialect::Gas;
     let mut intel_suffix = gnu_intel && dispatch.is_none();
-    let dispatch = if intel_suffix {
+    let suffix = if intel_suffix {
         intel_suffix_form(lookup).map(|resolved| Dispatch::for_rows(lookup, resolved))
     } else {
-        dispatch
+        None
     };
-    let Some(Dispatch {
-        mut resolved,
-        relative,
-        preserve_base,
-    }) = dispatch
-    else {
+    let Some(dispatch) = dispatch.or(suffix.as_ref()) else {
         cx.error(
             req.mnemonic_span,
             format!("unknown instruction `{mnemonic}`"),
         );
         return None;
     };
+    let Dispatch {
+        mut resolved,
+        relative,
+        preserve_base,
+        ..
+    } = *dispatch;
     // A `q` suffix names a size only long mode has. (`movq` in 32-bit code
     // is still the MMX and SSE move.)
     if bits != 64 && resolved.opsize == Some(64) && resolved.fallback.is_empty() {
@@ -1425,7 +1428,7 @@ fn assemble_inner(
     // AT&T writes a direct far pointer as two immediates, segment first.
     if syntax == Syntax::Att
         && ops.len() == 2
-        && resolved.defs.iter().any(|d| d.ops == [Op::Far])
+        && dispatch.far
         && let (OperandKind::Imm(off), OperandKind::Imm(seg)) = (&ops[0].kind, &ops[1].kind)
     {
         let span = ops[1].span.to(ops[0].span);
@@ -1523,7 +1526,12 @@ fn assemble_inner(
             }
         }
     }
-    let mut matches = select(cx, bits, resolved.defs, &resolved, &ops, prefixes);
+    // A source-dependent mnemonic rewrite may have replaced the rows.
+    let index = dispatch
+        .rows
+        .as_ref()
+        .filter(|_| std::ptr::eq(resolved.defs, dispatch.resolved.defs));
+    let mut matches = select(cx, bits, index, &resolved, &ops, prefixes);
     // MOVD and MOVQ are ordinary MMX/SSE names first. Only fall back to a
     // suffixed integer MOV when no vector row fits the actual operands.
     if matches.is_empty()
@@ -1532,7 +1540,7 @@ fn assemble_inner(
         && let Some(integer) = intel_suffix_form(mnemonic)
     {
         resolved = integer;
-        matches = select(cx, bits, resolved.defs, &resolved, &ops, prefixes);
+        matches = select(cx, bits, None, &resolved, &ops, prefixes);
         intel_suffix = true;
     }
     if prefixes.no_imm8s {
@@ -1640,8 +1648,7 @@ fn assemble_inner(
     // mode, which the rest do not; the rows long mode widened say which.
     // An explicit AT&T suffix bypasses both the Intel ambiguity
     // check and default-size selection. Avoid rescanning all rows.
-    let stack = (resolved.opsize.is_none() || syntax == Syntax::Intel)
-        && resolved.defs.iter().any(|d| d.flags & DEF64 != 0);
+    let stack = (resolved.opsize.is_none() || syntax == Syntax::Intel) && dispatch.stack;
     // `.code16gcc` widens what GCC's 32-bit code expects of the stack: the
     // pushes and pops, calls and returns, and the frame instructions. Jumps
     // and `iret` stay 16-bit.
@@ -2144,11 +2151,13 @@ fn truncate_diags(cx: &mut AsmCtx<'_>, len: usize) {
     }
 }
 
-#[derive(Clone, Copy)]
 struct Dispatch {
     resolved: Resolved,
     relative: bool,
     preserve_base: bool,
+    stack: bool,
+    far: bool,
+    rows: Option<RowIndex>,
 }
 
 impl Dispatch {
@@ -2169,7 +2178,90 @@ impl Dispatch {
             resolved,
             relative,
             preserve_base,
+            stack: resolved.defs.iter().any(|d| d.flags & DEF64 != 0),
+            far: resolved.defs.iter().any(|d| d.ops == [Op::Far]),
+            rows: RowIndex::new(resolved.defs),
         }
+    }
+}
+
+/// The most common ALU and move mnemonics have dozens of rows. Index
+/// their two-operand forms by GPR width, memory and immediate. This only
+/// eliminates impossible rows. Mode, syntax, constants and all remaining
+/// constraints are still checked on every use.
+struct RowIndex {
+    slots: [[u64; 6]; 2],
+}
+
+impl RowIndex {
+    const MEMORY: usize = 4;
+    const IMMEDIATE: usize = 5;
+
+    fn gpr_slot(width: u8) -> Option<usize> {
+        match width {
+            1 => Some(0),
+            2 => Some(1),
+            4 => Some(2),
+            8 => Some(3),
+            _ => None,
+        }
+    }
+
+    fn new(defs: &[Def]) -> Option<Self> {
+        // Short tables are cheap to scan. Use one bit per row otherwise.
+        if !(12..=64).contains(&defs.len()) {
+            return None;
+        }
+        let mut rows = Self { slots: [[0; 6]; 2] };
+        for (i, def) in defs.iter().enumerate() {
+            if def.ops.len() != 2 {
+                continue;
+            }
+            let bit = 1 << i;
+            for (masks, op) in rows.slots.iter_mut().zip(&def.ops) {
+                let slot = match *op {
+                    Op::R(w) | Op::NdsR(w) | Op::GprRm(w) => Self::gpr_slot(w)?,
+                    Op::Rm(w) => {
+                        masks[Self::MEMORY] |= bit;
+                        Self::gpr_slot(w)?
+                    }
+                    Op::M(_) | Op::Moffs(_) | Op::Vm(..) => Self::MEMORY,
+                    Op::Fixed(name) => {
+                        let r = reg::lookup(name)?;
+                        if !r.is_gpr() {
+                            continue;
+                        }
+                        Self::gpr_slot(r.size)?
+                    }
+                    Op::Cr | Op::Dr | Op::Tr | Op::Seg | Op::V(_) | Op::Nds(_) => continue,
+                    Op::One | Op::Three => Self::IMMEDIATE,
+                    op if op.is_immediate() => Self::IMMEDIATE,
+                    // Keep unfamiliar patterns for the full matcher.
+                    _ => {
+                        for mask in masks {
+                            *mask |= bit;
+                        }
+                        continue;
+                    }
+                };
+                masks[slot] |= bit;
+            }
+        }
+        Some(rows)
+    }
+
+    fn slot(op: &Operand) -> Option<usize> {
+        match op.kind {
+            OperandKind::Reg(r) if r.is_gpr() => Self::gpr_slot(r.size),
+            OperandKind::Imm(_) => Some(Self::IMMEDIATE),
+            OperandKind::Mem(_) => Some(Self::MEMORY),
+            _ => None,
+        }
+    }
+
+    fn candidates(&self, ops: &[Operand]) -> Option<u64> {
+        let [first, second] = ops else { return None };
+        Some(self.slots[0][Self::slot(first)?] & self.slots[1][Self::slot(second)?])
     }
 }
 
@@ -2357,22 +2449,23 @@ fn available(cx: &AsmCtx<'_>, bits: u8, def: &Def) -> bool {
 }
 
 /// Every definition that accepts `ops`, in table (preference) order.
-fn select<'d>(
+fn select(
     cx: &mut AsmCtx<'_>,
     bits: u8,
-    defs: &'d [Def],
+    index: Option<&RowIndex>,
     resolved: &Resolved,
     ops: &[Operand],
     prefixes: Prefixes,
-) -> Vec<&'d Def> {
+) -> Vec<&'static Def> {
+    let defs = resolved.defs;
     let mut out = Vec::new();
     let excluded = excluded_flags(cx, bits);
-    for def in defs {
+    let mut consider = |def: &'static Def| {
         if resolved.opsize.is_some_and(|want| want != def.opsize)
             || def.ops.len() != ops.len()
             || def.flags & excluded != 0
         {
-            continue;
+            return;
         }
         if let Some(want) = resolved.rm_width {
             let rm = def.ops.iter().find_map(|o| match o {
@@ -2380,13 +2473,13 @@ fn select<'d>(
                 _ => None,
             });
             if rm != Some(want) {
-                continue;
+                return;
             }
         }
         // XRELEASE on MOV requires a ModRM store, even for an accumulator
         // and an absolute address in 16- or 32-bit mode.
         if prefixes.hle && def.flags & insn::AUTO_MOFFS != 0 {
-            continue;
+            return;
         }
         // In long mode a short absolute address normally uses ModRM.
         // GNU as suppresses this shortening for `{disp32}` as well.
@@ -2403,10 +2496,10 @@ fn select<'d>(
                         .is_none_or(|v| i32::try_from(v).is_ok())
             })
         {
-            continue;
+            return;
         }
         if def.flags & NOTACC != 0 && all_accumulator(ops) {
-            continue;
+            return;
         }
         if def
             .ops
@@ -2416,6 +2509,16 @@ fn select<'d>(
         {
             out.push(def);
         }
+    };
+    if let Some(mut candidates) = index.and_then(|index| index.candidates(ops)) {
+        // Visit set bits in declaration order to preserve encoding priority.
+        while candidates != 0 {
+            let i = candidates.trailing_zeros();
+            candidates &= candidates - 1;
+            consider(&defs[i as usize]);
+        }
+    } else {
+        defs.iter().for_each(consider);
     }
     // A relative `call` has no operand size of its own to match, but takes
     // the suffix of the mode's: `callq` in 64-bit code. Any other suffix on

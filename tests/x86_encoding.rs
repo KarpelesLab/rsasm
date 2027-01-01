@@ -40,6 +40,26 @@ fn register_to_register_moves_across_widths() {
 }
 
 #[test]
+fn reused_mnemonics_match_each_operand_and_mode() {
+    // Exercise the cached MOV and ADD rows across widths, both ModRM
+    // directions, implicit accumulators, and the MMX/SSE fallback.
+    enc(
+        "mov %al,%ah; mov %eax,%ecx; mov %rax,8(%rsp); mov (%rsp),%r9; mov $4,%r10\n\
+         add $1,%eax; add $256,%eax; add %rax,(%r8); add (%r8),%cl\n\
+         movq %xmm0,%xmm1; movq %rax,%rbx; mov %ds,%eax; mov %cr0,%rax\n\
+         .code32; mov 0x11223344,%eax; mov %eax,0x11223344\n\
+         .code16; mov (%bx),%ax\n\
+         .code64; .intel_syntax noprefix\n\
+         mov eax, dword ptr [r8]; movd eax,ecx; movd eax,xmm1; movq rax,r8; movq xmm1,xmm2",
+        "88 c4 89 c1 48 89 44 24 08 4c 8b 0c 24 49 c7 c2 04 00 00 00 \
+         83 c0 01 05 00 01 00 00 49 01 00 41 02 08 \
+         f3 0f 7e c8 48 89 c3 8c d8 0f 20 c0 \
+         a1 44 33 22 11 a3 44 33 22 11 8b 07 \
+         41 8b 00 89 c8 66 0f 7e c8 4c 89 c0 f3 0f 7e ca",
+    );
+}
+
+#[test]
 fn rex_extension_bits() {
     enc("movq %rax, %r15", "49 89 c7");
     enc("movq %r8, %r9", "4d 89 c1");

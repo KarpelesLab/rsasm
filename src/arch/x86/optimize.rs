@@ -61,7 +61,7 @@ fn alternative_direction(
 ) -> Option<Variant> {
     let resolved = resolve_mnemonic(name, cx.state.syntax)?;
     let prefixes = Prefixes::default();
-    let matches = select(cx, target.bits, resolved.defs, &resolved, ops, prefixes);
+    let matches = select(cx, target.bits, None, &resolved, ops, prefixes);
     if matches.is_empty() {
         return None;
     }
