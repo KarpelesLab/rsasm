@@ -28,7 +28,7 @@
 //! with `sethi`.
 
 use super::insn::{Form, StateOp};
-use super::operand::{Addr, Imm, ImmPart, Offset, Operand, OperandKind, TlsOp};
+use super::operand::{Addr, Imm, ImmPart, Offset, Operand, OperandKind, Split, TlsOp};
 use super::reg::{self, FpWidth, Reg, RegClass};
 use super::reloc;
 use crate::arch::AsmCtx;
@@ -225,7 +225,61 @@ pub fn imm22_fixup() -> FixupKind {
 }
 
 pub fn lo10_fixup() -> FixupKind {
-    FixupKind::data(4).with_reloc(reloc::LO10).scatter(lo10)
+    FixupKind::data(4)
+        .with_field(64, 1)
+        .with_reloc(reloc::LO10)
+        .scatter(lo10)
+}
+
+/// SPARC ELF64 relocation table. HH/HM/LM/LO partition all 64 bits.
+/// H44/M44/L44 partition 44. HIX inverts the address before extracting
+/// the high bits and LOX supplies a negative XOR operand.
+fn split_field(cx: &mut AsmCtx<'_>, imm: &Imm, part: Split, high: bool) -> Option<FixupKind> {
+    if cx.state.bits < 64 {
+        cx.error(
+            imm.span,
+            format!("{} requires SPARC V9", imm.part.spelling()),
+        );
+        return None;
+    }
+    let is_high = matches!(part, Split::Hh | Split::Lm | Split::Hix | Split::H44);
+    if high != is_high {
+        let field = if is_high {
+            "a `sethi` field"
+        } else {
+            "a 13-bit immediate field"
+        };
+        cx.error(
+            imm.span,
+            format!("{} requires {field}", imm.part.spelling()),
+        );
+        return None;
+    }
+    let kind = FixupKind::data(4).with_field(64, 1);
+    Some(match part {
+        Split::Hh => kind
+            .with_reloc(reloc::HH22)
+            .scatter(|w, v| imm22(w, v >> 42)),
+        Split::Hm => kind
+            .with_reloc(reloc::HM10)
+            .scatter(|w, v| lo10(w, v >> 32)),
+        Split::Lm => kind.with_reloc(reloc::LM22).scatter(hi22),
+        Split::Hix => kind
+            .with_reloc(reloc::HIX22)
+            .with_limits(-(1 << 32), -1)
+            .scatter(|w, v| hi22(w, !v)),
+        Split::Lox => kind
+            .with_reloc(reloc::LOX10)
+            .scatter(|w, v| simm13(w, v | 0x1c00)),
+        Split::H44 => kind
+            .with_reloc(reloc::H44)
+            .with_limits(0, (1 << 44) - 1)
+            .scatter(|w, v| imm22(w, v >> 22)),
+        Split::M44 => kind.with_reloc(reloc::M44).scatter(|w, v| lo10(w, v >> 12)),
+        Split::L44 => kind
+            .with_reloc(reloc::L44)
+            .scatter(|w, v| simm13(w, v & 0xfff)),
+    })
 }
 
 pub fn simm13_fixup() -> FixupKind {
@@ -318,6 +372,14 @@ fn immediate(cx: &mut AsmCtx<'_>, imm: &Imm) -> Option<(u32, Option<Pending>)> {
             Some(Pending {
                 expr: imm.expr,
                 kind: lo10_fixup(),
+                span: imm.span,
+            }),
+        )),
+        ImmPart::Split(part) => Some((
+            I_BIT,
+            Some(Pending {
+                expr: imm.expr,
+                kind: split_field(cx, imm, part, false)?,
                 span: imm.span,
             }),
         )),
@@ -540,6 +602,7 @@ pub fn shift_count(cx: &mut AsmCtx<'_>, imm: &Imm, x: bool) -> Option<u32> {
 pub fn sethi_field(cx: &mut AsmCtx<'_>, imm: &Imm) -> Option<Pending> {
     let kind = match imm.part {
         ImmPart::Hi => hi22_fixup(),
+        ImmPart::Split(part) => split_field(cx, imm, part, true)?,
         ImmPart::Tls(op) if op.mark => {
             mark_out_of_place(cx, imm.span, op);
             return None;

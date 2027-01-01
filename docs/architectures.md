@@ -645,6 +645,26 @@ local labels in the same section. In flat output, displacements are
 signed, PLT references resolve to the function itself and TLS offsets
 require a linker. See the [SPARC ELF relocation tables](https://docs.oracle.com/cd/E26505_01/html/E26506/chapter6-54839.html).
 
+### SPARC V9 address construction
+
+For a 64-bit address, build its upper 32 bits with `%hh` and `%hm`,
+then build the lower 32 with `%lm` and `%lo`. Each pair supplies
+a 22-bit `sethi` operand and a 10-bit immediate.
+
+```asm
+sethi %hh(object), %o0
+or    %o0, %hm(object), %o0
+sllx  %o0, 32, %o0
+sethi %lm(object), %o1
+or    %o1, %lo(object), %o1
+or    %o0, %o1, %o0
+```
+
+For an unsigned 44-bit address, use `%h44` and `%m44`, shift the result
+left by 12 and OR in `%l44`. For the top 4 GiB of the address space use
+`sethi %hix(object), %o0` followed by `xor %o0, %lox(object), %o0`.
+Each form accepts constants or a symbol plus an addend.
+
 ### SPARC V9 registers and synchronization
 
 V9 supports named state registers such as `rd %pc, %o7`, and privileged

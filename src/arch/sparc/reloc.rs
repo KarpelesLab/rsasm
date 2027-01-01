@@ -18,10 +18,18 @@ pub const HI22: u32 = 9;
 /// A bare 22-bit field, for `sethi` given a plain expression.
 pub const ABS22: u32 = 10;
 /// A 13-bit signed immediate.
-pub const ABS13: u32 = 13;
+pub const ABS13: u32 = 11;
 /// The low 10 bits of a value, as `%lo()` produces them.
 pub const LO10: u32 = 12;
 pub const ABS64: u32 = 32;
+pub const HH22: u32 = 34;
+pub const HM10: u32 = 35;
+pub const LM22: u32 = 36;
+pub const HIX22: u32 = 48;
+pub const LOX10: u32 = 49;
+pub const H44: u32 = 50;
+pub const M44: u32 = 51;
+pub const L44: u32 = 52;
 /// `R_SPARC_16` for a field that need not be aligned.
 pub const UA16: u32 = 55;
 /// `R_SPARC_32` for a field that need not be aligned.

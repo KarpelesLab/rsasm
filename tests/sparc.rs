@@ -1436,3 +1436,45 @@ fn v9_global_register_declarations_are_elf_symbols() {
     }
     assert!(errors_for("sparc", ".register %g3, #scratch").contains("V9 ELF"));
 }
+
+#[test]
+fn v9_address_models_split_the_full_value_and_select_the_elf_relocations() {
+    // Bits 43:22, 21:12, 11:0, and bits 63:42, 41:32, 31:10, 9:0.
+    let medium =
+        "sethi %h44(addr), %g1\nor %g1,%m44(addr),%g1\nsllx %g1,12,%g1\nor %g1,%l44(addr),%g1";
+    let large = "sethi %hh(addr), %g2\nor %g2, %hm(addr), %g2\nsethi %lm(addr), %g3\nor %g3, %lo(addr), %g3";
+    let negative = "sethi %hix(addr),%g4\nxor %g4,%lox(addr),%g4";
+    enc9(
+        &medium.replace("addr", "0xabcde123456"),
+        "03 2a f3 78 82 10 61 23 83 28 70 0c 82 10 64 56",
+    );
+    enc9(
+        &large.replace("addr", "0xfedcba9876543210"),
+        "05 3f b7 2e 84 10 a2 98 07 1d 95 0c 86 10 e2 10",
+    );
+    enc9(
+        &negative.replace("addr", "-1025"),
+        "09 00 00 01 88 19 3f ff",
+    );
+    let src = format!("{medium}\n{large}\n{negative}\nadd %g1,addr,%g1\n");
+    let asm = assemble_for("sparcv9", &src.replace("addr", "target+12"));
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(
+        asm.relocs.iter().map(|r| r.kind).collect::<Vec<_>>(),
+        [50, 51, 52, 34, 35, 36, 12, 48, 49, 11]
+    );
+    assert!(asm.relocs.iter().all(|r| r.addend == 12));
+    assert!(errors_for("sparc", "sethi %h44(x),%o0").contains("V9"));
+    for bad in [
+        "sethi %h44(0x100000000000),%o0",
+        "sethi %hix(0),%o0",
+        "add %g1,%h44(x),%g1",
+        "sethi %l44(x),%g1",
+    ] {
+        assert!(!errors_for("sparcv9", bad).is_empty(), "{bad}");
+    }
+}

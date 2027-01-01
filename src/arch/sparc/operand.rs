@@ -99,6 +99,42 @@ pub fn tls_op(name: &str) -> Option<TlsOp> {
 /// out from, and GNU as accordingly takes the mark on no other target.
 pub const TLS_GET_ADDR: &str = "__tls_get_addr";
 
+/// ELF64 address-building operators. The high fields go in SETHI
+/// and the remaining fields go in a format 3 immediate.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum Split {
+    Hh,
+    Hm,
+    Lm,
+    Hix,
+    Lox,
+    H44,
+    M44,
+    L44,
+}
+
+impl Split {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hh => "hh",
+            Self::Hm => "hm",
+            Self::Lm => "lm",
+            Self::Hix => "hix",
+            Self::Lox => "lox",
+            Self::H44 => "h44",
+            Self::M44 => "m44",
+            Self::L44 => "l44",
+        }
+    }
+
+    fn lookup(name: &str) -> Option<Self> {
+        use Split::*;
+        [Hh, Hm, Lm, Hix, Lox, H44, M44, L44]
+            .into_iter()
+            .find(|p| p.name() == name)
+    }
+}
+
 /// Which part of a value an immediate refers to.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum ImmPart {
@@ -108,6 +144,7 @@ pub enum ImmPart {
     Hi,
     /// `%lo(x)`: bits 9-0, which always fit a 13-bit signed field.
     Lo,
+    Split(Split),
     /// A step of a thread-local access model, whose field is the linker's
     /// whichever instruction it lands in.
     Tls(TlsOp),
@@ -120,6 +157,7 @@ impl ImmPart {
             ImmPart::Whole => String::new(),
             ImmPart::Hi => "`%hi()`".into(),
             ImmPart::Lo => "`%lo()`".into(),
+            ImmPart::Split(part) => format!("`%{}()`", part.name()),
             ImmPart::Tls(op) => format!("`%{}()`", op.name),
         }
     }
@@ -496,7 +534,10 @@ impl OperandParser<'_, '_> {
         let part = match word.as_str() {
             "hi" => ImmPart::Hi,
             "lo" => ImmPart::Lo,
-            name => ImmPart::Tls(tls_op(name)?),
+            name => match Split::lookup(name) {
+                Some(p) => ImmPart::Split(p),
+                None => ImmPart::Tls(tls_op(name)?),
+            },
         };
         cur.nth(2).is_punct(Punct::LParen).then_some(part)
     }
@@ -571,7 +612,11 @@ impl OperandParser<'_, '_> {
         }
         // `%hi` and the thread-local operators are only operators when a `(`
         // follows, so one written without its argument reaches this far.
-        let msg = if text == "hi" || text == "lo" || tls_op(&text).is_some() {
+        let msg = if text == "hi"
+            || text == "lo"
+            || Split::lookup(&text).is_some()
+            || tls_op(&text).is_some()
+        {
             format!("`%{text}` takes its argument in parentheses: `%{text}(sym)`")
         } else {
             format!("unknown register `%{text}`")
