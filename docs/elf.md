@@ -8,6 +8,37 @@ table and relocations with `readelf -WSsr hello.o`. The architecture
 selected at startup determines the ELF class and machine number. Later
 mode changes such as `.code32` affect instruction encoding.
 
+## GNU function and object symbols
+
+Use `.type pick,@gnu_indirect_function` or `.type pick STT_GNU_IFUNC`
+for a function selected at load time. Assign the function name to a
+resolver that returns the selected implementation's address. GCC and
+Clang use this pattern for `ifunc` and `target_clones` on x86-64.
+
+```asm
+.type resolver,@function
+resolver:
+    lea implementation(%rip), %rax
+    ret
+.size resolver, .-resolver
+.globl pick
+.type pick,@gnu_indirect_function
+.set pick,resolver
+implementation:
+    mov $41,%eax
+    ret
+```
+
+`pick = resolver` works too. Both forms copy the resolver's size. Even a
+local indirect function needs a relocation for a call in its own section.
+The linker uses the symbol to arrange the call through the resolved entry.
+MIPS does not support this symbol type.
+
+G++ uses `.type shared,@gnu_unique_object` for inline variables. The ELF
+symbol table records an object with `STB_GNU_UNIQUE` binding so the GNU
+dynamic linker can share one definition across loaded libraries. Both
+GNU extensions select the GNU OS ABI in the ELF header.
+
 ## ELF32 for 16-bit code
 
 Use `-f elf32` with any of the following targets. The object stores

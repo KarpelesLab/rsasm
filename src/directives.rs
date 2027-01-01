@@ -1496,14 +1496,17 @@ impl Assembler {
             let keep = elf
                 && match binding {
                     Binding::Global => sym.binding == Binding::Weak,
-                    Binding::Local => matches!(sym.value, SymbolValue::Common { .. }),
+                    Binding::Local => {
+                        sym.binding == Binding::Weak
+                            || matches!(sym.value, SymbolValue::Common { .. })
+                    }
                     _ => false,
                 };
             if !keep {
                 sym.binding = binding;
             }
             sym.declared = true;
-            if binding == Binding::Local && !sym.is_defined() {
+            if binding == Binding::Local {
                 sym.declared_local = true;
             }
             if cur.eat_punct(Punct::Comma).is_none() {
@@ -1578,6 +1581,23 @@ impl Assembler {
             // In `.set n,n+1` the right-hand n still has the old value.
             self.bind_set_values(mark);
         }
+        self.copy_alias_attributes(id, e, flags);
+        let sym = self.symbols.get_mut(id);
+        sym.value = SymbolValue::Expr(e);
+        sym.def_span = nspan;
+        sym.redefinable = !once_only;
+        self.symbols.mark_defined(id);
+        true
+    }
+
+    /// Both `.set alias, source` and `alias = source` use GNU as's
+    /// `pseudo_set` semantics for ELF aliases.
+    pub(crate) fn copy_alias_attributes(
+        &mut self,
+        id: crate::symbol::SymbolId,
+        e: ExprRef,
+        flags: u8,
+    ) {
         // GNU as copies the symbol's size onto an alias of it, so a `.size`
         // given before the `.set` is the alias's size too and `@SIZE` of the
         // alias reads it. What is copied is a snapshot, taken whatever offset
@@ -1610,21 +1630,23 @@ impl Assembler {
         if let Some(src) = head.filter(|s| *s != id) {
             let from = self.symbols.get(src);
             let (size, defined) = (from.size, from.is_defined());
+            let (ty, size_from) = (from.ty, from.size_from);
             inherited = from.target_flags;
             let plain = self
                 .eval_ref(e)
                 .is_ok_and(|v| v.plus == Some(src) && v.minus.is_none() && v.addend == 0);
             let sym = self.symbols.get_mut(id);
             sym.size = if defined { size } else { None };
-            sym.size_from = (!defined && plain).then_some(src);
+            sym.size_from = if defined {
+                size_from
+            } else {
+                plain.then_some(src)
+            };
+            if self.options.format == crate::output::Format::Elf {
+                sym.ty = sym.ty.inherit_elf_type(ty);
+            }
         }
-        let sym = self.symbols.get_mut(id);
-        sym.target_flags = inherited | flags;
-        sym.value = SymbolValue::Expr(e);
-        sym.def_span = nspan;
-        sym.redefinable = !once_only;
-        self.symbols.mark_defined(id);
-        true
+        self.symbols.get_mut(id).target_flags = inherited | flags;
     }
 
     fn dir_size(&mut self, cur: &mut Cursor<'_>, span: Span) -> bool {
@@ -1649,39 +1671,99 @@ impl Assembler {
         let Some((name, nspan)) = self.expect_name(cur) else {
             return true;
         };
-        if cur.eat_punct(Punct::Comma).is_none() {
+        let elf = self.options.format == crate::output::Format::Elf;
+        // ELF also accepts the portable `.type name STT_FUNC` spelling.
+        if cur.eat_punct(Punct::Comma).is_none() && !elf {
             self.diags.error(span, "expected `,` after the symbol name");
             return true;
         }
-        // The type is written `@function`, `%function`, `#function` or
-        // `STT_FUNC`. Which sigil a target's source uses is whichever one is
-        // not already taken: `@` starts a comment on ARM, `%` names a
-        // register on SPARC and PowerPC, so SPARC sources write `#function`.
         if cur.eat_punct(Punct::At).is_none() && cur.eat_punct(Punct::Percent).is_none() {
             cur.eat_punct(Punct::Hash);
         }
-        let Some((tname, tspan)) = self.expect_name(cur) else {
-            return true;
+        let tspan = cur.peek().span;
+        let t = match cur.peek().kind {
+            TokKind::Str(i) if elf => {
+                cur.advance();
+                String::from_utf8_lossy(self.pool.get(i)).to_ascii_lowercase()
+            }
+            TokKind::Int(n) if elf => {
+                cur.advance();
+                n.to_string()
+            }
+            _ => {
+                let Some((name, _)) = self.expect_name(cur) else {
+                    return true;
+                };
+                self.interner.get(name).to_ascii_lowercase()
+            }
         };
-        // Where `@` may start a name (COFF), `@function` is one word.
-        let t = self.interner.get(tname).to_ascii_lowercase();
-        let ty = match t.trim_start_matches('@').trim_start_matches("stt_") {
-            "function" | "func" => SymType::Func,
-            "object" => SymType::Object,
-            "notype" => SymType::NoType,
-            "tls_object" | "tls" => SymType::Tls,
-            "common" => SymType::Object,
+        let t = t.trim_start_matches('@').trim_start_matches("stt_");
+        let ty = match t {
+            "function" | "func" | "2" => SymType::Func,
+            "object" | "1" | "common" | "5" | "gnu_unique_object" => SymType::Object,
+            "notype" | "0" => SymType::NoType,
+            "tls_object" | "tls" | "6" => SymType::Tls,
+            "gnu_indirect_function" | "gnu_ifunc" | "10" => SymType::GnuIfunc,
             other => {
                 self.diags
                     .error(tspan, format!("unknown symbol type `{other}`"));
                 return true;
             }
         };
+        let unique = t == "gnu_unique_object";
+        if unique || ty == SymType::GnuIfunc {
+            if !elf || !matches!(self.target().elf_osabi(), 0 | 3) {
+                self.diags
+                    .error(tspan, format!("symbol type `{t}` requires GNU ELF"));
+                return true;
+            }
+            if ty == SymType::GnuIfunc && self.target().elf_machine() == 8 {
+                self.diags
+                    .error(tspan, "GNU indirect functions are unsupported on MIPS");
+                return true;
+            }
+            self.elf_symbols.gnu_osabi = true;
+        }
         let id = self.symbols.intern(name, nspan);
         let sym = self.symbols.get_mut(id);
-        sym.ty = ty;
+        if elf {
+            if matches!(sym.value, SymbolValue::Common { .. }) && ty != SymType::Object {
+                self.diags
+                    .error(tspan, "cannot change the type of a common symbol");
+                return true;
+            }
+            if unique {
+                self.elf_symbols.unique.insert(id);
+            } else if ty != SymType::Object {
+                self.elf_symbols.unique.remove(&id);
+            }
+            // Naming the base type again keeps the more specific type.
+            if !matches!(
+                (sym.ty, ty),
+                (SymType::GnuIfunc, SymType::Func) | (SymType::Tls, SymType::Object)
+            ) {
+                if sym.ty != SymType::NoType
+                    && sym.ty != ty
+                    && ty != SymType::NoType
+                    && !matches!(
+                        (sym.ty, ty),
+                        (SymType::Func, SymType::GnuIfunc) | (SymType::Object, SymType::Tls)
+                    )
+                {
+                    self.diags.warning(
+                        tspan,
+                        format!(
+                            "symbol `{}` already has its type set",
+                            self.interner.get(name)
+                        ),
+                    );
+                }
+                sym.ty = ty;
+            }
+        } else {
+            sym.ty = ty;
+        }
         sym.declared = true;
-        let _ = span;
         true
     }
 

@@ -266,13 +266,13 @@ const DIVIDED: u64 = 2;
 /// decides it for EABI objects: named by `.thumb_func`, or a function by
 /// `.type` and defined in Thumb code.
 pub fn thumb_is_func(flags: u8, ty: SymType) -> bool {
-    flags & LABEL_THUMB_FUNC != 0 || (flags & LABEL_THUMB != 0 && ty == SymType::Func)
+    flags & LABEL_THUMB_FUNC != 0 || (flags & LABEL_THUMB != 0 && ty.is_function())
 }
 
 /// Whether a label is an ARM function: a function by `.type`, defined in ARM
 /// code.
 pub fn arm_is_func(flags: u8, ty: SymType) -> bool {
-    flags & LABEL_THUMB == 0 && ty == SymType::Func
+    flags & LABEL_THUMB == 0 && ty.is_function()
 }
 
 // The interwork classes of branch fixups; see `Arm::interwork`.
@@ -781,7 +781,8 @@ impl Architecture for Arm {
     /// `.thumb_func` names in ARM code.
     fn elf_symbol(&self, flags: u8, ty: SymType, defined: bool, value: u64) -> (SymType, u64) {
         if thumb_is_func(flags, ty) && flags & LABEL_THUMB != 0 {
-            (SymType::Func, if defined { value | 1 } else { value })
+            let ty = if ty.is_function() { ty } else { SymType::Func };
+            (ty, if defined { value | 1 } else { value })
         } else {
             (ty, value)
         }
@@ -790,7 +791,7 @@ impl Architecture for Arm {
     /// GNU as's `arm_fix_adjustable`: a relocation against a function names
     /// it, so the linker knows which instruction set it is in.
     fn keeps_reloc_symbol(&self, flags: u8, ty: SymType) -> bool {
-        ty == SymType::Func || thumb_is_func(flags, ty)
+        ty.is_function() || thumb_is_func(flags, ty)
     }
 
     /// A linker sets the low bit of a Thumb function's address in data.

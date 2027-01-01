@@ -1282,8 +1282,18 @@ pub fn encode(
         // NASM emits a plain `R_X86_64_PC32` for every branch, reserving the
         // PLT for an explicit `wrt ..plt`.
         let nasm = cx.dialect == crate::lexer::Dialect::Nasm;
+        // GAS picks a call's relocation as it reads the instruction. A
+        // known local definition uses PC32, including an IFUNC whose
+        // relocation must name the symbol itself. A forward call keeps
+        // PLT32. Jumps make this choice later, during relaxation.
+        let local_call = def.opcode == [0xe8]
+            && matches!(cx.exprs.get(e).kind, ExprKind::Sym(n)
+            if cx.symbols.lookup(n).is_some_and(|id| {
+                let sym = cx.symbols.get(id);
+                sym.binding == crate::symbol::Binding::Local && sym.is_defined() && sym.size_from.is_none()
+            }));
         let reloc = match width {
-            4 if bits == 64 && !nasm => abi.plt32(),
+            4 if bits == 64 && !nasm && !local_call => abi.plt32(),
             _ => abi.pcrel(width).unwrap_or(0),
         };
         emit_fixup(Fixup {

@@ -25,9 +25,17 @@ pub enum SymType {
     NoType,
     Object,
     Func,
+    /// An ELF indirect function. The symbol's value names its resolver.
+    GnuIfunc,
     Section,
     File,
     Tls,
+}
+
+impl SymType {
+    pub(crate) fn is_function(self) -> bool {
+        matches!(self, Self::Func | Self::GnuIfunc)
+    }
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]

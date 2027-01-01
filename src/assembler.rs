@@ -674,6 +674,8 @@ pub struct Assembler {
     pub(crate) nasm: crate::nasm::State,
     /// LLVM's address-significance directives, shared by ELF and COFF.
     pub(crate) addrsig: crate::output::AddrSig,
+    /// ELF symbol attributes that do not affect other object formats.
+    pub(crate) elf_symbols: crate::elf_symbols::State,
     /// An open ARM exception index entry.
     #[cfg(feature = "arm")]
     pub(crate) arm_frame: Option<crate::arch::arm::ehabi::Frame>,
@@ -788,6 +790,7 @@ impl Assembler {
             mapping_symbols: Vec::new(),
             nasm: crate::nasm::State::default(),
             addrsig: crate::output::AddrSig::default(),
+            elf_symbols: crate::elf_symbols::State::default(),
             #[cfg(feature = "arm")]
             arm_frame: None,
             coff: crate::coff::State::default(),
@@ -2444,6 +2447,7 @@ impl Assembler {
             // A backend's predefined name stays a reference, so that a label
             // of the same name later in the file takes it over.
             if let SymbolValue::Expr(e) = self.symbols.get(id).value
+                && self.symbols.get(id).ty != crate::symbol::SymType::GnuIfunc
                 && !self.predefined(id)
                 && let Some(v) = self.eval_ref(e).ok().and_then(|v| v.as_abs())
             {
@@ -2670,6 +2674,7 @@ impl Assembler {
 
     pub(crate) fn eval_ref_symbol(&self, id: SymbolId) -> Result<Value, EvalError> {
         let mut env = expr::SymbolEnv::new(&self.exprs, &self.symbols);
+        env.resolve_ifunc = true;
         env.symbol_value(id, Span::DUMMY)
     }
 
@@ -2778,6 +2783,10 @@ impl Assembler {
         let id = self.symbols.intern(name, span);
         if !self.prepare_assignment(id, span, false) {
             return;
+        }
+        if self.options.dialect == Dialect::Gas && self.options.format == crate::output::Format::Elf
+        {
+            self.copy_alias_attributes(id, e, 0);
         }
         let sym = self.symbols.get_mut(id);
         sym.value = SymbolValue::Expr(e);
@@ -3102,6 +3111,14 @@ impl EvalCtx for Env<'_> {
                 let v = expr::eval(exprs, e, self);
                 self.depth -= 1;
                 match v {
+                    // A numeric resolver address is still an indirect
+                    // function. Only the linker knows its callable address.
+                    Ok(v)
+                        if v.is_absolute()
+                            && self.symbols.get(id).ty == crate::symbol::SymType::GnuIfunc =>
+                    {
+                        Ok(Value::sym(id, 0))
+                    }
                     // A label, or an alias that already stands for one.
                     Ok(Value {
                         plus: Some(p),

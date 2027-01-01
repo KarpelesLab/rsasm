@@ -102,6 +102,7 @@ pub(crate) mod dialect;
 pub(crate) mod dialect_cc;
 pub(crate) mod directives;
 pub(crate) mod dwarf;
+pub(crate) mod elf_symbols;
 pub(crate) mod expr;
 pub(crate) mod intern;
 pub(crate) mod layout;

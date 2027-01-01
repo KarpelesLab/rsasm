@@ -717,6 +717,54 @@ fn symbols_of(b: &[u8]) -> Vec<(String, u8, u16, u64, u64)> {
 }
 
 #[test]
+fn indirect_function_aliases_copy_the_resolver_size_and_keep_their_type() {
+    for ty in [
+        ",@gnu_indirect_function",
+        ",%gnu_indirect_function",
+        ",\"gnu_indirect_function\"",
+        " STT_GNU_IFUNC",
+        ",10",
+    ] {
+        for alias in [".set pick,resolver", "pick = resolver"] {
+            // GCC emits .set, Clang uses = and adds a forward function
+            // alias for target_clones.
+            let src = format!(
+                ".weak compat\n.type compat,@function\ncompat=pick\n\
+                 nop\n.type resolver,@function\nresolver: ret\n.size resolver,.-resolver\n\
+                 .globl pick\n.type pick{ty}\n{alias}\n.type pick,@function\n"
+            );
+            let bytes = elf(&src);
+            assert_eq!(bytes[7], 3); // ELFOSABI_GNU
+            let syms = symbols_of(&bytes);
+            for (name, info) in [("resolver", 2), ("pick", 0x1a), ("compat", 0x2a)] {
+                assert!(
+                    syms.contains(&(name.into(), info, 1, 1, 1)),
+                    "{src}\n{syms:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unique_objects_have_gnu_binding_only_on_definitions() {
+    let bytes = elf(
+        ".globl shared\n.type shared,@gnu_unique_object\nshared: .long 7\n.size shared,4\n\
+         .weak inline_var\n.type inline_var,@gnu_unique_object\ninline_var: .byte 1\n\
+         .local local\n.type local,@gnu_unique_object\nlocal: .byte 2\n\
+         .type ext,@gnu_unique_object\n.quad ext\ncopy=shared\n",
+    );
+    assert_eq!(bytes[7], 3);
+    let syms = symbols_of(&bytes);
+    assert!(syms.contains(&("shared".into(), 0xa1, 1, 0, 4)));
+    assert!(syms.contains(&("inline_var".into(), 0xa1, 1, 4, 0)));
+    assert!(syms.contains(&("local".into(), 1, 1, 5, 0)));
+    assert!(syms.contains(&("ext".into(), 0x11, 0, 0, 0)));
+    assert!(syms.contains(&("copy".into(), 1, 1, 0, 4)));
+    assert_eq!(elf(".type obj,@object\nobj: .long 0")[7], 0);
+}
+
+#[test]
 fn an_unresolved_alias_keeps_its_undefined_target() {
     for alias in [".set alias,missing+4", "alias = missing+4"] {
         let syms = symbols_of(&elf(&format!(".globl alias\n{alias}")));

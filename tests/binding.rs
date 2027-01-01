@@ -161,6 +161,87 @@ other:  ret
 
 #[cfg(feature = "x86")]
 #[test]
+fn local_ifunc_references_name_the_function_even_in_its_own_section() {
+    let asm = assemble_for(
+        "x86-64",
+        "call pick\njmp pick\n\
+        .type resolver,@function\nresolver: ret\n.size resolver,.-resolver\n\
+        .type pick,@gnu_indirect_function\n.set pick,resolver\n\
+        call pick\ncall pick@PLT\nje pick\nlea pick(%rip),%rax\n.long pick-.\n.quad pick\n",
+    );
+    assert_eq!(
+        relocs(&asm),
+        vec![
+            reloc(1, 4, "pick", -4),
+            reloc(6, 2, "pick", -4),
+            reloc(12, 2, "pick", -4),
+            reloc(17, 4, "pick", -4),
+            reloc(23, 2, "pick", -4),
+            reloc(30, 2, "pick", -4),
+            reloc(34, 2, "pick", 0),
+            reloc(38, 1, "pick", 0),
+        ]
+    );
+    let src = ".type pick,@gnu_indirect_function\npick: ret\n";
+    assert!(errors(&format!("{src}.long .-pick")).contains("indirect function"));
+    assert!(errors(&format!("{src}.long pick@TPOFF")).contains("thread-local"));
+    // Resolving the size of the resolver still uses the actual label.
+    assert_eq!(
+        text(&format!("{src}.size pick,.-pick\n.long pick@SIZE")),
+        [0xc3, 1, 0, 0, 0]
+    );
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn numeric_resolver_addresses_are_not_the_function_result() {
+    let asm = assemble_for(
+        "x86-64",
+        ".type pick,@gnu_indirect_function\npick=42\ncall pick\n.quad pick\n",
+    );
+    assert_eq!(
+        relocs(&asm),
+        [reloc(1, 2, "pick", -4), reloc(5, 1, "pick", 0)]
+    );
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn a_forward_alias_of_an_indirect_function_is_relocated_by_name() {
+    let src =
+        ".set alias,pick\ncall alias\njmp alias\n.type pick,@gnu_indirect_function\npick: ret\n";
+    let asm = assemble_for("x86-64", src);
+    assert_eq!(
+        relocs(&asm),
+        [reloc(1, 4, "alias", -4), reloc(6, 2, "alias", -4)]
+    );
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
+fn arm64_indirect_functions_keep_branch_and_data_relocations() {
+    let asm = assemble_for(
+        "aarch64",
+        ".type pick,%gnu_indirect_function\npick: ret\nbl pick\nb pick\n.xword pick\n",
+    );
+    assert_eq!(
+        relocs(&asm),
+        [
+            reloc(4, 283, "pick", 0),
+            reloc(8, 282, "pick", 0),
+            reloc(12, 257, "pick", 0)
+        ]
+    );
+}
+
+#[cfg(feature = "mips")]
+#[test]
+fn mips_rejects_indirect_functions() {
+    assert!(errors_for("mips", ".type pick,STT_GNU_IFUNC\n").contains("MIPS"));
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn x86_folds_the_size_of_a_symbol_the_file_settles_as_gnu_as_does() {
     // `@SIZE` of a symbol this file defines and does not export is a number
     // nothing can change afterwards, so it goes in the field with no

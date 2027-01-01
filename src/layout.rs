@@ -25,7 +25,7 @@ use crate::section::{
     SectionKind,
 };
 use crate::source::Span;
-use crate::symbol::{Binding, SymbolId, SymbolValue, Visibility};
+use crate::symbol::{Binding, SymType, SymbolId, SymbolValue, Visibility};
 use std::collections::HashMap;
 
 /// Enough passes for any realistic file; hitting the limit means the input is
@@ -86,7 +86,10 @@ impl Assembler {
         {
             self.bind_section_names();
         }
-        self.finish_elf_sections();
+        if self.options.format == crate::output::Format::Elf {
+            self.bind_elf_aliases();
+            self.finish_elf_sections();
+        }
         self.report_undefined_locals();
         self.bind_ccrh_offsets();
         self.check_cc_bare_labels();
@@ -1186,6 +1189,7 @@ impl Assembler {
                     && v.plus.is_some_and(|id| {
                         let sym = self.symbols.get(id);
                         sym.binding == Binding::Local
+                            && sym.ty != SymType::GnuIfunc
                             && matches!(sym.value, SymbolValue::Label { .. })
                     })
             });
@@ -1678,9 +1682,10 @@ impl Assembler {
             flags: sym.target_flags,
             ty: sym.ty,
             same_section: self.symbol_section(p) == Some(section),
-            global: sym.binding != Binding::Local || !defined,
+            global: sym.binding != Binding::Local || !defined || sym.ty == SymType::GnuIfunc,
             weak: sym.binding == Binding::Weak,
             preemptible: sym.binding == Binding::Weak
+                || sym.ty == SymType::GnuIfunc
                 || (sym.binding == Binding::Global && sym.visibility == Visibility::Default)
                 || !defined,
             relocatable: self.options.relocatable,
@@ -1843,7 +1848,9 @@ impl Assembler {
         section: SectionId,
         fi: usize,
     ) -> bool {
-        if kind.object_reloc {
+        // Even a local IFUNC needs a relocation. Its label points at the
+        // resolver and the linker supplies the address returned by it.
+        if kind.object_reloc || self.symbols.get(target).ty == SymType::GnuIfunc {
             return true;
         }
         // A Mach-O object decides by atoms, not by binding; see
@@ -2702,12 +2709,10 @@ impl Assembler {
             || (kind.class == crate::reloc::RelocClass::ThreadLocal && kind.size > 0);
         if tls_access {
             let refusal = match (v.plus, v.minus) {
-                (Some(t), None) if self.symbols.get(t).ty == crate::symbol::SymType::Func => {
-                    Some(format!(
-                        "`{}` is a function, and is accessed as a thread-local variable",
-                        self.display_name(t)
-                    ))
-                }
+                (Some(t), None) if self.symbols.get(t).ty.is_function() => Some(format!(
+                    "`{}` is a function, and is accessed as a thread-local variable",
+                    self.display_name(t)
+                )),
                 (Some(t), None) => (self.symbols.get(t).is_defined() && !self.is_thread_local(t))
                     .then(|| {
                         format!(
@@ -2801,6 +2806,8 @@ impl Assembler {
         // against no symbol.
         if let (Some(p), Some(m)) = (v.plus, v.minus)
             && kind.pcrel
+            && self.symbols.get(p).ty != SymType::GnuIfunc
+            && self.symbols.get(m).ty != SymType::GnuIfunc
             && self.symbol_section(p).is_some()
             && self.symbol_section(p) == self.symbol_section(m)
             && let (Some(pa), Some(ma)) = (self.symbol_addr(p), self.symbol_addr(m))
@@ -2810,6 +2817,13 @@ impl Assembler {
             v.minus = None;
         }
         if let Some(minus) = v.minus {
+            if self.symbols.get(minus).ty == SymType::GnuIfunc {
+                self.diags.error(
+                    span,
+                    "cannot subtract an indirect function whose address is set by the linker",
+                );
+                return Vec::new();
+            }
             // `sym - label`, with the label in the fixup's own section, is
             // `sym` relative to the field plus a known distance, which a
             // plain data field can carry as a PC-relative relocation. This is
@@ -2942,6 +2956,15 @@ impl Assembler {
                     }
                 }
             }
+            // GNU as selects PC32 for a branch with an offset or a relaxed
+            // branch to a local IFUNC. Unlike ordinary local labels the
+            // latter keeps its name, so section folding cannot do this.
+            None if kind.class == crate::reloc::RelocClass::Branch
+                && (v.addend != 0 || target.is_some_and(|id| {
+                    let sym = self.symbols.get(id);
+                    sym.ty == SymType::GnuIfunc && sym.binding == Binding::Local
+                        && matches!(&self.section(section).frags[fi].kind, FragKind::Bytes { variants, .. } if variants.len() > 1)
+                })) => self.frag_arch(si, fi).0.section_relative_reloc(kind.reloc),
             None => kind.reloc,
         };
         let place = if self.relocs_by_fragment.contains(&section) {
@@ -3083,6 +3106,7 @@ impl Assembler {
             && (kind.pcrel || *addend != 0)
             && section.is_some_and(|s| self.section(s).flags.merge);
         let keep = arch.keeps_reloc_symbol(sym.target_flags, sym.ty)
+            || sym.ty == SymType::GnuIfunc
             || self.is_thread_local(target)
             || merge_reference
             || names_symbol;
@@ -3141,6 +3165,8 @@ impl Assembler {
             return true;
         }
         self.symbol_section(m) == Some(s)
+            && self.symbols.get(p).ty != SymType::GnuIfunc
+            && self.symbols.get(m).ty != SymType::GnuIfunc
             && !self.frag_arch(si, fi).0.defers_difference(
                 kind,
                 &self.section(s).flags,

@@ -63,6 +63,7 @@ const SHN_COMMON: u16 = 0xfff2;
 const STB_LOCAL: u8 = 0;
 const STB_GLOBAL: u8 = 1;
 const STB_WEAK: u8 = 2;
+const STB_GNU_UNIQUE: u8 = 10;
 
 const STT_NOTYPE: u8 = 0;
 const STT_OBJECT: u8 = 1;
@@ -70,6 +71,7 @@ const STT_FUNC: u8 = 2;
 const STT_SECTION: u8 = 3;
 const STT_FILE: u8 = 4;
 const STT_TLS: u8 = 6;
+const STT_GNU_IFUNC: u8 = 10;
 
 /// Give numeric type names the same layout rules as their named forms.
 pub(crate) fn numeric_kind(ty: u32) -> SectionKind {
@@ -793,9 +795,10 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     ident[6] = EV_CURRENT;
     ident[7] = asm.target().elf_osabi();
     if ident[7] == 0
-        && shdrs
-            .iter()
-            .any(|s| s.flags & (SHF_GNU_RETAIN | SHF_GNU_MBIND) != 0)
+        && (asm.elf_symbols.gnu_osabi
+            || shdrs
+                .iter()
+                .any(|s| s.flags & (SHF_GNU_RETAIN | SHF_GNU_MBIND) != 0))
     {
         ident[7] = 3; // ELFOSABI_GNU
     }
@@ -943,6 +946,15 @@ fn collect_symbols(
         };
 
         let bind = match sym.binding {
+            _ if asm.elf_symbols.unique.contains(&id)
+                && !matches!(
+                    sym.value,
+                    SymbolValue::Common { .. } | SymbolValue::Undefined
+                )
+                && !(sym.declared_local && sym.binding == Binding::Local) =>
+            {
+                STB_GNU_UNIQUE
+            }
             // An undefined symbol is the linker's to find, so it is global
             // whether or not the source said `.globl`, as in both references;
             // a linker refuses a local one.
@@ -969,6 +981,7 @@ fn collect_symbols(
             SymType::NoType => STT_NOTYPE,
             SymType::Object => STT_OBJECT,
             SymType::Func => STT_FUNC,
+            SymType::GnuIfunc => STT_GNU_IFUNC,
             SymType::Section => STT_SECTION,
             SymType::File => STT_FILE,
             SymType::Tls => STT_TLS,

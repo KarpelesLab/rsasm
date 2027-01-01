@@ -623,6 +623,8 @@ pub struct SymbolEnv<'a> {
     pub exprs: &'a ExprArena,
     pub symbols: &'a SymbolTable,
     depth: u32,
+    /// Only a symbol table query wants the resolver address itself.
+    pub(crate) resolve_ifunc: bool,
 }
 
 impl<'a> SymbolEnv<'a> {
@@ -631,6 +633,7 @@ impl<'a> SymbolEnv<'a> {
             exprs,
             symbols,
             depth: 0,
+            resolve_ifunc: false,
         }
     }
 
@@ -655,6 +658,9 @@ impl EvalCtx for SymbolEnv<'_> {
     }
 
     fn symbol_value(&mut self, id: SymbolId, span: Span) -> Result<Value, EvalError> {
+        if !self.resolve_ifunc && self.symbols.get(id).ty == crate::symbol::SymType::GnuIfunc {
+            return Ok(Value::sym(id, 0));
+        }
         match self.symbols.get(id).value {
             SymbolValue::Expr(e) => {
                 if self.depth > 64 {

@@ -14,7 +14,7 @@ use crate::assembler::Assembler;
 use crate::expr::{BinOp, ExprKind};
 use crate::section::{SectionFlags, SectionId};
 use crate::source::Span;
-use crate::symbol::{Binding, SymType, SymbolValue};
+use crate::symbol::{Binding, SymbolValue};
 
 const DW_TAG_COMPILE_UNIT: u64 = 0x11;
 const DW_TAG_SUBPROGRAM: u64 = 0x2e;
@@ -212,7 +212,7 @@ impl Assembler {
         // The functions, in symbol table order.
         let mut functions = Vec::new();
         for (id, sym) in self.symbols.iter() {
-            if sym.ty != SymType::Func || !matches!(sym.value, SymbolValue::Label { .. }) {
+            if !sym.ty.is_function() || !matches!(sym.value, SymbolValue::Label { .. }) {
                 continue;
             }
             let size = sym.size.and_then(|e| self.eval_const(e)).unwrap_or(0);
