@@ -172,10 +172,20 @@ struct ProgramCx {
 }
 
 impl Assembler {
-    /// Writes `.debug_line`, `.eh_frame` and `.debug_frame` from what the
-    /// source asked for, now that layout has settled. Returns whether it added
-    /// anything, which means layout has to run again.
+    /// Writes the requested line and frame sections once layout has
+    /// settled. Returns whether it added anything, which means layout
+    /// has to run again.
     pub(crate) fn emit_dwarf(&mut self) -> bool {
+        if self.wants_sframe()
+            && (!self.options.relocatable
+                || self.options.format != crate::output::Format::Elf
+                || self.target().elf_machine() != 62
+                || !crate::output::elf::is_elf64(self.target()))
+        {
+            self.diags
+                .error(Span::DUMMY, "SFrame requires x86-64 ELF64 output");
+            return false;
+        }
         if self.options.dwarf_sections && self.options.format != crate::output::Format::Elf {
             self.diags
                 .error(Span::DUMMY, "--gdwarf-sections requires ELF output");

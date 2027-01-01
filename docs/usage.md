@@ -264,6 +264,8 @@ options:
                      split ELF line programs by code section for GNU ld
       --gdwarf-cie-version=<n>
                      choose DWARF frame CIE version 1, 3 or 4
+      --gsframe[=yes|no], --gsframe-3
+                     generate SFrame v3 stack traces from x86-64 ELF CFI
       --dwarf64      use 64-bit DWARF offsets (64-bit ELF or Mach-O,
                      version 3 or newer). --dwarf32 restores the default
       --debug-names  index source labels and functions in DWARF 5

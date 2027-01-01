@@ -139,6 +139,8 @@ options:
                      split ELF line programs by code section for GNU ld
       --gdwarf-cie-version=<n>
                      choose DWARF frame CIE version 1, 3 or 4
+      --gsframe[=yes|no], --gsframe-3
+                     generate SFrame v3 stack traces from x86-64 ELF CFI
       --dwarf64      use 64-bit DWARF offsets (64-bit ELF or Mach-O,
                      version 3 or newer). --dwarf32 restores the default
       --debug-names  index source labels and functions in DWARF 5
@@ -506,6 +508,14 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             }
             "--gdwarf-sections" | "-gdwarf-sections" => {
                 edit(&mut a.options, |o| o.with_dwarf_sections(true))
+            }
+            "--gsframe" | "-gsframe" | "--gsframe-3" | "-gsframe-3" | "--gsframe=yes"
+            | "-gsframe=yes" => edit(&mut a.options, |o| o.with_sframe(true)),
+            "--gsframe=no" | "-gsframe=no" => edit(&mut a.options, |o| o.with_sframe(false)),
+            _ if arg.starts_with("--gsframe") || arg.starts_with("-gsframe") => {
+                return Err(format!(
+                    "invalid SFrame option `{arg}`, expected --gsframe[=yes|no] or --gsframe-3"
+                ));
             }
             _ if matches!(
                 arg.split('=').next(),

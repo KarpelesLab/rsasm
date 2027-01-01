@@ -200,7 +200,7 @@ pub fn link(
     request.dynamic_linker = options.dynamic_linker.clone();
     request.search_paths = options.search_paths.clone();
     for (name, mut bytes) in objects {
-        prepare_large_common(&name, &mut bytes);
+        prepare_x86_64_elf(&name, &mut bytes, diags)?;
         request.push_input(
             qld::InputKind::bytes(name, bytes),
             qld::InputAttrs::default(),
@@ -229,29 +229,44 @@ pub fn link(
     })
 }
 
-/// qld 0.1.1 does not recognize SHN_X86_64_LCOMMON. Give the in-memory
-/// linker input ordinary common indices so the linker still coalesces
-/// tentative definitions and respects their sizes and alignments. External
-/// ELF objects retain the processor-specific index and placement hint.
-fn prepare_large_common(name: &str, bytes: &mut [u8]) {
+/// Check x86-64 ELF features that qld 0.1.1 cannot handle directly.
+fn prepare_x86_64_elf(name: &str, bytes: &mut [u8], diags: &mut DiagBag) -> Result<(), Error> {
     use crate::output::elf::SHN_X86_64_LCOMMON;
     use qld::elf::read::{Elf64Le, ObjectFile, Source, consts::SHN_COMMON};
 
     if !bytes.starts_with(b"\x7fELF\x02\x01") || bytes.get(18..20) != Some(&EM_X86_64.to_le_bytes())
     {
-        return;
+        return Ok(());
     }
     let Ok(object) = ObjectFile::<Elf64Le>::parse(bytes, Source::new(name.as_ref())) else {
-        return; // qld reports malformed inputs in its usual pass
+        return Ok(()); // qld reports malformed inputs in its usual pass
     };
+    // Concatenating independent SFrame indices would leave callers with
+    // wrong frame lookups. The linker must merge and sort the entries.
+    if object
+        .elf()
+        .sections()
+        .iter()
+        .any(|s| s.sh_type == qld::elf::read::consts::SHT_GNU_SFRAME)
+    {
+        let message = format!("{name} contains SFrame data that --link cannot merge");
+        diags.error(
+            Span::DUMMY,
+            format!("{message}. Use GNU ld with SFrame v3 support or assemble with --gsframe=no"),
+        );
+        return Err(Error { message });
+    }
+    // Give qld ordinary common indices so it still coalesces tentative
+    // definitions and respects their sizes and alignments. External ELF
+    // objects retain the processor-specific index and placement hint.
     if object.symbol_count() == 0 {
-        return;
+        return Ok(());
     }
     let Ok(table) = object
         .elf()
         .section_header(object.symbols().section_index())
     else {
-        return;
+        return Ok(());
     };
     // ObjectFile validated the offset, length and ELF64 record width.
     let start = table.sh_offset as usize;
@@ -263,6 +278,7 @@ fn prepare_large_common(name: &str, bytes: &mut [u8]) {
             sym[6..8].copy_from_slice(&SHN_COMMON.to_le_bytes());
         }
     }
+    Ok(())
 }
 
 /// The target to hand qld, which is `None` — infer it from the first

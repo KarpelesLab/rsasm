@@ -4,8 +4,9 @@
 
 `.file N "name"` (with a directory and `md5` in DWARF 5) and `.loc` with all of
 its options, `view` included, write `.debug_line` and `.debug_line_str`; the
-`.cfi_*` directives write `.eh_frame` or `.debug_frame`, as `.cfi_sections`
-says. Where the source brings no `.debug_info`, the compilation unit an
+`.cfi_*` directives write `.eh_frame`, `.debug_frame` or
+[x86-64 SFrame](#x86-64-sframe), as `.cfi_sections` says.
+Where the source brings no `.debug_info`, the compilation unit an
 assembler makes up for the table is written too. `-g` (or `--gdwarf-<n>`)
 instead describes the assembly source: a row for each instruction, at its
 line, and a unit naming the file.
@@ -275,6 +276,67 @@ address (CFA). A few describe the frame table itself.
 - On AArch64, `.cfi_b_key_frame` and `.cfi_mte_tagged_frame` mark the
   common information entry with `B` and `G`. Use
   `.cfi_negate_ra_state_with_pc` for a return address signed with the PC.
+
+### x86-64 SFrame
+
+Use `--gsframe` to add a compact stack trace table to an x86-64 ELF64
+object. The assembler reads the same call frame directives that describe
+the procedure to DWARF. It needs a `.cfi_startproc` and `.cfi_endproc`
+pair for each procedure. The option leaves source debugging and the
+choice of DWARF frame sections unchanged.
+
+This example uses GNU binutils with SFrame version 3 support.
+
+```sh
+rsasm -a x86-64 --gsframe -o frames.o - <<'ASM'
+        .globl _start
+_start:
+        .cfi_startproc
+        .cfi_undefined %rip
+        call work
+        mov $60,%eax
+        xor %edi,%edi
+        syscall
+        .cfi_endproc
+work:
+        .cfi_startproc
+        push %rbp
+        .cfi_adjust_cfa_offset 8
+        .cfi_offset %rbp,-16
+        mov %rsp,%rbp
+        .cfi_def_cfa_register %rbp
+        leave
+        .cfi_def_cfa %rsp,8
+        .cfi_restore %rbp
+        ret
+        .cfi_endproc
+ASM
+ld -o frames frames.o
+readelf --sframe frames
+```
+
+The `work` rows track the stack pointer, the saved frame pointer and the
+return to the original stack. The undefined return address at `_start`
+ends a stack trace. GNU ld resolves the PC-relative function starts,
+merges the tables and creates a `PT_GNU_SFRAME` program header.
+The built-in `--link` rejects SFrame objects because qld lacks this step.
+
+To request both tables in source, put `.cfi_sections .eh_frame, .sframe`
+before the first procedure. Use `.cfi_sections .sframe` alone to omit
+DWARF frames. When any procedure starts with SFrame selected, the table
+covers earlier procedures too. `--gsframe`, `--gsframe=yes` and
+`--gsframe-3` force generation. `--gsframe=no` suppresses it even when
+requested in source. The last switch wins. Library callers can use
+`Options::with_sframe(true)` or `Options::with_sframe(false)`.
+
+Version 3 includes flexible rules for register-based saves, nonstandard
+CFA bases and GCC's frame-pointer-based stack realignment expressions.
+Arbitrary DWARF expressions, nonstandard return columns, undefined
+stack or frame pointers and offsets outside the signed 32-bit range
+cannot be translated. rsasm warns and omits those procedures from
+`.sframe`, retaining the marker for a signal trampoline. Any requested
+DWARF frames remain available. Use `--fatal-warnings` to require a
+successful translation for each procedure.
 
 ### MIPS compact exception tables
 

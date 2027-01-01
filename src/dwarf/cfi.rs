@@ -1,5 +1,5 @@
-//! Call frame information: the `.cfi_*` directives, and `.eh_frame` and
-//! `.debug_frame` built from them.
+//! Call frame information: the `.cfi_*` directives and the `.eh_frame`,
+//! `.debug_frame` and `.sframe` sections built from them.
 //!
 //! Each directive is kept as written, with its position, and turned into CFA
 //! instructions only when the frame sections are written, because what it
@@ -23,6 +23,7 @@
 
 mod compact;
 mod escape;
+mod sframe;
 
 use super::emit::Blob;
 use super::{Flavor, Pos};
@@ -135,6 +136,9 @@ pub struct CfiState {
     /// output can start at any procedure. LLVM uses the final selection.
     gnu_eh_frame: bool,
     gnu_debug_from: Option<usize>,
+    /// Once selected by any procedure, SFrame covers all procedures.
+    sframe_requested: bool,
+    gnu_sframe: bool,
     /// The last directive can omit compact output without disabling
     /// the format already selected by a MIPS .cfi_startproc.
     compact_requested: bool,
@@ -167,6 +171,8 @@ impl Default for CfiState {
             debug_frame: false,
             gnu_eh_frame: false,
             gnu_debug_from: None,
+            sframe_requested: false,
+            gnu_sframe: false,
             compact_requested: false,
             compact: false,
         }
@@ -258,9 +264,10 @@ impl Assembler {
         true
     }
 
-    /// `.cfi_sections .eh_frame, .debug_frame`.
+    /// `.cfi_sections .eh_frame, .debug_frame, .sframe`.
     fn cfi_sections(&mut self, cur: &mut Cursor<'_>, span: Span, flavor: Flavor) {
         let mut compact = false;
+        let mut sframe = false;
         let (mut eh, mut debug) = (false, false);
         while !cur.at_end() {
             let tok = cur.peek();
@@ -287,6 +294,7 @@ impl Assembler {
                     compact = true;
                 }
                 ".debug_frame" => debug = true,
+                ".sframe" => sframe = true,
                 _ => {
                     self.diags
                         .error(tok.span, format!("unknown CFI section `{text}`"));
@@ -318,6 +326,7 @@ impl Assembler {
         state.compact_requested = compact;
         state.eh_frame = eh;
         state.debug_frame = debug;
+        state.sframe_requested = sframe;
     }
 
     fn cfi_startproc(&mut self, cur: &mut Cursor<'_>, span: Span) {
@@ -341,6 +350,7 @@ impl Assembler {
         let start = self.dwarf_pos();
         let state = &mut self.dwarf.cfi;
         state.gnu_eh_frame |= state.eh_frame;
+        state.gnu_sframe |= state.sframe_requested;
         if state.debug_frame {
             state.gnu_debug_from.get_or_insert(state.fdes.len());
         }
@@ -690,6 +700,9 @@ impl Assembler {
             let frames = std::mem::take(&mut self.dwarf.cfi.fdes);
             if self.dwarf.cfi.gnu_eh_frame {
                 self.gnu_frames(&target, &cfi, true, ptr, frames.iter());
+            }
+            if self.wants_sframe() && !self.diags.has_errors() {
+                self.emit_sframe(&cfi, &frames);
             }
             if let Some(start) = self.dwarf.cfi.gnu_debug_from {
                 self.gnu_frames(&target, &cfi, false, ptr, frames[start..].iter());

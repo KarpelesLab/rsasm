@@ -79,6 +79,7 @@ $ tools/vasm-check/run.sh   # needs tools/oracles/build.sh vasm-all
 $ tools/nasm-diff/run.sh    # tools/oracles/build.sh nasm x86_64-elf
 $ tools/multiarch-diff/run.sh  # needs all of the above
 $ tools/dwarf-diff/run.sh   # needs llvm-mc and tools/oracles/build.sh
+$ tools/dwarf-diff/sframe.sh # checks linked stack traces with x86-64 GNU binutils supporting SFrame v3
 $ tools/coff-diff/run.sh    # needs llvm-mc and tools/oracles/build.sh
 $ tools/coff-diff/codeview.sh # live Clang and LLVM checks, optionally lld-link + llvm-pdbutil
 $ tools/macho-diff/run.sh   # needs llvm-mc, llvm-readobj and llvm-objdump

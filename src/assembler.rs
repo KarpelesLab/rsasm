@@ -185,6 +185,8 @@ pub struct Options {
     pub(crate) dwarf_min_version: u8,
     /// Split generated ELF line programs by their input code sections.
     pub(crate) dwarf_sections: bool,
+    /// Override the source's choice of SFrame stack trace output.
+    pub(crate) sframe: Option<bool>,
     /// Use the DWARF64 initial length and eight-byte section offsets.
     pub(crate) dwarf64: bool,
     pub(crate) debug_compression: DebugCompression,
@@ -239,6 +241,7 @@ impl Default for Options {
             dwarf_cie_version: None,
             dwarf_min_version: 0,
             dwarf_sections: false,
+            sframe: None,
             dwarf64: false,
             debug_compression: DebugCompression::None,
             debug_prefix_maps: Vec::new(),
@@ -371,6 +374,14 @@ impl Options {
     /// This leaves the choice of whether to generate source rows unchanged.
     pub fn with_dwarf_sections(mut self, yes: bool) -> Options {
         self.dwarf_sections = yes;
+        self
+    }
+
+    /// Generate SFrame version 3 stack trace information from x86-64 ELF
+    /// call frame directives. Both `true` and `false` override the source's
+    /// `.cfi_sections` choice, leaving the DWARF frame sections unchanged.
+    pub fn with_sframe(mut self, yes: bool) -> Options {
+        self.sframe = Some(yes);
         self
     }
 
@@ -566,6 +577,11 @@ impl Options {
     /// Whether to write per-section ELF line programs.
     pub fn dwarf_sections(&self) -> bool {
         self.dwarf_sections
+    }
+
+    /// The SFrame override, or `None` to follow `.cfi_sections`.
+    pub fn sframe(&self) -> Option<bool> {
+        self.sframe
     }
 
     /// Whether to generate DWARF64 instead of the default DWARF32 format.
