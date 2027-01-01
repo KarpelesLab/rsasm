@@ -15,7 +15,8 @@
 //! - `rdpid` and `senduipi` take a 64-bit register without `REX.W`.
 
 use super::{
-    ADDR16, ADDR32, CONDITIONS, Def, ModRm, NO_REX2, NO64, NO66, ONLY64, Op, Tbl, Vk, add, d,
+    ADDR16, ADDR32, CONDITIONS, Def, ModRm, NO_REX_W, NO_REX2, NO64, NO66, ONLY64, Op, Tbl, Vk,
+    add, d,
 };
 
 fn leak(s: String) -> &'static str {
@@ -32,6 +33,10 @@ fn install_fixed(t: &mut Tbl) {
     const NONE: &[(&str, &[u8])] = &[
         ("getsec", &[0x0f, 0x37]),
         ("pconfig", &[0x0f, 0x01, 0xc5]),
+        ("pbndkb", &[0x0f, 0x01, 0xc7]),
+        ("mcommit", &[0xf3, 0x0f, 0x01, 0xfa]),
+        ("erets", &[0xf2, 0x0f, 0x01, 0xca]),
+        ("eretu", &[0xf3, 0x0f, 0x01, 0xca]),
         ("wrmsrns", &[0x0f, 0x01, 0xc6]),
         ("rdmsrlist", &[0xf2, 0x0f, 0x01, 0xc6]),
         ("wrmsrlist", &[0xf3, 0x0f, 0x01, 0xc6]),
@@ -54,8 +59,18 @@ fn install_fixed(t: &mut Tbl) {
     for &(mnem, bytes) in NONE {
         add(t, mnem, vec![d(vec![], bytes, ModRm::None, 0)]);
     }
-    // The user interrupt and MSR list instructions exist only in long mode.
-    for mnem in ["uiret", "testui", "clui", "stui", "rdmsrlist", "wrmsrlist"] {
+    // These instructions exist only in long mode.
+    for mnem in [
+        "uiret",
+        "testui",
+        "clui",
+        "stui",
+        "rdmsrlist",
+        "wrmsrlist",
+        "erets",
+        "eretu",
+        "pbndkb",
+    ] {
         if let Some(defs) = t.get_mut(mnem) {
             defs[0].flags |= ONLY64;
         }
@@ -147,6 +162,17 @@ fn install_registers(t: &mut Tbl) {
         ]
     };
     add(t, "umonitor", by_address(0xf3, &[0x0f, 0xae], 6));
+
+    // Intel FRED specification, LKGS. All spellings read a 16-bit
+    // selector. A wider register name changes neither 66 nor REX.W.
+    let lkgs = |op, bits| {
+        pre(vec![op], 0xf2, &[0x0f, 0x00], ModRm::Ext(6), bits).flags(ONLY64 | NO66 | NO_REX_W)
+    };
+    add(
+        t,
+        "lkgs",
+        vec![lkgs(Op::Rm(2), 16), lkgs(Op::R(4), 32), lkgs(Op::R(8), 64)],
+    );
 
     // The FS and GS base loads and stores: 32 or 64 bits, long mode only.
     for (mnem, ext) in [

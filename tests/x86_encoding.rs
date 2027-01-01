@@ -1832,3 +1832,48 @@ fn att_parenthesized_displacements_and_index_widths() {
         errors(bad);
     }
 }
+
+#[test]
+fn fred_and_system_instructions_have_fixed_widths_and_modes() {
+    enc("erets\neretu", "f2 0f 01 ca f3 0f 01 ca");
+    enc("lkgs %ax", "f2 0f 00 f0");
+    enc("lkgs %r9d", "f2 41 0f 00 f1");
+    enc("lkgsq %r10", "f2 41 0f 00 f2");
+    enc("lkgsw 4(%r10)", "f2 41 0f 00 72 04");
+    enc(
+        ".intel_syntax noprefix\nlkgs word ptr [r10+4]",
+        "f2 41 0f 00 72 04",
+    );
+    enc("mcommit\npbndkb", "f3 0f 01 fa 0f 01 c7");
+    for src in ["erets", "eretu", "lkgs %ax", "pbndkb", "udb"] {
+        assert!(!errors_for("i386", src).is_empty(), "{src}");
+    }
+    for src in [
+        ".arch generic64\nlkgs %ax",
+        "lkgs %cl",
+        "lkgsq (%rsi)",
+        ".intel_syntax noprefix\nlkgs dword ptr [rax]",
+        "eretu %rax",
+    ] {
+        assert!(!errors_for("x86-64", src).is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn invalid_opcode_spellings_keep_the_distinct_modrm_forms() {
+    enc("ud0\nud1\nud2a\nud2b\nudb", "0f ff 0f b9 0f 0b 0f b9 d6");
+    enc("ud2b %ecx,%r8d", "44 0f b9 c1");
+    enc("ud0 8(%r8),%r9", "4d 0f ff 48 08");
+    enc32("ud0 %ax,%cx", "66 0f ff c8");
+    assert!(!errors_for("x86-64", "ud0 %ah,%cl").is_empty());
+    assert!(!errors_for("x86-64", "ud2a %ecx,%edx").is_empty());
+}
+
+#[test]
+fn x87_conditional_move_synonyms() {
+    enc("frstpm", "db e5");
+    enc("fcmova %st(3),%st", "db d3");
+    enc("fcmovae %st(1),%st", "db c1");
+    enc("fcmovna %st(4),%st", "da d4");
+    enc("fcmovnae %st(2),%st", "da c2");
+}

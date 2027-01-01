@@ -1124,9 +1124,17 @@ fn install_system(t: &mut Tbl) {
         t.insert(mnem, defs);
     }
 
+    // Intel SDM vol. 2, UD0/UD1/UD2. The historical zero-operand
+    // spellings deliberately emit just the two opcode bytes.
+    for (name, op) in [("ud0", 0xff), ("ud1", 0xb9), ("ud2b", 0xb9)] {
+        let opcode = [0x0f, op];
+        let mut defs = all_widths(|w| vec![Op::R(w), Op::Rm(w)], &opcode, ModRm::Reg);
+        defs.push(d(vec![], &opcode, ModRm::None, 0));
+        t.insert(name, defs);
+    }
     t.insert(
-        "ud1",
-        all_widths(|w| vec![Op::R(w), Op::Rm(w)], &[0x0f, 0xb9], ModRm::Reg),
+        "udb",
+        vec![d(vec![], &[0xd6], ModRm::None, 0).flags(ONLY64)],
     );
 
     // Add with carry or overflow only, whose mandatory prefix is not an
@@ -1177,6 +1185,7 @@ fn install_misc(t: &mut Tbl) {
         ("int3", &[0xcc]),
         ("int1", &[0xf1]),
         ("ud2", &[0x0f, 0x0b]),
+        ("ud2a", &[0x0f, 0x0b]),
         ("syscall", &[0x0f, 0x05]),
         ("sysret", &[0x0f, 0x07]),
         ("sysenter", &[0x0f, 0x34]),

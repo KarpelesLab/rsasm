@@ -907,3 +907,22 @@ vbmacxor16x16x16 -8192(%rax),%zmm12,%zmm7
 vbitrevb %xmm1,%xmm2
 vbitrevb %ymm9,%ymm13{%k7}
 vbitrevb -8192(%rax),%zmm2{%k3}{z}
+ud0
+ud1
+ud2a
+ud2b %ecx,%r8d
+ud0 8(%r8),%r9
+udb
+lkgs %ax
+lkgs %r9d
+lkgs %r10
+lkgs 4(%r10)
+erets
+eretu
+mcommit
+pbndkb
+frstpm
+fcmova %st(3),%st
+fcmovae %st(1),%st
+fcmovna %st(4),%st
+fcmovnae %st(2),%st

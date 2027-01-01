@@ -146,6 +146,7 @@ pub(super) fn accepts(state: &ArchState, def: &Def, ops: &[Operand], prefixes: &
         // Conditional near branches are synthesized before the 386.
         [0x0f, 0x80..=0x8f] if matches!(def.ops.as_slice(), [Op::Rel(_)]) => I8086,
         [0x0f, 0x01] if def.modrm == ModRm::Ext(7) => I486,
+        [0x0f, 0x00] if def.pfx == 0xf2 => return false, // LKGS
         [0x0f, 0x00..=0x03 | 0x06] => I286,
         // Intel 80386 PRM fig. 10-4 and i486 PRM figs. 10-4 and 10-6.
         // Both have TLB registers TR6/TR7. The 486 adds TR3..TR5
@@ -178,9 +179,9 @@ pub(super) fn accepts(state: &ArchState, def: &Def, ops: &[Operand], prefixes: &
         [0x60..=0x62 | 0x68..=0x6f | 0xc0..=0xc1 | 0xc8..=0xc9] => I186,
         [0x63] => I286,
         [0xf1] => I386,
-        // FSETPM appeared on the 287. The 387 added FSIN, FCOS,
+        // FSETPM and FRSTPM appeared on the 287. The 387 added FSIN, FCOS,
         // FSINCOS, FPREM1 and the unordered compare operations.
-        [0xdb, 0xe4] => I286,
+        [0xdb, 0xe4 | 0xe5] => I286,
         [0xd9, 0xf5 | 0xfb | 0xfe | 0xff] | [0xda, 0xe9] | [0xdd, 0xe0..=0xef] => I386,
         // FISTTP needs SSE3. FCMOV and FCOMI arrived with the P6.
         [0xdb | 0xdd | 0xdf] if def.modrm == ModRm::Ext(1) => return false,

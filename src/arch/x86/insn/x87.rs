@@ -62,6 +62,7 @@ pub fn install(t: &mut Tbl) {
     // Operations with no operands.
     #[rustfmt::skip]
     let fixed: &[(&str, &[u8])] = &[
+        ("frstpm", &[0xdb, 0xe5]),
         ("fnop", &[0xd9, 0xd0]), ("fchs", &[0xd9, 0xe0]), ("fabs", &[0xd9, 0xe1]),
         ("ftst", &[0xd9, 0xe4]), ("fxam", &[0xd9, 0xe5]), ("fld1", &[0xd9, 0xe8]),
         ("fldl2t", &[0xd9, 0xe9]), ("fldl2e", &[0xd9, 0xea]), ("fldpi", &[0xd9, 0xeb]),
@@ -256,6 +257,10 @@ pub fn install(t: &mut Tbl) {
         // GAS also accepts the spellings Clang emits, with p before i.
         ("fcompi", [0xdf, 0xf0]),
         ("fucompi", [0xdf, 0xe8]),
+        ("fcmovnae", [0xda, 0xc0]),
+        ("fcmovna", [0xda, 0xd0]),
+        ("fcmovae", [0xdb, 0xc0]),
+        ("fcmova", [0xdb, 0xd0]),
         ("fcmovb", [0xda, 0xc0]),
         ("fcmove", [0xda, 0xc8]),
         ("fcmovbe", [0xda, 0xd0]),
