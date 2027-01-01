@@ -811,6 +811,23 @@ fn system_register_moves() {
 }
 
 #[test]
+fn x87_compare_and_pop_aliases() {
+    for name in ["fucomip", "fucompi"] {
+        enc(name, "df e9");
+        enc(&format!("{name} %st(3), %st"), "df eb");
+        enc32(&format!("{name} %st(2)"), "df ea");
+        enc(&format!(".intel_syntax noprefix\n{name} st,st(7)"), "df ef");
+        errors(&format!("{name} %st,%st(1)"));
+    }
+    for name in ["fcomip", "fcompi"] {
+        enc(name, "df f1");
+        enc(&format!("{name} %st(7), %st"), "df f7");
+        enc32(&format!("{name} %st"), "df f0");
+        errors_for("i586", name);
+    }
+}
+
+#[test]
 fn x87() {
     enc32("fld1", "d9 e8");
     // AT&T syntax swaps `fsub` and `fsubr` with `st(i)` as destination.

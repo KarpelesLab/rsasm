@@ -253,6 +253,9 @@ pub fn install(t: &mut Tbl) {
         ("fucomi", [0xdb, 0xe8]),
         ("fcomip", [0xdf, 0xf0]),
         ("fucomip", [0xdf, 0xe8]),
+        // GAS also accepts the spellings Clang emits, with p before i.
+        ("fcompi", [0xdf, 0xf0]),
+        ("fucompi", [0xdf, 0xe8]),
         ("fcmovb", [0xda, 0xc0]),
         ("fcmove", [0xda, 0xc8]),
         ("fcmovbe", [0xda, 0xd0]),
