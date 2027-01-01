@@ -469,8 +469,14 @@ jobs:
           exit $status
 
   fuzz:
-    name: Differential fuzzers
+    name: ${{ github.event_name == 'schedule' && format('Differential fuzzers (group {0})', matrix.group) || 'Differential fuzzers' }}
     runs-on: ubuntu-latest
+    # Nightly runs have lost their runner partway through the tenfold
+    # workload. Split by whole fuzzers so their seeds and counts stay intact.
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(github.event_name == 'schedule' && '[1,2,3,4]' || '[1]') }}
     env: *reference-env
     steps:
       - uses: actions/checkout@v6
@@ -534,10 +540,8 @@ jobs:
             echo "FUZZ_SCALE=1" >> "$GITHUB_ENV"
           fi
 
-      # Same guards as the diff harnesses: the log goes to a file so a
-      # failure still prints it, and a run that compared nothing is a
-      # failure, not a pass. run.sh already fails when a fuzzer is missing,
-      # did not finish or compared no cases; the grep is the second belt.
+      # Print each fuzzer as it starts and each result as it arrives.
+      # Check the summary against the assigned set even if a run fails.
       #
       # To reproduce a failure locally, take the seed and count from the
       # `### reproduce:` line the runner prints under the failing fuzzer:
@@ -546,15 +550,21 @@ jobs:
       #   tools/oracles/build.sh
       #   tools/fuzz/<name>.py fuzz --seed <seed> --count <count>
       - name: tools/fuzz/run.sh
+        env:
+          FUZZ_GROUP: ${{ matrix.group }}
+          FUZZ_GROUPS: ${{ strategy.job-total }}
         run: |
-          set +e -uo pipefail
-          tools/fuzz/run.sh --seed "$FUZZ_SEED" --scale "$FUZZ_SCALE" > fuzz.log 2>&1
-          status=$?
-          cat fuzz.log
-          grep -qE -- "--- [1-9][0-9]* fuzzer\(s\), [1-9][0-9]* case\(s\) compared" fuzz.log \
-            || { echo "::error::the fuzzers compared nothing"; exit 1; }
-          grep -qE -- ", 0 did not run$" fuzz.log \
-            || { echo "::error::a fuzzer did not run"; exit 1; }
+          set -euo pipefail
+          # Round-robin assignment automatically includes new fuzzers.
+          tools/fuzz/run.sh --list | awk -v group="$FUZZ_GROUP" -v total="$FUZZ_GROUPS" \
+            '(NR - 1) % total == group - 1 { print $1 }' > assigned.txt
+          mapfile -t names < assigned.txt
+          (( ${#names[@]} > 0 )) || { echo "::error::empty fuzzer group"; exit 1; }
+          status=0
+          tools/fuzz/run.sh --seed "$FUZZ_SEED" --scale "$FUZZ_SCALE" "${names[@]}" 2>&1 \
+            | tee fuzz.log || status=$?
+          grep -qE -- "^--- ${#names[@]} fuzzer\(s\), [1-9][0-9]* case\(s\) compared, [0-9]+ differed, 0 did not run$" fuzz.log \
+            || { echo "::error::incomplete fuzzer run"; exit 1; }
           exit $status
 
   fullrust:

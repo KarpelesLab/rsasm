@@ -205,9 +205,11 @@ On μnSP the linker counts words and the flat image counts bytes.
 ## Fuzzing and table generation
 
 Run `tools/fuzz/run.sh --list` to see the current generators and counts.
-The regular CI job uses seed 1. The scheduled job takes the date as its
-seed and requests ten times as many cases. A missing comparison count
-or a zero count fails the job. The [fuzzing guide](../tools/fuzz/README.md)
+The regular CI job runs the full list with seed 1. Nightly CI distributes
+the list round-robin across four jobs. Each fuzzer runs once with the UTC
+date as its seed and ten times its usual case count. The log shows the
+seed and count as each fuzzer starts. Missing or empty results fail the
+job. The [fuzzing guide](../tools/fuzz/README.md)
 lists the inputs, comparison tools and commands for reproducing a finding.
 
 Generators draw from ISA manuals, opcode tables, disassembled random
