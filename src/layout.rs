@@ -81,6 +81,11 @@ impl Assembler {
             return false;
         }
         self.warn_open_instruction_blocks();
+        #[cfg(feature = "mips")]
+        if let Some(procedure) = self.mips_proc.take() {
+            self.diags
+                .warning(procedure.span, "missing `.end` after MIPS `.ent`");
+        }
         #[cfg(feature = "arm")]
         if let Some(frame) = &self.arm_frame {
             self.diags

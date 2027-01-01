@@ -484,6 +484,15 @@ impl Assembler {
             }
 
             // ---- diagnostics ----------------------------------------------
+            #[cfg(feature = "mips")]
+            ".ent" | ".aent" | ".frame" | ".mask" | ".fmask" | ".end" | ".insn"
+                if self.options.dialect == Dialect::Gas && self.arch.elf_machine() == 8 =>
+            {
+                if self.mips_procedure(&text, &mut cur, span).is_none() {
+                    cur.set_pos(cur.all().len());
+                }
+                true
+            }
             ".end" | ".abort" if self.options.dialect == Dialect::Gas => {
                 if text == ".abort" {
                     self.aborted = true;

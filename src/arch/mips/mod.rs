@@ -18,6 +18,7 @@ pub mod insn;
 mod isa;
 pub mod operand;
 mod pic;
+pub(crate) mod procedure;
 pub mod pseudo;
 pub mod reg;
 pub mod reloc;
@@ -315,8 +316,8 @@ impl Architecture for Mips {
     /// header's `EF_MIPS_NOREORDER`, which both references set once a file
     /// has said it.
     ///
-    /// `.set reorder` is refused rather than ignored, because the difference
-    /// is not cosmetic. Under `reorder` the assembler fills the delay slot,
+    /// Compilers restore `.set reorder` between functions. An instruction
+    /// in that mode is refused because the assembler would fill its delay slot,
     /// so in `beq a, b, x` / `addiu t, t, 1` the `addiu` runs only when the
     /// branch falls through. Under `noreorder` that same `addiu` *is* the
     /// delay slot and runs on both paths. Accepting `reorder` while behaving
@@ -329,6 +330,10 @@ impl Architecture for Mips {
     }
 
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
+        if cx.state.cpu_features[2] != 0 {
+            cx.error(req.span, "instruction under `.set reorder`: rsasm never fills delay slots, so write the delay slots explicitly and use `.set noreorder`");
+            return None;
+        }
         let variants = self.instruction(cx, req)?;
         cx.state.features |= isa::MODULE_CLOSED;
         if cx.state.cpu_features[0] & isa::NOMACRO != 0

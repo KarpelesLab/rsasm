@@ -886,6 +886,8 @@ pub struct Assembler {
     /// An open ARM exception index entry.
     #[cfg(feature = "arm")]
     pub(crate) arm_frame: Option<crate::arch::arm::ehabi::Frame>,
+    #[cfg(feature = "mips")]
+    pub(crate) mips_proc: Option<crate::arch::mips::procedure::Procedure>,
     /// What COFF output needs that ELF has no room for; see [`crate::coff`].
     pub(crate) coff: crate::coff::State,
     /// What the source said that only a Mach-O object records.
@@ -1024,6 +1026,8 @@ impl Assembler {
             elf_symbols: crate::elf_symbols::State::default(),
             #[cfg(feature = "arm")]
             arm_frame: None,
+            #[cfg(feature = "mips")]
+            mips_proc: None,
             coff: crate::coff::State::default(),
             macho: crate::output::macho::State::default(),
             arch_preludes: Vec::new(),

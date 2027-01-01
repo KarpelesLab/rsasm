@@ -867,6 +867,141 @@ fn malformed_input_never_panics() {
 }
 
 #[test]
+fn procedure_records_preserve_frame_metadata_and_do_not_end_the_input() {
+    let src = "
+        .globl f
+        .ent f,2
+    f:  .frame $sp,16+8,$ra
+        .mask 0x80000000,-4
+        .fmask 0x00c00000,-16
+        .set noreorder
+        jr $ra
+        nop
+        .set reorder
+        .end f
+        .ent g
+    g:  .set noreorder
+        .aent alternate
+    alternate:
+        .insn
+        nop
+        .end g
+        .word g-f
+    ";
+    for arch in [
+        "mips",
+        "mipsel",
+        "mipsn32",
+        "mipsn32el",
+        "mips64",
+        "mips64el",
+    ] {
+        let asm = assemble_for(arch, src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let pdr = asm
+            .sections
+            .iter()
+            .find(|s| asm.interner.get(s.name) == ".pdr")
+            .unwrap();
+        assert_eq!(pdr.align, 4);
+        assert!(!pdr.flags.alloc);
+        let endian = asm.arch.endian();
+        let expected = if matches!(arch, "mips" | "mipsel") {
+            8
+        } else {
+            0
+        };
+        let actual: Vec<_> = section(&asm, ".pdr")
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|s| endian.read(s))
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                0, 0x80000000, 0xfffffffc, 0x00c00000, 0xfffffff0, 24, 29, 31, expected, 0, 0, 0,
+                0, 0, 0, 0,
+            ],
+            "{arch}"
+        );
+        assert_eq!(section(&asm, ".text").len(), 16);
+        assert_eq!(asm.relocs.len(), 2);
+        for (index, r) in asm.relocs.iter().enumerate() {
+            assert_eq!(
+                (r.section, r.offset, r.kind),
+                (pdr.id, index as u64 * 32, 2)
+            );
+        }
+        for (name, size) in [("f", Some(8)), ("g", Some(4)), ("alternate", None)] {
+            let id = asm
+                .symbols
+                .lookup(asm.interner.lookup(name).unwrap())
+                .unwrap();
+            let sym = asm.symbols.get(id);
+            assert_eq!(sym.ty, rsasm::symbol::SymType::Func);
+            assert_eq!(sym.size.and_then(|e| asm.eval_const(e)), size);
+        }
+        rsasm::output::elf::build(&asm).unwrap();
+    }
+}
+
+#[test]
+fn procedure_metadata_is_checked() {
+    for source in [
+        ".frame $sp,16,$ra",
+        ".mask -1,0",
+        ".ent f\nf:\n.frame $sp,16\n.end f",
+        ".ent f\nf:\n.frame $sp,ext,$ra\n.end f",
+        ".ent f\nf:\n.frame $f0,8,$ra\n.end f",
+        ".ent f\nf:\n.fmask 1\n.end f",
+        ".ent f\nf:\n.mask 0x100000000,0\n.end f",
+        ".ent f\n.end f",
+        ".insn 1",
+        ".set noreorder\n.set reorder\nbeq $2,$3,f\nf:",
+    ] {
+        assert!(!errors_for("mips", source).is_empty(), "{source}");
+    }
+    for source in [".ent f\nf:", ".end f\nnop", ".ent f\nf:\n.end"] {
+        let asm = assemble_for("mips", source);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert!(
+            asm.diags.render(&asm.sm, false).contains("warning:"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn procedure_frames_select_the_o32_gp_reload_base_and_reset_each_function() {
+    enc(
+        "
+        .abicalls
+        .set noreorder
+        .ent f
+    f:  .frame $fp,32,$ra
+        .cprestore 16
+        jal target
+        nop
+        .end f
+        .ent g
+    g:  jal target
+        nop
+        .end g
+    ",
+        "af bc 00 10 8f 99 00 00 03 20 f8 09 00 00 00 00 8f dc 00 10 00 00 00 00 8f 99 00 00 03 20 f8 09 00 00 00 00",
+    );
+}
+
+#[test]
 fn set_noreorder_is_accepted_and_matches_the_oracle() {
     // With `.set noreorder`, llvm-mc stops inserting a `nop` after the branch,
     // so the `addiu` really is the delay slot and the bytes match exactly.

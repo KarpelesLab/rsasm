@@ -81,7 +81,35 @@ read_count:
 `.set mips0` restores the module ISA. `.set noat` prohibits macro
 expansions that need `$at` as a temporary. `.set nomacro` requests a
 warning for multi-instruction expansions. Write the delay slot explicitly.
-rsasm rejects `.set reorder` because it does not schedule instructions.
+A compiler can restore `.set reorder` between functions. Select
+`.set noreorder` again before the next instruction. rsasm reports an
+error for instructions that would require delay-slot scheduling.
+
+## GNU function metadata
+
+Use `.ent name` and `.end name` to delimit a function. The latter records
+its size and allows the next function to follow in the same source file.
+Use `.aent` for an alternate entry point. An ELF object includes one
+32-byte `.pdr` record per completed procedure with an `R_MIPS_32`
+relocation for the entry point. The format is the same across the ABIs.
+
+```asm
+.ent read_word
+read_word:
+    .frame $sp,0,$ra
+    .mask 0,0
+    .fmask 0,0
+    .set noreorder
+    jr $ra
+    lw $2,0($4)
+    .set reorder
+.end read_word
+```
+
+`.frame` identifies the frame register, frame size and return address
+register. `.mask` and `.fmask` each supply a saved-register bit mask and
+a byte offset for general-purpose or floating-point registers. Use
+`readelf -Wr -x .pdr file.o` to inspect the records and relocations.
 
 ## Floating point and extensions
 

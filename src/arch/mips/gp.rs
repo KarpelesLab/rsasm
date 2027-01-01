@@ -106,6 +106,21 @@ pub(super) fn current(state: &crate::arch::ArchState) -> Reg {
     GpState::load(state.private).gp
 }
 
+/// The old ABI uses the high word for .cprestore and bits 16..20 for
+/// the frame register used to reload $gp after a call. Both are local
+/// to a function. The new ABIs have their own layout in `GpState`.
+pub(super) fn reset_procedure(state: &mut crate::arch::ArchState) {
+    if state.bits == 32 {
+        state.private = 0;
+    }
+}
+
+pub(super) fn frame_register(state: &mut crate::arch::ArchState, reg: u32) {
+    if state.bits == 32 {
+        state.private = (state.private & !(31 << 16)) | (u64::from(reg) << 16);
+    }
+}
+
 /// True once the file has said `.abicalls` or `.option pic2`.
 fn pic(cx: &AsmCtx<'_>) -> bool {
     cx.state.features & FEATURE_PIC != 0
@@ -217,7 +232,7 @@ impl Mips {
         } else {
             (off as u32).wrapping_add(1)
         };
-        cx.state.private = u64::from(save) << 32;
+        cx.state.private = (u64::from(save) << 32) | (cx.state.private & 0xffff_ffff);
         let gp = current(cx.state);
         super::abi::mark(cx.state, gp);
         super::abi::mark(cx.state, reg::SP);
@@ -255,14 +270,19 @@ impl Mips {
             return;
         }
         let off = (save - 1) as i64;
+        let frame = match ((cx.state.private >> 16) & 31) as u8 {
+            0 => reg::SP,
+            n => Reg::gpr(n),
+        };
+        super::abi::mark(cx.state, frame);
         w.push(0);
         let base = if off > 0x7fff {
             super::abi::mark(cx.state, reg::AT);
             w.push(LUI | rt(1) | imm((off + 0x8000) >> 16));
-            w.push(rd(1) | rs(1) | rt(reg::SP.num) | ADDU);
+            w.push(rd(1) | rs(1) | rt(frame.num) | ADDU);
             reg::AT
         } else {
-            reg::SP
+            frame
         };
         w.push(LW | rt(reg::GP.num) | rs(base.num) | imm(off));
     }

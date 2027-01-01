@@ -407,9 +407,14 @@ fn apply_directive(cx: &mut AsmCtx<'_>, name: &str, word: &str, span: Span) {
         match word {
             "push" => return cx.requests.push(Request::PushCpu(usize::MAX)),
             "pop" => return cx.requests.push(Request::PopCpu),
-            "reorder" => return cx.error(span,
-                "`.set reorder` is not supported: rsasm never fills delay slots, so code written for it would run the instruction after each branch on both paths; fill the slots by hand and use `.set noreorder`"),
+            // An explicit reorder state can bracket non-code declarations
+            // between functions. The next instruction must be noreorder.
+            "reorder" => {
+                cx.state.cpu_features[2] = 1;
+                return;
+            }
             "noreorder" => {
+                cx.state.cpu_features[2] = 0;
                 cx.state.features |= super::FEATURE_NOREORDER;
                 return;
             }
