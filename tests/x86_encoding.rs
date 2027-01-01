@@ -1903,3 +1903,18 @@ fn historical_string_aliases_and_prefixes() {
         assert!(!errors_for("x86-64", src).is_empty(), "{src}");
     }
 }
+
+#[test]
+fn zhaoxin_gmi_instructions_take_only_implicit_operands() {
+    let expected = "f2 0f a6 c0 f3 0f a6 e8 f3 0f a7 f0";
+    enc("sm2\nsm3\nsm4", expected);
+    enc32("sm2\nsm3\nsm4", expected);
+    for src in [
+        "sm2 %eax",
+        "sm3 (%rsi)",
+        "sm4 %xmm1,%xmm2",
+        ".arch generic64\nsm3",
+    ] {
+        assert!(!errors_for("x86-64", src).is_empty(), "{src}");
+    }
+}

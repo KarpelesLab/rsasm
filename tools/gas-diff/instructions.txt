@@ -926,3 +926,6 @@ fcmova %st(3),%st
 fcmovae %st(1),%st
 fcmovna %st(4),%st
 fcmovnae %st(2),%st
+sm2
+sm3
+sm4

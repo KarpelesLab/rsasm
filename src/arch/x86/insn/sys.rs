@@ -32,6 +32,10 @@ fn install_fixed(t: &mut Tbl) {
     #[rustfmt::skip]
     const NONE: &[(&str, &[u8])] = &[
         ("getsec", &[0x0f, 0x37]),
+        // Zhaoxin GMI Reference, sections 1–3. All operands are implicit.
+        ("sm2", &[0xf2, 0x0f, 0xa6, 0xc0]),
+        ("sm3", &[0xf3, 0x0f, 0xa6, 0xe8]),
+        ("sm4", &[0xf3, 0x0f, 0xa7, 0xf0]),
         ("pconfig", &[0x0f, 0x01, 0xc5]),
         ("pbndkb", &[0x0f, 0x01, 0xc7]),
         ("mcommit", &[0xf3, 0x0f, 0x01, 0xfa]),
