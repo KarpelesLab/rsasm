@@ -69,7 +69,7 @@ impl Format {
 
     pub fn from_name(s: &str) -> Option<Format> {
         Some(match s {
-            "elf" | "elf32" | "elf64" | "o" | "obj" => Format::Elf,
+            "elf" | "elf32" | "elf64" | "elfx32" | "o" | "obj" => Format::Elf,
             // `win64` and `win32` are NASM's names for a COFF object, and
             // name the machine as well; see `main`.
             "coff" | "pe" | "win" | "win64" | "win32" => Format::Coff,

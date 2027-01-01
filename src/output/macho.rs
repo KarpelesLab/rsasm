@@ -218,7 +218,7 @@ impl Cpu {
             3 => Some(Cpu::I386),
             #[cfg(feature = "arm")]
             40 => Some(Cpu::Arm),
-            62 => Some(Cpu::X86_64),
+            62 if crate::output::elf::is_elf64(arch) => Some(Cpu::X86_64),
             183 => Some(Cpu::Arm64),
             _ => None,
         }

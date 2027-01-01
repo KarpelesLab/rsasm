@@ -29,10 +29,11 @@ options:
                      A Darwin triple can also set the deployment target,
                      e.g. `x86_64-apple-macos10.6`, `arm64-apple-ios17`
                      or `arm64-apple-ios17-simulator`
-      --32, --64     select i386 or x86-64, as requested by GCC
+      --32, --64, --x32
+                     select i386, x86-64 or the x32 ABI, as requested by GCC
       --noexecstack, --execstack
                      ELF: mark whether the object needs an executable stack
-  -f, --format <fmt> output format: elf (default), elf32, elf64, coff,
+  -f, --format <fmt> output format: elf (default), elf32, elf64, elfx32, coff,
                      win64, win32, macho, vobj, o65, omf, omf16, omf32, bin or ihex.
                      NASM also accepts obj for OMF. An explicit word size
                      must agree with the selected architecture
@@ -248,6 +249,7 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
     let mut obj_alias = false;
     let mut mips_abi = None;
     let mut x86_mode = None;
+    let mut elfx32 = false;
     let mut execstack = None;
     let mut kpic = false;
     let mut i = 0;
@@ -332,12 +334,14 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             "-a" | "--arch" => a.arch = Some(next(&mut i, arg)?),
             "--32" => x86_mode = Some("i386"),
             "--64" => x86_mode = Some("x86-64"),
+            "--x32" => x86_mode = Some("x32"),
             "--noexecstack" | "--execstack" => execstack = Some(arg == "--execstack"),
             "-f" | "--format" => {
                 let v = next(&mut i, arg)?;
                 a.format = Format::from_name(&v).ok_or_else(|| format!("unknown format `{v}`"))?;
                 a.format_given = true;
                 obj_alias = v == "obj";
+                elfx32 = v == "elfx32";
                 a.format_bits = match v.as_str() {
                     "omf16" => Some(16),
                     "elf32" | "win32" | "omf32" => Some(32),
@@ -535,15 +539,32 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
         if name.starts_with("mips") && name.ends_with("abin32") {
             mips_abi.get_or_insert("mipsn32");
         }
-        a.arch = Some(name[..split].to_string());
+        a.arch = Some(
+            if name.ends_with("gnux32")
+                && arch::lookup(&name[..split]).is_some_and(|target| target.name() == "x86-64")
+            {
+                "x32".into()
+            } else {
+                name[..split].to_string()
+            },
+        );
         // A Darwin triple says which macOS the object is for, which decides
         // its version load command and whether the linker is given a
         // compact unwind table; see `rsasm::output::macho`.
         edit(&mut a.options, |o| o.with_target_triple(name));
     }
+    if elfx32 {
+        if x86_mode.is_some_and(|mode| mode != "x32") {
+            return Err("elfx32 requires the x32 ABI".into());
+        }
+        x86_mode = Some("x32");
+    }
     if let Some(mode) = x86_mode {
         if let Some(name) = &a.arch {
-            if arch::lookup(name).is_none_or(|target| target.name() != mode) {
+            let selected = arch::lookup(name).map(|target| target.name());
+            if mode == "x32" && selected == Some("x86-64") {
+                a.arch = Some(mode.into());
+            } else if selected != Some(mode) {
                 return Err(format!(
                     "requested {mode} mode is incompatible with `{name}`"
                 ));
@@ -661,6 +682,17 @@ fn run(args: Args) -> Result<ExitCode, String> {
 
     // Refuse a link rsasm cannot hand to qld before assembling anything, so
     // that the answer does not arrive after the work.
+    if arch.name() == "x32" {
+        if args.format != Format::Elf {
+            return Err("x32 requires ELF output".into());
+        }
+        if args.link.wanted {
+            return Err(
+                "`--link` does not support x32. Use an x32 linker such as `ld -m elf32_x86_64`"
+                    .into(),
+            );
+        }
+    }
     #[cfg(feature = "link")]
     if args.link.wanted && !rsasm::link::supports(args.format, arch.elf_machine()) {
         return Err(format!(

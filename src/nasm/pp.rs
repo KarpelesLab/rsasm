@@ -1077,6 +1077,7 @@ impl Assembler {
             Format::Coff => "win32",
             Format::MachO if wide => "macho64",
             Format::MachO => "macho32",
+            Format::Elf if self.target().name() == "x32" => "elfx32",
             _ if wide => "elf64",
             _ => "elf32",
         }

@@ -24,12 +24,13 @@ use operand::{Operand, OperandKind, OperandParser, RoundCtl};
 use reg::RegClass;
 
 pub const NAMES: &[&str] = &[
-    "x86-64", "i386", "i8086", "ia32", "8086", "80186", "80286", "80386", "80486", "i586", "i686",
+    "x86-64", "x32", "i386", "i8086", "ia32", "8086", "80186", "80286", "80386", "80486", "i586",
+    "i686",
 ];
 
 pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
     let (bits, cpu) = match name {
-        "x86-64" | "x86_64" | "amd64" | "x64" => (64, 0),
+        "x86-64" | "x86_64" | "amd64" | "x64" | "x32" => (64, 0),
         "i386" | "x86" | "ia32" | "ia-32" | "x86-32" => (32, 0),
         "i8086" | "16" | "x86-16" => (16, 0),
         _ => {
@@ -39,6 +40,7 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
     };
     Some(Box::new(X86 {
         bits,
+        x32: name == "x32",
         cpu,
         att: Default::default(),
         intel: Default::default(),
@@ -48,6 +50,8 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
 pub struct X86 {
     /// Default operating mode, before any `.code16`/`.code32`/`.code64`.
     bits: u8,
+    /// The x32 ABI uses long mode and AMD64 relocations in an ELF32 object.
+    x32: bool,
     cpu: u64,
     att: super::Mnemonics<Option<Dispatch>>,
     intel: super::Mnemonics<Option<Dispatch>>,
@@ -58,6 +62,7 @@ impl crate::arch::sealed::Sealed for X86 {}
 impl Architecture for X86 {
     fn name(&self) -> &'static str {
         match self.bits {
+            64 if self.x32 => "x32",
             64 => "x86-64",
             32 => "i386",
             _ => "i8086",
@@ -88,14 +93,14 @@ impl Architecture for X86 {
     }
 
     fn pointer_bytes(&self, state: &ArchState) -> u8 {
-        state.bits / 8
+        if self.x32 { 4 } else { state.bits / 8 }
     }
 
     fn initial_state(&self) -> ArchState {
         ArchState {
             bits: self.bits,
             syntax: Syntax::Att,
-            features: 0,
+            features: if self.x32 { X32 } else { 0 },
             cpu_features: [self.cpu, 0, 0],
             intel_register_prefix: false,
             used: 0,
@@ -401,7 +406,8 @@ impl Architecture for X86 {
                 ra_column: ra64,
                 initial: vec![cfi::Insn::DefCfa(7, 8), cfi::Insn::Offset(ra64, -8)],
                 fde_encoding: if macho { 0x10 } else { 0x1b },
-                eh_frame_align: 8,
+                // x32 uses 32-bit frame addresses and 64-bit stack slots.
+                eh_frame_align: if self.x32 { 4 } else { 8 },
                 cie_version: 1,
             },
             // The stack pointer is register 5 in Darwin's i386 numbering
@@ -773,6 +779,7 @@ pub const CODE16GCC: u64 = 1 << 0;
 /// GAS pseudo-registers EIZ and RIZ explicitly request the no-index SIB code.
 const ALLOW_INDEX_REG: u64 = 1 << 1;
 const NO_RELAX_RELOCATIONS: u64 = 1 << 2;
+const X32: u64 = 1 << 3;
 
 /// A prefix mnemonic, which attaches to the instruction written after it.
 enum PrefixKind {

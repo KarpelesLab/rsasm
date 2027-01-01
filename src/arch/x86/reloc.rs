@@ -1,10 +1,10 @@
-//! ELF relocation types for the two x86 psABIs.
+//! ELF relocation types for i386, x86-64 and x32.
 //!
 //! Two independent things decide a relocation, and they are easy to conflate:
 //!
 //! - **The numbering follows the object.** i386 and x86-64 number their
 //!   relocations differently, and a `.code32` stretch inside an x86-64 object
-//!   still uses `R_X86_64_*`, because the object is ELF64. That is [`Abi`].
+//!   still uses `R_X86_64_*`. The x32 ABI uses the x86-64 table in ELF32.
 //! - **Some choices follow the mode.** A plain `call` gets `PLT32` in 64-bit
 //!   mode but `PC32` in 32-bit mode — even inside an x86-64 object — so those
 //!   decisions look at the current `bits` instead.
@@ -19,6 +19,33 @@
 pub enum Abi {
     I386,
     X86_64,
+}
+
+/// GNU as permits 64-bit absolute values and symbol sizes in x32, but
+/// the large-model GOT, TLS and PC-relative operations require ELF64.
+/// Check the final relocation after folding local labels and offsets.
+pub(crate) fn check_x32(kind: u32, size: u8, addend: i64) -> Result<(), String> {
+    use x86_64::*;
+    if matches!(
+        kind,
+        DTPOFF64 | TPOFF64 | PC64 | GOTOFF64 | GOT64 | GOTPCREL64 | GOTPC64 | GOTPLT64 | PLTOFF64
+    ) {
+        return Err(format!(
+            "cannot represent x86-64 relocation {kind} in x32 mode"
+        ));
+    }
+    // ELF32 RELA stores a signed 32-bit addend. For narrower fields GAS
+    // also permits an unsigned spelling and checks the magnitude.
+    let fits = match size {
+        1 | 2 | 4 => addend.unsigned_abs() < 1u64 << (size * 8),
+        _ => i32::try_from(addend).is_ok(),
+    };
+    if !fits {
+        return Err(format!(
+            "addend {addend} does not fit in an x32 relocation for a {size}-byte field"
+        ));
+    }
+    Ok(())
 }
 
 mod x86_64 {

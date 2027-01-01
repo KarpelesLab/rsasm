@@ -2176,6 +2176,8 @@ impl Assembler {
         let mips_n32 = rela
             && self.target().elf_machine() == 8
             && !crate::output::elf::is_elf64(self.target());
+        #[cfg(feature = "x86")]
+        let x32 = self.target().name() == "x32";
         // COFF keeps every addend in the field, and numbers its relocations
         // its own way; the translation happens here, where a field that COFF
         // cannot describe still has a span to blame.
@@ -2467,6 +2469,15 @@ impl Assembler {
                                         continue;
                                     }
                                     relocs.push(r);
+                                    continue;
+                                }
+                                #[cfg(feature = "x86")]
+                                if x32
+                                    && let Err(message) = crate::arch::x86::reloc::check_x32(
+                                        r.kind, kind.size, r.addend,
+                                    )
+                                {
+                                    self.diags.error(span, message);
                                     continue;
                                 }
                                 // n32 has 64-bit data fields but only a signed

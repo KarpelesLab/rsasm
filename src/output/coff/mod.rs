@@ -79,7 +79,7 @@ const SECTION_HEADER_SIZE: u64 = 40;
 pub(crate) fn machine(arch: &dyn crate::arch::Architecture) -> Option<u16> {
     match arch.elf_machine() {
         3 => Some(MACHINE_I386),
-        62 => Some(MACHINE_AMD64),
+        62 if crate::output::elf::is_elf64(arch) => Some(MACHINE_AMD64),
         183 => Some(MACHINE_ARM64),
         _ => None,
     }

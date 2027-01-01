@@ -88,6 +88,30 @@ change the original binding or visibility. Omitting it keeps the original
 and the versioned alias. A definition can have multiple aliases, but a
 relocation to a removed name needs exactly one version to target.
 
+## x32 ABI
+
+Select `--x32`, `-a x32` or `-a x86_64-linux-gnux32` for x86-64
+instructions with 32-bit pointers. NASM source can use `-d nasm -f elfx32`.
+The object uses ELF32, machine `EM_X86_64`, and 12-byte RELA entries with
+AMD64 relocation numbers. `.dc.a` and DWARF addresses occupy four bytes.
+The stack still holds eight-byte return addresses.
+
+```sh
+gcc -mx32 -O2 -S module.c -o module.s
+rsasm --x32 -o module.o module.s
+readelf -hWr module.o
+ld -m elf32_x86_64 -r module.o -o combined.o
+```
+
+Use an x32-capable linker such as GNU ld with the `elf32_x86_64`
+emulation, or `gcc -mx32` with an x32 runtime. The built-in `--link`
+option supports only 64-bit images. Executing an x32 program also requires
+operating system support for the ABI.
+
+`.quad symbol` and `.quad symbol@SIZE` allow 64-bit data with signed
+32-bit relocation addends. Large-model GOT, PC-relative and thread-local
+64-bit relocations require ELF64.
+
 ## ELF32 for 16-bit code
 
 Use `-f elf32` with any of the following targets. The object stores

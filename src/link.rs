@@ -145,7 +145,9 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Whether qld links objects of this format for this ELF machine.
+/// Whether qld links 64-bit objects of this format for this ELF machine.
+/// The x32 ABI also uses EM_X86_64 but its ELF32 objects need a separate
+/// x32 linker. Check the ELF class as well when selecting a target.
 ///
 /// qld reads and writes ELF and PE32+ for x86-64 and AArch64, which is a
 /// part of what rsasm assembles, so a driver that offers to link asks first

@@ -128,6 +128,50 @@ fn general_dynamic_tls_call_padding_and_relocations() {
 }
 
 #[test]
+fn x32_tls_access_reserves_the_rex_byte_for_linker_relaxation() {
+    let asm = assemble_for(
+        "x32",
+        "movl x@GOTTPOFF(%rip),%eax\naddl x@GOTTPOFF(%rip),%r12d\n\
+         leal x@TLSDESC(%rip),%eax\ncall *x@TLSCALL(%eax)\n\
+         movl $x@TPOFF,%eax\nleal x@DTPOFF(%eax),%eax",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        "40 8b 05 00 00 00 00 44 03 25 00 00 00 00 40 8d 05 00 00 00 00 67 ff 10 \
+         b8 00 00 00 00 67 8d 80 00 00 00 00"
+    );
+    let relocs: Vec<_> = asm
+        .relocs
+        .iter()
+        .map(|r| (r.offset, r.kind, r.addend))
+        .collect();
+    assert_eq!(
+        relocs,
+        [
+            (3, 22, -4),
+            (10, 22, -4),
+            (17, 34, -4),
+            (21, 35, 0),
+            (25, 23, 0),
+            (32, 21, 0)
+        ]
+    );
+    for src in [
+        "movl x@GOTTPOFF(%eip),%eax",
+        "leal x@TLSDESC(%eip),%eax",
+        "leal x@TLSGD(%rip),%edi",
+    ] {
+        assert!(assemble_for("x32", src).diags.has_errors(), "{src}");
+    }
+    assert!(assemble("movl x@GOTTPOFF(%rip),%eax").diags.has_errors());
+}
+
+#[test]
 fn disabling_got_relaxation_preserves_the_tls_prefix_relocations() {
     use rsasm::arch::TargetFlag;
     use rsasm::assembler::{Assembler, Options};

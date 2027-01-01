@@ -10,8 +10,9 @@ hyphenated name such as `x86-64-linux-gnu` selects the longest matching
 backend, here `x86-64`. A Darwin triple selects Mach-O and a Windows triple
 selects COFF. An explicit `-f` overrides that format.
 
-With no `-a`, the `elf32` and `win32` formats select i386, while `elf64` and
-`win64` select x86-64 in builds with x86 support. With an explicit target,
+With no `-a`, the `elf32` and `win32` formats select i386, `elf64` and
+`win64` select x86-64, and `elfx32` selects the [x32 ABI](elf.md#x32-abi)
+in builds with x86 support. With an explicit target,
 the requested width must match the target. NASM flat images default to
 16-bit mode. The [RISC-V backends](riscv.md) default to IMAFDC with a
 double-float ABI. Select an ISA with `-march=rv32imac` or `-march=rv64gc`.
@@ -44,8 +45,9 @@ passes `-W` to the assembler. Use `--warn` to undo `-W` or `--no-warn`.
 With `--fatal-warnings`, a visible assembly warning prevents output.
 Clang can use the same directory with `-B` and `-fno-integrated-as`.
 
-GCC preprocesses `.S` files and passes `--64` to rsasm. For 32-bit x86
-it passes `--32`. An explicit `-a` target must match that mode. See the
+GCC preprocesses `.S` files and passes `--64` to rsasm for x86-64,
+`--32` for i386 and `--x32` for `-mx32`. An explicit `-a` target must
+support the selected mode. See the
 [ELF stack marker](elf.md#sections-and-groups) and
 [debug path mapping](debug.md#reproducible-source-paths) options.
 
@@ -72,7 +74,7 @@ This prints `b8 2a 00 00 00 c3`. In Rust, pass a reader to
 
 | Format | Result | Guide |
 |---|---|---|
-| `elf` (default), `elf32`, `elf64` | Relocatable object with target-specific metadata | [ELF](elf.md) |
+| `elf` (default), `elf32`, `elf64`, `elfx32` | Relocatable object with target-specific metadata | [ELF](elf.md) |
 | `coff`, `win32`, `win64` | Windows object for i386, x86-64 or ARM64 | [PE/COFF](coff.md) |
 | `macho` | Darwin object for i386, x86-64, ARMv7, Thumb-2 or arm64 | [Mach-O](macho.md) |
 | `omf`, `omf16`, `omf32` | 16-bit or 32-bit x86 relocatable module | [OMF](omf.md) |
@@ -121,10 +123,11 @@ options:
                      A Darwin triple can also set the deployment target,
                      e.g. `x86_64-apple-macos10.6`, `arm64-apple-ios17`
                      or `arm64-apple-ios17-simulator`
-      --32, --64     select i386 or x86-64, as requested by GCC
+      --32, --64, --x32
+                     select i386, x86-64 or the x32 ABI, as requested by GCC
       --noexecstack, --execstack
                      ELF: mark whether the object needs an executable stack
-  -f, --format <fmt> output format: elf (default), elf32, elf64, coff,
+  -f, --format <fmt> output format: elf (default), elf32, elf64, elfx32, coff,
                      win64, win32, macho, vobj, o65, omf, omf16, omf32, bin or ihex.
                      NASM also accepts obj for OMF. An explicit word size
                      must agree with the selected architecture

@@ -490,8 +490,7 @@ fn empty_input_produces_a_valid_object() {
 
 // ---- ELF32 ---------------------------------------------------------------
 //
-// The 32-bit class is exercised through the i386 backend, which is the only
-// 32-bit target the crate is guaranteed to have.
+// The x86 backend has both i386 and x32 ELF32 objects.
 
 #[test]
 fn elf32_header_matches_the_class() {
@@ -535,6 +534,90 @@ fn elf32_symbols_use_the_32_bit_field_order() {
     assert_eq!(u32at(&b, last + 4), 0, "st_value");
     assert_eq!(u32at(&b, last + 8), 1, "st_size");
     assert_eq!(b[last + 12], (1 << 4) | 2, "STB_GLOBAL | STT_FUNC");
+}
+
+#[test]
+fn x32_has_amd64_rela_entries_in_an_elf32_object() {
+    let src = "movq %rsi,%rax\ncall f\n.dc.a f+4\n.quad f+8\n.code32\ncall f\n.dc.a f\n";
+    let b = elf_for("x32", src);
+    assert_eq!((b[4], u16at(&b, 18)), (1, 62));
+    let secs = sections_of32(&b);
+    let rel = secs.iter().position(|s| s.0 == ".rela.text").unwrap();
+    assert_eq!((secs[rel].1, secs[rel].3), (4, 60));
+    let sh = u32at(&b, 0x20) as usize + rel * 40;
+    assert_eq!(u32at(&b, sh + 36), 12);
+    let start = u32at(&b, sh + 16) as usize;
+    let relocs: Vec<_> = (start..start + 60)
+        .step_by(12)
+        .map(|i| {
+            (
+                u32at(&b, i),
+                u32at(&b, i + 4) & 255,
+                u32at(&b, i + 8) as i32,
+            )
+        })
+        .collect();
+    assert_eq!(
+        relocs,
+        [(4, 4, -4), (8, 10, 4), (12, 1, 8), (21, 2, -4), (25, 10, 0)]
+    );
+    let asm = assemble_for("x32", src);
+    assert!(output::coff::build(&asm).is_err());
+    assert!(output::macho::build(&asm).is_err());
+}
+
+#[test]
+fn x32_unwind_records_keep_amd64_stack_slots_and_use_four_byte_addresses() {
+    let asm = assemble_for(
+        "x32",
+        ".cfi_startproc\npushq %rbp\n.cfi_def_cfa_offset 16\n\
+        .cfi_offset 6,-16\nmovl %esp,%ebp\n.cfi_def_cfa_register 6\nleave\n.cfi_def_cfa 7,8\nret\n.cfi_endproc",
+    );
+    let eh = section(&asm, ".eh_frame");
+    assert_eq!(
+        asm.sections
+            .iter()
+            .find(|s| asm.interner.get(s.name) == ".eh_frame")
+            .unwrap()
+            .align,
+        4
+    );
+    assert_eq!(&eh[12..22], &[1, 0x78, 16, 1, 0x1b, 0x0c, 7, 8, 0x90, 1]);
+    assert_eq!(u32at(&eh, 36), 5);
+    assert_eq!(
+        asm.relocs
+            .iter()
+            .map(|r| (r.offset, r.kind))
+            .collect::<Vec<_>>(),
+        [(32, 2)]
+    );
+}
+
+#[test]
+fn x32_rejects_unsupported_large_model_relocations_and_overflowing_addends() {
+    for src in [
+        ".quad target-.",
+        ".quad target@TPOFF",
+        ".quad target@DTPOFF",
+        ".quad target@GOTOFF",
+        ".quad target@GOT",
+        ".quad target@GOTPCREL",
+        ".quad target@GOTPLT",
+        ".quad target@PLTOFF",
+        ".quad _GLOBAL_OFFSET_TABLE_",
+        ".quad target+2147483648",
+        ".quad target-2147483649",
+        ".long target+0x100000000",
+        ".word target+65536",
+        ".byte target-256",
+        "movabs $target+0x123456789,%rax",
+    ] {
+        assert!(errors_for("x32", src).contains("x32"), "{src}");
+    }
+    elf_for(
+        "x32",
+        ".quad target@SIZE,target-2147483648,0x1234567890abcdef\n.long target+0xffffffff",
+    );
 }
 
 #[test]

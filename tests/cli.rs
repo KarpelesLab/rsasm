@@ -187,7 +187,7 @@ fn pipe(args: &[&str], source: &[u8]) -> std::process::Output {
 #[test]
 fn gcc_x86_options_select_the_machine_and_stack_marker() {
     let src = b".extern helper\ncall helper\n";
-    for (mode, class, machine) in [("--32", 1, 3), ("--64", 2, 62)] {
+    for (mode, class, machine) in [("--32", 1, 3), ("--64", 2, 62), ("--x32", 1, 62)] {
         let o = pipe(&[mode, "--noexecstack", "-o", "-", "-"], src);
         assert!(o.status.success(), "{o:?}");
         assert_eq!(o.stdout[4], class);
@@ -201,6 +201,41 @@ fn gcc_x86_options_select_the_machine_and_stack_marker() {
             .status
             .success()
     );
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn x32_selects_a_distinct_elf_abi() {
+    for options in [
+        &["-a", "x32"][..],
+        &["--x32", "-a", "x86_64"],
+        &["-a", "x86_64-linux-gnux32"],
+        &["--x32", "-f", "elf32"],
+        &["-f", "elfx32"],
+    ] {
+        let mut args = options.to_vec();
+        args.extend(["-o", "-", "-"]);
+        let out = pipe(&args, b"movq %rsi,%rax\n");
+        assert!(out.status.success(), "{options:?} {out:?}");
+        assert_eq!(out.stdout[4], 1);
+        assert_eq!(out.stdout[18..20], [62, 0]);
+    }
+    let nasm = pipe(
+        &["-d", "nasm", "-f", "elfx32", "-o", "-", "-"],
+        b"%ifnidn __OUTPUT_FORMAT__,elfx32\n%error wrong format\n%endif\nmov rax,rdi\n",
+    );
+    assert!(nasm.status.success(), "{nasm:?}");
+    for options in [
+        &["-a", "i386", "--x32"][..],
+        &["--64", "-f", "elfx32"],
+        &["--x32", "-f", "elf64"],
+        &["--x32", "-f", "coff"],
+        &["--x32", "-f", "macho"],
+        &["--x32", "-f", "bin"],
+        &["--x32", "--link"],
+    ] {
+        assert!(!run(options).status.success(), "{options:?}");
+    }
 }
 
 #[cfg(feature = "x86")]

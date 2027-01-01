@@ -510,7 +510,7 @@ pub fn encode(
     // check may take the displacement away: `@TLSCALL` marks the instruction
     // and leaves no bytes for a displacement at all.
     let mut mem = mem;
-    let tlsdesc_call = check_tls(cx, target, def, &roles, &mut mem)?;
+    let tls = check_tls(cx, target, def, &roles, &mut mem)?;
 
     // Only EVEX has the fifth register-number bit, so `xmm16` and above are
     // unreachable from any other encoding even though they parse fine. A
@@ -827,6 +827,7 @@ pub fn encode(
                 ((rex_w as u8) << 3) | ((ext_r as u8) << 2) | ((ext_x as u8) << 1) | (ext_b as u8);
             let need_rex = rex_bits != 0
                 || prefixes.rex != 0
+                || tls.reserve_rex
                 || forced_rex
                 || prefer == Some(EncodingPrefix::Rex);
             if need_rex || need_rex2 {
@@ -1319,7 +1320,7 @@ pub fn encode(
     // `@TLSCALL` is a mark on the instruction, not a field in it: the
     // relocation covers no bytes and sits at the first byte of the
     // instruction, prefixes included, which is where GNU as puts it.
-    if let Some(e) = tlsdesc_call {
+    if let Some(e) = tls.call {
         emit_fixup(Fixup {
             offset: 0,
             expr: e,
@@ -1362,8 +1363,15 @@ enum TlsPlace {
     Branch,
 }
 
-/// Checks a TLS `@` modifier against the instruction it was written on, and
-/// answers with the `@TLSCALL` expression where there was one.
+#[derive(Default)]
+struct TlsEncoding {
+    call: Option<ExprRef>,
+    /// x32 needs a REX byte for the linker to rewrite a 32-bit initial
+    /// exec load or descriptor address without changing its length.
+    reserve_rex: bool,
+}
+
+/// Checks a TLS `@` modifier against the instruction it was written on.
 ///
 /// A TLS modifier names a whole access model, not just a field: `foo@TLSGD`
 /// stands for the call to `__tls_get_addr` that resolves `foo`, and a linker
@@ -1382,7 +1390,7 @@ fn check_tls(
     def: &Def,
     roles: &Roles<'_>,
     mem: &mut Option<Mem>,
-) -> Option<Option<ExprRef>> {
+) -> Option<TlsEncoding> {
     let Target { bits, abi } = target;
     let tls = |cx: &AsmCtx<'_>, e: ExprRef| modifier(cx, e).filter(|n| is_tls_modifier(n));
     let on_disp = mem
@@ -1397,10 +1405,10 @@ fn check_tls(
             .or(roles.rel.map(|(e, _)| (e, TlsPlace::Branch))),
     };
     let Some((expr, place)) = found else {
-        return Some(None);
+        return Some(TlsEncoding::default());
     };
     let Some(name) = tls(cx, expr) else {
-        return Some(None);
+        return Some(TlsEncoding::default());
     };
     let span = cx.exprs.span(expr);
     let shown = name.to_ascii_uppercase();
@@ -1424,7 +1432,7 @@ fn check_tls(
     let m = mem.as_ref();
     let base = m.and_then(|m| m.base);
     let index = m.and_then(|m| m.index);
-    let rip = m.is_some_and(|m| m.rip_relative);
+    let rip = m.is_some_and(|m| m.rip_relative && m.addr_size == 8);
     let scale = m.map_or(1, |m| m.scale);
     let disp = place == TlsPlace::Disp;
     let legacy = def.enc == Enc::Legacy;
@@ -1436,6 +1444,9 @@ fn check_tls(
     let gpr = |r: Option<Reg>, size: u8| r.is_some_and(|r| r.is_gpr() && r.size == size);
     let num = |r: Option<Reg>, n: u8| r.is_some_and(|r| r.is_gpr() && r.num == n);
     let dest = roles.reg;
+    let x32 = cx.state.features & super::X32 != 0;
+    let pointer_dest = gpr(dest, 8) || (x32 && gpr(dest, 4));
+    let width = if x32 { "32-bit or 64-bit" } else { "64-bit" };
 
     // The form the model has to be written in, and whether this instruction
     // is it. The two offset models have no form of their own: they fill an
@@ -1446,18 +1457,18 @@ fn check_tls(
             format!("lea sym@{shown}(%rip), %rdi"),
         )),
         (reloc::Abi::X86_64, "tlsdesc") => Some((
-            disp && lea && rip && gpr(dest, 8),
-            "lea sym@TLSDESC(%rip), %reg64".to_string(),
+            disp && lea && rip && pointer_dest,
+            format!("lea sym@TLSDESC(%rip) into a {width} register"),
         )),
         (reloc::Abi::X86_64, "gottpoff") => Some((
             disp && rip
-                && gpr(dest, 8)
+                && pointer_dest
                 && (load(&[0x8b, 0x03])
                     || def.enc == Enc::Apx
                         && def.map == 4
                         && (def.opcode == [0x03]
                             || def.opcode == [0x01] && def.flags & APX_ND != 0)),
-            "mov or add from sym@GOTTPOFF(%rip) into a 64-bit register".to_string(),
+            format!("mov or add from sym@GOTTPOFF(%rip) into a {width} register"),
         )),
         (reloc::Abi::I386, "tlsgd") => Some((
             disp && lea
@@ -1510,10 +1521,14 @@ fn check_tls(
             cx.error(span, format!("`@{shown}` is only encodable as `{form}`"));
             return None;
         }
-        if name == "tlscall" {
-            return Some(mem.as_mut().and_then(|m| m.disp.take()));
-        }
-        return Some(None);
+        return Some(TlsEncoding {
+            call: if name == "tlscall" {
+                mem.as_mut().and_then(|m| m.disp.take())
+            } else {
+                None
+            },
+            reserve_rex: x32 && matches!(name.as_str(), "gottpoff" | "tlsdesc"),
+        });
     }
 
     // `@TPOFF` and `@DTPOFF` fill a four-byte field, or an eight-byte one in
@@ -1538,7 +1553,7 @@ fn check_tls(
     // The two offsets are measured from the thread pointer, which the linker
     // works out without reference to the field's own address, so a
     // PC-relative field cannot hold one.
-    if rip || place == TlsPlace::Branch {
+    if m.is_some_and(|m| m.rip_relative) || place == TlsPlace::Branch {
         cx.error(
             span,
             format!(
@@ -1552,21 +1567,22 @@ fn check_tls(
     // refuses them in a field it reads as an unsigned 32-bit number: `movq
     // $sym@TPOFF, %rax` sign-extends its immediate and is accepted, `movl
     // $sym@TPOFF, %eax` does not and is not. Outside 64-bit mode nothing is
-    // sign-extended and the check does not apply.
+    // sign-extended and the check does not apply. x32 uses the full
+    // 32-bit bit pattern for offsets either way.
     let signed = match place {
         TlsPlace::Imm(4) => def.opsize == 64 && legacy,
         TlsPlace::Imm(_) => true,
         TlsPlace::Disp => disp_is_signed(bits, def, m),
         TlsPlace::Branch => true,
     };
-    if bits == 64 && !signed {
+    if bits == 64 && !x32 && !signed {
         cx.error(
             span,
             format!("`@{shown}` is range-checked as signed, and this field is unsigned"),
         );
         return None;
     }
-    Some(None)
+    Some(TlsEncoding::default())
 }
 
 /// Whether a four-byte displacement is sign-extended to the address width.

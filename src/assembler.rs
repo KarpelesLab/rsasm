@@ -703,6 +703,9 @@ impl Assembler {
     pub fn new(arch: Box<dyn Architecture>, options: Options) -> Assembler {
         let mut interner = Interner::new();
         let mut option_errors = Vec::new();
+        if arch.name() == "x32" && options.format != crate::output::Format::Elf {
+            option_errors.push("x32 requires ELF output".into());
+        }
         let arch_state = {
             let mut st = arch.initial_state();
             if let Some(s) = options.syntax {

@@ -171,8 +171,8 @@ pub fn class_bytes(arch: &dyn crate::arch::Architecture) -> u8 {
     }
 }
 
-/// Whether an object for `arch` is ELF64, which is decided by the target's
-/// initial mode rather than wherever the source leaves it.
+/// Whether an object for `arch` is ELF64. The initial pointer width selects
+/// the class, even when the target has wider registers (MIPS n32 and x32).
 /// Not API.
 #[doc(hidden)]
 pub fn is_elf64(arch: &dyn crate::arch::Architecture) -> bool {
@@ -359,11 +359,9 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             "ELF output requires relocatable layout".into(),
         ));
     }
-    // The class belongs to the object, not to whatever mode the file ended
-    // in: an x86-64 file whose last stretch is `.code32` is still an ELF64
-    // object, and writing ELF32 with EM_X86_64 would instead claim the x32
-    // ABI. A target's initial state is its object class. Nor does `.arch`
-    // change it: the object is for the target the assembler started with.
+    // Only an explicit x32 target pairs EM_X86_64 with ELF32. A .code32
+    // stretch in an ordinary x86-64 object leaves it ELF64, as does a
+    // later .arch change.
     let class = match class_bytes(asm.target()) {
         8 => Class::Elf64,
         4 => Class::Elf32,
