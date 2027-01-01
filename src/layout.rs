@@ -309,7 +309,9 @@ impl Assembler {
             let mut sizes_changed = false;
             if pass == 0 {
                 for si in 0..self.sections.len() {
-                    let state = self.assign_offsets(si);
+                    let Some(state) = self.assign_offsets(si) else {
+                        return false;
+                    };
                     sizes_changed |= state.changed;
                     if state.variable || state.choices {
                         variable.push(si);
@@ -320,7 +322,10 @@ impl Assembler {
                 }
             } else {
                 for &si in &variable {
-                    sizes_changed |= self.assign_offsets(si).changed;
+                    let Some(state) = self.assign_offsets(si) else {
+                        return false;
+                    };
+                    sizes_changed |= state.changed;
                 }
             }
             let relaxed = !choices.is_empty() && self.relax(&choices, &mut history);
@@ -719,7 +724,7 @@ impl Assembler {
 
     /// Assign offsets and identify which sections need more passes or
     /// relaxation. Fixed fragments have their final size for this pass already.
-    fn assign_offsets(&mut self, si: usize) -> SectionLayout {
+    fn assign_offsets(&mut self, si: usize) -> Option<SectionLayout> {
         let mut state = SectionLayout::default();
         let mut off: u64 = 0;
         for fi in 0..self.sections[si].frags.len() {
@@ -739,13 +744,24 @@ impl Assembler {
                     size
                 }
             };
-            off = off.saturating_add(size);
+            let Some(next) = off.checked_add(size) else {
+                let section = &self.sections[si];
+                self.diags.error(
+                    section.frags[fi].span,
+                    format!(
+                        "size overflow in section `{}`",
+                        self.interner.get(section.name)
+                    ),
+                );
+                return None;
+            };
+            off = next;
         }
         if self.sections[si].size != off {
             self.sections[si].size = off;
             state.changed = true;
         }
-        state
+        Some(state)
     }
 
     fn assign_size(&mut self, si: usize, fi: usize, off: u64) -> u64 {
@@ -808,11 +824,10 @@ impl Assembler {
     fn compute_size(&mut self, si: usize, off: u64, task: Task) -> (u64, Option<Vec<u8>>) {
         match task {
             Task::Align { align, max_skip } => {
-                let pad = if align <= 1 {
-                    0
-                } else {
-                    off.next_multiple_of(align) - off
-                };
+                // The next offset itself may overflow, or the skip limit
+                // may cancel the alignment. Compute the distance first.
+                let remainder = off % align.max(1);
+                let pad = if remainder == 0 { 0 } else { align - remainder };
                 // `.align n,,max` skips the padding entirely when it would
                 // cost more than `max` bytes.
                 match max_skip {

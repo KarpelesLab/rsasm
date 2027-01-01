@@ -57,6 +57,18 @@ fn nasm_alignment_preserves_the_load_origin() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn section_sizes_and_alignment_must_fit_before_output() {
+    for end in [".space 2", ".balign 4"] {
+        let mut asm = Assembler::new(rsasm::arch::lookup("x86-64").unwrap(), Options::new());
+        let src = format!(".bss\n.space 0x7fffffffffffffff\n.space 0x7fffffffffffffff\n{end}\n");
+        asm.assemble_str("overflow.s", &src);
+        assert!(!asm.finish());
+        assert!(asm.diags.render(&asm.sm, false).contains("size overflow"));
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn address_overflow_is_reported() {
     let opts = Options::new().with_format(Format::Binary);
     let mut asm = Assembler::new(
