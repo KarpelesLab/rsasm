@@ -526,21 +526,38 @@ impl Assembler {
         self.eval_absolute(e, "CFI value")
     }
 
+    fn cfi_register_number(&mut self, cur: &mut Cursor<'_>) -> Option<u32> {
+        let span = cur.peek().span;
+        let n = self.cfi_const(cur)?;
+        // GNU as parses this field through a signed int. LLVM can use
+        // the entire unsigned DWARF register number.
+        if !(0..=u32::MAX as i64).contains(&n)
+            || (n > i32::MAX as i64 && self.dwarf_target().flavor == Flavor::Gnu)
+        {
+            self.diags.error(span, "bad register expression");
+            return None;
+        }
+        Some(n as u32)
+    }
+
     /// A register operand: a DWARF register number, or a name the backend
     /// knows, with whatever prefix its syntax gives registers.
     fn cfi_register(&mut self, cur: &mut Cursor<'_>) -> Option<u32> {
         let tok = cur.peek();
         let numeric = matches!(
             tok.kind,
-            TokKind::Int(_) | TokKind::Punct(Punct::Minus | Punct::LParen | Punct::Tilde)
+            TokKind::Int(_)
+                | TokKind::Punct(
+                    Punct::Plus
+                        | Punct::Minus
+                        | Punct::LParen
+                        | Punct::LBracket
+                        | Punct::Tilde
+                        | Punct::Bang
+                )
         );
         if numeric {
-            let v = self.cfi_const(cur)?;
-            if !(0..=u32::MAX as i64).contains(&v) {
-                self.diags.error(tok.span, "bad register expression");
-                return None;
-            }
-            return Some(v as u32);
+            return self.cfi_register_number(cur);
         }
         // The register is everything up to the next comma, as written.
         let first = cur.pos();
@@ -568,6 +585,15 @@ impl Assembler {
             .dwarf_register(&self.arch_state, self.options.format, &text)
         {
             Some(r) => Some(r),
+            // A named register wins over a symbol of the same name.
+            // Otherwise a named constant can start a register expression.
+            None if tok
+                .ident()
+                .is_some_and(|n| self.symbols.lookup(n).is_some()) =>
+            {
+                cur.set_pos(first);
+                self.cfi_register_number(cur)
+            }
             None => {
                 self.diags.error(span, "bad register expression");
                 None
@@ -582,28 +608,7 @@ impl Assembler {
         let reg = self.cfi_register(cur)?;
         self.cfi_comma(cur)?;
         let enc = self.cfi_const(cur)?;
-        self.cfi_comma(cur)?;
-        let expr = self.parse_expr(cur)?;
-        if !(0..=0xff).contains(&enc)
-            || !matches!(enc & 0x0f, 0 | 2 | 3 | 4 | 8 | 0xa | 0xb | 0xc)
-            || !matches!(enc & 0x70, 0 | 0x10)
-        {
-            self.diags.error(
-                span,
-                "invalid or unsupported encoding in .cfi_val_encoded_addr",
-            );
-            return None;
-        }
-        let enc = enc as u8;
-        let value = self
-            .eval(expr)
-            .map_err(|e| self.diags.emit(e.into_diagnostic()))
-            .ok()?;
-        if value.minus.is_some() || (enc & DW_EH_PE_PCREL != 0 && value.plus.is_none()) {
-            self.diags
-                .error(span, "invalid address in .cfi_val_encoded_addr");
-            return None;
-        }
+        let (enc, expr) = self.cfi_address(cur, ".cfi_val_encoded_addr", span, enc)?;
         Some(Insn::ValAddress(reg, enc, expr))
     }
 
@@ -619,10 +624,25 @@ impl Assembler {
         if enc == DW_EH_PE_OMIT as i64 {
             return Some(None);
         }
+        self.cfi_address(cur, name, span, enc).map(Some)
+    }
+
+    /// Every encoded address needs one fixed-width field. A PC-relative
+    /// field also needs a symbol against which to emit its relocation.
+    fn cfi_address(
+        &mut self,
+        cur: &mut Cursor<'_>,
+        name: &str,
+        span: Span,
+        enc: i64,
+    ) -> Option<(u8, ExprRef)> {
         let valid = (0..=0xff).contains(&enc)
             && matches!(enc & 0x0f, 0 | 2 | 3 | 4 | 8 | 0xa | 0xb | 0xc)
             && matches!(enc & 0x70, 0 | 0x10)
-            && (!self.dwarf.cfi.compact || enc & 0x70 == 0 || enc == 0x1b);
+            && (!self.dwarf.cfi.compact
+                || name == ".cfi_val_encoded_addr"
+                || enc & 0x70 == 0
+                || enc == 0x1b);
         if !valid {
             self.diags
                 .error(span, format!("invalid or unsupported encoding in {name}"));
@@ -637,8 +657,24 @@ impl Assembler {
             cur.set_pos(cur.all().len());
             return None;
         }
+        let mark = self.exprs.len();
         let e = self.parse_expr(cur)?;
-        Some(Some((enc as u8, e)))
+        // Resolve . and directional labels before inspecting the operand.
+        // A known distance in one section is a valid absolute constant.
+        self.bind_positional(mark);
+        let (_, mut cx) = self.arch_context();
+        let expr = crate::arch::fold_absolute_distances(&mut cx, e);
+        let value = self
+            .eval(expr)
+            .map_err(|e| self.diags.emit(e.into_diagnostic()))
+            .ok()?;
+        let enc = enc as u8;
+        if value.minus.is_some() || (enc & DW_EH_PE_PCREL != 0 && value.plus.is_none()) {
+            self.diags
+                .error(self.exprs.span(expr), format!("invalid address in {name}"));
+            return None;
+        }
+        Some((enc, expr))
     }
 
     // ---- writing ----------------------------------------------------------

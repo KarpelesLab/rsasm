@@ -294,6 +294,32 @@ fn corpus_headers_accept_both_checkout_line_endings() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn cfi_register_expressions_and_position_dependent_addresses() {
+    let corpus = include_str!("../tools/dwarf-diff/x86-64.txt");
+    let source = corpus_case(corpus, "register expressions and local encoded addresses");
+    let asm = assemble_with("x86-64", source, false);
+    // FRAME_REG+2 is 7. Bare rbp names register 6 even though a symbol
+    // of the same name was assigned 3.
+    assert_eq!(
+        &section(&asm, ".eh_frame")[30..40],
+        &[0x0c, 7, 16, 9, 3, 5, 0x86, 2, 8, 1]
+    );
+    let refs: Vec<_> = asm
+        .relocs
+        .iter()
+        .map(|r| (r.offset, r.kind, r.addend))
+        .collect();
+    assert_eq!(refs, [(19, 2, 4), (48, 2, 0), (57, 2, 1), (67, 2, 1)]);
+
+    let source = corpus_case(corpus, "absolute personality and LSDA operands");
+    let asm = assemble_with("x86-64", source, false);
+    let bytes = section(&asm, ".eh_frame");
+    assert_eq!(&bytes[19..23], &1u32.to_le_bytes());
+    assert_eq!(&bytes[49..57], &42u64.to_le_bytes());
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn cfi_labels_point_into_the_frame_and_encoded_values_relocate() {
     let source = corpus_case(
         include_str!("../tools/dwarf-diff/x86-64.txt"),
@@ -440,6 +466,15 @@ fn cfi_rejects_bad_encodings_labels_offsets_and_sections() {
         (".cfi_val_encoded_addr 1, 1, sym", "encoding"),
         (".cfi_val_encoded_addr 1, 0x1b, 8", "invalid address"),
         (".cfi_val_encoded_addr 1, 0, a-b", "invalid address"),
+        (".cfi_lsda 0x1b, 42", "invalid address"),
+        (".cfi_lsda 0, a-b", "invalid address"),
+        (".set abs, 8\n.cfi_personality 0x9b, abs", "invalid address"),
+        (".cfi_personality 0, a-b", "invalid address"),
+        (".cfi_offset 2147483648,-8", "bad register expression"),
+        (
+            ".set REG, -1\n.cfi_offset REG,-8",
+            "bad register expression",
+        ),
         (".cfi_restore_state", "previous remember"),
         (".cfi_offset %rbx,-3", "multiple of 8"),
         (".cfi_rel_offset %rbx,3", "multiple of 8"),

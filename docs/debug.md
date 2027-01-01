@@ -240,9 +240,18 @@ information starting with a later procedure. Choose the runtime unwind
 format before the first procedure. The GNU MIPS compact format follows
 these rules too. LLVM-style targets use the last selection for all frames.
 
+Register operands accept a target register name or an absolute expression
+for its DWARF number. For example, after `.set FRAME_REG, 6` the x86-64
+directive `.cfi_offset FRAME_REG, -16` describes a saved `%rbp`. Register
+names take priority over a symbol with the same name.
+
 Most directives describe a register rule or change the canonical frame
 address (CFA). A few describe the frame table itself.
 
+- `.cfi_personality encoding, address` and `.cfi_lsda encoding, address`
+  provide the handler and language-specific data pointers. A PC-relative
+  encoding needs a symbol or local label, optionally with a constant
+  addend. Encoding `0xff` omits the pointer and takes no address.
 - `.cfi_label name` defines a symbol at the current frame instruction,
   immediately after any advance to the current code location. Use this
   with one frame section, since writing both would define the name twice.

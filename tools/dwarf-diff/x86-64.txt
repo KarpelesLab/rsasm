@@ -199,3 +199,28 @@ f:
         .cfi_endproc
         .data
         .long first_rule, next_rule
+=== register expressions and local encoded addresses
+        .set FRAME_REG, 5
+        .set rbp, 3
+        .cfi_startproc
+        .cfi_def_cfa FRAME_REG+2, 16
+        .cfi_register +3, FRAME_REG
+        .cfi_offset rbp, -16
+        .cfi_same_value !0
+        .cfi_personality 0x9b, handler+4
+        .cfi_lsda 0x1b, 1f
+        nop
+        .cfi_val_encoded_addr FRAME_REG, 0x1b, .
+        .cfi_endproc
+1:
+        nop
+=== absolute personality and LSDA operands
+start:
+        nop
+end:
+        .cfi_startproc
+        .cfi_personality 3, end-start
+        .cfi_lsda 0, 42
+        nop
+        .cfi_val_encoded_addr 3, 0, .
+        .cfi_endproc
