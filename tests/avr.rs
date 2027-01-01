@@ -486,6 +486,37 @@ fn dollar_separates_statements_and_semicolon_comments() {
 // ---- where rsasm differs on purpose ---------------------------------------------
 
 #[test]
+fn two_word_loads_and_stores_accept_sign_extended_data_addresses() {
+    // Clang emits these spellings for byte accesses within wider objects.
+    check(
+        "atmega128",
+        &[
+            ("lds r18,4294937287", "20 91 c7 8a"),
+            ("lds r19,4294937288", "30 91 c8 8a"),
+            ("lds r24,4294934528", "80 91 00 80"),
+            ("sts 4294938625,r24", "80 93 01 90"),
+            ("sts 0xffffffff,r16", "00 93 ff ff"),
+            (".equ base,0xffff8000\nlds r26,base+1", "a0 91 01 80"),
+        ],
+    );
+    for op in [
+        "lds r18,65536",
+        "sts -32769,r24",
+        "lds r24,0xffff7fff",
+        "sts 0xffff0000,r24",
+        "lds r18,0x1ffff8000",
+        "ldi r16,0xffffffff",
+    ] {
+        refused("atmega128", op, "out of range");
+    }
+    refused("avrtiny", "lds r16,0xffff8000", "out of range (64 to 191)");
+    assert_eq!(
+        relocs("atmega128", "lds r18,ext+4"),
+        [(".text".into(), 2, 4, "ext".into(), 4)]
+    );
+}
+
+#[test]
 fn values_the_reference_truncates_with_a_warning_are_refused() {
     // `avr-elf-as` assembles each with "Warning: constant out of 8-bit range"
     // or "operand out of range" and keeps the low bits.

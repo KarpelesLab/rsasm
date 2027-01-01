@@ -25,6 +25,12 @@ where the linker may need to build a stub. Select individual bytes with
 for an indirect jump with `ldi ZL, pm_lo8(target)` and
 `ldi ZH, pm_hi8(target)`.
 
+Two-word `lds` and `sts` accept 16-bit data addresses. In GNU syntax,
+Clang can also spell an address from `0x8000` through `0xffff` as a
+sign-extended 32-bit constant. For example, `lds r24,4294934528` encodes
+the same address as `lds r24,0x8000`. The reduced-core forms on `avrtiny`
+only accept addresses from `0x40` through `0xbf`.
+
 GNU `.dc.a` and `.cfi_escape addr(...)` use two bytes for AVR1, AVR2,
 AVR25, AVR35, AVR4 and AVR Tiny, including devices in those families.
 The other AVR families use four bytes. Ordinary DWARF addresses always

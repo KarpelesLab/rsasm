@@ -229,7 +229,17 @@ fn operand(
             Some(0)
         }
         b'i' => {
-            enc.field(2, operand::expr(cx, op)?, reloc::data16());
+            let mut addr = operand::expr(cx, op)?;
+            // When splitting a multi-byte load or store Clang can print
+            // a signed 16-bit data address as its unsigned 32-bit spelling.
+            // Recognize only exact sign extensions in GNU constants. A
+            // relocated address still needs the original symbol and addend.
+            if cx.dialect == crate::lexer::Dialect::Gas
+                && let Some(v @ 0xffff_8000..=0xffff_ffff) = cx.constant(addr.e)
+            {
+                addr.e = cx.exprs.int(u64::from(v as u16), addr.span);
+            }
+            enc.field(2, addr, reloc::data16());
             Some(0)
         }
         b'j' => {
