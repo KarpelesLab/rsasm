@@ -30,3 +30,13 @@ entry:
         .long   entry - .
         .quad   entry - .
         .long   entry@PLT
+
+=== branches and RIP-relative loads across bit 63 @ 0x7ffffffffffffffd
+        .text
+        .globl _start
+_start:
+        jmp     1f
+        nop
+1:      leaq    _start(%rip), %rax
+        jne     _start
+        .quad   1b

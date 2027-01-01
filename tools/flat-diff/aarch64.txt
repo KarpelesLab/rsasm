@@ -92,3 +92,14 @@ helper:
         .byte   2
         .data
         .byte   3
+
+=== page and branch displacements across bit 63 @ 0x7ffffffffffffff4
+        .text
+        .globl _start
+_start:
+        adrp    x0, target
+        add     x0, x0, :lo12:target
+        b       target
+target:
+        adrp    x1, _start
+        b       _start

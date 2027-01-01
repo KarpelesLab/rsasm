@@ -436,7 +436,11 @@ impl Assembler {
         let (Some(p), Some(m)) = (self.symbol_addr(plus), self.symbol_addr(minus)) else {
             return false;
         };
-        self.code_moves_between(section, (p - base) as u64, (m - base) as u64)
+        self.code_moves_between(
+            section,
+            p.wrapping_sub(base) as u64,
+            m.wrapping_sub(base) as u64,
+        )
     }
 
     /// Refuses data that had to be padded to reach its boundary; see
@@ -1139,7 +1143,7 @@ impl Assembler {
                         }
                     }
                 }
-                value += moved;
+                value = value.wrapping_add(moved);
             }
             if !kind.fits(value as i128) {
                 return false;
@@ -1232,7 +1236,7 @@ impl Assembler {
         let id = SectionId(si as u32);
         let frag_off = self.sections[si].frags[fi].offset;
         let count = self.sections[si].frags[fi].fixups(k).len();
-        let here = self.section(id).addr as i64 + frag_off as i64;
+        let here = self.section(id).addr.wrapping_add(frag_off) as i64;
         for i in 0..count {
             let Fixup {
                 offset: off,
@@ -1260,8 +1264,8 @@ impl Assembler {
             };
             if let Some((frag, target)) = ahead {
                 if stretch < 0 || regions[frag] == regions[fi] {
-                    value += stretch;
-                } else if target < here {
+                    value = value.wrapping_add(stretch);
+                } else if target.wrapping_sub(here) < 0 {
                     return true;
                 }
             }
@@ -1462,7 +1466,7 @@ impl Assembler {
                     Some((sec, fi, pc, shift)) if sec == section && frag > fi && off > pc => shift,
                     _ => 0,
                 };
-                Some((s.addr + off) as i64 + shift)
+                Some(s.addr.wrapping_add(off).wrapping_add_signed(shift) as i64)
             }
             // An alias of a label, which evaluation keeps by its own name.
             SymbolValue::Expr(_) => {
@@ -1509,7 +1513,7 @@ impl Assembler {
     /// [`Architecture::rel_field`]: crate::arch::Architecture::rel_field
     fn named_value(&self, id: SymbolId) -> i64 {
         match (self.symbol_section(id), self.symbol_addr(id)) {
-            (Some(s), Some(addr)) => addr - self.section(s).addr as i64,
+            (Some(s), Some(addr)) => addr.wrapping_sub(self.section(s).addr as i64),
             _ => 0,
         }
     }
@@ -1657,7 +1661,7 @@ impl Assembler {
             && v.minus.is_none()
         {
             let addr = self.resolve_value(v)?;
-            return Some(addr - self.section(section).addr as i64);
+            return Some(addr.wrapping_sub(self.section(section).addr as i64));
         }
         None
     }
@@ -1693,7 +1697,7 @@ impl Assembler {
                 let target = self.eval(e).ok().and_then(|v| self.resolve_value(v))?;
                 let here = (self.section(section).addr + at) as i64;
                 let page = !((1i64 << bits) - 1);
-                return Some((target & page) - (here & page));
+                return Some((target & page).wrapping_sub(here & page));
             }
             LinkValue::Region { bits, numbers } if flat => {
                 if self
@@ -1750,7 +1754,7 @@ impl Assembler {
                 FlatModifier::PcRelative if kind.pcrel => {}
                 FlatModifier::PcRelative => {
                     let target = self.eval(e).ok().and_then(|v| self.resolve_value(v))?;
-                    return Some(target - (self.section(section).addr + at) as i64);
+                    return Some(target.wrapping_sub((self.section(section).addr + at) as i64));
                 }
                 FlatModifier::LinkerOnly => return None,
             }
@@ -1769,7 +1773,7 @@ impl Assembler {
             let sym = self.symbols.get(p);
             let (flags, ty) = (sym.target_flags, sym.ty);
             let arch = self.frag_arch(section.0 as usize, fi).0;
-            return Some(value + arch.link_bias(kind.reloc, flags, ty));
+            return Some(value.wrapping_add(arch.link_bias(kind.reloc, flags, ty)));
         }
         Some(value)
     }
@@ -1844,7 +1848,7 @@ impl Assembler {
         // target's: an MCS-51 branch cannot leave the 64 KiB address space
         // however short it is.
         if kind.pcrel {
-            v += (here as i64 + kind.adjust as i64) & !(kind.pc_align.max(1) as i64 - 1);
+            v = v.wrapping_add(kind.adjusted_pc(here));
         }
         let next = here + kind.size as u64;
         (v >> bits != next as i64 >> bits).then_some((v, next))
@@ -2060,8 +2064,8 @@ impl Assembler {
             if !kind.pcrel {
                 return Some(addend);
             }
-            let here = (self.section(section).addr + at) as i64 + kind.adjust as i64;
-            return Some(addend - (here & !(kind.pc_align.max(1) as i64 - 1)));
+            let here = kind.adjusted_pc(self.section(section).addr + at);
+            return Some(addend.wrapping_sub(here));
         }
         let v = match self.eval(e) {
             Ok(v) => v,
@@ -2078,8 +2082,8 @@ impl Assembler {
                 let v = crate::expr::eval(&self.exprs, e, &mut env).ok()?;
                 return v.as_abs().map(|target| {
                     if kind.pcrel {
-                        let here = (self.section(section).addr + at) as i64 + kind.adjust as i64;
-                        target - (here & !(kind.pc_align.max(1) as i64 - 1))
+                        let here = kind.adjusted_pc(self.section(section).addr + at);
+                        target.wrapping_sub(here)
                     } else {
                         target
                     }
@@ -2118,8 +2122,7 @@ impl Assembler {
                 return None;
             }
             let mut target = self.resolve_value(v)?;
-            let base = self.section(section).addr as i64;
-            let mask = !(kind.pc_align.max(1) as i64 - 1);
+            let base = self.section(section).addr;
             // A plain number, on a target where it is an offset into the
             // section rather than an address, is resolved in an object with
             // no relocation, so a linker placing the section keeps the
@@ -2132,7 +2135,7 @@ impl Assembler {
                     .0
                     .pcrel_number_is_address();
             if offset {
-                target += base;
+                target = target.wrapping_add(base as i64);
             }
             // A reference within its own section is one the assembler
             // resolves before any linker places the section, so the PC is
@@ -2143,11 +2146,11 @@ impl Assembler {
                 || v.plus
                     .is_some_and(|p| self.symbol_section(p) == Some(section))
             {
-                base + ((at as i64 + kind.adjust as i64) & mask)
+                (base as i64).wrapping_add(kind.adjusted_pc(at))
             } else {
-                (base + at as i64 + kind.adjust as i64) & mask
+                kind.adjusted_pc(base + at)
             };
-            return Some(target - here);
+            return Some(target.wrapping_sub(here));
         }
         // The distance between two labels in one section is fixed no matter
         // where the linker puts that section, so it resolves even in

@@ -572,6 +572,13 @@ impl FixupKind {
         self
     }
 
+    /// The PC for a field at `place`, after the instruction's bias and
+    /// alignment. A valid address can cross bit 63 while applying either.
+    pub(crate) fn adjusted_pc(&self, place: u64) -> i64 {
+        let pc = place.wrapping_add_signed(i64::from(self.adjust));
+        (pc as i64) & !(i64::from(self.pc_align.max(1)) - 1)
+    }
+
     /// Sizes the field during relaxation as GNU as's RX port does; see
     /// [`FixupKind::relax_difference`].
     pub fn relaxed_as_difference(mut self) -> FixupKind {

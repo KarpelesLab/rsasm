@@ -188,6 +188,26 @@ entry:
             )],
         )),
     },
+    Case {
+        name: "branches and RIP-relative loads across bit 63",
+        base: 0x7ffffffffffffffd,
+        src: r#"        .text
+        .globl _start
+_start:
+        jmp     1f
+        nop
+1:      leaq    _start(%rip), %rax
+        jne     _start
+        .quad   1b
+"#,
+        image: Some((
+            20,
+            &[(
+                0,
+                "eb 01 90 48 8d 05 f6 ff ff ff 75 f4 00 00 00 00 00 00 00 80",
+            )],
+        )),
+    },
 ];
 
 #[cfg(feature = "x86")]
@@ -468,6 +488,27 @@ helper:
         .byte   3
 "#,
         image: Some((6, &[(0, "01 00 00 00 02 03")])),
+    },
+    Case {
+        name: "page and branch displacements across bit 63",
+        base: 0x7ffffffffffffff4,
+        src: r#"        .text
+        .globl _start
+_start:
+        adrp    x0, target
+        add     x0, x0, :lo12:target
+        b       target
+target:
+        adrp    x1, _start
+        b       _start
+"#,
+        image: Some((
+            20,
+            &[(
+                0,
+                "00 00 00 b0 00 00 00 91 01 00 00 14 e1 ff ff f0 fc ff ff 17",
+            )],
+        )),
     },
 ];
 

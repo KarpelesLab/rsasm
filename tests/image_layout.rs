@@ -69,6 +69,28 @@ fn section_sizes_and_alignment_must_fit_before_output() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn aliases_retain_section_offsets_across_the_address_sign_bit() {
+    let asm = image(
+        "x86-64",
+        Options::new()
+            .with_format(Format::Binary)
+            .with_base_addr(i64::MAX as u64),
+        "start: nop\nnext: nop\n.set alias, start+1\n.quad alias\n",
+    );
+    for name in ["next", "alias"] {
+        let id = asm
+            .symbols
+            .lookup(asm.interner.lookup(name).unwrap())
+            .unwrap();
+        let (section, offset) = asm.symbol_target_section(id).unwrap();
+        assert_eq!(offset, 1, "{name}");
+        assert_eq!(asm.section(section).addr, i64::MAX as u64);
+    }
+    assert_eq!(&raw::build(&asm).unwrap()[2..], &(1u64 << 63).to_le_bytes());
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn address_overflow_is_reported() {
     let opts = Options::new().with_format(Format::Binary);
     let mut asm = Assembler::new(

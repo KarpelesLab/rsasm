@@ -3185,7 +3185,7 @@ impl Assembler {
         };
         Some((
             section,
-            addr.saturating_sub(self.section(section).addr as i64) as u64,
+            (addr as u64).wrapping_sub(self.section(section).addr),
         ))
     }
 
