@@ -6,6 +6,8 @@ use crate::arch::Endian;
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
 use crate::float::Format;
+use crate::lexer::Punct;
+use crate::section::SectionKind;
 use crate::source::Span;
 
 fn octa(value: &str) -> Option<u128> {
@@ -37,7 +39,125 @@ fn flonum(value: &str) -> &str {
     }
 }
 
+/// The 68881 keeps an unused 16-bit word between the exponent and
+/// significand. The other extended formats pack the same 80 bits.
+fn float_bits(format: Format, raw: &str, padded: bool) -> Option<u128> {
+    let bits = format.parse(flonum(raw))?;
+    Some(if padded {
+        ((bits >> 64) << 80) | u128::from(bits as u64)
+    } else {
+        bits
+    })
+}
+
 impl Assembler {
+    pub(super) fn gas_extended_float(&self) -> bool {
+        // GNU targets whose floating-point parser accepts format 'x'.
+        matches!(
+            self.arch.elf_machine(),
+            2 | 3 | 4 | 8 | 40 | 42 | 43 | 62 | 183 | 243
+        )
+    }
+
+    /// `.ds.x`, `.ds.p` and an omitted `.dcb.x` fill use the storage
+    /// size. An explicit `.dcb.x` fill uses the actual encoded length.
+    pub(super) fn extended_storage_width(&self) -> u8 {
+        if matches!(self.arch.elf_machine(), 3 | 62) {
+            10
+        } else {
+            12
+        }
+    }
+
+    /// `.ds` repeats integers, even with a floating-point size suffix.
+    /// Only `.dcb.s`, `.dcb.d` and `.dcb.x` parse a floating-point fill.
+    pub(super) fn gas_repeat_data(
+        &mut self,
+        cur: &mut Cursor<'_>,
+        span: Span,
+        width: u8,
+        format: Option<Format>,
+    ) {
+        let Some(e) = self.parse_expr(cur) else {
+            return;
+        };
+        let Some(count) = self.eval_absolute(e, "repeat count") else {
+            return;
+        };
+        if !(0..=(1 << 24)).contains(&count) {
+            self.diags
+                .error(span, format!("repeat count {count} is out of range"));
+            cur.set_pos(cur.all().len());
+            return;
+        }
+        let mut width = usize::from(width);
+        let bits = if cur.eat_punct(Punct::Comma).is_none() {
+            0
+        } else if let Some(format) = format {
+            let at = cur.remaining_span();
+            cur.set_pos(cur.all().len());
+            let extended = matches!(format, Format::Extended);
+            if extended && !self.gas_extended_float() {
+                self.diags.error(
+                    span,
+                    "target does not support extended floating-point literals",
+                );
+                return;
+            }
+            let padded = extended && self.arch.elf_machine() == 4;
+            width = if padded { 12 } else { format.width() };
+            let raw = self.sm.span_text(at);
+            let Some(bits) = float_bits(format, if raw.is_empty() { "0" } else { raw }, padded)
+            else {
+                self.diags.error(at, "invalid floating-point literal");
+                return;
+            };
+            bits
+        } else if cur.at_end() {
+            self.diags
+                .warning(span, "zero assumed for missing expression");
+            0
+        } else if width > 8
+            && let Some(n) = octa(self.sm.span_text(cur.remaining_span()))
+        {
+            // Retain the leading zeros of 0xffffffffffffffff as distinct
+            // from -1, even when a storage unit exceeds the word size.
+            cur.set_pos(cur.all().len());
+            n
+        } else {
+            let Some(e) = self.parse_expr(cur) else {
+                return;
+            };
+            let Some(n) = self.eval_absolute(e, "fill value") else {
+                return;
+            };
+            n as u128
+        };
+        // GAS floating-point fills are output fragments. They leave the
+        // absolute counter unchanged. Integer fills use absolute_space.
+        if self.in_absolute || count == 0 {
+            return;
+        }
+        let size = width * count as usize;
+        self.map_data();
+        if self.section(self.cur).kind == SectionKind::Nobits {
+            if format.is_none() && bits != 0 {
+                self.diags.warning(
+                    span,
+                    "ignoring fill value in a section with no file contents",
+                );
+            }
+            let n = self.exprs.int(size as u64, span);
+            self.reserve_zeros(n, span);
+            return;
+        }
+        let unit = match self.arch.endian() {
+            Endian::Little => bits.to_le_bytes()[..width].to_vec(),
+            Endian::Big => bits.to_be_bytes()[16 - width..].to_vec(),
+        };
+        self.emit_pattern(unit, size, span);
+    }
+
     pub(super) fn numeric_literals(
         &mut self,
         cur: &mut Cursor<'_>,
@@ -54,11 +174,15 @@ impl Assembler {
                 .error(span, "cannot store floats in the absolute section");
             return true;
         }
-        let width = format.map_or(16, Format::width);
+        let padded = matches!(format, Some(Format::Extended)) && self.arch.elf_machine() == 4;
+        let width = if padded {
+            12
+        } else {
+            format.map_or(16, Format::width)
+        };
         self.map_data();
-        if format.is_some() && self.arch.aligns_data() {
-            self.align_data(width as u64, span);
-        }
+        // GAS does not use the integer alignment hook for floating
+        // literals, even on SuperH.
         if self.dwarf.line.pending {
             self.dwarf_data();
         }
@@ -75,7 +199,7 @@ impl Assembler {
             let location = first.span.to(last.span);
             let raw = self.sm.span_text(location);
             let parsed = match format {
-                Some(f) => f.parse(flonum(raw)),
+                Some(f) => float_bits(f, raw, padded),
                 None => octa(raw),
             };
             let Some(n) = parsed else {

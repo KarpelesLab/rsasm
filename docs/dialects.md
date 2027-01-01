@@ -175,6 +175,19 @@ round directly to the destination precision with ties to even.
 `.octa` takes signed or unsigned 128-bit integer literals in target byte
 order. Use `.dc.a` for a pointer-sized address expression.
 
+[`.dc`](https://sourceware.org/binutils/docs/as/Dc.html) writes a list of
+values. [`.dcb`](https://sourceware.org/binutils/docs/as/Dcb.html) and
+[`.ds`](https://sourceware.org/binutils/docs/as/Ds.html) take a count and
+an optional fill, which defaults to zero. The suffixes `.b`, `.w` and `.l`
+select one, two and four bytes. Omitting the suffix means `.w` except
+for Z80 `.ds`, which counts bytes.
+
+Use `.dcb.s 2,1.5` for two single-precision values or `.dcb.d` for doubles.
+`.ds.s`, `.ds.d`, `.ds.x` and `.ds.p` take integer fills. For example,
+`.ds.s 2,1` writes two 32-bit integers. Extended literals in `.dc.x` and
+`.dcb.x` occupy ten bytes on x86 and twelve on M68K, where a zero word
+separates the exponent from the significand.
+
 `.nop` emits a NOP instruction and consumes a pending `.loc`.
 `.nop size` repeats whole instructions to cover at least that many bytes.
 The size must be known at assembly time. On x86, use `.nops size[,control]`

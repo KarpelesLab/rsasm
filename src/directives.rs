@@ -258,7 +258,10 @@ impl Assembler {
                 self.numeric_literals(&mut cur, span, Some(Float::Single))
             }
             ".double" | ".dc.d" => self.numeric_literals(&mut cur, span, Some(Float::Double)),
-            ".tfloat" | ".dc.x" if matches!(self.arch.elf_machine(), 3 | 62) => {
+            ".tfloat" if matches!(self.arch.elf_machine(), 3 | 62) => {
+                self.numeric_literals(&mut cur, span, Some(Float::Extended))
+            }
+            ".dc.x" if self.gas_extended_float() => {
                 self.numeric_literals(&mut cur, span, Some(Float::Extended))
             }
             ".hfloat" => self.numeric_literals(&mut cur, span, Some(Float::Half)),
@@ -282,9 +285,8 @@ impl Assembler {
             ".ualong" if self.arch.aligns_data() => self.dir_data(&mut cur, 4, span, false, &text),
             ".uaquad" if self.arch.aligns_data() => self.dir_data(&mut cur, 8, span, false, &text),
             // The Motorola data directives, which GNU as's own table gives
-            // every target: `.dc` writes values, `.dcb` repeats one and `.ds`
-            // reserves room, with a `.b`, `.w` or `.l` suffix for the width
-            // and a word where there is none. They are `cons` and `s_space`
+            // every target: `.dc` writes values, `.dcb` and `.ds` repeat
+            // a fill, defaulting to zero. They are `cons` and `s_space`
             // under another name, so `.dc.w` aligns exactly where `.short`
             // does and the other two align nothing. The undotted spellings
             // the Motorola dialect reads are in [`crate::dialect`], which
@@ -296,14 +298,24 @@ impl Assembler {
             }
             ".ds" | ".ds.b" | ".ds.w" | ".ds.l" | ".ds.s" | ".ds.d" | ".ds.x" | ".ds.p" => {
                 let width = match text.as_str() {
+                    // The Z80 backend registers `.ds` as a spelling of `defs`.
+                    ".ds"
+                        if self.options.dialect == Dialect::Gas
+                            && self.arch.elf_machine() == 220 =>
+                    {
+                        1
+                    }
                     ".ds.s" => 4,
                     ".ds.d" => 8,
-                    ".ds.x" | ".ds.p" if matches!(self.arch.elf_machine(), 3 | 62) => 10,
-                    ".ds.x" | ".ds.p" => 12,
+                    ".ds.x" | ".ds.p" => self.extended_storage_width(),
                     _ => motorola_width(&text),
                 };
                 if self.in_absolute {
                     self.absolute_space(&mut cur, width, span);
+                } else if self.options.dialect == Dialect::Gas
+                    && cur.rest().iter().any(|t| t.is_punct(Punct::Comma))
+                {
+                    self.gas_repeat_data(&mut cur, span, width, None);
                 } else {
                     self.alias_space(&mut cur, width, span);
                 }
@@ -313,9 +325,20 @@ impl Assembler {
                 let width = motorola_width(&text);
                 if self.in_absolute {
                     self.absolute_space(&mut cur, width, span);
+                } else if self.options.dialect == Dialect::Gas {
+                    self.gas_repeat_data(&mut cur, span, width, None);
                 } else {
                     self.alias_fill(&mut cur, width, span);
                 }
+                true
+            }
+            ".dcb.s" | ".dcb.d" | ".dcb.x" if self.options.dialect == Dialect::Gas => {
+                let (width, format) = match text.as_str() {
+                    ".dcb.s" => (4, Float::Single),
+                    ".dcb.d" => (8, Float::Double),
+                    _ => (self.extended_storage_width(), Float::Extended),
+                };
+                self.gas_repeat_data(&mut cur, span, width, Some(format));
                 true
             }
             ".ascii" => self.dir_ascii(&mut cur, 1, false, span),

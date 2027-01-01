@@ -352,6 +352,68 @@ fn floating_literals_round_once_in_target_precision() {
 }
 
 #[test]
+fn gas_repeats_integer_and_floating_fills_in_the_selected_width() {
+    assert_eq!(
+        hex(&text(
+            ".dcb 2,0x1234\n.ds 2,0x1234\n.dcb.b 2,3\n.ds.w 1,1+2"
+        )),
+        "34 12 34 12 34 12 34 12 03 03 03 00"
+    );
+    assert_eq!(text(".ds.s 2,1"), 1u32.to_le_bytes().repeat(2));
+    assert_eq!(
+        text(".ds.d 1,0x123456789abcdef0"),
+        0x123456789abcdef0u64.to_le_bytes()
+    );
+    assert_eq!(
+        hex(&text(".ds.x 1,-3\n.ds.p 1,0xffffffffffffffff")),
+        "fd ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00"
+    );
+    assert_eq!(text(".dcb.s 2+1,0f-1.5"), (-1.5f32).to_le_bytes().repeat(3));
+    assert_eq!(text(".dcb.d 50,0.125"), 0.125f64.to_le_bytes().repeat(50));
+    assert_eq!(text(".dcb.x 2,1.5"), text(".dc.x 1.5,1.5"));
+    assert_eq!(text(".dcb.s 1,\n.dcb.d 1\n.dcb.x 2\n.dcb.l 1"), [0; 36]);
+    assert_eq!(text(".ds.w forward\n.set forward,3"), [0; 6]);
+    assert!(errors(".dcb.d 1,bad").contains("floating-point"));
+    assert!(errors(".dcb.x 0x1000001,1.5").contains("out of range"));
+    assert!(errors(".ds.w -1,0").contains("out of range"));
+
+    let asm = assemble(".bss\n.dcb.w 3\n.dcb.d 2\n.ds.p 1,0");
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(asm.sections[1].size, 32);
+}
+
+#[test]
+fn gas_data_tracks_target_specific_storage_and_alignment() {
+    #[cfg(feature = "m68k")]
+    assert_eq!(
+        hex(&text_for("m68k", ".dcb.x 1,1.5\n.dc.x -1.5")),
+        "3f ff 00 00 c0 00 00 00 00 00 00 00 bf ff 00 00 c0 00 00 00 00 00 00 00"
+    );
+    #[cfg(feature = "powerpc")]
+    {
+        assert_eq!(
+            hex(&text_for("powerpc", ".ds.w 2,0x1234\n.dcb.s 1,1")),
+            "12 34 12 34 3f 80 00 00"
+        );
+        assert_eq!(text_for("powerpc", ".dcb.x 1\n.ds.x 1"), [0; 24]);
+        assert!(errors_for("powerpc", ".dcb.x 1,1.5").contains("extended"));
+    }
+    #[cfg(feature = "superh")]
+    assert_eq!(
+        hex(&text_for("sh", ".byte 1\n.dc.s 1\n.dc.x 1.5")),
+        "01 3f 80 00 00 3f ff c0 00 00 00 00 00 00 00"
+    );
+    #[cfg(feature = "arm")]
+    assert_eq!(text_for("arm", ".dcb.x 1\n.dcb.x 1,0"), [0; 22]);
+    #[cfg(feature = "retro")]
+    assert_eq!(text_for("z80", ".ds 2,1\n.ds.w 1,1"), [1, 1, 1, 0]);
+}
+
+#[test]
 fn octa_uses_all_128_bits_and_addresses_follow_the_abi() {
     let x = 0x123456789abcdef0fedcba9876543210u128;
     assert_eq!(
