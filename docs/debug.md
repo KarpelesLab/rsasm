@@ -222,6 +222,13 @@ frame. You can describe a different procedure there and then return to
 finish the original procedure. The absolute counter used by `.struct`
 has no code section for a frame.
 
+Each `.cfi_restore_state` needs a matching `.cfi_remember_state` in that
+procedure. Register save offsets must be exact multiples of the CIE data
+alignment factor after resolving relative offsets. For example, an
+x86-64 save at CFA minus 16 is representable, while CFA minus 12 is not.
+The same check applies to negative CFA offsets in GNU-style frame tables.
+These checks prevent rounding a stack location during encoding.
+
 Use `.cfi_sections .eh_frame` for runtime unwind information or
 `.cfi_sections .debug_frame` for a debugger. Most directives describe a
 register rule or change the canonical frame address (CFA). A few describe

@@ -11,7 +11,7 @@
 //!   before the first FDE that needs it. llvm-mc puts only the target's
 //!   initial instructions in a CIE, sorts the FDEs by the CIE they need, and
 //!   gives `.debug_frame` a single CIE. rsasm keeps separate CIEs for
-//!   procedures with different return columns.
+//!   procedures with different return columns or initial rules.
 //! - `.cfi_adjust_cfa_offset` and `.cfi_rel_offset` count from the CFA offset
 //!   at the directive. GNU as restores that offset at `.cfi_restore_state`;
 //!   llvm-mc does not.
@@ -115,6 +115,8 @@ pub struct Fde {
     pub personality: Option<(u8, ExprRef)>,
     pub lsda: Option<(u8, ExprRef)>,
     pub insns: Vec<(Pos, Insn)>,
+    /// Each procedure owns its own remember/restore stack.
+    remember_depth: usize,
     compact: Option<Box<compact::Frame>>,
 }
 
@@ -327,6 +329,7 @@ impl Assembler {
             personality: None,
             lsda: None,
             insns: Vec::new(),
+            remember_depth: 0,
             compact: self.dwarf.cfi.compact.then(Box::default),
         });
         self.dwarf
@@ -404,8 +407,20 @@ impl Assembler {
                 })
             }
             ".cfi_same_value" => self.cfi_register(cur).map(Insn::SameValue),
-            ".cfi_remember_state" => Some(Insn::RememberState),
-            ".cfi_restore_state" => Some(Insn::RestoreState),
+            ".cfi_remember_state" => {
+                self.dwarf.cfi.fdes[fde].remember_depth += 1;
+                Some(Insn::RememberState)
+            }
+            ".cfi_restore_state" => {
+                let depth = &mut self.dwarf.cfi.fdes[fde].remember_depth;
+                if *depth == 0 {
+                    self.diags
+                        .error(span, "CFI state restore without previous remember");
+                    return None;
+                }
+                *depth -= 1;
+                Some(Insn::RestoreState)
+            }
             ".cfi_window_save" | ".cfi_negate_ra_state" => Some(Insn::WindowSave),
             ".cfi_negate_ra_state_with_pc" => Some(Insn::NegateRaStateWithPc),
             ".cfi_b_key_frame" | ".cfi_mte_tagged_frame" => {
@@ -1063,14 +1078,21 @@ impl Assembler {
 
     /// Resolve a relative directive against the CFA offset in effect at
     /// this instruction. LLVM's address-space form also sets that offset.
-    fn resolve_cfa(&mut self, insn: &Insn, cfa: &mut i64, span: Span) -> Insn {
+    fn resolve_cfa(
+        &mut self,
+        insn: &Insn,
+        cfa: &mut i64,
+        span: Span,
+        data_align: i32,
+        flavor: Flavor,
+    ) -> Insn {
         let mut checked = |n: Option<i64>| {
             n.unwrap_or_else(|| {
                 self.diags.error(span, "CFI offset arithmetic overflow");
                 0
             })
         };
-        match *insn {
+        let resolved = match *insn {
             Insn::DefCfa(_, o) | Insn::DefAsCfa(_, o, _) | Insn::DefCfaOffset(o) => {
                 *cfa = o;
                 insn.clone()
@@ -1081,7 +1103,25 @@ impl Assembler {
             }
             Insn::RelOffset(r, o) => Insn::Offset(r, checked(o.checked_sub(*cfa))),
             _ => insn.clone(),
+        };
+        // Factored operands divide by the CIE data alignment. Reject a
+        // remainder before encoding, or unwinding would use a different
+        // stack address. Positive CFA offsets are always stored in bytes.
+        let factored = match resolved {
+            Insn::Offset(_, off) | Insn::ValOffset(_, off) => Some(("register save", off)),
+            Insn::DefCfa(_, off) | Insn::DefCfaOffset(off) if off < 0 && flavor == Flavor::Gnu => {
+                Some(("negative CFA", off))
+            }
+            _ => None,
+        };
+        let align = data_align.unsigned_abs() as u64;
+        if let Some((what, off)) = factored
+            && !off.unsigned_abs().is_multiple_of(align)
+        {
+            self.diags
+                .error(span, format!("{what} offset not a multiple of {align}"));
         }
+        resolved
     }
 
     // ---- GNU as ------------------------------------------------------------
@@ -1117,24 +1157,12 @@ impl Assembler {
                 Insn::RestoreState => {
                     if let Some(c) = stack.pop() {
                         cfa = c;
-                    } else {
-                        self.diags
-                            .error(fde.span, "CFI state restore without previous remember");
                     }
                     Insn::RestoreState
                 }
                 Insn::Mark => continue,
-                _ => self.resolve_cfa(insn, &mut cfa, fde.span),
+                _ => self.resolve_cfa(insn, &mut cfa, fde.span, cfi.data_align, Flavor::Gnu),
             };
-            if let Insn::Offset(_, off) | Insn::ValOffset(_, off) = insn {
-                let align = i64::from(cfi.data_align).unsigned_abs();
-                if !off.unsigned_abs().is_multiple_of(align) {
-                    self.diags.error(
-                        fde.span,
-                        format!("register save offset not a multiple of {align}"),
-                    );
-                }
-            }
             out.push(insn);
         }
         out
@@ -1432,7 +1460,6 @@ impl Assembler {
         };
         // Index of the frame defining the CIE, offset and initial CFA.
         let mut cies: Vec<(usize, u64, i64)> = Vec::new();
-        let mut cfa = 0i64;
         let count = keyed.len();
         for (n, (k, fde)) in keyed.iter().enumerate() {
             let found = cies.iter().find(|&&(index, _, _)| {
@@ -1442,13 +1469,15 @@ impl Assembler {
                 } else {
                     // .debug_frame omits the personality and LSDA, but two
                     // return columns still require distinct CIEs.
-                    other.ra_column.unwrap_or(cfi.ra_column)
-                        == fde.ra_column.unwrap_or(cfi.ra_column)
+                    other.simple == fde.simple
+                        && other.ra_column.unwrap_or(cfi.ra_column)
+                            == fde.ra_column.unwrap_or(cfi.ra_column)
                 }
             });
             let (cie_off, initial_cfa) = match found {
                 Some(&(_, offset, initial)) => (offset, initial),
                 None => {
+                    let mut cfa = 0;
                     let off = b.len();
                     let length = b.start_unit(!eh && self.options.dwarf64);
                     b.int(if eh { 0 } else { u64::MAX }, length.width);
@@ -1550,7 +1579,7 @@ impl Assembler {
                     self.fde_pointer(&mut b, base, enc, e, ptr);
                 }
             }
-            cfa = initial_cfa;
+            let mut cfa = initial_cfa;
             let mut last = start;
             let mut last_pos = fde.start;
             for (pos, insn) in &fde.insns {
@@ -1565,7 +1594,7 @@ impl Assembler {
                 }
                 last = addr;
                 last_pos = *pos;
-                let insn = self.resolve_cfa(insn, &mut cfa, fde.span);
+                let insn = self.resolve_cfa(insn, &mut cfa, fde.span, cfi.data_align, Flavor::Llvm);
                 let insn = if eh {
                     insn
                 } else {

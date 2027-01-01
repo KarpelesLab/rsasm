@@ -398,6 +398,9 @@ fn cfi_rejects_bad_encodings_labels_offsets_and_sections() {
         (".cfi_restore_state", "previous remember"),
         (".cfi_offset %rbx,-3", "multiple of 8"),
         (".cfi_rel_offset %rbx,3", "multiple of 8"),
+        (".cfi_def_cfa_offset -3", "multiple of 8"),
+        (".cfi_def_cfa 7,-7", "multiple of 8"),
+        (".cfi_adjust_cfa_offset -9", "multiple of 8"),
         (".cfi_adjust_cfa_offset 9223372036854775807", "overflow"),
         (".cfi_rel_offset %rbx,-9223372036854775808", "overflow"),
         (".data", "same section"),
@@ -406,6 +409,55 @@ fn cfi_rejects_bad_encodings_labels_offsets_and_sections() {
         let e = errors_for("x86-64", &src);
         assert!(e.contains(reason), "{src}\n{e}");
     }
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
+fn llvm_frames_reject_state_underflow_and_inexact_save_offsets() {
+    for rule in [
+        ".cfi_offset x19,-3",
+        ".cfi_val_offset x19,5",
+        ".cfi_def_cfa_offset 12\n.cfi_rel_offset x19,3",
+    ] {
+        let src = format!(".cfi_startproc\n{rule}\nnop\n.cfi_endproc");
+        assert!(
+            errors_for("aarch64", &src).contains("multiple of 4"),
+            "{rule}"
+        );
+    }
+    let src = ".cfi_startproc\n.cfi_remember_state\n\
+        .text 1\n.cfi_startproc\n.cfi_restore_state\nnop\n.cfi_endproc\n\
+        .text 0\n.cfi_restore_state\nnop\n.cfi_endproc\n";
+    assert_eq!(
+        errors_for("aarch64", src)
+            .matches("previous remember")
+            .count(),
+        1
+    );
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
+fn a_simple_procedure_never_inherits_the_previous_frame_rules() {
+    let src = ".cfi_sections .eh_frame,.debug_frame\n\
+        .cfi_startproc\nnop\n.cfi_def_cfa_offset 32\n.cfi_endproc\n\
+        .cfi_startproc simple\nnop\n.cfi_adjust_cfa_offset 8\n.cfi_endproc\n";
+    let asm = assemble_with("aarch64", src, false);
+    for section_name in [".eh_frame", ".debug_frame"] {
+        let bytes = section(&asm, section_name);
+        assert!(bytes.windows(2).any(|w| w == [0x0e, 8]));
+        assert!(!bytes.windows(2).any(|w| w == [0x0e, 40]));
+    }
+    // The simple procedure points to a CIE without target initial rules.
+    let cie_offsets: Vec<_> = asm
+        .relocs
+        .iter()
+        .filter(|r| {
+            asm.interner.get(asm.section(r.section).name) == ".debug_frame" && r.kind == 258
+        })
+        .map(|r| r.addend)
+        .collect();
+    assert_eq!(cie_offsets, [0, 0x38]);
 }
 
 #[cfg(feature = "mips")]
