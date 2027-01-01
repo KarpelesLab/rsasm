@@ -674,6 +674,7 @@ impl<'a> Lexer<'a> {
     /// A lexer that starts `offset` bytes into `file`, in the state a lexer
     /// that had read up to there would be in. `offset` has to be a place a
     /// token or trivia could start, such as just past an end of line.
+    #[inline]
     pub fn at(sm: &'a SourceMap, file: FileId, config: LexConfig, offset: usize) -> Lexer<'a> {
         let f = sm.file(file);
         Lexer {
@@ -818,6 +819,73 @@ impl<'a> Lexer<'a> {
         // does not, which is what GAS does too.
         self.at_line_start = token.kind == TokKind::Eol && self.src[..self.pos].ends_with('\n');
         token
+    }
+
+    /// Only enter the list scanner for a likely continuation. A comma
+    /// before a register is common in compiler-generated instructions.
+    #[inline]
+    pub(crate) fn integer_list_continues(&self) -> bool {
+        matches!(self.peek(), b'0'..=b'9' | b'-' | b'+' | b' ' | b'\t')
+            && self.config.dialect == Dialect::Gas
+            && !self.alt_args
+    }
+
+    /// After the first comma in a GAS list, handle consecutive commas and
+    /// numeric operands together. Keep the normal number parser for
+    /// local labels, radix rules, overflow and error locations.
+    pub(crate) fn integer_tail(
+        &mut self,
+        tokens: &mut Vec<Token>,
+        interner: &mut Interner,
+        diags: &mut DiagBag,
+    ) {
+        // A backend can give these bytes other meanings. Line-start
+        // comments cannot apply after the leading number.
+        let special = |c: u8| matches!(c, b',' | b'+' | b'-' | b'0'..=b'9');
+        if !self.config.number_prefixes.is_empty()
+            || self.config.stmt_sep.iter().any(|&c| special(c as u8))
+            || self
+                .config
+                .line_comment
+                .iter()
+                .any(|s| s.as_bytes().first().is_some_and(|&c| special(c)))
+        {
+            return;
+        }
+        loop {
+            let start = self.pos;
+            while matches!(self.peek(), b' ' | b'\t') {
+                self.pos += 1;
+            }
+            let spaced = self.pos > start;
+            let sign = match self.peek() {
+                b'-' => Some(Punct::Minus),
+                b'+' => Some(Punct::Plus),
+                _ => None,
+            };
+            if !self.peek_at(usize::from(sign.is_some())).is_ascii_digit() {
+                self.pos = start;
+                break;
+            }
+            if let Some(sign) = sign {
+                self.pos += 1;
+                tokens.push(Token {
+                    kind: TokKind::Punct(sign),
+                    span: self.span_from(self.pos - 1),
+                    preceded_by_space: spaced,
+                });
+            }
+            tokens.push(self.lex_number(self.pos, spaced && sign.is_none(), interner, diags));
+            if self.peek() != b',' {
+                break;
+            }
+            self.pos += 1;
+            tokens.push(Token {
+                kind: TokKind::Punct(Punct::Comma),
+                span: self.span_from(self.pos - 1),
+                preceded_by_space: false,
+            });
+        }
     }
 
     fn lex_one(
@@ -1257,6 +1325,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    #[inline(always)]
     fn lex_number(
         &mut self,
         start: usize,
@@ -1303,6 +1372,21 @@ impl<'a> Lexer<'a> {
             self.pos = p + 1;
             return mk(TokKind::LocalRef(n, dir), self);
         }
+        self.radix_number(start, spaced, interner, diags)
+    }
+
+    fn radix_number(
+        &mut self,
+        start: usize,
+        spaced: bool,
+        interner: &mut Interner,
+        diags: &mut DiagBag,
+    ) -> Token {
+        let mk = |k: TokKind, this: &Self| Token {
+            kind: k,
+            span: this.span_from(start),
+            preceded_by_space: spaced,
+        };
 
         // A `0x` / `0b` / `0o` prefix fixes the radix up front, unless the
         // whole run is a Renesas suffixed literal such as `0B00H`.

@@ -259,6 +259,14 @@ impl Parser {
                 // A blank line.
                 TokKind::Eol if toks.is_empty() => {}
                 TokKind::Eol => break,
+                TokKind::Punct(Punct::Comma)
+                    if matches!(toks.last().map(|t| t.kind), Some(TokKind::Int(_)))
+                        && lexer.integer_list_continues()
+                        && lexer.config.at_in_idents == at_in_idents =>
+                {
+                    toks.push(t);
+                    lexer.integer_tail(&mut toks, interner, diags);
+                }
                 // These GNU directives accept single-quoted text, while
                 // ordinary operands can use a one-character literal with
                 // no closing quote. Keep the change local to this line.
@@ -813,6 +821,49 @@ mod tests {
             }
         }
         (out, h)
+    }
+
+    #[test]
+    fn gas_integer_lists_match_individual_tokens_including_spacing_and_spans() {
+        for source in [
+            ".byte 0,255,0x3e,0b011,0777,1_000,-1,+3",
+            ".word -3, +2,\t-17, 3+2,1f,2b, name,4,5",
+            ".quad 1,2,3,/*comment*/-1, + 2,3,",
+            ".long 1,2,3,0x10000000000000000,09,2+3,3,4 # trailing",
+            ".byte 'a,2,3,\t4,5,6,\\\n7,8",
+        ] {
+            let (statements, mut h) = parse(source);
+            let mut lexer = Lexer::new(&h.sm, FileId(0), LexConfig::for_dialect(Dialect::Gas));
+            let mut expected = Vec::new();
+            loop {
+                let token = lexer.next_token(&mut h.interner, &mut h.pool, &mut h.diags);
+                if token.is_eol() {
+                    break;
+                }
+                expected.push(token);
+            }
+            assert_eq!(statements[0].toks, expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn numeric_operands_still_obey_target_comment_and_separator_rules() {
+        let mut config = LexConfig::for_dialect(Dialect::Gas);
+        config.line_comment.push("-");
+        config.stmt_sep.push('+');
+        let mut parser = Parser::new(FileId(0), config);
+        let mut sm = SourceMap::new();
+        sm.add("t.s", ".long 1,2,-3\n.long 4,5,+6\n");
+        let mut names = Interner::new();
+        let mut pool = LitPool::new();
+        let mut diags = DiagBag::new();
+        let mut lengths = Vec::new();
+        while let Some(stmt) =
+            parser.next_statement(None, None, &sm, &mut names, &mut pool, &mut diags)
+        {
+            lengths.push(stmt.toks.len());
+        }
+        assert_eq!(lengths, [5, 5, 1]);
     }
 
     #[test]
