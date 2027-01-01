@@ -5,6 +5,7 @@ import argparse
 import filecmp
 import os
 from pathlib import Path
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -57,7 +58,7 @@ def cases(n):
 
 
 def measure(binary, args, source, output):
-    cmd = [binary, *args.split(), source]
+    cmd = [binary, *shlex.split(args), source]
     to_stdout = "--hex" in args
     if not to_stdout:
         cmd += ["-o", output]
@@ -88,22 +89,29 @@ def main():
     parser.add_argument("after", type=Path)
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument("--size", type=int, default=20000)
-    parser.add_argument("--case", action="append", choices=[c[0] for c in cases(1)])
+    workloads = parser.add_mutually_exclusive_group()
+    workloads.add_argument("--case", action="append", choices=[c[0] for c in cases(1)])
+    workloads.add_argument("--input", type=Path, help="benchmark an existing assembly source")
+    parser.add_argument("--flags", help="assembler flags for --input (default: --64)")
     parser.add_argument("--canonical-coff", action="store_true",
                         help="allow reordered COFF tables in coff and comdat (requires llvm-readobj)")
     args = parser.parse_args()
     if args.runs <= 0 or args.size <= 0:
         parser.error("size and runs must be positive")
+    if args.flags and args.input is None:
+        parser.error("--flags requires --input")
+    inputs = [("input", args.flags or "--64", None)] if args.input else cases(args.size)
     binaries = args.before.resolve(), args.after.resolve()
     print("case        wall ms (old/new)     CPU ms (old/new)     peak MiB (old/new)")
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        source = root / "case.s"
+        source = args.input.resolve() if args.input else root / "case.s"
         outputs = root / "before", root / "after"
-        for case, flags, code in cases(args.size):
+        for case, flags, code in inputs:
             if args.case and case not in args.case:
                 continue
-            source.write_text(code)
+            if code is not None:
+                source.write_text(code)
             samples = [], []
             reference = None
             for run in range(args.runs + 1):

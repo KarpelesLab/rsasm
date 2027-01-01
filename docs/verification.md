@@ -351,6 +351,16 @@ bound. Use `--size 50000` for larger inputs or repeat `--case labels` and
 `--case ihex` to select particular workloads. On Linux, prefix the command
 with `taskset -c 3` to run both builds on the same logical CPU.
 
+To measure an existing assembly file, pass `--input`. Both builds read
+the original path, so relative includes keep working. The default is
+`--64`. Use `--flags` to choose another mode or architecture.
+
+```sh
+gcc -O2 -g -S source.c -o /tmp/source.s
+tools/bench.py /tmp/rsasm-before target/release/rsasm --input /tmp/source.s
+tools/bench.py /tmp/rsasm-before target/release/rsasm --input example.s --flags="-a arm"
+```
+
 If a change reorders COFF symbol or string tables, use `--canonical-coff`.
 For the `coff` and `comdat` workloads this checks section bytes and flags,
 symbols, auxiliary records and relocations with `llvm-readobj` during
