@@ -365,6 +365,33 @@ fn conditional_assembly() {
 }
 
 #[test]
+fn comparisons_cancel_the_same_undefined_symbol_through_aliases() {
+    let src = "
+        .equiv y,x
+        .equiv z,y+1
+        .if x <> x
+          .err
+        .endif
+        .if z-1 <> x
+          .err
+        .endif
+        .if z == x
+          .err
+        .endif
+        .if y < z
+          .byte 9
+        .endif
+        .if y >= x
+          .byte 10
+        .endif
+        .equiv x,0
+    ";
+    assert_eq!(text(src), [9, 10]);
+    assert!(errors(".if x < y\n.endif").contains("must be absolute"));
+    assert!(errors(".if x-y < x-y\n.endif").contains("must be absolute"));
+}
+
+#[test]
 fn signed_conditionals_test_an_absolute_expression_against_zero() {
     for (comparison, expected) in [
         (".ifgt", vec![3]),

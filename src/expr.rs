@@ -480,11 +480,24 @@ pub(crate) fn eval_binary(op: BinOp, l: Value, r: Value, span: Span) -> Result<V
         _ => {}
     }
 
-    let (Some(a), Some(b)) = (l.as_abs(), r.as_abs()) else {
-        return Err(EvalError::new(
-            span,
-            format!("operands of `{}` must be absolute values", op.symbol()),
-        ));
+    // Comparing two offsets from one symbol cancels their common base,
+    // even if the symbol (possibly reached via aliases) is still undefined.
+    // A difference between distinct symbols needs layout first.
+    let (a, b) = match (l.as_abs(), r.as_abs()) {
+        (Some(a), Some(b)) => (a, b),
+        _ if matches!(op, Eq | Ne | Lt | Gt | Le | Ge)
+            && l.plus == r.plus
+            && l.minus.is_none()
+            && r.minus.is_none() =>
+        {
+            (l.addend, r.addend)
+        }
+        _ => {
+            return Err(EvalError::new(
+                span,
+                format!("operands of `{}` must be absolute values", op.symbol()),
+            ));
+        }
     };
 
     let v = match op {
