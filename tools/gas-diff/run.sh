@@ -13,6 +13,7 @@
 #
 #   tools/gas-diff/run.sh                 # every corpus
 #   tools/gas-diff/run.sh <file>...       # just these
+#   GAS_DIFF_SINGLE=1 tools/gas-diff/run.sh  # isolate every instruction
 #
 # A corpus's name says how it is assembled:
 #
@@ -135,12 +136,50 @@ compare_object() { # name, source
   printf '%s\n' "$r" | sed 's/^/    /'
 }
 
+# Batch standalone instructions. Follow each encoding with its length so
+# a difference in instruction boundaries cannot disappear in concatenation.
+# Reading these lengths from the end recovers each instruction unambiguously.
+# On any error or mismatch rerun individually for the original diagnostics.
+compare_batch() {
+  local line src=$header marker n=0 g r
+  for line in "$@"; do
+    marker=".Lgas_diff_$n"
+    src+="$marker:
+$line
+.byte . - $marker
+"
+    n=$((n + 1))
+  done
+  if g=$(printf '%s' "$src" | gas) &&
+     r=$(printf '%s' "$src" | "$hexdump" "$arch" 2>&1) &&
+     [ "$g" = "$r" ] && [ "${#r}" -ge "$((3 * n - 1))" ]; then
+    pass=$((pass + n))
+  else
+    for line in "$@"; do compare "$line" "$line"; done
+  fi
+}
+
 run_lines() {
-  while IFS= read -r line; do
+  local line
+  local -a batch=()
+  while IFS= read -r line || [ -n "$line" ]; do
     [ -z "$line" ] && continue
     case "$line" in \#*) continue ;; esac
-    compare "$line" "$line"
+    # Keep directives, labels, multi-statement lines and expressions
+    # involving the location counter out of the batch.
+    if [ "${GAS_DIFF_SINGLE:-0}" = 1 ] ||
+       [[ $line =~ ^[[:space:]]*([.]|[[:alnum:]_]+:) || $line == *';'* ||
+          $line == *'.Lgas_diff_'* || $line =~ (^|[^[:alnum:]_])[.]([^[:alnum:]_]|$) ]]; then
+      compare "$line" "$line"
+      continue
+    fi
+    batch+=("$line")
+    if [ "${#batch[@]}" -eq 128 ]; then
+      compare_batch "${batch[@]}"
+      batch=()
+    fi
   done < "$1"
+  if [ "${#batch[@]}" -gt 0 ]; then compare_batch "${batch[@]}"; fi
 }
 
 run_snippets() { # file, compare function
