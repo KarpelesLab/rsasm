@@ -217,7 +217,7 @@ jobs:
           echo "deb http://apt.llvm.org/$codename/ llvm-toolchain-$codename-22 main" \
             | sudo tee /etc/apt/sources.list.d/llvm-22.list > /dev/null
           sudo apt-get update -qq
-          sudo apt-get install -y -qq llvm-22
+          sudo apt-get install -y -qq llvm-22 clang-22 lld-22
           echo "/usr/lib/llvm-22/bin" >> "$GITHUB_PATH"
 
       # Refuse to compare against anything but the pinned version, so a
@@ -229,6 +229,11 @@ jobs:
           command -v llvm-mc llvm-objcopy
           llvm-mc --version | tee /dev/stderr | grep -q "LLVM version 22\." \
             || { echo "::error::llvm-mc is not LLVM 22"; exit 1; }
+
+      - name: Assemble Clang output for ELF, Mach-O and COFF
+        run: |
+          cargo build --bin rsasm
+          RSASM="$PWD/target/debug/rsasm" tools/compiler-check/cross.sh
 
       # The output goes to a file and is printed before the status is acted
       # on. Actions runs these scripts under `bash -e`, so each one turns

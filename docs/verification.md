@@ -45,6 +45,16 @@ builds `ring`, `aws-lc-sys`, bundled SQLite and Zstandard from a clean
 target directory and calls each library. These are test inputs only.
 Set `RSASM` to an absolute path to try another build.
 
+Run [`tools/compiler-check/cross.sh`](../tools/compiler-check/cross.sh)
+with Clang, LLD and the LLVM utilities on `PATH`. CI uses LLVM 22.
+The script compiles a freestanding C file for Arm, Thumb, AArch64, RISC-V,
+PowerPC, MIPS, Windows x86 and Darwin x86-64 and arm64. Each compile
+emits assembly for rsasm to read. It checks the object format, defined
+and undefined symbols, a call relocation and the DWARF compilation unit.
+It also performs a relocatable link of each ELF object. The targets need
+no sysroots or emulators. This checks object interoperability and leaves
+execution to the native test.
+
 ## Primary specifications
 
 | Question | Source |
