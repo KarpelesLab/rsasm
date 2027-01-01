@@ -619,7 +619,9 @@ fn scattered(asm: &Assembler, cpu: Cpu, r: &Relocation, places: &Places) -> Opti
     if r.desc.subtrahend.is_some() {
         return Some(places.symbol(asm, target));
     }
-    if r.addend == 0 || r.desc.class == RelocClass::ThreadVariable {
+    // llvm-mc tests the displacement in the 32-bit address space, even
+    // when the source expression and the field are wider.
+    if r.addend as u32 == 0 || r.desc.class == RelocClass::ThreadVariable {
         return None;
     }
     // A debugging section holds values a debugger reads as they stand, and
@@ -671,12 +673,14 @@ pub(crate) fn reloc_type(cpu: Cpu, r: &Relocation) -> Option<u8> {
             // llvm-mc picks the `SIGNED_n` variant by what the field holds,
             // which is the addend less the bytes after the field, rather than
             // by those bytes alone: `leaq _x-4(%rip)` is a `SIGNED_4` as well.
-            RelocClass::Plain if d.pcrel && d.size == 4 => match r.addend + field_bias(cpu, r) {
-                -1 => x86_64_reloc::SIGNED_1,
-                -2 => x86_64_reloc::SIGNED_2,
-                -4 => x86_64_reloc::SIGNED_4,
-                _ => x86_64_reloc::SIGNED,
-            },
+            RelocClass::Plain if d.pcrel && d.size == 4 => {
+                match r.addend.wrapping_add(field_bias(cpu, r)) {
+                    -1 => x86_64_reloc::SIGNED_1,
+                    -2 => x86_64_reloc::SIGNED_2,
+                    -4 => x86_64_reloc::SIGNED_4,
+                    _ => x86_64_reloc::SIGNED,
+                }
+            }
             // A thread-local variable is reached through its descriptor,
             // which the loader fills in: a RIP-relative load of the
             // descriptor's address and nothing else.
@@ -1245,16 +1249,25 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
 
     for (r, &(a, b)) in asm.relocs.iter().zip(&named) {
         let si = r.section.0 as usize;
+        // Addends are full-width bit patterns. Intermediate addresses
+        // can cross the sign bit even when the field is the original
+        // addend again after subtracting the linker's contribution.
+        let here = places.addr[si].wrapping_add(r.offset) as i64;
+        let end = here.wrapping_add(i64::from(r.desc.size));
         // A symbol an FDE points at is a value this writer can work out,
         // since every section already has an address; llvm-mc writes the
         // number and leaves no relocation behind.
         if r.desc.class == RelocClass::FrameSymbol {
-            let here = places.addr[si] as i64 + r.offset as i64;
-            let target = r.symbol.map_or(0, |t| places.symbol(asm, t)) + r.addend;
-            let value = if r.desc.pcrel { target - here } else { target };
+            let base = r.symbol.map_or(0, |t| places.symbol(asm, t));
+            let target = base.wrapping_add(r.addend);
+            let value = if r.desc.pcrel {
+                target.wrapping_sub(here)
+            } else {
+                target
+            };
             #[cfg(feature = "arm")]
             if cpu == Cpu::Arm && r.desc.pcrel {
-                arm::frame_difference(&mut secs[si], r, target - r.addend, here)?;
+                arm::frame_difference(&mut secs[si], r, base, here)?;
             }
             write_field(&mut secs[si], r, value);
             continue;
@@ -1274,8 +1287,10 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             _ => 3,
         };
         let address = r.offset as u32;
-        let here = places.addr[si] as i64 + r.offset as i64;
-        let target = r.symbol.map_or(0, |t| places.symbol(asm, t)) + r.addend;
+        let target = r
+            .symbol
+            .map_or(0, |t| places.symbol(asm, t))
+            .wrapping_add(r.addend);
         #[cfg(feature = "arm")]
         let target =
             if cpu == Cpu::Arm && matches!(a, Named::Section(_)) && arm::thumb_pointer(asm, r) {
@@ -1291,7 +1306,9 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             && ty == generic_reloc::TLV
             && let Some(sub) = r.desc.subtrahend
         {
-            let field = here + r.desc.size as i64 - places.symbol(asm, sub) + r.addend;
+            let field = end
+                .wrapping_sub(places.symbol(asm, sub))
+                .wrapping_add(r.addend);
             write_field(&mut secs[si], r, field);
             let (symbolnum, external) = number(a)?;
             secs[si].relocs.push(Entry {
@@ -1320,7 +1337,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                         )));
                     }
                     let minus = places.symbol(asm, sub);
-                    field -= minus;
+                    field = field.wrapping_sub(minus);
                     // The `PAIR` holding the subtracted address is written
                     // first, so that reversing the section's records below
                     // leaves it behind the record it belongs to.
@@ -1347,7 +1364,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                 None => ty,
             };
             if r.desc.pcrel {
-                field += field_bias(cpu, r) - (here + r.desc.size as i64);
+                field = field.wrapping_add(field_bias(cpu, r)).wrapping_sub(end);
             }
             entries.push(Entry {
                 address,
@@ -1375,7 +1392,10 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                 // `A - B`: the `UNSIGNED` naming A and the `SUBTRACTOR` naming
                 // B, both over the same field; reversed below, like the rest.
                 let sub = places.symbol(asm, r.desc.subtrahend.expect("paired"));
-                field = (target - sub) - places.named(asm, a) + places.named(asm, b);
+                field = target
+                    .wrapping_sub(sub)
+                    .wrapping_sub(places.named(asm, a))
+                    .wrapping_add(places.named(asm, b));
                 let (bnum, bext) = number(b)?;
                 let subtractor = match cpu {
                     Cpu::X86_64 => x86_64_reloc::SUBTRACTOR,
@@ -1403,9 +1423,9 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                 });
             }
             None => {
-                field = target - places.named(asm, a);
+                field = target.wrapping_sub(places.named(asm, a));
                 if r.desc.pcrel {
-                    field += field_bias(cpu, r);
+                    field = field.wrapping_add(field_bias(cpu, r));
                     // A local PC-relative field keeps the distance as the
                     // assembler measured it, from the end of the field. So
                     // does a generic relocation's whatever it names: the
@@ -1413,7 +1433,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                     // where x86-64's and arm64's measure the distance
                     // themselves and are given the addend alone.
                     if !external || cpu.generic_relocs() {
-                        field -= here + r.desc.size as i64;
+                        field = field.wrapping_sub(end);
                     }
                 }
                 entries.push(Entry {
@@ -1748,7 +1768,7 @@ fn name_target(
             Named::Symbol(target)
         }
         Cpu::Arm64 => Named::SectionLabel(section),
-        Cpu::X86_64 if literal && added && r.addend + field_bias(cpu, r) != 0 => {
+        Cpu::X86_64 if literal && added && r.addend.wrapping_add(field_bias(cpu, r)) != 0 => {
             visible.insert(target);
             Named::Symbol(target)
         }

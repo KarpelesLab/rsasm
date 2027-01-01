@@ -711,6 +711,40 @@ fn private_mach_o_aliases_use_their_base_atom_and_keep_the_offset() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn mach_o_relocations_preserve_full_width_addends_across_the_sign_bit() {
+    let src = common::corpus_case(
+        include_str!("../tools/macho-diff/x86-64-programs.txt"),
+        "full-width signed relocation addends",
+    );
+    let b = macho_for("x86-64", src).unwrap();
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let data = command64(&b, 0x19) + 72 + 80;
+    let start = word(data + 48) + 4;
+    assert_eq!(word(data + 60), 7);
+    let fields = [0, 8, 16, 24].map(|offset| {
+        let i = start + offset;
+        u64::from_le_bytes(b[i..i + 8].try_into().unwrap())
+    });
+    let top = 1u64 << 63;
+    assert_eq!(fields, [top - 1, top, top - 1, top - 28]);
+
+    let src = common::corpus_case(
+        include_str!("../tools/macho-diff/i386-programs.txt"),
+        "full-width scattered relocation addends",
+    );
+    let b = macho_for("i386", src).unwrap();
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    let data = 28 + 56 + 68;
+    let start = word(data + 40) as usize;
+    let fields = [4, 8, 12, 16, 20].map(|offset| word(start + offset) as i32);
+    assert_eq!(fields, [3, -4, 3, -20, 0]);
+    // An addend of 2^32 names the same 32-bit address. It needs an
+    // ordinary section relocation, with the scattered flag clear.
+    assert_eq!(word(word(data + 48) as usize), 20);
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn mach_o_stub_sections_require_an_unsigned_32_bit_size() {
     for size in [0, 16, u32::MAX] {
         let src = format!(".section __TEXT,__stub,symbol_stubs,none,{size}");

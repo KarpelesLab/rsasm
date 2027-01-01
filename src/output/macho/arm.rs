@@ -107,7 +107,7 @@ pub(super) fn branch_target(
         _ => return named,
     };
     let here = places.addr[r.section.0 as usize] as i64 + r.offset as i64;
-    let delta = places.symbol(asm, id) - here - bias;
+    let delta = places.symbol(asm, id).wrapping_sub(here + bias);
     let public = !super::is_temporary(asm.interner.get(asm.symbols.get(id).name));
     if (bias == 8 && public && r.addend == 0) || !(-range..range).contains(&delta) {
         visible.insert(id);
