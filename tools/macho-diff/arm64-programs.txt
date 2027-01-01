@@ -443,3 +443,6 @@ Lstr:
 .data
 Ltemp = Lstr+2
 .long Ltemp, Ltemp+1, Lstr
+=== exported alias as the only use of an external
+.globl _alias
+_alias = _real

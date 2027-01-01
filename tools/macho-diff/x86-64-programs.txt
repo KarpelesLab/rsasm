@@ -439,3 +439,18 @@ Lcb = Lb+4
 .data
 .long _a-_b, _aa-_b, _a-_ab, _aa-_ab
 .long Lca-_b, Lcb-_b, Lca-Lcb, _a-_aa, _aa-La
+=== indirect aliases and a suffix-shared target name
+.globl _alias, _chain, _export_long_real
+.private_extern _hidden
+.weak_reference _optional
+.set _alias, _real
+_chain = _alias
+.equ _hidden, _chain
+.set _local, _optional
+_export_long_real:
+nop
+.data
+.long _alias, _chain, _hidden
+.comm _storage, 16, 3
+.set _tentative, _storage
+.set Ltemporary, _invisible

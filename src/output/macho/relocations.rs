@@ -28,17 +28,64 @@ impl Assembler {
         let assignments: Vec<_> = self
             .symbols
             .iter()
-            .filter_map(|(_, sym)| {
+            .filter_map(|(id, sym)| {
                 if let SymbolValue::Expr(e) = sym.value {
-                    Some(e)
+                    Some((id, e))
                 } else {
                     None
                 }
             })
             .collect();
-        for e in assignments {
+        for &(_, e) in &assignments {
             if self.find_modifier(e).is_none() {
                 self.macho_fold_subtractions(e);
+            }
+        }
+        // An alias can be the only mention of an undefined target. Record
+        // that use even if no fixup refers to it, after forward assignments
+        // have had a chance to fold their own label differences.
+        for (id, e) in assignments {
+            let value = match self.eval(e) {
+                Ok(v) => v,
+                Err(err) => {
+                    self.diags.emit(err.into_diagnostic());
+                    continue;
+                }
+            };
+            let temporary = super::is_temporary(self.interner.get(self.symbols.get(id).name));
+            let problem = if let Some(p) = value.plus
+                && !self.symbols.get(p).is_defined()
+                && super::is_temporary(self.interner.get(self.symbols.get(p).name))
+            {
+                Some(format!(
+                    "undefined assembler-local symbol `{}`",
+                    self.display_name(p)
+                ))
+            } else if temporary {
+                // A private assignment can supply an addend or a pair of
+                // relocations directly at its use. It has no nlist entry.
+                None
+            } else if value.minus.is_some() {
+                Some(format!(
+                    "a Mach-O symbol cannot hold the unresolved difference defining `{}`",
+                    self.display_name(id)
+                ))
+            } else if let Some(p) = value.plus
+                && matches!(
+                    self.symbols.get(p).value,
+                    SymbolValue::Undefined | SymbolValue::Common { .. }
+                )
+                && value.addend != 0
+            {
+                Some(format!(
+                    "a Mach-O alias of `{}` cannot have an offset until that symbol is defined",
+                    self.display_name(p)
+                ))
+            } else {
+                None
+            };
+            if let Some(msg) = problem {
+                self.diags.error(self.exprs.span(e), msg);
             }
         }
     }

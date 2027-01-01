@@ -150,6 +150,7 @@ pub(crate) const S_ATTR_SOME_INSTRUCTIONS: u32 = 0x0000_0400;
 // `n_type`.
 const N_UNDF: u8 = 0x0;
 const N_ABS: u8 = 0x2;
+const N_INDR: u8 = 0xa;
 const N_SECT: u8 = 0xe;
 const N_EXT: u8 = 0x1;
 const N_TYPE: u8 = 0xe;
@@ -1081,7 +1082,14 @@ struct OutSym<'a> {
     n_type: u8,
     n_sect: u8,
     n_desc: u16,
-    n_value: u64,
+    n_value: SymbolValueField,
+}
+
+/// An indirect symbol's value is the string-table index of its target.
+/// That index depends on all the names sharing a suffix in the table.
+enum SymbolValueField {
+    Number(u64),
+    Indirect(SymbolId),
 }
 
 /// What a relocation entry names, once the atom rules have been applied.
@@ -1204,7 +1212,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         .collect();
 
     let table = collect_symbols(asm, cpu, &secs, &places, &visible);
-    let (syms, index, counts) = (&table.syms, &table.index, table.counts);
+    let (syms, index) = (&table.syms, &table.index);
     let number = |n: Named| -> Result<(u32, bool), OutputError> {
         Ok(match n {
             Named::Symbol(id) => match index[id.0 as usize] {
@@ -1507,7 +1515,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         bases,
     };
 
-    Ok(write(asm, cpu, &secs, syms, counts, &tables))
+    write(asm, cpu, &secs, &table, &tables)
 }
 
 /// Each record is a sequence of ULEBs giving its kind, operand count and
@@ -1743,7 +1751,7 @@ fn collect_symbols<'a>(
                 n_type: N_SECT,
                 n_sect: i as u8 + 1,
                 n_desc: 0,
-                n_value: s.addr,
+                n_value: SymbolValueField::Number(s.addr),
             };
             next += 1;
             (mark, s.id, label)
@@ -1788,7 +1796,7 @@ fn collect_symbols<'a>(
                 n_type: N_UNDF | ext_bits(true, sym.visibility),
                 n_sect: 0,
                 n_desc: desc | weak_bits(sym.binding, false),
-                n_value: 0,
+                n_value: SymbolValueField::Number(0),
             },
             SymbolValue::Common { size, align } => OutSym {
                 name,
@@ -1796,7 +1804,7 @@ fn collect_symbols<'a>(
                 n_sect: 0,
                 // A common symbol's alignment lives in its description.
                 n_desc: desc | (((*align).max(1).trailing_zeros() as u16) << 8),
-                n_value: *size,
+                n_value: SymbolValueField::Number(*size),
             },
             SymbolValue::Label { section, .. } => {
                 let n_sect = section_of(*section);
@@ -1806,7 +1814,7 @@ fn collect_symbols<'a>(
                     n_sect,
                     // A label definition clears a previous .lazy_reference.
                     n_desc: (desc & !REFERENCE_FLAG_UNDEFINED_LAZY) | weak_bits(sym.binding, true),
-                    n_value: places.symbol(asm, id) as u64,
+                    n_value: SymbolValueField::Number(places.symbol(asm, id) as u64),
                 }
             }
             SymbolValue::Expr(e) => match asm.symbol_target_section(id) {
@@ -1833,29 +1841,48 @@ fn collect_symbols<'a>(
                         n_type: N_SECT | ext_bits(global, sym.visibility),
                         n_sect,
                         n_desc: desc | weak_bits(sym.binding, true) | alt,
-                        n_value: places.symbol(asm, id) as u64,
+                        n_value: SymbolValueField::Number(places.symbol(asm, id) as u64),
                     }
                 }
-                None => OutSym {
-                    name,
-                    n_type: N_ABS | ext_bits(global, sym.visibility),
-                    n_sect: 0,
-                    // llvm-mc marks a constant given by `.set` or `.equ`, but
-                    // not one given by `=`, as not to be dead-stripped.
-                    n_desc: desc
-                        | if asm.macho.set_constants.contains(&id) {
-                            N_NO_DEAD_STRIP
-                        } else {
-                            0
-                        },
-                    n_value: asm.symbol_number(id).unwrap_or(0) as u64,
-                },
+                None => {
+                    if let Ok(v) = asm.eval_ref(*e)
+                        && let (Some(target), None, 0) = (v.plus, v.minus, v.addend)
+                    {
+                        // An alias of an undefined or common symbol. The
+                        // target supplies the description when written.
+                        OutSym {
+                            name,
+                            n_type: N_INDR | ext_bits(global, sym.visibility),
+                            n_sect: 0,
+                            n_desc: 0,
+                            n_value: SymbolValueField::Indirect(target),
+                        }
+                    } else {
+                        OutSym {
+                            name,
+                            n_type: N_ABS | ext_bits(global, sym.visibility),
+                            n_sect: 0,
+                            // A constant given by `.set` or `.equ` is kept
+                            // even if it would otherwise be dead-stripped.
+                            n_desc: desc
+                                | if asm.macho.set_constants.contains(&id) {
+                                    N_NO_DEAD_STRIP
+                                } else {
+                                    0
+                                },
+                            n_value: SymbolValueField::Number(
+                                asm.symbol_number(id).unwrap_or(0) as u64
+                            ),
+                        }
+                    }
+                }
             },
         };
-        if out.n_type & N_EXT == 0 {
-            locals.push((Local::Symbol(id), out));
-        } else if out.n_type & N_TYPE == N_UNDF {
+        // Even a local N_INDR belongs with the undefined symbols.
+        if matches!(out.n_type & N_TYPE, N_UNDF | N_INDR) {
             undefined.push((id, out));
+        } else if out.n_type & N_EXT == 0 {
+            locals.push((Local::Symbol(id), out));
         } else {
             externals.push((id, out));
         }
@@ -1991,10 +2018,10 @@ fn write(
     asm: &Assembler,
     cpu: Cpu,
     secs: &[Sec],
-    syms: &[OutSym],
-    counts: (u32, u32, u32),
+    table: &Symtab,
     tables: &LinkEdit,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, OutputError> {
+    let syms = &table.syms;
     let LinkEdit {
         regions,
         hints,
@@ -2175,7 +2202,7 @@ fn write(
 
         b.u32(LC_DYSYMTAB);
         b.u32(DYSYMTAB_COMMAND_SIZE);
-        let (nlocal, nextdef, nundef) = counts;
+        let (nlocal, nextdef, nundef) = table.counts;
         b.u32(0); // ilocalsym
         b.u32(nlocal);
         b.u32(nlocal); // iextdefsym
@@ -2243,17 +2270,30 @@ fn write(
         b.u32(entry);
     }
 
-    for (s, offset) in syms.iter().zip(strings.offsets) {
+    for (s, &offset) in syms.iter().zip(&strings.offsets) {
+        let (desc, value) = match s.n_value {
+            SymbolValueField::Number(n) => (s.n_desc, n),
+            SymbolValueField::Indirect(target) => {
+                let index = table.index[target.0 as usize].ok_or_else(|| {
+                    OutputError::Unsupported(format!(
+                        "the target `{}` of Mach-O alias `{}` has no symbol table entry",
+                        asm.display_name(target),
+                        s.name
+                    ))
+                })? as usize;
+                (syms[index].n_desc, u64::from(strings.offsets[index]))
+            }
+        };
         b.u32(offset);
         b.u8(s.n_type);
         b.u8(s.n_sect);
-        b.u16(s.n_desc);
-        b.word(wide, s.n_value);
+        b.u16(desc);
+        b.word(wide, value);
     }
     if has_symtab {
         b.out.extend_from_slice(&strings.bytes);
     }
-    b.out
+    Ok(b.out)
 }
 
 /// The string table, built the way llvm-mc builds it: the names sorted so

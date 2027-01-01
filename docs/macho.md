@@ -127,6 +127,21 @@ in that atom plus four. An alias with a linker-visible name can itself be
 the relocation target. In a literal section, even a private alias can
 appear in the symbol table because the linker may merge individual items.
 
+An exported alias can also refer to a definition in another object.
+
+```asm
+.globl _alias
+.set _alias, _implementation
+```
+
+When `_implementation` is undefined or common, the object carries an
+`N_INDR` entry for `_alias`. The linker reads the target name from the
+string table. A chain of aliases points to its final target. The entry
+has no space for an offset, so put any offset on the use instead, as in
+`.quad _alias+4`. A symbol visible to the linker also cannot represent a
+difference between sections. Write the difference at its use so the
+assembler can emit the relocation pair there.
+
 On 64-bit targets, `.long end-start` uses a `SUBTRACTOR` pair if the labels
 belong to different atoms and the distance is still unknown when the
 assembler reads the directive. To record an assembly-time distance instead,

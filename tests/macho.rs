@@ -646,6 +646,62 @@ fn private_mach_o_aliases_use_their_base_atom_and_keep_the_offset() {
     assert_eq!(targets, [3, 1, 3, 4, 4, 3, 5, 3, 3, 3]);
 }
 
+#[cfg(feature = "x86")]
+#[test]
+fn mach_o_indirect_aliases_name_the_final_target_in_the_string_table() {
+    let source = common::corpus_case(
+        include_str!("../tools/macho-diff/x86-64-programs.txt"),
+        "indirect aliases and a suffix-shared target name",
+    );
+    let b = macho_for("x86-64", source).unwrap();
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let dysym = command64(&b, 0xb);
+    assert_eq!(word(dysym + 12), 0); // no local entries
+    assert_eq!(word(dysym + 20), 1); // one external definition
+    assert_eq!(word(dysym + 28), 9); // includes local indirect aliases
+    let sym = command64(&b, 2);
+    let entry = |i: usize| word(sym + 8) + 16 * i;
+    assert_eq!(word(entry(7)), word(entry(0)) + "_export_long".len());
+    for (alias, ty, target) in [
+        (1, 0xb, 7),
+        (2, 0xb, 7),
+        (3, 0x1b, 7),
+        (5, 0xa, 6),
+        (9, 0xa, 8),
+    ] {
+        let (a, t) = (entry(alias), entry(target));
+        assert_eq!(b[a + 4], ty);
+        assert_eq!(b[a + 5], 0);
+        assert_eq!(&b[a + 6..a + 8], &b[t + 6..t + 8]); // weak and common flags
+        assert_eq!(word(a + 8), word(t));
+    }
+    let data = command64(&b, 0x19) + 72 + 80;
+    assert_eq!(word(data + 60), 3);
+    for i in 0..3 {
+        assert_eq!(word(word(data + 56) + 8 * i + 4) & 0xffffff, 7);
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn mach_o_rejects_unrepresentable_symbol_aliases() {
+    for (src, message) in [
+        (".set _alias, Lmissing", "undefined assembler-local symbol"),
+        (
+            ".globl _alias\n_alias = _external+4",
+            "cannot have an offset",
+        ),
+        (
+            ".set _alias, _second-_first\n_first:nop\n.data\n_second:.long 0",
+            "unresolved difference",
+        ),
+        ("_alias = _alias", "circular"),
+    ] {
+        let err = macho_for("x86-64", src).unwrap_err();
+        assert!(err.contains(message), "{src}: {err}");
+    }
+}
+
 #[cfg(feature = "aarch64")]
 #[test]
 fn mach_o_folds_assigned_ranges_after_alignment_and_keeps_direct_atom_pairs() {
