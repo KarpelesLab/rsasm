@@ -114,6 +114,13 @@ point where `size` appears in a data directive.
 A later `.comm` declaration with a conflicting size keeps the established
 nonzero size. An unresolved `.size` expression is an error.
 
+Double quotes protect punctuation in GNU symbol names, for example
+`.globl "foo.arch_core-avx2.0"`. Keep the quotes on the definition and
+on references. A quoted string in `.ascii` or `.asciz` remains data.
+An x86 symbol can also start with a dollar sign. In AT&T syntax
+`mov $$foo,%eax` loads the address of `$foo` as an immediate.
+Use `($foo)(%rip)` for a RIP-relative memory reference.
+
 Numbered [subsections](https://sourceware.org/binutils/docs/as/Sub_002dSections.html)
 collect noncontiguous code or data in one output section. For example,
 `.text 1` selects subsection 1 of `.text` and `.text` returns to 0.

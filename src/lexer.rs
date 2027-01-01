@@ -691,6 +691,18 @@ impl<'a> Lexer<'a> {
         self.pos
     }
 
+    /// Complete a dollar-prefixed name once the parser has distinguished
+    /// it from an x86 immediate. Read the original digits verbatim, so
+    /// `$001` and `$1` remain distinct even in the same expression.
+    pub(crate) fn dollar_name(&mut self, token: &mut Token, interner: &mut Interner) {
+        let start = self.pos - 1;
+        while is_ident_cont(self.peek()) || (self.config.at_in_idents && self.peek() == b'@') {
+            self.pos += 1;
+        }
+        token.kind = TokKind::Ident(interner.intern(&self.src[start..self.pos]));
+        token.span = self.span_from(start);
+    }
+
     /// Current global position.
     fn gpos(&self) -> u32 {
         self.base + self.pos as u32

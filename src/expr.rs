@@ -852,8 +852,6 @@ pub struct ExprParser<'a> {
     pub strings: Option<&'a crate::lexer::LitPool>,
     /// NASM OMF segment selectors and frame overrides.
     pub omf: bool,
-    /// Quoted symbol names in Windows assembly, including names with `@`.
-    pub quoted_symbols: bool,
     /// Relocation modifiers written as a suffix in parentheses after the term
     /// they apply to, `sym(GOT)`, which is how ARM's GNU as spells what the
     /// rest of the GNU syntax spells `sym@GOT`. Empty everywhere the caller
@@ -1340,9 +1338,9 @@ impl<'a> ExprParser<'a> {
                 cur.advance();
                 Some(self.arena.alloc(ExprKind::Int(v), tok.span))
             }
-            TokKind::Str(i) if self.quoted_symbols => {
+            TokKind::Str(i) if self.dialect == Dialect::Gas && self.strings.is_some() => {
                 cur.advance();
-                let name = crate::coff::quoted_name(
+                let name = crate::parser::quoted_name(
                     self.strings?.get(i),
                     tok.span,
                     self.interner,
@@ -1680,7 +1678,6 @@ mod tests {
                 intel_words: false,
                 strings: None,
                 omf: false,
-                quoted_symbols: false,
                 paren_modifiers: &[],
                 upper_modifiers: false,
             };

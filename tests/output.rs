@@ -1643,3 +1643,70 @@ fn elf_attached_and_inherited_groups_include_relocations() {
     );
     assert!(errors(".section .bad,\"G?\",@progbits,foo").contains("cannot be combined"));
 }
+
+#[test]
+fn quoted_gas_symbols_keep_punctuation_in_elf_names_and_expressions() {
+    let source = r#"
+      .globl "foo.arch_core-avx2.0"
+      .type "foo.arch_core-avx2.0", @function
+    "foo.arch_core-avx2.0":
+      call "another-name"@PLT
+      ret
+      .size "foo.arch_core-avx2.0", .-"foo.arch_core-avx2.0"
+      "a constant" = 8
+      .quad "a constant"
+      .ascii "a constant"
+    "#;
+    let asm = assemble(source);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let syms = symbols_of(&output::elf::build(&asm).unwrap());
+    assert!(
+        syms.iter()
+            .any(|s| s.0 == "foo.arch_core-avx2.0" && s.1 == 0x12 && s.4 == 6)
+    );
+    assert_eq!(asm.relocs.len(), 1);
+    assert_eq!(
+        asm.display_name(asm.relocs[0].symbol.unwrap()),
+        "another-name"
+    );
+    assert_eq!(asm.relocs[0].kind, 4);
+    let data = section(&asm, ".text");
+    assert_eq!(&data[6..14], &8u64.to_le_bytes());
+    assert_eq!(&data[14..], b"a constant");
+    for src in [r#".globl """#, r#".long "x\0y""#, r#""\xff":"#] {
+        assert!(errors(src).contains("symbol name"), "{src}");
+    }
+}
+
+#[test]
+fn att_dollar_prefixes_distinguish_symbols_and_immediates() {
+    let source = r#"
+      .globl $quux
+      .type $quux, @function
+    $quux:
+      mov $1,%eax
+      leaq ($a)(%rip), %rax
+      mov $$quux,%edx
+      .size $quux, .-$quux
+      .long $001, $1
+    "#;
+    let asm = assemble(source);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let syms = symbols_of(&output::elf::build(&asm).unwrap());
+    assert!(syms.iter().any(|s| s.0 == "$quux" && s.4 == 17));
+    let names: Vec<_> = asm
+        .relocs
+        .iter()
+        .map(|r| asm.display_name(r.symbol.unwrap()))
+        .collect();
+    assert_eq!(names, ["$a", "$quux", "$001", "$1"]);
+    assert_eq!(&section(&asm, ".text")[..5], &[0xb8, 1, 0, 0, 0]);
+}

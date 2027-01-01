@@ -214,26 +214,6 @@ fn seh_register(name: &str) -> Option<u8> {
         .filter(|n| *n < 16)
 }
 
-/// A COFF name may need quotes around punctuation that the lexer uses
-/// for other purposes, including the initial question mark of a C++ name.
-/// Quotation is only significant in a position that takes a name.
-pub(crate) fn quoted_name(
-    bytes: &[u8],
-    span: Span,
-    interner: &mut crate::intern::Interner,
-    diags: &mut crate::diag::DiagBag,
-) -> Option<crate::intern::Name> {
-    let Ok(name) = std::str::from_utf8(bytes) else {
-        diags.error(span, "expected a UTF-8 symbol name");
-        return None;
-    };
-    if name.is_empty() || name.contains('\0') {
-        diags.error(span, "expected a nonempty symbol name without NUL");
-        return None;
-    }
-    Some(interner.intern(name))
-}
-
 /// Whether a symbol reaches the COFF symbol table.
 ///
 /// The assembler's own labels — numeric locals, the anonymous ones standing

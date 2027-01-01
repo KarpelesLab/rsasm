@@ -1391,7 +1391,8 @@ impl Assembler {
             reader.epoch = self.lex_epoch;
         }
         reader.parser.next_statement(
-            self.options.format.is_coff(),
+            (self.options.dialect == Dialect::Gas && matches!(self.arch.elf_machine(), 3 | 62))
+                .then_some(self.arch_state.syntax),
             self.altmacro.then_some(&self.macros),
             &self.sm,
             &mut self.interner,
@@ -2784,7 +2785,6 @@ impl Assembler {
                 && self.arch.intel_word_operators(),
             strings: Some(&self.pool),
             omf: self.options.format == crate::output::Format::Omf,
-            quoted_symbols: self.options.format.is_coff() && self.options.dialect == Dialect::Gas,
             paren_modifiers: suffixes,
             upper_modifiers: self.arch.uppercase_modifiers(),
         };

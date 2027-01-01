@@ -13,6 +13,45 @@ use crate::macros::MacroDef;
 use crate::source::{FileId, SourceMap, Span};
 use std::collections::HashMap;
 
+/// Quotation preserves punctuation in a symbol name. Keep ordinary data
+/// strings as byte strings until a name or expression actually needs one.
+pub(crate) fn quoted_name(
+    bytes: &[u8],
+    span: Span,
+    interner: &mut crate::intern::Interner,
+    diags: &mut crate::diag::DiagBag,
+) -> Option<crate::intern::Name> {
+    let Ok(name) = std::str::from_utf8(bytes) else {
+        diags.error(span, "expected a UTF-8 symbol name");
+        return None;
+    };
+    if name.is_empty() || name.contains('\0') {
+        diags.error(span, "expected a nonempty symbol name without NUL");
+        return None;
+    }
+    Some(interner.intern(name))
+}
+
+/// At the start of an AT&T instruction operand, the first dollar
+/// introduces an immediate. Elsewhere it is part of a symbol name.
+/// In particular, `$$foo` as an operand is the address of `$foo`.
+fn dollar_is_name(tokens: &[Token], interner: &Interner) -> bool {
+    match tokens.last().map(|t| t.kind) {
+        None => true,
+        Some(TokKind::Punct(p)) if p != Punct::Comma => true,
+        _ => {
+            let first = tokens
+                .iter()
+                .rposition(|t| t.is_punct(Punct::Colon))
+                .map_or(0, |i| i + 1);
+            tokens
+                .get(first)
+                .and_then(Token::ident)
+                .is_some_and(|name| interner.get(name).starts_with('.'))
+        }
+    }
+}
+
 /// The numeric local label that stands for CC-RX's `?:`: the largest number
 /// a numeric label can have, which no real source writes.
 pub const CCRX_TEMPORARY_LABEL: u32 = u32::MAX;
@@ -146,7 +185,7 @@ impl Parser {
     /// with it, by the rules it was written for.
     pub fn next_statement(
         &mut self,
-        coff: bool,
+        x86_syntax: Option<crate::arch::Syntax>,
         alt_macros: Option<&HashMap<Name, MacroDef>>,
         sm: &SourceMap,
         interner: &mut Interner,
@@ -160,7 +199,13 @@ impl Parser {
         lexer.template = self.template;
         let mut toks = std::mem::take(&mut self.spare);
         loop {
-            let t = lexer.next_token(interner, pool, diags);
+            let mut t = lexer.next_token(interner, pool, diags);
+            if t.is_punct(Punct::Dollar)
+                && let Some(syntax) = x86_syntax
+                && (syntax == crate::arch::Syntax::Intel || dollar_is_name(&toks, interner))
+            {
+                lexer.dollar_name(&mut t, interner);
+            }
             // A .symver target is one name, even where '@' normally
             // introduces a relocation modifier or an ARM comment. Limit
             // that exception to the token after its first comma.
@@ -235,11 +280,11 @@ impl Parser {
             }
         }
         let dialect = self.dialect();
-        // A leading quoted COFF name can define a label or an equate.
+        // A leading quoted name can define a label or an equate.
         // Leave strings in the operand list to the consumer. Only an
         // expression or a directive expecting a name gives them meaning
         // as symbols, and a quoted name can itself contain `@IMGREL`.
-        if coff && dialect == Dialect::Gas {
+        if dialect == Dialect::Gas {
             let mut i = 0;
             while let Some(Token {
                 kind: TokKind::Punct(p @ (Punct::Colon | Punct::Eq | Punct::EqEq)),
@@ -247,8 +292,7 @@ impl Parser {
             }) = toks.get(i + 1).copied()
             {
                 if let TokKind::Str(k) = toks[i].kind
-                    && let Some(name) =
-                        crate::coff::quoted_name(pool.get(k), toks[i].span, interner, diags)
+                    && let Some(name) = quoted_name(pool.get(k), toks[i].span, interner, diags)
                 {
                     toks[i].kind = TokKind::Ident(name);
                 }
@@ -697,7 +741,7 @@ mod tests {
         {
             let mut p = Parser::new(f, LexConfig::for_dialect(Dialect::Gas));
             while let Some(s) = p.next_statement(
-                false,
+                None,
                 None,
                 &h.sm,
                 &mut h.interner,

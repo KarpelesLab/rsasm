@@ -986,7 +986,6 @@ impl AsmCtx<'_> {
             intel_words: self.intel_words,
             strings: Some(self.pool),
             omf: self.format == crate::output::Format::Omf,
-            quoted_symbols: self.format.is_coff() && self.dialect == crate::lexer::Dialect::Gas,
             paren_modifiers: &[],
             upper_modifiers: self.upper_modifiers,
         }
