@@ -41,6 +41,23 @@ check_c() {
 check_c gcc -w -pipe -fpatchable-function-entry=8
 check_c gcc -masm=intel
 check_c clang -fno-integrated-as -fbinutils-version=2.40 -fstack-size-section
+
+# Exercise AMD-specific compiler output even on CI hosts without SSE4a.
+# The generated code is only disassembled.
+check_sse4a() {
+    : > "$AS_LOG"
+    "$@" -B"$tmp/" -O2 -msse4a -c "$here/sse4a.c" -o fields.o
+    test -s "$AS_LOG"
+    objdump -d fields.o > fields.txt
+    for op in extrq insertq movntss movntsd; do
+        grep -Eq "[[:space:]]$op[[:space:]]" fields.txt
+    done
+    echo "passed SSE4a compiler check with $*"
+}
+
+check_sse4a gcc
+check_sse4a clang -fno-integrated-as -masm=intel
+
 : > "$AS_LOG"
 g++ -B"$tmp/" -std=c++17 -O2 "$here/inline.cc" -o inline
 test -s "$AS_LOG"

@@ -39,6 +39,8 @@ Clang invoke rsasm through `-B`. The check records each invocation, so
 using an integrated assembler by accident fails the test. It links and
 runs the resulting programs and checks thread-local variables, indirect
 functions, C++ inline variables and section garbage collection.
+A separate SSE4a check disassembles GCC and Clang output, so the
+build machine need not support these AMD instructions.
 
 Add `--native` to repeat the CI check. A separate locked Cargo project
 builds `ring`, `aws-lc-sys`, bundled SQLite and Zstandard from a clean
@@ -48,13 +50,15 @@ Set `RSASM` to an absolute path to try another build.
 Run [`tools/compiler-check/cross.sh`](../tools/compiler-check/cross.sh)
 with Clang, LLD and the LLVM utilities on `PATH`. CI uses LLVM 22.
 The script compiles a freestanding C file for Arm, Thumb, AArch64, RISC-V,
-PowerPC, MIPS, SPARC V8 and V9, Windows x86 and Darwin x86-64 and arm64. Each compile
-emits assembly for rsasm to read. It checks the object format, defined
+PowerPC, MIPS, SPARC V8 and V9, Linux i386 and x32, Windows x86 and
+Darwin x86-64 and arm64. Each compile emits assembly for rsasm to read. It checks the object format, defined
 and undefined symbols, a call relocation and the DWARF compilation unit.
 The SPARC cases also check the GOT and PLT relocations. LLD performs a
 relocatable link for every ELF target it supports here, which excludes
-32-bit SPARC. The targets need
-no sysroots or emulators. This checks object interoperability and leaves
+32-bit SPARC. For i386 and x32, a final link also resolves TLS references.
+The script verifies DWARF after that link because LLVM 22 can crash while
+reading unresolved x32 debug relocations. The targets need no sysroots
+or emulators. This checks object interoperability and leaves
 execution to the native test.
 
 ## Primary specifications

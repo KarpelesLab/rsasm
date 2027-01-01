@@ -10,7 +10,7 @@ trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
 
 check() {
-    local target=$1 format=$2
+    local target=$1 format=$2 verify=output.o
     shift 2
     local -a cc=() assembler=()
     case $target in
@@ -50,7 +50,20 @@ check() {
             test -s combined.o
         fi
     fi
-    if ! llvm-dwarfdump --verify output.o > verify.log 2>&1; then
+    if [[ $format == elf32-x86-64 || $format == elf32-i386 ]]; then
+        # LLVM 22 cannot apply all x32 debug relocations and can crash
+        # inspecting a relocatable file. Resolve the references first.
+        # This also exercises TLS relaxation in both ELF32 ABIs.
+        "$RSASM" -a "$target" -o defs.o - <<'ASM'
+        .comm external,4,4
+        .globl f1
+        .type f1,@function
+f1:     ret
+ASM
+        ld.lld -e read_and_call -o linked output.o defs.o
+        verify=linked
+    fi
+    if ! llvm-dwarfdump --verify "$verify" > verify.log 2>&1; then
         cat verify.log >&2
         return 1
     fi
@@ -69,6 +82,8 @@ check sparc-linux-gnu elf32-sparc -mcpu=v8
 check sparc64-linux-gnu elf64-sparc
 check mipsel-linux-gnu elf32-mips -march=mips32r2
 check mips64-linux-gnuabi64 elf64-mips -march=mips64r2
+check x86_64-linux-gnux32 elf32-x86-64
+check i386-linux-gnu elf32-i386
 check x86_64-w64-windows-gnu COFF-x86-64
 check i386-w64-windows-gnu COFF-i386
 check arm64-apple-macos12 'Mach-O arm64'
