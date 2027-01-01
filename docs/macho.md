@@ -49,6 +49,9 @@ The source is Darwin's assembly, as llvm-mc reads it for those triples:
   slice of the indirect symbol table. Its `reserved1` is the first index.
   Returning to a section appends entries to that section's slice, preserving
   the order of its pointers even when declarations are interleaved.
+  Only `symbol_stubs` sections take a stub size. Write it explicitly as an
+  unsigned 32-bit value, for example `.section __TEXT,__stub,symbol_stubs,none,16`.
+  The size goes in `reserved2`.
 - **Relocation modifiers** are Darwin's: `sym@GOTPCREL` on x86-64, and
   `sym@PAGE`, `sym@PAGEOFF`, `sym@GOTPAGE`, `sym@GOTPAGEOFF` and `sym@GOT` on
   arm64, where `:lo12:` is not accepted. A data field such as

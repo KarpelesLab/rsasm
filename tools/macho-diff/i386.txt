@@ -49,6 +49,15 @@ movl _v@TLVP, %ecx
 .section __TEXT,__cstring,cstring_literals
 .section __TEXT,__text,regular,pure_instructions
 .section __TEXT,__stub,symbol_stubs,none,16
+.section __TEXT,__stub,symbol_stubs,none,0
+.section __TEXT,__stub,symbol_stubs,none,0xffffffff
+.section __TEXT,__stub,symbol_stubs,none,-1
+.section __TEXT,__stub,symbol_stubs,none,4294967297
+.section __TEXT,__stub,symbol_stubs,none,
+.section __TEXT,__stub,symbol_stubs
+.section __DATA,__foo,regular,none,4
+.section __DATA,__foo,non_lazy_symbol_pointers,none,4
+.section __DATA,__foo,regular,none,
 .section __DATA,__nl_symbol_ptr,non_lazy_symbol_pointers
 .cstring; .asciz "hi"
 .literal4; .long 1

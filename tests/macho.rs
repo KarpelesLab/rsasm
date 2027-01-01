@@ -711,6 +711,29 @@ fn private_mach_o_aliases_use_their_base_atom_and_keep_the_offset() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn mach_o_stub_sections_require_an_unsigned_32_bit_size() {
+    for size in [0, 16, u32::MAX] {
+        let src = format!(".section __TEXT,__stub,symbol_stubs,none,{size}");
+        let b = macho_for("x86-64", &src).unwrap();
+        let stub = command64(&b, 0x19) + 72 + 80;
+        assert_eq!(&b[stub + 72..stub + 76], &size.to_le_bytes());
+    }
+    for (spec, message) in [
+        ("symbol_stubs", "needs a stub size"),
+        ("symbol_stubs,none,", "needs a stub size"),
+        ("symbol_stubs,none,-1", "unsigned 32-bit"),
+        ("symbol_stubs,none,4294967297", "unsigned 32-bit"),
+        ("regular,none,4", "only a `symbol_stubs`"),
+        ("non_lazy_symbol_pointers,none,4", "only a `symbol_stubs`"),
+    ] {
+        let src = format!(".section __TEXT,__stub,{spec}");
+        let err = macho_for("x86-64", &src).unwrap_err();
+        assert!(err.contains(message), "{src}: {err}");
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn mach_o_zero_fill_uses_section_alignment_and_checks_object_widths() {
     let source = common::corpus_case(
         include_str!("../tools/macho-diff/x86-64-programs.txt"),

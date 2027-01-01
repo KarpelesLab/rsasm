@@ -316,7 +316,7 @@ impl Assembler {
             return true;
         };
         let mut info = None;
-        if cur.eat_punct(Punct::Comma).is_some() {
+        if cur.eat_punct(Punct::Comma).is_some() && !cur.at_end() {
             let Some(tname) = self.macho_word(cur, "section type") else {
                 return true;
             };
@@ -326,8 +326,8 @@ impl Assembler {
                 return true;
             };
             let mut attrs = 0;
-            let mut reserved2 = 0;
-            if cur.eat_punct(Punct::Comma).is_some() {
+            let mut stub_size = None;
+            if cur.eat_punct(Punct::Comma).is_some() && !cur.at_end() {
                 loop {
                     let Some(a) = self.macho_word(cur, "section attribute") else {
                         return true;
@@ -342,19 +342,37 @@ impl Assembler {
                         break;
                     }
                 }
-                if cur.eat_punct(Punct::Comma).is_some() {
+                if cur.eat_punct(Punct::Comma).is_some() && !cur.at_end() {
+                    if ty != super::S_SYMBOL_STUBS {
+                        self.diags.error(
+                            cur.peek().span,
+                            "only a `symbol_stubs` section accepts a stub size",
+                        );
+                        return true;
+                    }
                     let Some(e) = self.parse_expr(cur) else {
                         return true;
                     };
-                    reserved2 = self.eval_absolute(e, "stub size").unwrap_or(0) as u32;
+                    let Some(n) = self.eval_absolute(e, "stub size") else {
+                        return true;
+                    };
+                    let Ok(n) = u32::try_from(n) else {
+                        self.diags.error(
+                            self.exprs.span(e),
+                            "a Mach-O stub size must be an unsigned 32-bit value",
+                        );
+                        return true;
+                    };
+                    stub_size = Some(n);
                 }
             }
-            if ty == super::S_SYMBOL_STUBS && reserved2 == 0 {
+            // LLVM accepts an explicit zero in reserved2.
+            if ty == super::S_SYMBOL_STUBS && stub_size.is_none() {
                 self.diags
                     .error(span, "a `symbol_stubs` section needs a stub size");
                 return true;
             }
-            info = Some((ty, attrs, reserved2));
+            info = Some((ty, attrs, stub_size.unwrap_or(0)));
         }
         let id = self.macho_section(&segment, &section, info);
         self.set_section(id);
