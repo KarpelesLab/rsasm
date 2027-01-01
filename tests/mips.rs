@@ -1517,6 +1517,121 @@ fn the_position_independent_operators_name_the_got() {
 }
 
 #[test]
+fn o32_pairs_interleaved_high_parts_before_linking() {
+    // At .data = 0x20020 the first addend carries into its high half.
+    // Leaving both HI16s before the first LO16 makes GNU ld and LLD
+    // reconstruct 0x20000 instead of 0x30000 for that address's high part.
+    let src = "
+        lui $4,%hi(a+0x7fff)
+        lui $5,%hi(a+0x8002)
+        addiu $5,$5,%lo(a+0x8002)
+        addiu $4,$4,%lo(a+0x7fff)
+        .data
+    a:  .word 0";
+    for arch in [
+        "mips",
+        "mipsel",
+        "mipsn32",
+        "mipsn32el",
+        "mips64",
+        "mips64el",
+    ] {
+        let asm = assemble_for(arch, src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let offsets: Vec<_> = asm.relocs.iter().map(|r| r.offset).collect();
+        let expected = if matches!(arch, "mips" | "mipsel") {
+            [4, 8, 0, 12]
+        } else {
+            [0, 4, 8, 12]
+        };
+        assert_eq!(offsets, expected, "{arch}");
+    }
+}
+
+#[test]
+fn o32_pairs_local_got_and_tls_halves_and_preserves_explicit_call_hints() {
+    let src = "
+        lw $2,%got(a)($3)
+        lw $3,%got(b)($4)
+        lw $4,%got(external)($4)
+        addiu $3,$3,%lo(b)
+        addiu $2,$2,%lo(a)
+        lui $2,%tprel_hi(var)
+        lui $3,%dtprel_hi(var)
+        addiu $2,$2,%tprel_lo(var)
+        addiu $3,$3,%dtprel_lo(var)
+        lui $4,%hi(ext)
+        lui $5,%hi(ext)
+        lui $6,%hi(ext)
+        addiu $5,$5,%lo(ext)
+        addiu $4,$4,%lo(ext)
+        .reloc .,R_MIPS_JALR,callee
+        jalr $25
+        nop
+        lui $4,%hi(z)
+        addiu $4,$4,%lo(z)
+        .data
+    a:  .word 0
+    b:  .word 1";
+    let asm = assemble_for("mipsel", src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let offsets: Vec<_> = asm.relocs.iter().map(|r| r.offset).collect();
+    assert_eq!(
+        offsets,
+        [
+            8, 4, 12, 0, 16, 20, 28, 24, 32, 44, 36, 48, 40, 52, 56, 64, 68
+        ]
+    );
+    assert_eq!(asm.relocs[14].kind, 37);
+}
+
+#[test]
+fn o32_uses_the_matching_low_parts_full_addend() {
+    enc(
+        "lui $4,%hi(foo+0x7fff)\nlw $4,%lo(foo+0x8001)($4)",
+        "3c 04 00 01 8c 84 80 01",
+    );
+    // Two different local names can become references to one section.
+    // A low part of one label must never adjust the other's high part.
+    enc(
+        "lui $4,%hi(a)\nlw $4,%lo(b+0x8001)($4)\n.data\na:\nb:",
+        "3c 04 00 00 8c 84 80 01",
+    );
+}
+
+#[test]
+fn o32_pairing_considers_resolved_branches_before_inserting_explicit_hints() {
+    let src = "
+        lw $2,%got(a)($gp)
+        beqz $3,done
+        nop
+        addiu $4,$2,%lo(a)
+        .reloc .,R_MIPS_JALR,callee
+        jalr $25
+        nop
+    done:
+        addiu $5,$2,%lo(a)
+        .data
+    a:  .word 1";
+    let asm = assemble_for("mips", src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let offsets: Vec<_> = asm.relocs.iter().map(|r| r.offset).collect();
+    assert_eq!(offsets, [12, 0, 16, 24]);
+}
+
+#[test]
 fn o32_split_relocations_keep_mergeable_entries() {
     let src = r#"
         .section .rodata.cst4,"aM",@progbits,4

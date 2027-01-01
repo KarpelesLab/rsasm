@@ -169,6 +169,13 @@ Compiler output can attach a linker hint to an indirect call with
 `jalr` instruction and `callee` identifies its target. Explicit
 [ELF relocations](elf.md) leave the instruction bytes unchanged.
 
+In o32 a linker needs both halves of a split address to recover the
+addend. The relocation table groups `%hi` and local `%got` references
+with the matching `%lo`, including interleaved address calculations.
+The same rule applies to the thread-local high and low parts. Relocation
+offsets can therefore appear out of order. For a mergeable constant or
+string, both halves keep the entry label so the linker can move it.
+
 Check object metadata with `llvm-readelf -h -A -r example.o`. A composite
 n32 relocation uses consecutive ELF32 RELA entries at the same offset.
 Only the first names the symbol and addend. n64 packs up to three

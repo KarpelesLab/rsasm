@@ -193,7 +193,13 @@ impl Assembler {
             self.macho_fold_assignments();
         }
         self.apply_fixups();
+        #[cfg(feature = "mips")]
+        let first_explicit = self.relocs.len();
         self.apply_explicit_relocs();
+        #[cfg(feature = "mips")]
+        if self.options.format == crate::output::Format::Elf && self.target().elf_machine() == 8 {
+            crate::arch::mips::reloc::order(self, first_explicit);
+        }
         self.bind_elf_versions();
         // After the fixups, which intern the symbols they name, so that these
         // follow them in the symbol table as they do in GNU as's.
