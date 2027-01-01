@@ -122,3 +122,139 @@ fn invalid_abi_or_field_does_not_drop_the_modifier() {
         assert!(asm.diags.has_errors(), "{src}");
     }
 }
+
+#[test]
+fn elfv2_local_entry_points_preserve_visibility_aliases_and_branch_targets() {
+    let src = r#"
+        .abiversion 2
+        .text
+        .hidden fn
+        .type fn,@function
+    fn:
+        addis 2,12,(.TOC.-fn)@ha
+        addi 2,2,(.TOC.-fn)@l
+        .localentry fn, body-fn
+    body:
+        blr
+        .set alias,fn
+        bl fn
+        b alias
+        .quad fn@localentry
+    "#;
+    for (arch, field) in [("powerpc64le", 0), ("powerpc64", 2)] {
+        let asm = assemble_for(arch, src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(
+            relocations(arch, src),
+            [
+                (field, 252, field as i64),
+                (field + 4, 250, field as i64 + 4),
+                (12, 10, 0),
+                (16, 10, 0),
+                (20, 117, 0)
+            ]
+        );
+        let targets: Vec<_> = asm
+            .relocs
+            .iter()
+            .map(|r| {
+                let sym = asm.symbols.get(r.symbol.unwrap());
+                (asm.interner.get(sym.name), sym.target_flags)
+            })
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                (".TOC.", 0),
+                (".TOC.", 0),
+                ("fn", 0x60),
+                ("alias", 0x60),
+                ("fn", 0x60)
+            ]
+        );
+        let bytes = rsasm::output::elf::build(&asm).unwrap();
+        let le = field == 0;
+        let word = |offset: usize| {
+            let v = bytes[offset..offset + 4].try_into().unwrap();
+            if le {
+                u32::from_le_bytes(v)
+            } else {
+                u32::from_be_bytes(v)
+            }
+        };
+        assert_eq!(word(48), 2); // EF_PPC64_ABI
+        // Read st_other from the actual ELF64 symbol table.
+        let low = if le { 0 } else { 4 };
+        let shoff = word(40 + low) as usize;
+        let symtab = (shoff..bytes.len())
+            .step_by(64)
+            .find(|i| word(i + 4) == 2)
+            .unwrap();
+        let start = word(symtab + 24 + low) as usize;
+        let size = word(symtab + 32 + low) as usize;
+        assert!(
+            bytes[start..start + size]
+                .as_chunks::<24>()
+                .0
+                .iter()
+                .any(|s| s[5] == 0x62)
+        );
+    }
+}
+
+#[test]
+fn powerpc_local_entry_offset_encoding_uses_the_elfv2_table() {
+    for (n, code) in [(0, 0), (1, 1), (4, 2), (8, 3), (16, 4), (32, 5), (64, 6)] {
+        let asm = assemble_for("powerpc64le", &format!("foo: blr\n.localentry foo,{n}\n"));
+        let obj = rsasm::output::elf::build(&asm).unwrap();
+        assert_eq!(&obj[48..52], &2u32.to_le_bytes());
+        let (_, sym) = asm
+            .symbols
+            .iter()
+            .find(|(_, s)| asm.interner.get(s.name) == "foo")
+            .unwrap();
+        assert_eq!(sym.target_flags, code << 5);
+    }
+    for src in [
+        ".localentry foo,2",
+        ".localentry foo,7",
+        ".localentry foo,128",
+        ".localentry foo,unresolved",
+        ".abiversion 3",
+        ".abiversion 1\n.localentry f,8",
+        ".localentry f,8\n.abiversion 1",
+    ] {
+        assert!(!errors_for("powerpc64", src).is_empty());
+    }
+    assert!(!errors_for("powerpc", ".abiversion 2").is_empty());
+}
+
+#[test]
+fn toc_entries_align_and_use_the_target_pointer_size() {
+    for (arch, width, kind) in [
+        ("powerpc", 4, 1),
+        ("powerpc64", 8, 38),
+        ("powerpc64le", 8, 38),
+    ] {
+        let src = ".section .toc,\"aw\",@progbits\n.byte 1\n.tc foo[TC],foo+3,42\n";
+        let asm = assemble_for(arch, src);
+        assert_eq!(relocations(arch, src), [(width, kind, 3)]);
+        let bytes = section(&asm, ".toc");
+        assert_eq!(bytes.len(), 3 * width as usize);
+        assert_eq!(
+            bytes[if arch == "powerpc64le" {
+                16
+            } else {
+                bytes.len() - 1
+            }],
+            42
+        );
+    }
+    for src in [".tc x[TC]", ".tc x[TC,foo", ".tc ,x", ".tc foo,"] {
+        assert!(!errors_for("powerpc64le", src).is_empty());
+    }
+}

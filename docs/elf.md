@@ -466,3 +466,36 @@ Private subsections can also use `ntbs` for NUL-terminated byte strings.
 To return to a previously declared subsection, use `.aeabi_subsection name`.
 A repeated declaration must keep the same header, and repeated assignments
 to a tag must agree. Use `readelf -A file.o` to inspect the result.
+
+## PowerPC64 function entry points
+
+Use `.abiversion 2` for the [OpenPOWER ELFv2 ABI](https://github.com/OpenPOWERFoundation/ELFv2-ABI).
+The example below initializes register 2 from the global entry address
+in register 12. A local call within the same table of contents (TOC) can
+skip both instructions. The linker selects the entry point, including for
+a local branch in the same section.
+
+```asm
+.abiversion 2
+.globl compute
+.type compute,@function
+compute:
+    addis 2,12,(.TOC.-compute)@ha
+    addi 2,2,(.TOC.-compute)@l
+.localentry compute, .-compute
+    li 3,42
+    blr
+```
+
+The assembler evaluates the offset after layout and encodes it in
+`st_other`. The second entry can be 4, 8, 16, 32 or 64 bytes past the
+first. Values 0 and 1 describe a single entry, with register 2 preserved
+or caller-saved respectively. Code 7 is reserved in the ELFv2 symbol
+table. A `.localentry` implies ABI version 2. An explicit version 1
+conflicts with it. Use `.quad compute@localentry` to request the address
+of the local entry.
+
+In a TOC section, `.tc item[TC],item` aligns to a pointer boundary and
+emits a pointer to `item`. The storage class in brackets comes from XCOFF.
+For ELF, define a label separately to refer to the slot. On 32-bit
+PowerPC a TOC entry occupies four bytes.

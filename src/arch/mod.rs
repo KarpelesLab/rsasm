@@ -693,6 +693,8 @@ pub struct SameSectionRef<'a> {
     pub state: &'a ArchState,
     /// The symbol's ELF visibility controls shared-object interposition.
     pub visibility: crate::symbol::Visibility,
+    /// Target-specific properties such as the ELFv2 local entry offset.
+    pub target_flags: u8,
     /// The binding of the symbol as written: `alias` in `call alias` after
     /// `.set alias, target`, not `target`.
     pub binding: Binding,

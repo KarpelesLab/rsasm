@@ -20,6 +20,11 @@ pub const GOT16_LO: u32 = 15;
 pub const GOT16_HI: u32 = 16;
 pub const GOT16_HA: u32 = 17;
 pub const REL32: u32 = 26;
+pub const ADDR64_LOCAL: u32 = 117;
+pub const REL16: u32 = 249;
+pub const REL16_LO: u32 = 250;
+pub const REL16_HI: u32 = 251;
+pub const REL16_HA: u32 = 252;
 pub const PLT16_LO: u32 = 29;
 pub const PLT16_HI: u32 = 30;
 pub const PLT16_HA: u32 = 31;
@@ -219,6 +224,7 @@ pub fn data(size: u8, pcrel: bool, bits64: bool) -> Option<u32> {
         (4, false) => ADDR32,
         (4, true) => REL32,
         (2, false) => ADDR16,
+        (2, true) => REL16,
         _ => return None,
     })
 }

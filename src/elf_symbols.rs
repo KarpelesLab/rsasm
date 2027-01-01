@@ -14,6 +14,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub(crate) struct State {
     /// GNU extensions select ELFOSABI_GNU even for an omitted symbol.
     pub gnu_osabi: bool,
+    #[cfg(feature = "powerpc")]
+    pub ppc_abi: Option<u32>,
+    #[cfg(feature = "powerpc")]
+    pub ppc_entries: BTreeMap<SymbolId, crate::expr::ExprRef>,
     /// GNU as uses the ordinary binding to choose relocations. A defined
     /// unique object receives STB_GNU_UNIQUE when writing the symbol table.
     pub unique: HashSet<SymbolId>,

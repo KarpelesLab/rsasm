@@ -280,6 +280,34 @@ impl Architecture for PowerPc {
         reloc::data(size, pcrel, self.bits() == 64)
     }
 
+    fn pcrel_reloc(&self, reloc: u32, size: u8) -> Option<u32> {
+        use reloc::*;
+        match reloc {
+            ADDR16 => Some(REL16),
+            ADDR16_LO => Some(REL16_LO),
+            ADDR16_HI => Some(REL16_HI),
+            ADDR16_HA => Some(REL16_HA),
+            ADDR16_HIGH..=ADDR16_HIGHA if self.bits() == 64 => Some(240 + reloc - ADDR16_HIGH),
+            ADDR16_HIGHER..=ADDR16_HIGHESTA if self.bits() == 64 => {
+                Some(242 + reloc - ADDR16_HIGHER)
+            }
+            _ if self.data_reloc(size, false) == Some(reloc) => self.data_reloc(size, true),
+            _ => None,
+        }
+    }
+
+    fn defers_to_linker(&self, r: &crate::arch::SameSectionRef<'_>) -> bool {
+        // Even a local branch may need the ELFv2 local entry point.
+        r.binding != crate::symbol::Binding::Local
+            || (self.bits() == 64
+                && r.target_flags & 0xe0 != 0
+                && matches!(r.reloc, reloc::REL24 | reloc::REL14))
+    }
+
+    fn keeps_reloc_symbol(&self, flags: u8, _ty: crate::symbol::SymType) -> bool {
+        self.bits() == 64 && flags & 0xe0 != 0
+    }
+
     fn data_modifier_width(&self, name: &str, size: u8) -> u8 {
         match name {
             "dtpmod" | "tprel" | "dtprel" => size.min(self.bits() / 8),
@@ -290,6 +318,9 @@ impl Architecture for PowerPc {
 
     fn modifier_reloc(&self, name: &str, size: u8, pcrel: bool) -> Option<u32> {
         let wide = self.bits() == 64;
+        if wide && !pcrel && size == 8 && name == "localentry" {
+            return Some(reloc::ADDR64_LOCAL);
+        }
         if !pcrel && size == 2 && name.contains('@') {
             return encode::tls_halfword_reloc(name, wide);
         }
@@ -322,6 +353,7 @@ impl Architecture for PowerPc {
         };
         ModifierSymbols {
             tls,
+            names_target: name == "localentry",
             ..ModifierSymbols::default()
         }
     }

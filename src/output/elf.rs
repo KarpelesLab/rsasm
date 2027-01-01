@@ -900,7 +900,10 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     hdr.addr(0); // e_phoff
     hdr.addr(shoff);
     let (arch, state) = asm.target_state();
-    hdr.u32(arch.elf_flags(state));
+    let flags = arch.elf_flags(state);
+    #[cfg(feature = "powerpc")]
+    let flags = asm.elf_symbols.ppc_abi.unwrap_or(flags);
+    hdr.u32(flags);
     hdr.u16(class.ehdr_size() as u16);
     hdr.u16(0); // e_phentsize
     hdr.u16(0); // e_phnum
@@ -1129,6 +1132,12 @@ fn collect_symbols<'a>(
             Visibility::Internal => 1,
             Visibility::Hidden => 2,
             Visibility::Protected => 3,
+        };
+        #[cfg(feature = "powerpc")]
+        let other = if asm.elf_symbols.ppc_abi == Some(2) {
+            other | (sym.target_flags & 0xe0)
+        } else {
+            other
         };
         let size = asm.symbol_size(id).unwrap_or(0) as u64;
 

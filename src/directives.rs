@@ -7,6 +7,8 @@
 mod absolute;
 pub(crate) mod elf;
 mod numbers;
+#[cfg(feature = "powerpc")]
+mod powerpc;
 pub(crate) mod reloc;
 
 use crate::float::Format as Float;
@@ -232,6 +234,13 @@ impl Assembler {
                 self.swap_previous();
                 true
             }
+
+            #[cfg(feature = "powerpc")]
+            ".abiversion" | ".localentry" if self.ppc_byte_string() => {
+                self.ppc_abi(&mut cur, span, text == ".localentry")
+            }
+            #[cfg(feature = "powerpc")]
+            ".tc" if self.ppc_byte_string() => self.ppc_tc(&mut cur, span),
 
             // ---- data -----------------------------------------------------
             // Only a leading quoted argument triggers the PowerPC string

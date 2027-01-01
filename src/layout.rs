@@ -186,6 +186,8 @@ impl Assembler {
         self.report_uncontained_marks();
         if self.options.relocatable && self.options.format == crate::output::Format::Elf {
             self.check_elf_symbols();
+            #[cfg(feature = "powerpc")]
+            self.finish_ppc_entries();
         }
         self.apply_fixups();
         self.apply_explicit_relocs();
@@ -1986,6 +1988,7 @@ impl Assembler {
         arch.defers_to_linker(&crate::arch::SameSectionRef {
             state,
             visibility: symbol.visibility,
+            target_flags: symbol.target_flags,
             binding: symbol.binding,
             reloc,
             modifier,
