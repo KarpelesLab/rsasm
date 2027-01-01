@@ -60,6 +60,18 @@ fn reused_mnemonics_match_each_operand_and_mode() {
 }
 
 #[test]
+fn failed_instructions_do_not_leave_operands_for_the_next_line() {
+    // Fail during parsing, prefix validation and row selection. The last
+    // error also exercises an unusually long operand list.
+    let many = ["%rax"; 33].join(",");
+    let asm = assemble(&format!(
+        "mov %rax,%bad\nnop\nlock mov %eax,%ebx\nmov %ecx,%edx\nmov {many}\nret"
+    ));
+    assert_eq!(asm.diags.len(), 3, "{}", asm.diags.render(&asm.sm, false));
+    assert_eq!(hex(&section(&asm, ".text")), "90 89 ca c3");
+}
+
+#[test]
 fn rex_extension_bits() {
     enc("movq %rax, %r15", "49 89 c7");
     enc("movq %r8, %r9", "4d 89 c1");

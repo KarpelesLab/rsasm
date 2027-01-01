@@ -61,12 +61,21 @@ fn alternative_direction(
 ) -> Option<Variant> {
     let resolved = resolve_mnemonic(name, cx.state.syntax)?;
     let prefixes = Prefixes::default();
-    let matches = select(cx, target.bits, None, &resolved, ops, prefixes);
+    let mut matches = Vec::new();
+    select(
+        cx,
+        target.bits,
+        None,
+        &resolved,
+        ops,
+        prefixes,
+        &mut matches,
+    );
     if matches.is_empty() {
         return None;
     }
-    let matches = super::prefer_evex_when_required(matches, ops, false);
-    let mut matches = super::prefer_apx_when_required(matches, ops);
+    super::prefer_evex_when_required(&mut matches, ops, false);
+    super::prefer_apx_when_required(&mut matches, ops);
     if let Some(direction) = direction {
         super::prefer_direction(&mut matches, ops, direction);
     }
