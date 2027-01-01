@@ -53,16 +53,22 @@ both use qld, rsasm’s only direct dependency. Both are enabled by default
 and can be selected independently. A build with `--no-default-features`
 and only CPU features has no dependencies.
 
+Cargo selects qld 0.2.1 on Linux hosts supported by its `oscall` dependency,
+including fullrust, and on macOS and Windows. Other native hosts such as
+s390x Linux use qld 0.1.1 to keep linking and compression available.
+This choice follows the machine running rsasm, independently of the
+architecture being assembled.
+
 ## APX references
 
 For ordinary x86-64 ELF objects the assembler records prefix-specific GOT
 and TLS relocation types. The linker needs these to retain the destination
 register when rewriting an instruction. The built-in `--link` path uses
-plain GOTPCREL for the APX GOT references that qld 0.1.1 can handle that
+plain GOTPCREL for the APX GOT references that qld 0.2.1 can handle that
 way. The linked-image test checks the destination and the address in
 the resulting instruction.
 
-qld 0.1.1 cannot process the APX TLS relocation types 44 and 45. Use an
+qld 0.2.1 cannot process the APX TLS relocation types 44 and 45. Use an
 external linker with APX support such as GNU ld 2.47 for these objects.
 The public `link::link` entry point passes existing object bytes directly
 to qld, so its supported input relocations depend on the qld version.

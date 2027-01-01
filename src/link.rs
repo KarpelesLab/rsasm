@@ -229,7 +229,7 @@ pub fn link(
     })
 }
 
-/// Check x86-64 ELF features that qld 0.1.1 cannot handle directly.
+/// Check x86-64 ELF features that qld 0.2.1 cannot handle directly.
 fn prepare_x86_64_elf(name: &str, bytes: &mut [u8], diags: &mut DiagBag) -> Result<(), Error> {
     use crate::output::elf::SHN_X86_64_LCOMMON;
     use qld::elf::read::{Elf64Le, ObjectFile, Source, consts::SHN_COMMON};
@@ -292,13 +292,11 @@ fn qld_target(target: Option<(Format, u16)>) -> Option<qld::Target> {
         EM_AARCH64 => qld::Architecture::Aarch64,
         _ => qld::Architecture::X86_64,
     };
-    Some(qld::Target {
-        format: qld::BinaryFormat::Pe,
-        arch,
-        endian: qld::Endianness::Little,
-        pointer_width: qld::PointerWidth::Bits64,
-        os: qld::OperatingSystem::Windows,
-    })
+    let mut target = qld::Target::X86_64_LINUX;
+    target.format = qld::BinaryFormat::Pe;
+    target.arch = arch;
+    target.os = qld::OperatingSystem::Windows;
+    Some(target)
 }
 
 /// Turns one of qld's diagnostics into rsasm's.
@@ -313,7 +311,7 @@ fn report(diags: &mut DiagBag, diagnostic: qld::Diagnostic) {
     let severity = match diagnostic.severity {
         qld::Severity::Error => Severity::Error,
         qld::Severity::Warning => Severity::Warning,
-        qld::Severity::Note => Severity::Note,
+        _ => Severity::Note,
     };
     let message = match diagnostic.locations.first() {
         Some(location) => format!("{location}: {}", diagnostic.message),

@@ -1019,7 +1019,7 @@ fn format_name(format: Format) -> &'static str {
     }
 }
 
-/// qld 0.1.1 lacks APX GOT relaxation. Give only its in-memory input the
+/// qld 0.2.1 lacks APX GOT relaxation. Give only its in-memory input the
 /// ordinary GOTPCREL form, which computes the same displacement. qld can
 /// still replace a MOV with LEA by changing just the opcode, preserving
 /// both REX2 and extended EVEX register bits. TLS rewrites require prefix

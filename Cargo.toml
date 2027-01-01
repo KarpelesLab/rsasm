@@ -2,7 +2,7 @@
 name = "rsasm"
 version = "0.4.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.95"
 description = "A multi-syntax, multi-architecture assembler"
 license = "MIT"
 repository = "https://github.com/KarpelesLab/rsasm"
@@ -18,12 +18,13 @@ all-features = true
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("fullrust"))'] }
 
-[dependencies]
-# The crate's only dependency, and an optional one: with
-# --no-default-features rsasm has none at all, which is a property worth
-# keeping. qld's own default feature is an LTO plugin host that dlopen()s
-# the compiler's plugin — the single part of qld that uses FFI, and nothing
-# an assembler has any use for — so it is left off.
+# qld is optional. Leave its compiler plugin host disabled. qld 0.2 uses
+# oscall, so keep 0.1 for hosts outside oscall's platform set (including
+# s390x Linux). The host is independent of the assembly output target.
+[target.'cfg(any(windows, target_os = "macos", target_family = "wasm", target_os = "fullrust", all(target_os = "linux", target_endian = "little", any(target_arch = "x86", target_arch = "x86_64", target_arch = "arm", target_arch = "aarch64", target_arch = "riscv32", target_arch = "riscv64"))))'.dependencies]
+qld = { version = "0.2.1", optional = true, default-features = false }
+
+[target.'cfg(not(any(windows, target_os = "macos", target_family = "wasm", target_os = "fullrust", all(target_os = "linux", target_endian = "little", any(target_arch = "x86", target_arch = "x86_64", target_arch = "arm", target_arch = "aarch64", target_arch = "riscv32", target_arch = "riscv64")))))'.dependencies]
 qld = { version = "0.1.1", optional = true, default-features = false }
 
 [features]
