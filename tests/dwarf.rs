@@ -73,12 +73,7 @@ fn explicit_file_numbers_can_arrive_out_of_order_without_allocating_the_gaps() {
         include_str!("../tools/dwarf-diff/common.txt"),
         "file slots declared out of order",
     );
-    for arch in [
-        #[cfg(feature = "x86")]
-        "x86-64",
-        #[cfg(feature = "aarch64")]
-        "aarch64",
-    ] {
+    let check = |arch| {
         let asm = assemble_with(arch, src, false);
         let bytes = section(&asm, ".debug_line");
         let positions = ["first.c", "second.h", "third.h"].map(|s| {
@@ -97,7 +92,11 @@ fn explicit_file_numbers_can_arrive_out_of_order_without_allocating_the_gaps() {
             err.contains("unassigned file numbers 1 through 4294967294"),
             "{err}"
         );
-    }
+    };
+    #[cfg(feature = "x86")]
+    check("x86-64");
+    #[cfg(feature = "aarch64")]
+    check("aarch64");
 }
 
 #[cfg(feature = "x86")]

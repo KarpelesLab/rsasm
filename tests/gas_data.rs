@@ -672,6 +672,7 @@ fn nop_emits_whole_instructions_and_consumes_a_location() {
     assert_eq!(emit(".nop 3"), emit("nop\nnop\nnop"));
     for arch in [
         "x86-64",
+        "i386",
         #[cfg(feature = "arm")]
         "thumb",
         #[cfg(feature = "arm")]
