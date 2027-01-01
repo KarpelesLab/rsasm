@@ -40,18 +40,21 @@ const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 const SHT_MIPS_DWARF: u32 = 0x7000_001e;
 const EM_MIPS: u16 = 8;
 
-const SHF_WRITE: u64 = 0x1;
-const SHF_ALLOC: u64 = 0x2;
-const SHF_EXECINSTR: u64 = 0x4;
-const SHF_MERGE: u64 = 0x10;
-const SHF_STRINGS: u64 = 0x20;
+pub(crate) const SHF_WRITE: u64 = 0x1;
+pub(crate) const SHF_ALLOC: u64 = 0x2;
+pub(crate) const SHF_EXECINSTR: u64 = 0x4;
+pub(crate) const SHF_MERGE: u64 = 0x10;
+pub(crate) const SHF_STRINGS: u64 = 0x20;
 const SHF_INFO_LINK: u64 = 0x40;
-const SHF_LINK_ORDER: u64 = 0x80;
-const SHF_GROUP: u64 = 0x200;
-const SHF_TLS: u64 = 0x400;
+pub(crate) const SHF_LINK_ORDER: u64 = 0x80;
+pub(crate) const SHF_GROUP: u64 = 0x200;
+pub(crate) const SHF_TLS: u64 = 0x400;
 #[cfg(feature = "compression")]
 const SHF_COMPRESSED: u64 = 0x800;
-const SHF_EXCLUDE: u64 = 0x8000_0000;
+pub(crate) const SHF_GNU_RETAIN: u64 = 1 << 21;
+pub(crate) const SHF_GNU_MBIND: u64 = 1 << 24;
+pub(crate) const SHF_X86_64_LARGE: u64 = 1 << 28;
+pub(crate) const SHF_EXCLUDE: u64 = 0x8000_0000;
 
 const SHN_UNDEF: u16 = 0;
 const SHN_ABS: u16 = 0xfff1;
@@ -479,8 +482,8 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             addr: 0,
             offset: 0,
             size: s.size,
-            link: 0,
-            info: 0,
+            link: s.elf_link,
+            info: s.elf_info,
             addralign: s.align.max(1),
             entsize: s.entsize,
         };
@@ -789,6 +792,13 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     ident[5] = if big_endian { ELFDATA2MSB } else { ELFDATA2LSB };
     ident[6] = EV_CURRENT;
     ident[7] = asm.target().elf_osabi();
+    if ident[7] == 0
+        && shdrs
+            .iter()
+            .any(|s| s.flags & (SHF_GNU_RETAIN | SHF_GNU_MBIND) != 0)
+    {
+        ident[7] = 3; // ELFOSABI_GNU
+    }
     hdr.out.extend_from_slice(&ident);
     hdr.u16(ET_REL);
     hdr.u16(asm.target().elf_machine());
@@ -809,7 +819,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     Ok(buf.out)
 }
 
-fn elf_flags(f: &crate::section::SectionFlags) -> u64 {
+pub(crate) fn elf_flags(f: &crate::section::SectionFlags) -> u64 {
     let mut v = 0;
     if f.alloc {
         v |= SHF_ALLOC;

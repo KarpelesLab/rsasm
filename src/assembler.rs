@@ -5,6 +5,7 @@ use crate::arch::{ArchState, Architecture, AsmCtx, CpuOption, InsnRequest, Synta
 use crate::cursor::Cursor;
 use crate::diag::{DiagBag, Diagnostic};
 use crate::dialect;
+use crate::directives::elf::SectionKey;
 use crate::expr::{self, EvalCtx, EvalError, ExprArena, ExprKind, ExprRef, Value};
 use crate::intern::{Interner, Name};
 use crate::lexer::{Dialect, LexConfig, LitPool, LocalDir, Punct};
@@ -538,7 +539,8 @@ pub struct Assembler {
     /// Not API.
     #[doc(hidden)]
     pub relocs: Vec<Relocation>,
-    section_ids: HashMap<(Name, Option<Name>), SectionId>,
+    section_ids: HashMap<(Name, SectionKey), SectionId>,
+    pub(crate) pending_link_order: Vec<(SectionId, Name, Span)>,
     pub(crate) cur: SectionId,
     /// Where `.previous` goes back to.
     previous: Option<SectionId>,
@@ -734,6 +736,7 @@ impl Assembler {
             sections: Vec::new(),
             relocs: Vec::new(),
             section_ids: HashMap::new(),
+            pending_link_order: Vec::new(),
             cur: SectionId(0),
             previous: None,
             section_stack: Vec::new(),
@@ -945,12 +948,32 @@ impl Assembler {
         align: u64,
         group: Option<Name>,
     ) -> SectionId {
-        if let Some(&id) = self.section_ids.get(&(name, group)) {
+        self.get_or_create_keyed_section(
+            name,
+            kind,
+            flags,
+            align,
+            SectionKey {
+                group,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub(crate) fn get_or_create_keyed_section(
+        &mut self,
+        name: Name,
+        kind: SectionKind,
+        flags: SectionFlags,
+        align: u64,
+        key: SectionKey,
+    ) -> SectionId {
+        if let Some(&id) = self.section_ids.get(&(name, key)) {
             return id;
         }
         let id = SectionId(self.sections.len() as u32);
         let mut s = Section::new(id, name, kind, flags);
-        s.group = group;
+        s.group = key.group;
         // The backend active where a section is first named decides its
         // starting alignment, as the reference for that backend would. In a
         // COFF or Mach-O object the format decides instead: llvm-mc aligns
@@ -968,7 +991,7 @@ impl Assembler {
         s.align = align.max(default).max(1);
         s.mark_arch(self.arch_slot);
         self.sections.push(s);
-        self.section_ids.insert((name, group), id);
+        self.section_ids.insert((name, key), id);
         id
     }
 

@@ -50,6 +50,43 @@ A section reopened by name retains its original entry size. Pointer
 arrays use the target pointer width as the entry size for `@init_array`,
 `@fini_array` and `@preinit_array`.
 
+Use the GNU [section flags](https://sourceware.org/binutils/docs/as/Section.html)
+to control which input sections the linker keeps. For instance, GCC uses
+`R` for data declared with the `retain` attribute.
+
+```asm
+.section .registrations,"aR",@progbits
+.quad plugin_init
+```
+
+With `--gc-sections`, a linker supporting `SHF_GNU_RETAIN` keeps this
+registration even when no other section references it. The `e` flag
+excludes a section from the final executable or shared library. A numeric
+flag mask may be combined with flag letters. Unknown letters are errors.
+Use `E` for an explicit entry size without merging, or `S` for strings
+with a default character size of one byte.
+
+`o` associates metadata with a code section. The target may be a forward
+label. The assembler fills in the section index when writing the object. For example,
+GCC emits this pattern with `-fpatchable-function-entry`.
+
+```asm
+.pushsection __patchable_function_entries,"awo",@progbits,.Lentry
+.quad .Lentry
+.popsection
+.Lentry:
+    nop
+    ret
+```
+
+Append `,unique,1` to a section declaration to give it a distinct identity.
+Repeat that ID to reopen it. IDs range from 0 through 4294967295. These
+numbers distinguish sections during assembly and do not change their names.
+
+On x86-64, large sections such as `.ldata`, `.lrodata` and `.lbss` use
+`SHF_X86_64_LARGE` per AMD64 psABI table 4.4. Use the `l` flag to mark a
+custom section. Uninitialized `.lbss` storage occupies no file space.
+
 For mergeable strings and constants (`SHF_MERGE`), the linker can
 rearrange individual entries. PC-relative references and references
 with a nonzero addend keep their local target labels so the linker can
@@ -71,6 +108,10 @@ twice:
 Use `readelf --section-groups` to check the group members. The group
 header refers to the symbol table and its signature. A linker can
 discard duplicate groups as units, including their relocation sections.
+Use `?` to put a new section into the current section's group. Use
+`.attach_to_group name` to add an existing section. A leading `+` or `-`
+in the flag string copies the current section's flags and adds or removes
+the specified attributes. The type is inherited unless explicitly given.
 
 `.addrsig` requests an LLVM address-significance table. Use
 `.addrsig_sym symbol` to mark an address that must stay distinguishable

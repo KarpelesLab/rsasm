@@ -832,8 +832,12 @@ pub struct Section {
     pub name: Name,
     pub kind: SectionKind,
     pub flags: SectionFlags,
-    /// Target-specific ELF sh_flags, for example SHF_PPC_VLE.
+    /// ELF-specific flags without a generic SectionFlags equivalent.
     pub(crate) elf_processor_flags: u64,
+    /// Raw sh_info for a GNU memory binding section.
+    pub(crate) elf_info: u32,
+    /// Numeric SHF_LINK_ORDER operand. Symbolic targets use link_order.
+    pub(crate) elf_link: u32,
     /// Required alignment of the section itself.
     pub align: u64,
     /// Whether a source directive explicitly opened this section. An empty
@@ -863,6 +867,8 @@ pub struct Section {
     pub group: Option<Name>,
     /// Whether the linker should discard duplicate groups with that signature.
     pub(crate) comdat: bool,
+    /// .attach_to_group inherits COMDAT selection from the group definition.
+    pub(crate) attached: bool,
     /// Associated input section for ELF SHF_LINK_ORDER.
     pub(crate) link_order: Option<SectionId>,
     /// Where the backend that emitted this section's fragments changes, as
@@ -900,6 +906,8 @@ impl Section {
             kind,
             flags,
             elf_processor_flags: 0,
+            elf_info: 0,
+            elf_link: 0,
             align: 1,
             explicit: false,
             entsize: 0,
@@ -912,6 +920,7 @@ impl Section {
             open_data: None,
             group: None,
             comdat: false,
+            attached: false,
             link_order: None,
             arch_marks: Vec::new(),
             map_state: None,

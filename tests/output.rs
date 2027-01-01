@@ -1219,3 +1219,132 @@ fn unavailable_debug_compression_is_diagnosed() {
             .contains("debug compression requires")
     );
 }
+
+#[test]
+fn elf_retention_exclusion_and_numeric_section_flags() {
+    let b = elf(concat!(
+        ".section .keep,\"aR\"\n.byte 1\n",
+        ".section .keep,\"a\"\n.byte 2\n",
+        ".section .keep,\"aR\"\n.byte 3\n",
+        ".section .drop,\"e\"\n.byte 4\n",
+        ".section .numeric,\"0x2\"\n.byte 5\n",
+        ".section .mixed,\"a0x4\"\n.byte 6\n",
+        ".section .more,\"+w\"\n.byte 7\n",
+        ".section .less,\"-x\"\n.byte 8\n",
+        ".section .bind,\"ad\",@progbits,17\n",
+    ));
+    let secs = sections_of(&b);
+    assert_eq!(b[7], 3, "ELFOSABI_GNU");
+    for (name, flags, size) in [
+        (".keep", 0x200002, 2),
+        (".keep", 2, 1),
+        (".drop", 0x8000_0000, 1),
+        (".numeric", 2, 1),
+        (".mixed", 6, 1),
+        (".more", 7, 1),
+        (".less", 3, 1),
+        (".bind", 0x0100_0002, 0),
+    ] {
+        assert!(
+            secs.contains(&(name.to_string(), 1, flags, size)),
+            "{name}: {secs:?}"
+        );
+    }
+    let sh = u64at(&b, 40) as usize + 64 * secs.iter().position(|s| s.0 == ".bind").unwrap();
+    assert_eq!(u32at(&b, sh + 44), 17);
+    assert!(errors(".section .bad,\"aB\"").contains("unknown ELF section flag"));
+    assert!(errors(".section .bad,\"0x\"").contains("invalid numeric"));
+    assert!(errors(".section .bad,\"d\"").contains("allocatable"));
+}
+
+#[test]
+fn amd64_large_data_uses_psabi_table_4_4() {
+    let b = elf(concat!(
+        ".section .lbss,\"aw\"\n.zero 70000\n",
+        ".section .ldata.data,\"aw\"\n",
+        ".section .lrodata,\"a\"\n",
+        ".section .ltext\n",
+        ".section .custom,\"al\"\n",
+        ".section .lbssuffix\n",
+    ));
+    let secs = sections_of(&b);
+    assert!(b.len() < 70000, ".lbss must occupy no space in the file");
+    for (name, ty, flags, size) in [
+        (".lbss", 8, 0x1000_0003, 70000),
+        (".ldata.data", 1, 0x1000_0003, 0),
+        (".lrodata", 1, 0x1000_0002, 0),
+        (".ltext", 1, 0x1000_0006, 0),
+        (".custom", 1, 0x1000_0002, 0),
+        (".lbssuffix", 1, 0, 0),
+    ] {
+        assert!(
+            secs.contains(&(name.to_string(), ty, flags, size)),
+            "{name}: {secs:?}"
+        );
+    }
+}
+
+#[test]
+fn elf_link_order_tracks_forward_labels_sections_and_unique_ids() {
+    let b = elf(concat!(
+        ".section .meta,\"ao\",@progbits,.Lsecond\n.byte 1\n",
+        ".section .text,\"ax\",@progbits,unique,0\nret\n",
+        ".section .meta,\"ao\",@progbits,.text\n.byte 2\n",
+        ".section .text,\"ax\",@progbits,unique,4294967295\n.Lsecond: ret\n",
+        ".section .text,\"ax\",@progbits,unique,0\nret\n",
+        ".section .meta,\"ao\",@progbits,0\n.byte 3\n",
+        ".section .table,\"aE\",@progbits,8\n",
+        ".section .chars,\"aS\",2\n",
+        ".section .ascii,\"aS\"\n",
+    ));
+    let secs = sections_of(&b);
+    let header = |i| u64at(&b, 40) as usize + i * 64;
+    let targets: Vec<_> = secs
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.0 == ".meta")
+        .map(|(i, s)| {
+            assert_eq!(s.2, 0x82);
+            let target = u32at(&b, header(i) + 40) as usize;
+            (secs[target].0.as_str(), secs[target].3)
+        })
+        .collect();
+    assert_eq!(targets, [(".text", 1), (".text", 2), ("", 0)]);
+    for (name, size) in [(".table", 8), (".chars", 2), (".ascii", 1)] {
+        let i = secs.iter().position(|s| s.0 == name).unwrap();
+        assert_eq!(u64at(&b, header(i) + 56), size);
+    }
+    assert!(errors(".section .a,\"ao\",@progbits,nothing").contains("link-order target"));
+    assert!(errors(".section .a,\"ao\",@progbits").contains("link-order target"));
+    for id in ["-1", "4294967296"] {
+        assert!(errors(&format!(".section .x,\"a\",@progbits,unique,{id}")).contains("section ID"));
+    }
+}
+
+#[test]
+fn elf_attached_and_inherited_groups_include_relocations() {
+    let b = elf(concat!(
+        ".section .side,\"a\"\n.attach_to_group one\n.byte 0\n",
+        ".section .text.one,\"axG\",@progbits,one,comdat\n.weak one\none: ret\n",
+        ".section .meta,\"a?\",@progbits\n.quad one\n",
+        ".section .more,\"+\"\n.byte 0\n",
+        ".section .side\n.byte 1\n",
+    ));
+    let secs = sections_of(&b);
+    let i = secs.iter().position(|s| s.1 == 17).unwrap();
+    let group = u64at(&b, u64at(&b, 40) as usize + i * 64 + 24) as usize;
+    assert_eq!(u32at(&b, group), 1, "GRP_COMDAT");
+    assert_eq!(secs[i].3, 24);
+    let members: Vec<_> = (1..6)
+        .map(|n| {
+            let entry = &secs[u32at(&b, group + 4 * n) as usize];
+            assert_ne!(entry.2 & 0x200, 0);
+            entry.0.as_str()
+        })
+        .collect();
+    assert_eq!(
+        members,
+        [".side", ".text.one", ".meta", ".more", ".rela.meta"]
+    );
+    assert!(errors(".section .bad,\"G?\",@progbits,foo").contains("cannot be combined"));
+}

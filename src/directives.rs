@@ -4,6 +4,8 @@
 //! architecture backend, which is how `.code64` and `.intel_syntax` are
 //! handled without the core knowing about x86.
 
+pub(crate) mod elf;
+
 use crate::assembler::{Assembler, Cond};
 use crate::cursor::Cursor;
 use crate::expr::ExprRef;
@@ -114,6 +116,9 @@ impl Assembler {
             }
             ".section" => self.dir_section(&mut cur, span, false),
             ".pushsection" => self.dir_section(&mut cur, span, true),
+            ".attach_to_group" if self.options.format == crate::output::Format::Elf => {
+                self.attach_to_group(&mut cur, span)
+            }
             ".popsection" => {
                 match self.pop_section() {
                     Some(id) => self.change_section(id),
@@ -1339,17 +1344,13 @@ impl Assembler {
         for sym in self.target().section_symbols(&text) {
             self.refer_to_symbol(sym, tok.span);
         }
-        let builtin = builtin_section_kind(&text);
-        let (mut kind, mut flags) =
-            builtin.unwrap_or((SectionKind::Progbits, SectionFlags::default()));
-        // `SHF_TLS` is ELF's alone, so a COFF or Mach-O section that happens
-        // to be called `.tdata` is an ordinary one there.
-        flags.tls &= self.options.format == crate::output::Format::Elf;
-        let mut entsize = None;
 
         // A COFF section's attributes are its own: flag letters that mean
         // different things, and a COMDAT selection where ELF has a type.
         if self.options.format.is_coff() {
+            let (mut kind, mut flags) = builtin_section_kind(&text)
+                .unwrap_or((SectionKind::Progbits, SectionFlags::default()));
+            flags.tls = false;
             let mut info = None;
             let mut key = name;
             if cur.eat_punct(Punct::Comma).is_some() {
@@ -1378,107 +1379,14 @@ impl Assembler {
             return true;
         }
 
-        // GNU as opens `.text`, `.data` and `.bss` before it reads a line, so
-        // `.section` naming one of them describes a section that already
-        // exists, and the description is ignored as it is for any section
-        // named twice: `.section .data,"awT"` leaves `.data` the ordinary
-        // data section rather than making it thread-local.
-        let mut standing = matches!(text.as_str(), ".text" | ".data" | ".bss");
-        let mut processor_flags = 0;
-        if cur.eat_punct(Punct::Comma).is_some() {
-            if let Some(s) = self.expect_string(cur, "of section flags") {
-                let letters = String::from_utf8_lossy(&s);
-                let written = parse_flags(&letters);
-                processor_flags = self.arch.elf_section_flags(&letters);
-                // A grouped .text, .data or .bss is distinct from the
-                // section of that name already open outside the group.
-                standing &= !written.group;
-                flags = match builtin {
-                    Some((_, b)) if !standing => builtin_section_flags(b, written),
-                    Some(_) => flags,
-                    None => written,
-                };
-                flags.tls &= self.options.format == crate::output::Format::Elf;
+        if let Some(id) = self.elf_section(cur, name, &text, span) {
+            if push {
+                self.push_section_stack();
             }
-            // `,@progbits` or `,%progbits`
-            if cur.eat_punct(Punct::Comma).is_some() {
-                if cur.eat_punct(Punct::At).is_none() {
-                    cur.eat_punct(Punct::Percent);
-                }
-                if let Some(written) = self.elf_section_kind(cur)
-                    && !standing
-                    && !kind.is_pointer_array()
-                {
-                    kind = written;
-                }
-                if flags.merge
-                    && cur.eat_punct(Punct::Comma).is_some()
-                    && let Some(e) = self.parse_expr(cur)
-                {
-                    entsize = self
-                        .eval_absolute(e, "section entry size")
-                        .and_then(|n| u64::try_from(n).ok());
-                }
+            self.set_section(id);
+            if self.dwarf.line.source.on {
+                self.dwarf_section_named(id);
             }
-        }
-
-        // The group name follows the entry size when M and G are combined.
-        let mut group = None;
-        let mut comdat = false;
-        if flags.group {
-            if cur.eat_punct(Punct::Comma).is_none() {
-                self.diags
-                    .error(span, "missing ELF section group signature");
-                return true;
-            }
-            let Some((signature, at)) = self.expect_name(cur) else {
-                return true;
-            };
-            self.symbols.intern(signature, at);
-            group = Some(signature);
-            if cur.eat_punct(Punct::Comma).is_some() {
-                let Some((selection, at)) = self.expect_name(cur) else {
-                    return true;
-                };
-                if self.interner.get(selection) != "comdat" {
-                    self.diags
-                        .error(at, "expected `comdat` after the group signature");
-                    return true;
-                }
-                comdat = true;
-            }
-        }
-        let id = self.get_or_create_section_in_group(name, kind, flags, 1, group);
-        if kind.is_pointer_array() {
-            entsize = Some(u64::from(
-                self.target().pointer_bytes(&self.target().initial_state()),
-            ));
-        }
-        // A bare reopen must not clear the original entry size.
-        let section = self.section_mut(id);
-        // GAS allows an executable stack requirement to be added on a
-        // later declaration, for example in a second input file.
-        if text == ".note.GNU-stack" {
-            section.flags.exec |= flags.exec;
-        }
-        if !section.explicit {
-            section.elf_processor_flags |= processor_flags;
-            if let Some(n) = entsize {
-                section.entsize = n;
-            }
-            section.comdat = comdat;
-            section.explicit = true;
-        }
-        if section.flags.merge && section.entsize == 0 {
-            self.diags
-                .error(span, "a mergeable section needs a positive entry size");
-        }
-        if push {
-            self.push_section_stack();
-        }
-        self.set_section(id);
-        if self.dwarf.line.source.on {
-            self.dwarf_section_named(id);
         }
         true
     }
@@ -2294,7 +2202,7 @@ fn builtin_section_kind(name: &str) -> Option<(SectionKind, SectionFlags)> {
 /// warns and takes what was written, so `.section .init,"aw"` is a writable
 /// section that nothing executes. `M` and `S` describe the contents rather
 /// than the mapping and never count as a disagreement, nor do
-/// group membership and flags rsasm has no bit for (`R` and `e`).
+/// group membership and additional ELF-specific flags.
 fn builtin_section_flags(builtin: SectionFlags, written: SectionFlags) -> SectionFlags {
     let disagrees = (written.alloc && !builtin.alloc)
         || (written.write && !builtin.write)
@@ -2319,21 +2227,4 @@ fn motorola_width(directive: &str) -> u8 {
         Some((_, "l")) => 4,
         _ => 2,
     }
-}
-
-fn parse_flags(s: &str) -> SectionFlags {
-    let mut f = SectionFlags::default();
-    for c in s.chars() {
-        match c {
-            'a' => f.alloc = true,
-            'w' => f.write = true,
-            'x' => f.exec = true,
-            'M' => f.merge = true,
-            'S' => f.strings = true,
-            'T' => f.tls = true,
-            'G' => f.group = true,
-            _ => {}
-        }
-    }
-    f
 }

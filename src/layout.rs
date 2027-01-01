@@ -86,6 +86,7 @@ impl Assembler {
         {
             self.bind_section_names();
         }
+        self.finish_elf_sections();
         self.report_undefined_locals();
         self.bind_ccrh_offsets();
         self.check_cc_bare_labels();
