@@ -32,6 +32,28 @@ pub(crate) fn quoted_name(
     Some(interner.intern(name))
 }
 
+/// A GNU label or expression can spell one name across several quoted
+/// strings, as in `"file" "-local"`. Directives that take a symbol name
+/// directly, such as `.globl`, still accept just one string.
+pub(crate) fn quoted_term(
+    cur: &mut Cursor<'_>,
+    pool: &LitPool,
+    interner: &mut Interner,
+    diags: &mut DiagBag,
+) -> Option<(Name, Span)> {
+    let first = cur.advance();
+    let TokKind::Str(k) = first.kind else {
+        return None;
+    };
+    let mut span = first.span;
+    let mut bytes = std::borrow::Cow::Borrowed(pool.get(k));
+    while let TokKind::Str(next) = cur.peek().kind {
+        span = span.to(cur.advance().span);
+        bytes.to_mut().extend_from_slice(pool.get(next));
+    }
+    quoted_name(&bytes, span, interner, diags).map(|name| (name, span))
+}
+
 /// At the start of an AT&T instruction operand, the first dollar
 /// introduces an immediate. Elsewhere it is part of a symbol name.
 /// In particular, `$$foo` as an operand is the address of `$foo`.
@@ -306,20 +328,33 @@ impl Parser {
         // as symbols, and a quoted name can itself contain `@IMGREL`.
         if dialect == Dialect::Gas {
             let mut i = 0;
-            while let Some(Token {
-                kind: TokKind::Punct(p @ (Punct::Colon | Punct::Eq | Punct::EqEq)),
-                ..
-            }) = toks.get(i + 1).copied()
-            {
-                if let TokKind::Str(k) = toks[i].kind {
+            while i + 1 < toks.len() {
+                let mut end = i + 1;
+                if matches!(toks[i].kind, TokKind::Str(_)) {
+                    while matches!(toks.get(end).map(|t| t.kind), Some(TokKind::Str(_))) {
+                        end += 1;
+                    }
+                }
+                let Some(TokKind::Punct(p @ (Punct::Colon | Punct::Eq | Punct::EqEq))) =
+                    toks.get(end).map(|t| t.kind)
+                else {
+                    break;
+                };
+                if matches!(toks[i].kind, TokKind::Str(_)) {
                     // While scanning for a block terminator only the
                     // syntactic label matters. The name can still contain
                     // macro parameters. Validate the expanded name later.
-                    let span = toks[i].span;
+                    let span = toks[i].span.to(toks[end - 1].span);
                     if self.template || self.inactive {
                         toks[i].kind = TokKind::Ident(interner.intern(sm.span_text(span)));
-                    } else if let Some(name) = quoted_name(pool.get(k), span, interner, diags) {
+                    } else if let Some((name, _)) =
+                        quoted_term(&mut Cursor::new(&toks[i..end]), pool, interner, diags)
+                    {
                         toks[i].kind = TokKind::Ident(name);
+                    }
+                    toks[i].span = span;
+                    if end > i + 1 {
+                        toks.drain(i + 1..end);
                     }
                 }
                 if matches!(p, Punct::Eq | Punct::EqEq) {

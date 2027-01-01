@@ -1455,6 +1455,15 @@ impl<'a> Lexer<'a> {
             let c = self.peek();
             if c == b'"' {
                 self.pos += 1;
+                // The GNU statement reader still treats an odd run of
+                // backslashes as escaping the quote. PowerPC `.byte`
+                // expects a doubled quote and cannot consume that form.
+                if self.ppc_byte && buf.iter().rev().take_while(|&&b| b == b'\\').count() % 2 != 0 {
+                    diags.error(
+                        self.span_from(start),
+                        "double a quote in a PowerPC `.byte` string",
+                    );
+                }
                 if (self.ppc_byte || self.config.dialect.doubled_quotes()) && self.peek() == b'"' {
                     buf.push(b'"');
                     self.pos += 1;

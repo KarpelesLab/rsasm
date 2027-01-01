@@ -310,6 +310,27 @@ fn fixed_and_relaxable_leb128_operands_share_a_location_counter() {
 }
 
 #[test]
+fn gas_joins_quoted_terms_in_labels_and_expressions() {
+    let src = r#"
+      "field" " size" = 3
+      "start""-here": "alias" "-here": .byte 1
+      "end-here":
+      .byte "field size", "end-" "here"-"start-here", "alias-" "here" - "start" "-here"
+      .byte "ex" "ternal"
+    "#;
+    let asm = assemble(src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".text"), [1, 3, 1, 0, 0]);
+    assert_eq!(asm.relocs.len(), 1);
+    assert_eq!(asm.display_name(asm.relocs[0].symbol.unwrap()), "external");
+    assert!(errors(r#".globl "a""b""#).contains("trailing"));
+}
+
+#[test]
 fn byte_reads_quoted_symbols_as_expressions() {
     let asm = assemble(r#".byte "name with spaces",1,"more+names"+2"#);
     assert!(
@@ -362,6 +383,8 @@ fn powerpc_byte_accepts_a_single_raw_string() {
         for invalid in [r#".byte "a" "b""#, r#".byte "a",1"#, r#".byte "a"+1"#] {
             assert!(errors_for(arch, invalid).contains("trailing"));
         }
+        assert_eq!(text_for(arch, r#".byte "a\\""#), b"a\\\\");
+        assert!(errors_for(arch, r#".byte "a\""#).contains("double a quote"));
     }
 }
 

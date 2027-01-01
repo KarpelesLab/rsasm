@@ -173,10 +173,11 @@ are optional. The assembler skips that many bytes and reads at most
 `count` bytes without adding alignment.
 
 In an expression, `"a name"` denotes a symbol, so `.byte "abc"` normally
-requests a one-byte reference to `abc`. GNU PowerPC treats a leading
-quoted `.byte` operand as a single raw string. It copies backslashes
-literally and reads `""` inside the string as one quote. Use `.ascii`
-for portable string data.
+requests a one-byte reference to `abc`. Labels and expressions can join
+adjacent quoted strings into a name, as in `"file" "-local"`.
+GNU PowerPC treats a leading quoted `.byte` operand as a single raw
+string. It copies backslashes literally and reads `""` inside the string as
+one quote. Use `.ascii` for portable string data.
 
 Write decimal floating-point constants with `.float` (also `.single` or
 `.dc.s`), `.double` (also `.dc.d`), `.hfloat` or `.bfloat16`. On x86,

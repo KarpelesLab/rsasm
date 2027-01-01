@@ -1358,15 +1358,10 @@ impl<'a> ExprParser<'a> {
                 cur.advance();
                 Some(self.arena.alloc(ExprKind::Int(v), tok.span))
             }
-            TokKind::Str(i) if self.dialect == Dialect::Gas && self.strings.is_some() => {
-                cur.advance();
-                let name = crate::parser::quoted_name(
-                    self.strings?.get(i),
-                    tok.span,
-                    self.interner,
-                    self.diags,
-                )?;
-                let sym = self.symbol(name, tok.span)?;
+            TokKind::Str(_) if self.dialect == Dialect::Gas && self.strings.is_some() => {
+                let (name, span) =
+                    crate::parser::quoted_term(cur, self.strings?, self.interner, self.diags)?;
+                let sym = self.symbol(name, span)?;
                 // The lexer keeps `@` in COFF identifiers. A modifier
                 // outside the quotes comes as its own identifier.
                 let next = cur.peek();
@@ -1380,7 +1375,7 @@ impl<'a> ExprParser<'a> {
                     let modifier = self.interner.intern(&suffix);
                     return Some(
                         self.arena
-                            .alloc(ExprKind::Modifier(modifier, sym), tok.span.to(next.span)),
+                            .alloc(ExprKind::Modifier(modifier, sym), span.to(next.span)),
                     );
                 }
                 Some(sym)
