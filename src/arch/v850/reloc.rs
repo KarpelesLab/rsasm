@@ -128,12 +128,13 @@ pub const WLO23: u32 = 0x71;
 
 /// The relocation for an `n`-byte data reference.
 ///
-/// There is no PC-relative data relocation: GNU as turns `.short sym - .`
-/// into a plain `R_V810_HWORD` against `sym`, silently dropping the `- .`,
-/// which is wrong. rsasm reports it instead.
+/// GNU ld applies R_V850_PC32 to all four bytes of a data field, including
+/// the low bit. GNU as instead drops the subtraction in `.long sym - .`,
+/// which produces a wrong length for the second fragmented DWARF table in
+/// a link. There is no corresponding one- or two-byte data relocation.
 pub fn data(n: u8, pcrel: bool) -> Option<u32> {
     if pcrel {
-        return None;
+        return (n == 4).then_some(PC32);
     }
     match n {
         1 => Some(BYTE),

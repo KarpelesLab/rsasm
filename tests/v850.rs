@@ -79,6 +79,7 @@ const R_V810_WHI1: u32 = 0x36;
 const R_V850_PCR22: u32 = 0x46;
 const R_V850_BLO: u32 = 0x47;
 const R_V810_WLO_1: u32 = 0x4c;
+const R_V850_PC32: u32 = 0x58;
 const R_V850_PC17: u32 = 0x60;
 const R_V850_WLO23: u32 = 0x71;
 
@@ -415,6 +416,13 @@ fn data_relocations() {
             (7, R_V810_WORD, 0),
         ]
     );
+    // GNU ld accepts R_V850_PC32 for data, including unaligned fields.
+    for arch in ["v850", "rh850"] {
+        assert_eq!(
+            relocs(arch, ".data\n.byte 0\n.long foo - . - 4\n"),
+            [(1, R_V850_PC32, -4)]
+        );
+    }
     // GNU as silently drops the `- .` here; rsasm refuses, there being no
     // two-byte PC-relative relocation for it.
     refused(
