@@ -16,8 +16,8 @@ else
   echo "lld-link or llvm-pdbutil missing, skipping the linked PDB check" >&2
 fi
 
-cargo build --quiet --locked --manifest-path "$built_root/Cargo.toml" --all-features --bin rsasm
 . "$here/../built.sh"
+build_diff_tools rsasm
 rsasm=$(built rsasm)
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT

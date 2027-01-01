@@ -58,9 +58,9 @@ case "$(llvm-mc --version)" in
   *"LLVM version 22."*) ;;
   *) echo "warning: the corpora were verified against LLVM 22; expect version drift" >&2 ;;
 esac
-cargo build --quiet --manifest-path "$root/Cargo.toml" --all-features --bin rsasm || exit 1
 built_root=$root
 . "$here/../built.sh"
+build_diff_tools rsasm || exit 1
 rsasm=$(built rsasm) || exit 1
 
 pass=0

@@ -8,8 +8,8 @@ built_root=$(cd "$here/../.." && pwd)
 for tool in clang++ llvm-mc llvm-readobj llvm-objcopy xxd; do
   command -v "$tool" >/dev/null || { echo "$tool not found, skipping EHABI check" >&2; exit 0; }
 done
-cargo build --quiet --locked --manifest-path "$built_root/Cargo.toml" --all-features --bin rsasm
 . "$here/../built.sh"
+build_diff_tools rsasm
 rsasm=$(built rsasm)
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT

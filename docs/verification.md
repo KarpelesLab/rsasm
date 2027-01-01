@@ -82,7 +82,7 @@ execution to the native test.
 ## Building and testing
 
 ```console
-$ cargo build --locked --all-features --bin rsasm --example hexdump
+$ cargo build --all-features --bin rsasm --example hexdump
 $ cargo test --locked --all-features
 $ tools/gas-diff/run.sh     # needs binutils
 $ tools/mc-diff/run.sh      # needs llvm-mc and llvm-objcopy
@@ -100,6 +100,23 @@ $ tools/coff-diff/run.sh    # needs llvm-mc and tools/oracles/build.sh
 $ tools/coff-diff/codeview.sh # live Clang and LLVM checks, optionally lld-link + llvm-pdbutil
 $ tools/macho-diff/run.sh   # needs llvm-mc, llvm-readobj and llvm-objdump
 ```
+
+To compare a specific release build, build the CLI and the byte-dump
+example together. The GAS, LLVM and cross-binutils suites use the CLI for
+objects and the example for instruction bytes. A partial override builds
+the missing tool from the current checkout and prints a warning.
+
+```sh
+cargo build --release --all-features --bin rsasm --example hexdump
+export RSASM="$PWD/target/release/rsasm"
+export HEXDUMP="$PWD/target/release/examples/hexdump"
+tools/gas-diff/run.sh
+tools/mc-diff/run.sh x86-64
+unset RSASM HEXDUMP
+```
+
+Adjust both paths if Cargo uses a different target directory. With all
+required executables supplied, the comparison scripts skip the Cargo build.
 
 The [vasm comparisons](../tools/vasm-check) assemble complete programs
 for the classic CPU profiles and compare non-empty binary images. The

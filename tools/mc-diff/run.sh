@@ -85,11 +85,9 @@ case "$(llvm-mc --version)" in
   *"LLVM version 22."*) ;;
   *) echo "warning: the corpora were verified against LLVM 22; expect version drift" >&2 ;;
 esac
-if [ -z "${RSASM:-}" ] || [ -z "${HEXDUMP:-}" ]; then
-  cargo build --quiet --manifest-path "$root/Cargo.toml" --all-features --example hexdump --bin rsasm || exit 1
-fi
 built_root=$root
 . "$here/../built.sh"
+build_diff_tools rsasm hexdump || exit 1
 . "$here/compare-object.sh"
 hexdump=$(built examples/hexdump) || exit 1
 rsasm=$(built rsasm) || exit 1

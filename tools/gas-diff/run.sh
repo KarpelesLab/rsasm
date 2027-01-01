@@ -45,9 +45,9 @@ else
   echo "GNU as not found; skipping" >&2
   exit 0
 fi
-cargo build --quiet --manifest-path "$root/Cargo.toml" --example hexdump --bin rsasm || exit 1
 built_root=$root
 . "$here/../built.sh"
+build_diff_tools rsasm hexdump || exit 1
 hexdump=$(built examples/hexdump) || exit 1
 rsasm=$(built rsasm) || exit 1
 

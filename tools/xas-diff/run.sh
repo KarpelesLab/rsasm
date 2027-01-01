@@ -169,10 +169,9 @@ avrtiny|avrtiny|gas|avr-elf-as -mmcu=avrtiny|elf:.text
 [ -d "$bin" ] || { echo "no oracles in $bin; run tools/oracles/build.sh" >&2; exit 0; }
 command -v llvm-objcopy > /dev/null || { echo "llvm-objcopy not found" >&2; exit 0; }
 command -v llvm-readobj > /dev/null || { echo "llvm-readobj not found" >&2; exit 0; }
-cargo build --quiet --manifest-path "$root/Cargo.toml" --all-features --example hexdump --bin rsasm ||
-  exit 1
 built_root=$root
 . "$here/../built.sh"
+build_diff_tools rsasm hexdump || exit 1
 . "$root/tools/mc-diff/compare-object.sh"
 hexdump=$(built examples/hexdump) || exit 1
 rsasm=$(built rsasm) || exit 1

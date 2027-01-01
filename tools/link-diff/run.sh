@@ -164,9 +164,9 @@ win32|win32|i386|mc:i686-windows-msvc||pe:i686-w64-mingw32-ld||0|
 command -v llvm-objcopy > /dev/null || { echo "llvm-objcopy not found; skipping" >&2; exit 0; }
 command -v llvm-readelf > /dev/null || { echo "llvm-readelf not found; skipping" >&2; exit 0; }
 
-cargo build --quiet --manifest-path "$root/Cargo.toml" --all-features --bin rsasm || exit 1
 built_root=$root
 . "$here/../built.sh"
+build_diff_tools rsasm || exit 1
 rsasm=$(built rsasm) || exit 1
 
 pass=0

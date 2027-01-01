@@ -9,12 +9,44 @@
 # RSASM and HEXDUMP name a binary outright, for a bisect or a build of one's
 # own. `built rsasm` and `built examples/hexdump` are the names the harnesses
 # ask for.
+
+# Differential suites can compare a prebuilt pair without acquiring Cargo's
+# build lock. Keep partial overrides usable for bisects, but make it visible
+# when the byte and object checks could be running different revisions.
+build_diff_tools() {
+  local tool
+  local -a targets=()
+  for tool in "$@"; do
+    case "$tool" in
+      rsasm) [ -n "${RSASM:-}" ] || targets+=(--bin rsasm) ;;
+      hexdump) [ -n "${HEXDUMP:-}" ] || targets+=(--example hexdump) ;;
+      *) echo "unknown comparison tool: $tool" >&2; return 1 ;;
+    esac
+  done
+  [ "${#targets[@]}" -gt 0 ] || return 0
+  if [ "$#" -eq 2 ] && [ "${#targets[@]}" -eq 2 ]; then
+    echo "warning: building ${targets[1]} from this checkout. Set both RSASM and HEXDUMP to test a prebuilt pair." >&2
+  fi
+  cargo build --quiet --manifest-path "$built_root/Cargo.toml" --all-features "${targets[@]}"
+}
+
 built() { # path under the profile directory
+  local path=
   case $1 in
-    rsasm) [ -n "${RSASM:-}" ] && { printf '%s\n' "$RSASM"; return; } ;;
-    examples/hexdump) [ -n "${HEXDUMP:-}" ] && { printf '%s\n' "$HEXDUMP"; return; } ;;
+    rsasm) path=${RSASM:-} ;;
+    examples/hexdump) path=${HEXDUMP:-} ;;
   esac
-  built_require "$(built_target_dir)/debug/$1" "$1"
+  case "$path" in
+    '') path="$(built_target_dir)/debug/$1" ;;
+    */*) ;;
+    *) path=$(type -P -- "$path") || {
+      echo "$(basename "$0"): cannot find $1 on PATH" >&2
+      return 1
+    } ;;
+  esac
+  # Some comparisons change to a scratch directory before assembling.
+  [[ "$path" = /* ]] || path="$PWD/$path"
+  built_require "$path" "$1"
 }
 
 # A binary that is not there is worth stopping for. Left to itself a harness
@@ -24,7 +56,7 @@ built() { # path under the profile directory
 # substitution the callers use -- an `exit` here would end only the subshell --
 # so they spell it `rsasm=$(built rsasm) || exit 1`.
 built_require() { # path, name
-  if [ ! -x "$1" ]; then
+  if [ ! -f "$1" ] || [ ! -x "$1" ]; then
     case $2 in
       examples/*) what="--example ${2#examples/}" ;;
       *) what="--bin $2" ;;
