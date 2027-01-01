@@ -198,3 +198,12 @@ fn mixed_sections_are_mapped_all_the_way_back_to_zero() {
         assert_eq!(ranges, [(0, "$d"), (1, "$d"), (4, code)]);
     }
 }
+
+#[cfg(feature = "arm")]
+#[test]
+fn thumb_branch_cannot_reach_a_label_shifted_to_an_odd_address() {
+    // T16 B encodes imm11:0. Rounding the signed displacement down
+    // would silently reach the last data byte instead of the instruction.
+    let src = ".syntax unified\n.text 2\nlabel: nop\n.balign 2\nb label\n.text\n.byte 1";
+    assert!(errors_for("thumb", src).contains("not a multiple of 2"));
+}

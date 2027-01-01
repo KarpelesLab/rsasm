@@ -39,8 +39,10 @@ A case is:
               while the difference stays the same kind.
     known     they differ in a way this fuzzer is not about, each with its
               reason: `KNOWN` and `KNOWN_GAS` list the ones told apart by
-              what the assembler that refused said, and `known_object` the
-              one that shows in the object itself.
+              what the assembler that refused said. `known_object` checks
+              equivalent relocation targets. `verified_mappings` checks
+              AAELF32 code and data ranges against source listings, including
+              programs where GNU as labels code in subsection source order.
 
 Each program also picks one of the four `-mimplicit-it` modes, which both
 assemblers are given, and writes conditional instructions with no `it` block
@@ -61,6 +63,7 @@ import collections
 import os
 import builtpath
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -192,7 +195,13 @@ def assemble(source, target, workdir, it_mode="arm"):
         out["rsasm"] = dict(ok=False, text=msg, line=rsasm_error_line(log), log=log)
     else:
         out["rsasm"] = dict(ok=False, text=f"CRASH {rc}: {log.strip()[:200]}", line="?", log=log)
-    return out["gas"], out["rsasm"]
+    g, r = out["gas"], out["rsasm"]
+    if g["ok"] and r["ok"] and g["text"] != r["text"]:
+        r["verified_maps"] = verified_mappings(g["text"], r["text"], source,
+                                              target, workdir, it)
+    if g["ok"] and not r["ok"] and NUMBERED.search(source):
+        r["odd_target"] = odd_thumb_target(source, g["text"], r)
+    return g, r
 
 
 # ============================================================================
@@ -660,6 +669,8 @@ class Program:
 
 def known(gas, rsasm):
     if gas["ok"] and not rsasm["ok"]:
+        if rsasm.get("odd_target"):
+            return "branch to an unaligned Thumb label in a numbered subsection"
         for needle, why in KNOWN:
             if needle in rsasm["text"]:
                 return why
@@ -742,6 +753,136 @@ def known_object(gas, rsasm):
     return reason
 
 
+MAP = re.compile(r"^symbol \$([adt]) Local None STV_DEFAULT (\S+)\+0x([\da-fA-F]+)\n", re.M)
+NUMBERED = re.compile(r"^\s*\.(?:text|data|subsection)\s+[1-9]", re.M)
+
+
+def odd_thumb_target(source, obj, error):
+    """Data from an earlier subsection may move an untyped label to an
+    odd address. T16 B encodes imm11:0, so this target is unreachable."""
+    if not error["line"].isdigit() or "not a multiple of 2" not in error["text"]:
+        return False
+    lines = source.splitlines()
+    row = int(error["line"])
+    if not 1 <= row <= len(lines):
+        return False
+    line = lines[row - 1].strip()
+    branch = re.fullmatch(r"b\s+(l\d+)", line)
+    if not branch:
+        return False
+    label = re.search(rf"^symbol {branch[1]} (?:Local|Global) None STV_DEFAULT "
+                      r"(\S+)\+0x([\da-fA-F]+)$", obj, re.M)
+    return bool(label and int(label[2], 16) % 2 and
+                ("t", label[1], label[2]) in MAP.findall(obj))
+
+
+def listing_marks(text, target):
+    """Use the *source* at each listing address, independent of the ELF
+    mapping symbols. -almn includes macro and .rept expansions. It attributes
+    final alignment to the last source line, even to an empty .pool."""
+    mode = "t" if target == "thumb" else "a"
+    sec = prev = ".text"
+    stack, marks = [], {}
+    for line in text.splitlines():
+        head, tab, source = line.partition("\t")
+        columns = head.split()
+        stmt = source.lstrip("> \t").strip()
+        if not tab or not columns or not columns[0].isdigit() or not stmt:
+            continue
+        op = stmt.split()[0]
+        if stmt in (".arm", ".code 32"):
+            mode = "a"
+        elif stmt in (".thumb", ".thumb_func", ".code 16"):
+            mode = "t"
+        elif op in (".text", ".data", ".section", ".pushsection"):
+            if op == ".pushsection":
+                stack.append((sec, prev))
+            prev, sec = sec, (op if op in (".text", ".data")
+                              else stmt.split()[1].split(",")[0])
+        elif op == ".popsection" and stack:
+            sec, prev = stack.pop()
+        elif op == ".previous":
+            sec, prev = prev, sec
+        elif len(columns) == 3 and op not in (".align", ".balign", ".p2align", ".subsection"):
+            if op in (".pool", ".ltorg") and len(columns[2]) < 8:
+                continue
+            marks[sec, int(columns[1], 16)] = "d" if op.startswith(".") else mode
+    return marks
+
+
+def verified_mappings(gas, rsasm, source, target, workdir, it):
+    """AAELF32 section-relative mapping symbols must cover mixed sections
+    starting at zero. GNU as can miss initial data or carry a mapping across
+    subsections in source order. Check each differing interval against its
+    source listing and the actual padding bytes. Keep all other comparisons."""
+    def mappings(text):
+        result = collections.defaultdict(dict)
+        for kind, section, offset in MAP.findall(text):
+            result[section][int(offset, 16)] = kind
+        return result
+
+    g, r = mappings(gas), mappings(rsasm)
+    if g == r or sum(map(len, r.values())) != len(MAP.findall(rsasm)):
+        return False
+    numbered = NUMBERED.search(source)
+    gs, _, _ = canon_parts(gas)
+    rs, _, _ = canon_parts(rsasm)
+    listing = None
+    for section in g.keys() | r.keys():
+        a, b = g[section], r[section]
+        if a == b:
+            continue
+        if section not in gs or section not in rs:
+            return False
+        left, right = bytes.fromhex(gs[section]), bytes.fromhex(rs[section])
+        size = len(right)
+        if len(left) != size or any(at >= size for at in b):
+            return False
+        if 0 not in b and any(m != "d" for m in b.values()):
+            return False
+        if 0 not in a and b == {**a, 0: "d"}:
+            continue
+        if not numbered:
+            return False
+        x = y = "d"  # data-only ranges may omit their symbols
+        bounds = sorted(a.keys() | b.keys() | {0, size})
+        for lo, hi in zip(bounds, bounds[1:]):
+            x, y = a.get(lo, x), b.get(lo, y)
+            if x == y:
+                continue
+            if listing is None:
+                rc, text = run([GAS] + TARGETS[target] + it
+                               + ["-almn", "-o", "listed.o", "in.s"], workdir)
+                if rc:
+                    return False
+                listing = listing_marks(text, target)
+            start = hi
+            for (sec, addr), kind in listing.items():
+                if sec == section and lo <= addr < hi:
+                    if kind != y:
+                        return False
+                    start = min(start, addr)
+            # A listing may omit leading alignment and trailing padding.
+            # Recognize only zero data and complete A32/T32 NOP sequences.
+            prefix = right[lo:start]
+            padding = {"a": rb"(?:\x00\xf0\x20\xe3)*",
+                       "t": rb"(?:\x00\xbf|\xaf\xf3\x00\x80)*", "d": rb"\x00*"}
+            if not re.fullmatch(padding[y], prefix):
+                return False
+            # The same two-byte tail can be a Thumb NOP or the remainder
+            # of an A32 alignment after a switch to an empty subsection.
+            if (lo + 2 == hi == start == size and {x, y} == {"d", "t"}
+                    and {left[lo:], right[lo:]} == {b"\x00\xbf", b"\x00\x00"}
+                    and left[:lo] == right[:lo]):
+                old = f"section {section} "
+                lines = gas.splitlines(keepends=True)
+                i = next(i for i, line in enumerate(lines) if line.startswith(old))
+                lines[i + 1] = lines[i + 1].replace(gs[section], rs[section])
+                gas = "".join(lines)
+    left, right = MAP.sub("", gas), MAP.sub("", rsasm)
+    return left == right or bool(known_object(left, right))
+
+
 def classify(gas, rsasm):
     if gas["ok"] != rsasm["ok"]:
         why = known(gas, rsasm)
@@ -757,6 +898,8 @@ def classify(gas, rsasm):
             return "agree", "refused elsewhere"
         return "agree", None
     if gas["text"] != rsasm["text"]:
+        if rsasm.get("verified_maps"):
+            return "known", "AAELF32 mapping ranges verified against source and padding"
         why = known_object(gas["text"], rsasm["text"])
         if why:
             return "known", why
