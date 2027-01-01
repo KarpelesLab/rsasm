@@ -182,12 +182,7 @@ fn a64_data_between_code_streams_has_its_own_range() {
 #[test]
 #[cfg(any(feature = "arm", feature = "aarch64"))]
 fn mixed_sections_are_mapped_all_the_way_back_to_zero() {
-    for (target, code) in [
-        #[cfg(feature = "arm")]
-        ("arm", "$a"),
-        #[cfg(feature = "aarch64")]
-        ("aarch64", "$x"),
-    ] {
+    let check = |target, code| {
         let a = assemble_for(target, ".byte 1\n.space 3\nnop");
         assert!(!a.diags.has_errors(), "{}", a.diags.render(&a.sm, false));
         let ranges: Vec<_> = a
@@ -196,7 +191,11 @@ fn mixed_sections_are_mapped_all_the_way_back_to_zero() {
             .map(|m| (m.offset, m.name))
             .collect();
         assert_eq!(ranges, [(0, "$d"), (1, "$d"), (4, code)]);
-    }
+    };
+    #[cfg(feature = "arm")]
+    check("arm", "$a");
+    #[cfg(feature = "aarch64")]
+    check("aarch64", "$x");
 }
 
 #[cfg(feature = "arm")]
