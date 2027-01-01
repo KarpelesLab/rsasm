@@ -140,8 +140,8 @@ fn irp_walks_a_list_and_irpc_walks_characters() {
         text(".irpc c, abc\n.ascii \"\\c\"\n.endr\n"),
         b"abc".to_vec()
     );
-    // An empty list produces nothing.
-    assert_eq!(text(".irp v\n.byte 1\n.endr\n"), Vec::<u8>::new());
+    // Omitting the list supplies a single blank argument.
+    assert_eq!(text(".irp v\n.ifb \\v\n.byte 1\n.endif\n.endr"), [1]);
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn errors_are_reported_rather_than_looping_forever() {
     assert!(errors(".macro m a:bogus\n.endm\n").contains("qualifier"));
     assert!(errors(".macro m\n.endm\n.macro m\n.endm\n").contains("already defined"));
     assert!(errors(".rept -1\n.endr\n").contains("negative"));
-    assert!(errors(".rept x\n.endr\n").contains("plain number"));
+    assert!(errors(".rept x\n.endr\n").contains("absolute"));
     assert!(errors(".macro m a\n.byte \\a\n.endm\nm 1, 2\n").contains("argument"));
 }
 
@@ -438,4 +438,61 @@ fn altmacro_is_an_assembly_setting_at_the_call_site() {
         .byte 'a
     "#;
     assert_eq!(text(src), b"arg|89|9\x07\xffarg|10a");
+}
+
+#[test]
+fn gas_rept_evaluates_counts_and_preserves_escaped_inner_counters() {
+    let src = r#"
+        n=2
+        .rept n+1
+        .byte \+
+        .rept 2
+        .byte \+,\\+
+        .endr
+        .endr
+        .rep 0x2
+        .byte 9
+        .endr
+    "#;
+    assert_eq!(
+        text(src),
+        [0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 2, 2, 0, 2, 1, 9, 9]
+    );
+    assert!(errors(".rept 0x7fffffffffffffff\n.byte 1\n.endr").contains("excessive"));
+}
+
+#[test]
+fn gas_irp_and_irpc_preserve_empty_items_and_quoted_spaces() {
+    let src = r#"
+        .irp v,,a,,b,
+        .ascii "\+[\v]"
+        .endr
+        .irp v, "a b", "c,d" z
+        .ascii "\+[\v]"
+        .endr
+        .irpc c, " ab" cd " ef" ""
+        .ascii "\c"
+        .endr
+        .irpc c
+        .ascii "\+[\c]"
+        .endr
+        .irpc c,""
+        .err
+        .endr
+    "#;
+    assert_eq!(text(src), b"0[]1[a]2[]3[b]0[a b]1[c,d]2[z] abcd ef0[]");
+}
+
+#[test]
+fn gas_irp_honors_alternate_arguments_and_bare_substitution() {
+    let src = r#"
+        .altmacro
+        .irp item, <a,b>,%(3*4)
+        .ascii "item&_\+"
+        .endr
+        .irpc c,AB
+        .ascii "c&_\+"
+        .endr
+    "#;
+    assert_eq!(text(src), b"a,b_012_1A_0B_1");
 }

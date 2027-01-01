@@ -1522,6 +1522,9 @@ impl Assembler {
         match (self.options.dialect.is_cc(), repeat) {
             (true, _) => (&[".macro", ".rept", ".irp"], &[".endm"]),
             (false, false) => (&[".macro"], &[".endm", ".endmacro"]),
+            (false, true) if self.options.dialect == Dialect::Gas => {
+                (&[".rept", ".rep", ".irp", ".irpc"], &[".endr"])
+            }
             (false, true) => (&[".rept", ".irp", ".irpc"], &[".endr"]),
         }
     }
@@ -1533,6 +1536,7 @@ impl Assembler {
             ".exitm" => BlockKind::ExitMacro,
             ".endr" => BlockKind::EndRepeat,
             ".rept" => BlockKind::Repeat(RepeatKind::Rept),
+            ".rep" if self.options.dialect == Dialect::Gas => BlockKind::Repeat(RepeatKind::Rept),
             ".irp" => BlockKind::Repeat(RepeatKind::Irp),
             ".irpc" => BlockKind::Repeat(RepeatKind::Irpc),
             _ => return None,
@@ -1713,9 +1717,10 @@ impl Assembler {
         // concatenated, so the whole repeat becomes one expansion.
         let mut text = String::new();
         let cc = self.options.dialect.renesas_cc();
+        let gas = self.options.dialect == Dialect::Gas;
         match kind {
             RepeatKind::Rept => {
-                let count = if cc || self.options.dialect == Dialect::Macro11 {
+                let count = if gas || cc || self.options.dialect == Dialect::Macro11 {
                     self.eval_count(stmt)
                 } else {
                     self.eval_text_count(&header, stmt.span)
@@ -1723,8 +1728,22 @@ impl Assembler {
                 let Some(count) = count else {
                     return;
                 };
+                if count == 0 || body.trim().is_empty() {
+                    return;
+                }
+                let size = usize::try_from(count)
+                    .ok()
+                    .and_then(|n| n.checked_mul(body.len() + 1));
+                if !size.is_some_and(|n| self.sm.can_add(n) && text.try_reserve_exact(n).is_ok()) {
+                    self.diags.error(stmt.span, "excessive repeat count");
+                    return;
+                }
+                let substitute_count =
+                    gas && self.directive_name(stmt) == Some(".rept") && body.contains("\\+");
                 for n in 0..count {
-                    if cc {
+                    if substitute_count {
+                        macros::gas::repeat_count(&mut text, &body, n);
+                    } else if cc {
                         // CC-RX's `..MACREP` counts the expansions from 1
                         // (R20UT3248EJ0115 page 490).
                         let iteration = [
@@ -1743,6 +1762,24 @@ impl Assembler {
             RepeatKind::Irp | RepeatKind::Irpc if self.options.dialect == Dialect::Macro11 => {
                 let Some(expansion) = self.macro11_irp(stmt, kind == RepeatKind::Irpc, &body)
                 else {
+                    return;
+                };
+                text = expansion;
+            }
+            RepeatKind::Irp | RepeatKind::Irpc if gas => {
+                let (var, rest) = macros::gas::header(&header);
+                if var.is_empty() {
+                    self.diags
+                        .error(stmt.span, "expected a repeat parameter name");
+                    return;
+                }
+                let global = self.macro_counter;
+                let Some(expansion) = macros::gas::Arguments::new(self, stmt, rest).repeat(
+                    var,
+                    &body,
+                    kind == RepeatKind::Irpc,
+                    global,
+                ) else {
                     return;
                 };
                 text = expansion;
@@ -1789,8 +1826,8 @@ impl Assembler {
         self.expand(label, text, stmt.span, Some(copy_lines));
     }
 
-    /// A CC-RL/CC-RH `.REPT` count, which is an absolute expression rather
-    /// than a plain number (CC-RL page 529; CC-RH page 463).
+    /// GNU as, MACRO-11 and CC-RL/CC-RH accept an absolute expression
+    /// for the repeat count (CC-RL page 529 and CC-RH page 463).
     fn eval_count(&mut self, stmt: &Statement) -> Option<i64> {
         let mut cur = stmt.arg_cursor();
         if cur.at_end() {
@@ -1798,7 +1835,10 @@ impl Assembler {
             return None;
         }
         let e = self.parse_expr(&mut cur)?;
-        self.expect_end(&mut cur);
+        if !cur.at_end() {
+            self.expect_end(&mut cur);
+            return None;
+        }
         let n = self.eval_absolute(e, "`.REPT` count")?;
         if n < 0 {
             self.diags
@@ -2082,6 +2122,11 @@ impl Assembler {
         if self.macro_depth >= 64 {
             self.diags
                 .error(span, "macro expansion nested too deeply; is it recursive?");
+            return;
+        }
+        if !self.sm.can_add(text.len()) {
+            self.diags
+                .error(span, "macro expansion exceeds the source map size");
             return;
         }
         let name = format!("<{what}>");

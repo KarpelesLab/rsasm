@@ -170,6 +170,12 @@ impl SourceMap {
         }
     }
 
+    /// Whether a generated input and the gap following it can still be
+    /// addressed by global 32-bit source positions.
+    pub(crate) fn can_add(&self, len: usize) -> bool {
+        len < (u32::MAX - self.next_start) as usize
+    }
+
     /// Registers already-loaded text under a display name.
     pub fn add(&mut self, name: impl Into<PathBuf>, src: impl Into<String>) -> FileId {
         let id = FileId(self.files.len() as u32);

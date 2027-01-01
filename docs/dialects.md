@@ -74,6 +74,13 @@ expression to decimal text. Single or double quotes pass a quoted string.
 Angle brackets group text without adding quotes and can nest. Use `!`
 to escape one character, as in `<a!>b!!>` for `a>b!`.
 
+Repeat blocks end with `.endr`. The count for `.rept` is an absolute
+expression. Use `.irp name, values` to iterate over macro arguments or
+`.irpc name, text` to visit characters. The latter skips whitespace
+outside double quotes. An omitted list supplies one empty value. Each
+block has a zero-based `\+` counter. To refer to an inner repeat's
+counter from a counted `.rept`, escape it as `\\+`.
+
 The directives `.warning` and `.error` take an optional double-quoted
 message. Use `.fail n` for a numbered error below 500 or a warning at
 500 and above. Checks with `.errif` or `.warnif` run after layout, so

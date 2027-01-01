@@ -171,6 +171,59 @@ impl<'a> Arguments<'a> {
         Some(out)
     }
 
+    /// .irp reads macro arguments. .irpc visits individual characters,
+    /// preserving whitespace inside quotes. A missing list in either
+    /// directive supplies one empty value.
+    pub(crate) fn repeat(
+        mut self,
+        var: &str,
+        body: &str,
+        characters: bool,
+        global: u64,
+    ) -> Option<String> {
+        let mut text = String::new();
+        let mut bindings = [(var.to_string(), String::new())];
+        let mut quoted = false;
+        let mut instance = 0;
+        let empty = self.rest.is_empty();
+        while !self.rest.is_empty() || (empty && instance == 0) {
+            if !empty && characters {
+                let c = self.rest.chars().next()?;
+                self.rest = &self.rest[c.len_utf8()..];
+                if c == '"' {
+                    quoted = !quoted;
+                    continue;
+                }
+                if !quoted && c.is_whitespace() {
+                    continue;
+                }
+                bindings[0].1.clear();
+                bindings[0].1.push(c);
+            } else if !empty {
+                bindings[0].1 = self.value()?;
+                self.eat(',');
+            }
+            if let Err(msg) = expand(
+                &mut text,
+                body,
+                &bindings,
+                global,
+                instance,
+                self.asm.altmacro,
+            ) {
+                self.error(msg);
+                return None;
+            }
+            text.push('\n');
+            if !self.asm.sm.can_add(text.len()) {
+                self.error("repeat expansion exceeds the source map size");
+                return None;
+            }
+            instance += 1;
+        }
+        Some(text)
+    }
+
     /// The argument text is always a suffix of the original statement.
     /// Reuse the assembler's tokens to evaluate % expressions with the
     /// current bindings, relocation rules and operator precedence.
@@ -402,4 +455,21 @@ pub(crate) fn expand(
     }
     out.push_str(rest);
     Ok(())
+}
+
+/// Only \+ and doubled backslashes are special in a counted .rept.
+/// This lets \\+ survive as the counter of an inner repeat.
+pub(crate) fn repeat_count(out: &mut String, mut body: &str, index: i64) {
+    use std::fmt::Write;
+    while let Some((before, tail)) = body.split_once('\\') {
+        out.push_str(before);
+        if let Some(rest) = tail.strip_prefix('+') {
+            write!(out, "{index}").unwrap();
+            body = rest;
+        } else {
+            out.push('\\');
+            body = tail.strip_prefix('\\').unwrap_or(tail);
+        }
+    }
+    out.push_str(body);
 }
