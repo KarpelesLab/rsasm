@@ -50,6 +50,11 @@ A section reopened by name retains its original entry size. Pointer
 arrays use the target pointer width as the entry size for `@init_array`,
 `@fini_array` and `@preinit_array`.
 
+For mergeable strings and constants (`SHF_MERGE`), the linker can
+rearrange individual entries. PC-relative references and references
+with a nonzero addend keep their local target labels so the linker can
+identify the entry before applying the displacement.
+
 A compiler can put each copy of an inline function in a COMDAT group.
 This x86-64 example names the group and its signature symbol `twice`.
 

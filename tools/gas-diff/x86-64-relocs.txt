@@ -374,3 +374,19 @@ rdmsr $control,%rdx
 wrmsrns %r31,$control+1
 urdmsr $control,%r18
 uwrmsr %r14,$control+2
+
+=== references to mergeable literals keep the PC bias separate
+        .extern unused
+        .extern helper
+        .section .rodata.str1.1,"aMS",@progbits,1
+.Lfirst: .asciz "first"
+.Lnext:  .asciz "second"
+        .section .rodata.cst8,"aM",@progbits,8
+.Lvalue: .quad 42
+        .text
+        leaq .Lfirst(%rip), %rdi
+        leaq .Lnext+1(%rip), %rsi
+        movq .Lvalue(%rip), %rdx
+        call helper
+        .long .Lnext - .
+        .quad .Lnext, .Lnext+1

@@ -3073,8 +3073,17 @@ impl Assembler {
         // asks the linker for an entry of, which no section symbol and
         // offset can name; see `ModifierSymbols::names_target`.
         let sym = self.symbols.get(target);
+        let section = self.symbol_section(target);
+        // ELF SHF_MERGE lets the linker move individual strings or constants.
+        // Keep the entry's label when the addend includes a PC bias or a
+        // displacement. Folding it into a section offset can select a
+        // different entry or even point before the start of the section.
+        let merge_reference = self.options.format == crate::output::Format::Elf
+            && (kind.pcrel || *addend != 0)
+            && section.is_some_and(|s| self.section(s).flags.merge);
         let keep = arch.keeps_reloc_symbol(sym.target_flags, sym.ty)
             || self.is_thread_local(target)
+            || merge_reference
             || names_symbol;
         // NASM's rule holds for its COFF objects too. Otherwise COFF keeps
         // the local symbols the source named, and llvm-mc relocates against
@@ -3092,7 +3101,7 @@ impl Assembler {
                     Binding::Weak => false,
                 }
             };
-        match self.symbol_section(target) {
+        match section {
             // Unless the target's reference names the label for this
             // relocation; see `Architecture::relocates_with_label`.
             Some(sec)

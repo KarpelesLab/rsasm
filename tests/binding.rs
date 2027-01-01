@@ -48,6 +48,29 @@ fn align(asm: &Assembler, name: &str) -> u64 {
 
 #[cfg(feature = "x86")]
 #[test]
+fn mergeable_literal_relocations_keep_the_entry_and_addend_separate() {
+    let asm = assemble(corpus_case(
+        include_str!("../tools/gas-diff/x86-64-relocs.txt"),
+        "references to mergeable literals keep the PC bias separate",
+    ));
+    // A linker can move each SHF_MERGE entry independently. In particular
+    // the -4 bias in the first LEA is not an offset into the string table.
+    assert_eq!(
+        relocs(&asm),
+        vec![
+            reloc(3, 2, ".Lfirst", -4),
+            reloc(10, 2, ".Lnext", -3),
+            reloc(17, 2, ".Lvalue", -4),
+            reloc(22, 4, "helper", -4),
+            reloc(26, 2, ".Lnext", 0),
+            reloc(30, 1, ".rodata.str1.1", 6),
+            reloc(38, 1, ".Lnext", 1),
+        ]
+    );
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn gas_space_relocates_each_symbolic_fill_byte() {
     for (arch, kind, addend, byte) in [("x86-64", 14, 1, 0), ("i386", 22, 1, 1)] {
         let asm = assemble_for(arch, ".byte 7\n.space 3,missing+1");
