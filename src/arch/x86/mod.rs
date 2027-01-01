@@ -1440,6 +1440,19 @@ fn assemble_inner(
         }];
     }
 
+    // GAS reads a constant as a signed word before .code16gcc widens
+    // an unsuffixed push or far call. A specified long form reads it as
+    // a dword from the start.
+    if cx.state.features & CODE16GCC != 0
+        && matches!(mnemonic, "push" | "lcall")
+        && let [operand] = ops.as_mut_slice()
+        && let OperandKind::Imm(expr) | OperandKind::FarPtr { off: expr, .. } = &mut operand.kind
+        && let Some(value @ 0x8000..=0xffff) = cx.constant(*expr)
+        && cx.find_modifier_for(*expr).is_none()
+    {
+        *expr = cx.exprs.int(value as i16 as u64, cx.exprs.span(*expr));
+    }
+
     // A size keyword on one operand fixes the operation width: `mov [eax],
     // byte 1` is a byte store, though the memory operand itself is unsized.
     // NASM lets the keyword ride on whichever operand it likes, so the hint
@@ -1629,6 +1642,62 @@ fn assemble_inner(
     // check and default-size selection. Avoid rescanning all rows.
     let stack = (resolved.opsize.is_none() || syntax == Syntax::Intel)
         && resolved.defs.iter().any(|d| d.flags & DEF64 != 0);
+    // `.code16gcc` widens what GCC's 32-bit code expects of the stack: the
+    // pushes and pops, calls and returns, and the frame instructions. Jumps
+    // and `iret` stay 16-bit.
+    let gcc16 = cx.state.features & CODE16GCC != 0
+        && matches!(
+            mnemonic,
+            "push"
+                | "pop"
+                | "pushf"
+                | "popf"
+                | "pusha"
+                | "popa"
+                | "call"
+                | "lcall"
+                | "ret"
+                | "lret"
+                | "retf"
+                | "enter"
+                | "leave"
+        );
+    // Neither a shift count in CL nor an I/O port in DX sizes the data.
+    let unsized_operands = |def: &Def| {
+        ops.iter().zip(&def.ops).all(|(o, pat)| match o.kind {
+            OperandKind::Imm(_) | OperandKind::Mem(_) => o.size_hint.is_none(),
+            OperandKind::Reg(_) => matches!(pat, Op::Fixed("cl") | Op::Dx),
+            _ => false,
+        })
+    };
+    // If the source leaves the operand size open, DATA16 or DATA32
+    // chooses the operation itself. Just emitting 66 before the default
+    // encoding would leave MOV and ALU immediates at the wrong width.
+    // A register, suffix or explicit memory size already selects a row.
+    if prefixes.data
+        && prefixes.rex & 8 == 0
+        && !gcc16
+        && resolved.opsize.is_none()
+        && !ops.is_empty()
+        && unsized_operands(matches[0])
+        && !matches.iter().any(|d| d.opsize == 0)
+    {
+        let size = if bits == 16 { 32 } else { 16 };
+        if matches
+            .iter()
+            .any(|d| d.opsize == size && d.enc == Enc::Legacy && d.flags & insn::NO66 == 0)
+            && resolved
+                .defs
+                .iter()
+                .any(|d| d.opsize != size && d.ops.len() == ops.len())
+        {
+            matches.retain(|d| d.opsize == size);
+            resolved.opsize = Some(size);
+            // The selected row now supplies the prefix.
+            prefixes.data = false;
+            prefixes.no_optimize = true;
+        }
+    }
     // The extending moves always need the source's size, even where the
     // destination leaves only one.
     let extends = matches!(mnemonic, "movzx" | "movsx")
@@ -1644,8 +1713,6 @@ fn assemble_inner(
     // AT&T has no size keyword, so a vector instruction whose memory operand
     // could be any of several lengths — the narrowing conversions, and
     // `vfpclassps` — is spelled with an `x`, `y` or `z` on the end instead.
-    // Nothing else can be ambiguous there: an AT&T suffix already names the
-    // width, and every other form is pinned by a register operand.
     if syntax == Syntax::Att
         && matches.iter().all(|d| d.enc != Enc::Legacy)
         && ambiguous_memory_size(bits, &matches, &ops)
@@ -1659,25 +1726,21 @@ fn assemble_inner(
         );
         return None;
     }
-    // `.code16gcc` widens what GCC's 32-bit code expects of the stack: the
-    // pushes and pops, calls and returns, and the frame instructions. Jumps
-    // and `iret` stay 16-bit.
-    let gcc16 = cx.state.features & CODE16GCC != 0
-        && matches!(
-            mnemonic,
-            "push"
-                | "pop"
-                | "pushf"
-                | "popf"
-                | "pusha"
-                | "popa"
-                | "call"
-                | "ret"
-                | "lret"
-                | "retf"
-                | "enter"
-                | "leave"
-        );
+    // AT&T supplies a default for ambiguous scalar operands. Only warn
+    // after encoding succeeds, so an invalid operand has one diagnostic.
+    let warn_default = syntax == Syntax::Att
+        && !stack
+        && resolved.opsize.is_none()
+        && !prefixes.data
+        && prefixes.rex & 8 == 0
+        && matches.len() > 1
+        && unsized_operands(matches[0])
+        && (ambiguous_memory_size(bits, &matches, &ops)
+            || matches!(
+                mnemonic,
+                "in" | "out" | "movs" | "cmps" | "lods" | "stos" | "scas" | "ins" | "outs"
+            )
+            || bits == 64 && matches!(mnemonic, "iret" | "lret" | "retf"));
     let matches = prefer_default_size(bits, gcc16, stack, matches, &resolved);
     let target = encode::Target {
         bits,
@@ -1863,6 +1926,17 @@ fn assemble_inner(
                 &mut variants[0],
             );
         }
+    }
+    if mnemonic == "iret" && cx.state.features & CODE16GCC != 0 {
+        cx.diags.warning(
+            req.mnemonic_span,
+            "`iret` defaults to 16 bits in .code16gcc",
+        );
+    } else if warn_default {
+        cx.diags.warning(
+            req.mnemonic_span,
+            format!("no size suffix for `{mnemonic}`, using the default operand size"),
+        );
     }
     Some(variants)
 }

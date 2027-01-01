@@ -409,6 +409,65 @@ fn stack_adjustments_keep_their_word_field() {
 }
 
 #[test]
+fn operand_size_prefix_selects_unsized_immediates() {
+    enc("data16 mov $1,(%rax)\nnop", "66 c7 00 01 00 90");
+    enc("data16 add $65535,(%rax)", "66 83 00 ff");
+    enc("data16 push $0xffffffff", "66 6a ff");
+    enc32("data16 test $0x1234,(%eax)", "66 f7 00 34 12");
+    enc16("data32 mov $0x12345678,(%bx)", "66 c7 07 78 56 34 12");
+    enc16("data32 add $65535,(%bx)", "66 81 07 ff ff 00 00");
+    enc16("data32 push $0x1234", "66 68 34 12 00 00");
+    enc(
+        ".intel_syntax noprefix\ndata16 mov [rax],1\ndata16 shl [rax],cl",
+        "66 c7 00 01 00 66 d3 20",
+    );
+    let asm = assemble("data16 mov $external,(%rax)\ndata16 push $external");
+    assert!(!asm.diags.has_errors());
+    let relocs: Vec<_> = asm.relocs.iter().map(|r| (r.offset, r.kind)).collect();
+    assert_eq!(relocs, [(3, 12), (7, 12)]); // R_X86_64_16
+
+    // Explicit operands and suffixes retain their normal prefix checks.
+    errors("data16 movw $1,(%rax)");
+    errors(".code16gcc\ndata32 push $1");
+}
+
+#[test]
+fn gcc16_widens_far_calls_and_signed_word_constants() {
+    enc32(".code16gcc\nlcall *(%bx)", "66 ff 1f");
+    enc32(
+        ".code16gcc\nlcall $0x1234,$0xffff",
+        "66 9a ff ff ff ff 34 12",
+    );
+    enc32(
+        ".code16gcc\npush $0xffff\npushl $0xffff",
+        "66 6a ff 66 68 ff ff 00 00",
+    );
+    let asm = assemble_for("i386", ".code16gcc\niret\niretw");
+    assert!(!asm.diags.has_errors());
+    assert_eq!(asm.diags.iter().count(), 1);
+    assert_eq!(hex(&section(&asm, ".text")), "cf cf");
+}
+
+#[test]
+fn att_warns_when_the_operand_size_defaults() {
+    let implicit = assemble("mov $1,(%rax)\nshl %cl,(%rax)\nfld (%rax)\nin $1\nrep movs");
+    assert!(!implicit.diags.has_errors());
+    assert_eq!(implicit.diags.iter().count(), 5);
+    let explicit = assemble(
+        "movl $1,(%rax)\nshl %cl,%eax\nflds (%rax)\ninl $1\nrep movsl\n\
+         mov %cl,(%rax)\npush (%rax)\ncall *(%rax)\ndata16 mov $1,(%rax)",
+    );
+    assert_eq!(explicit.diags.iter().count(), 0);
+    assert_eq!(
+        section(&implicit, ".text"),
+        section(
+            &assemble("movl $1,(%rax)\nshll %cl,(%rax)\nflds (%rax)\ninl $1\nrep movsl"),
+            ".text"
+        )
+    );
+}
+
+#[test]
 fn explicit_no_index_sib_and_instruction_pointer_widths() {
     enc(".allow_index_reg\nmov (%rax,%riz,2),%eax", "8b 04 60");
     enc(".allow_index_reg\nmov (%r8,%riz,8),%eax", "41 8b 04 e0");
