@@ -94,6 +94,7 @@ use crate::arch::{
     SameSectionRef, Syntax,
 };
 use crate::cursor::Cursor;
+use crate::dwarf::{CfiTarget, DwarfTarget, Flavor, cfi};
 use crate::lexer::Punct;
 use crate::section::{FixupKind, SectionFlags, Variant};
 
@@ -393,7 +394,15 @@ impl Architecture for Msp430 {
         !(r.relaxable && Some(r.reloc) == reloc::instruction(self.isa.get(), reloc::Bfd::Jump10))
     }
 
-    fn label_flags(&self, _state: &mut ArchState, _name: &str, in_code: bool) -> u8 {
+    /// GNU ld can grow a 10-bit jump on either core, or shrink a classic
+    /// polymorphic branch. A frame spanning one needs relocatable lengths.
+    fn moves_code(&self, kind: &FixupKind) -> bool {
+        let isa = self.isa.get();
+        Some(kind.reloc) == reloc::instruction(isa, reloc::Bfd::Jump10)
+            || (!isa.is_430x() && Some(kind.reloc) == reloc::instruction(isa, reloc::Bfd::RlPcrel))
+    }
+
+    fn section_label_flags(&self, in_code: bool) -> u8 {
         if in_code { LABEL_IN_CODE } else { 0 }
     }
 
@@ -431,18 +440,37 @@ impl Architecture for Msp430 {
         true
     }
 
-    /// GNU as's conventions, with an explicit address advance for every row
-    /// since its linker relaxes code (`DWARF2_USE_FIXED_ADVANCE_PC`). It has
-    /// no call frame information.
-    fn dwarf(
+    /// GNU line tables use explicit address advances for linker relaxation.
+    /// GNU as has no CFI support. Follow LLVM's initial rules for the small
+    /// code model, where CALL pushes a two-byte PC onto a descending stack.
+    fn dwarf(&self, state: &ArchState, _format: crate::output::Format) -> DwarfTarget {
+        let pc = u32::from(reg::PC);
+        DwarfTarget {
+            fixed_advance_pc: true,
+            cfi: (state.features & option::LARGE == 0).then(|| CfiTarget {
+                data_align: -2,
+                ra_column: pc,
+                initial: vec![
+                    cfi::Insn::DefCfa(u32::from(reg::SP), 2),
+                    cfi::Insn::Offset(pc, -2),
+                ],
+                // The ABI has an absolute 32-bit relocation and no 32-bit
+                // PC-relative relocation. Advertise DW_EH_PE_udata4.
+                fde_encoding: 0x03,
+                eh_frame_align: 4,
+                cie_version: 1,
+            }),
+            ..DwarfTarget::lines_only(Flavor::Gnu, 1)
+        }
+    }
+
+    fn dwarf_register(
         &self,
         _state: &ArchState,
         _format: crate::output::Format,
-    ) -> crate::dwarf::DwarfTarget {
-        crate::dwarf::DwarfTarget {
-            fixed_advance_pc: true,
-            ..crate::dwarf::DwarfTarget::lines_only(crate::dwarf::Flavor::Gnu, 1)
-        }
+        name: &str,
+    ) -> Option<u32> {
+        reg::check_reg(name).map(u32::from)
     }
 
     fn nop_fill(&self, _state: &ArchState, len: u64) -> Vec<u8> {

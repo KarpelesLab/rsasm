@@ -915,10 +915,14 @@ impl Assembler {
     /// A label for a DWARF position, which the object's symbol table never
     /// sees unless a relocation has to name it.
     pub(crate) fn dwarf_label(&mut self, pos: Pos, span: Span) -> SymbolId {
+        let flags = self
+            .target()
+            .section_label_flags(self.section(pos.0).flags.exec);
         let n = self.symbols.len();
         let name = self.interner.intern(&format!(".L\u{0}dwarf.{n}"));
         let id = self.symbols.intern(name, span);
         let sym = self.symbols.get_mut(id);
+        sym.target_flags = flags;
         sym.value = crate::symbol::SymbolValue::Label {
             section: pos.0,
             frag: pos.1,

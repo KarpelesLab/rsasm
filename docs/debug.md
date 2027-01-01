@@ -139,8 +139,10 @@ llvm-mc, 5 for either once a `.file 0` appears), how a path splits into a
 directory, whether a column carries over to the next `.loc`, which directives
 end a pending `.loc`, how CIEs are shared, and how padding and relocations are
 written. Each backend supplies its DWARF register numbers and names, return
-address column, alignment factors, initial instructions and FDE encoding; RX,
-RL78, V850 and MSP430, whose GNU as has no CFI, refuse `.cfi_*` as it does. For `-g`,
+address column, alignment factors, initial instructions and FDE encoding.
+RX, RL78 and V850 refuse `.cfi_*`. The [MSP430 small model](msp430.md#call-frame-information)
+accepts Clang's call frame directives and uses LLVM's initial register rules.
+For `-g`,
 GNU as places an instruction from a macro on the line that called it, one
 from `.rept` or `.irp` on its line in the block, and one from an included file
 on its line there; llvm-mc puts every instruction in the main file at the
@@ -180,10 +182,11 @@ through the GOT whatever the encoding byte says, and an AArch64 CIE's data
 alignment is -8 there against ELF's -4, since Darwin alone gives
 `CalleeSaveStackSlotSize` the width a saved register really has.
 
-A target whose linker deletes instructions cannot write a distance as a
-number. On MSP430 every address advance in the line table is a 16-bit field
-the linker fills in, as GNU as writes them; on RISC-V only the advances whose
-span the linker may shorten are, and the frame tables go the same way — an
+A relaxing linker may change the distance between labels. On MSP430 the
+linker fills in 16-bit fields for line table advances. Frame lengths and
+advances across branches that can grow or shrink use 32-bit differences.
+On RISC-V only the advances whose span the linker may shorten need
+relocations, and the frame tables follow the same rule. An
 advance left to the linker keeps its `DW_CFA_advance_loc` opcode and has the
 bits beside it set by an `R_RISCV_SET6`, `SET8`, `SET16` or `SET32`, and the
 range an FDE or `.debug_aranges` records is an `R_RISCV_ADD`/`R_RISCV_SUB`

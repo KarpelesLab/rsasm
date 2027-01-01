@@ -1878,9 +1878,8 @@ pub trait Architecture: sealed::Sealed + Send {
     /// fixup belongs to, so that the distance across it is not known until
     /// the link.
     ///
-    /// Only a target that folds some differences of labels and defers others
-    /// reads this; the ones that defer every difference of labels in code,
-    /// MSP430 among them, need nothing of the sort. For RISC-V it is a fixup
+    /// Used for differences of labels and generated DWARF records. For
+    /// MSP430 the linker can grow or shrink a branch. For RISC-V it is a fixup
     /// the object itself marks as the linker's to rewrite, a branch or jump
     /// left to the linker for the same reason, and the alignment
     /// `R_RISCV_ALIGN` hands over.
@@ -2198,7 +2197,14 @@ pub trait Architecture: sealed::Sealed + Send {
     /// code, and the one a `.thumb_func` names. `name` is the label's, and
     /// `in_code` whether its section is executable.
     #[doc(hidden)]
-    fn label_flags(&self, _state: &mut ArchState, _name: &str, _in_code: bool) -> u8 {
+    fn label_flags(&self, _state: &mut ArchState, _name: &str, in_code: bool) -> u8 {
+        self.section_label_flags(in_code)
+    }
+
+    /// Flags shared by source labels and labels created during DWARF
+    /// emission, when the source's instruction state is no longer available.
+    #[doc(hidden)]
+    fn section_label_flags(&self, _in_code: bool) -> u8 {
         0
     }
 

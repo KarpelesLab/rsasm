@@ -102,6 +102,8 @@ pub enum Insn {
     Mark,
     /// An address advance, between two positions; only in GNU as's lists.
     Advance(u64),
+    /// A byte distance the linker supplies after relaxing a branch.
+    AdvanceReloc(ExprRef),
 }
 
 /// One `.cfi_startproc` to `.cfi_endproc`.
@@ -977,6 +979,13 @@ impl Assembler {
         };
         match *insn {
             Insn::Advance(delta) => Self::advance(b, delta, unit),
+            Insn::AdvanceReloc(expr) => {
+                // MSP430 jumps may grow as well as shrink. There is no
+                // relocation for a packed six-bit DW_CFA_advance_loc.
+                debug_assert_eq!(unit, 1);
+                b.u8(DW_CFA_ADVANCE_LOC4);
+                b.fixup(4, expr, self.abs_kind(4));
+            }
             Insn::DefCfa(r, o) => {
                 if o < 0 && flavor == Flavor::Gnu {
                     b.u8(DW_CFA_DEF_CFA_SF);
@@ -1205,6 +1214,20 @@ impl Assembler {
         resolved
     }
 
+    /// The function's length is a difference of two labels. A relaxing
+    /// linker must recompute it whenever it rewrites a branch in the frame.
+    fn fde_range(&mut self, b: &mut Blob, fde: &Fde, size: u8) {
+        let end_pos = fde.end.unwrap_or(fde.start);
+        let start = self.pos_offset(fde.start);
+        let end = self.pos_offset(end_pos);
+        if self.code_moves_between(fde.start.0, start, end) {
+            let e = self.difference_expr((fde.start, 0), (end_pos, 0));
+            b.fixup(size, e, self.abs_kind(size));
+        } else {
+            b.int(end - start, size as usize);
+        }
+    }
+
     // ---- GNU as ------------------------------------------------------------
 
     /// A frame's instructions as GNU as lists them: the initial instructions,
@@ -1223,11 +1246,17 @@ impl Assembler {
                 out.push(insn.clone());
             }
         }
-        let mut last = self.pos_offset(fde.start);
+        let mut last_pos = fde.start;
+        let mut last = self.pos_offset(last_pos);
         for (pos, insn) in &fde.insns {
             let addr = self.pos_offset(*pos);
             if addr != last {
-                out.push(Insn::Advance(addr.saturating_sub(last)));
+                out.push(if self.code_moves_between(pos.0, last, addr) {
+                    Insn::AdvanceReloc(self.difference_expr((last_pos, 0), (*pos, 0)))
+                } else {
+                    Insn::Advance(addr.saturating_sub(last))
+                });
+                last_pos = *pos;
                 last = addr;
             }
             let insn = match *insn {
@@ -1337,8 +1366,6 @@ impl Assembler {
                 let off = cies[cie].offset;
                 self.dwarf_offset(&mut b, base, off);
             }
-            let start = self.pos_offset(fde.start);
-            let end = fde.end.map_or(start, |p| self.pos_offset(p));
             let begin = self.pos_expr(fde.start, 0);
             if eh {
                 self.encoded_pointer(
@@ -1349,7 +1376,7 @@ impl Assembler {
                     RelocClass::FrameSymbol,
                 );
                 let size = encoding_size(cfi.fde_encoding, ptr);
-                b.int(end - start, size as usize);
+                self.fde_range(&mut b, fde, size);
                 let lsize = fde
                     .lsda
                     .map_or(0, |(enc, _)| encoding_size(enc, ptr) as u64);
@@ -1360,7 +1387,7 @@ impl Assembler {
             } else {
                 let kind = self.abs_kind(ptr);
                 b.fixup(ptr, begin, kind);
-                b.int(end - start, ptr as usize);
+                self.fde_range(&mut b, fde, ptr);
             }
             for insn in &insns[first..] {
                 self.write_insn(&mut b, insn, base, target, cfi, ptr);
@@ -1651,7 +1678,6 @@ impl Assembler {
                 self.dwarf_offset(&mut b, base, cie_off);
             }
             let start = self.pos_offset(fde.start);
-            let end = fde.end.map_or(start, |p| self.pos_offset(p));
             let begin = self.pos_expr(fde.start, 0);
             let size = if eh {
                 self.fde_pointer(&mut b, base, cfi.fde_encoding, begin, ptr)
@@ -1660,17 +1686,7 @@ impl Assembler {
                 b.fixup(ptr, begin, kind);
                 ptr
             };
-            // How far the function reaches is a difference of two labels in
-            // it, so a relaxing linker between them works it out, as it works
-            // out the advances below.
-            let end_pos = fde.end.unwrap_or(fde.start);
-            if self.code_moves_between(fde.start.0, start, end) {
-                let e = self.difference_expr((fde.start, 0), (end_pos, 0));
-                let kind = self.abs_kind(size);
-                b.fixup(size, e, kind);
-            } else {
-                b.int(end - start, size as usize);
-            }
+            self.fde_range(&mut b, fde, size);
             if eh {
                 let lsize = fde
                     .lsda

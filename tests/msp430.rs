@@ -1,12 +1,13 @@
 //! MSP430 and MSP430X encoding tests.
 //!
-//! Every expected byte string, relocation and image here was produced by
+//! The encoding, relocation and image expectations here come from
 //! `msp430-elf-as` and `msp430-elf-ld` from GNU binutils 2.47, the references
 //! behind `tools/xas-diff/run.sh msp430 msp430x` and `tools/flat-diff/run.sh
 //! msp430 msp430x`. `CORE` and `EXTENDED` are every fifth and fourth case of
 //! `tools/xas-diff/msp430.txt` and `msp430x.txt` with the reference's bytes
 //! beside it, and the programs are `msp430-programs.txt` and
-//! `msp430x-programs.txt`. None of the expectations came from rsasm.
+//! `msp430x-programs.txt`. GNU as lacks MSP430 CFI. The frame tests use
+//! llvm-mc's initial rules and check the relocations GNU ld needs.
 
 #![cfg(feature = "msp430")]
 
@@ -27,6 +28,128 @@ fn with_options(arch: &str, flags: &[&str], src: &str) -> Assembler {
     asm.assemble_str("test.s", src);
     asm.finish();
     asm
+}
+
+#[test]
+fn small_model_frames_follow_clangs_register_and_stack_rules() {
+    let src = "\
+        .cfi_sections .debug_frame\n\
+        .cfi_startproc\n\
+        push r4\n\
+        .cfi_def_cfa_offset 4\n\
+        .cfi_offset 4,-4\n\
+        mov sp,r4\n\
+        .cfi_def_cfa_register r4\n\
+        nop\n\
+        pop r4\n\
+        ret\n\
+        .cfi_endproc\n";
+    for arch in ["msp430", "msp430x", "msp430xv2"] {
+        let mut asm = Assembler::new(
+            rsasm::arch::lookup(arch).unwrap(),
+            Options::new().with_dwarf_cie_version(4),
+        );
+        asm.assemble_str("test.s", src);
+        asm.finish();
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        // llvm-mc -triple=msp430 -filetype=obj. The CIE describes
+        // CFA=SP+2 and PC=[CFA-2]. The FDE advances by two bytes per insn.
+        assert_eq!(
+            hex(&section(&asm, ".debug_frame")),
+            "10 00 00 00 ff ff ff ff 04 00 04 00 01 7e 00 0c 01 02 80 01 \
+             14 00 00 00 00 00 00 00 00 00 00 00 0a 00 00 00 42 0e 04 84 02 42 0d 04"
+        );
+        assert!(
+            !asm.sections
+                .iter()
+                .any(|s| asm.interner.get(s.name) == ".eh_frame")
+        );
+    }
+    // CALLA has a different return address layout.
+    assert!(with_options("msp430x", &["-ml"], src).diags.has_errors());
+    for (bad, why) in [("r16,-4", "bad register"), ("r4,-3", "multiple of 2")] {
+        let err = errors_for("msp430", &src.replace("4,-4", bad));
+        assert!(err.contains(why), "{err}");
+    }
+}
+
+#[test]
+fn relaxation_relocates_frame_starts_ranges_and_register_restores() {
+    // GNU ld --relax at 0x1000 shrinks BEQ by four bytes and grows JEQ
+    // by four. The frames then cover [1000,100a) and [100a,1016), and
+    // the restore rules must take effect at 1008 and 1014.
+    let asm = assemble_for(
+        "msp430",
+        "\
+        .cfi_sections .eh_frame, .debug_frame\n\
+        .cfi_startproc\n\
+        push r4\n\
+        .cfi_def_cfa_offset 4\n\
+        .cfi_offset 4,-4\n\
+        beq next\n\
+        nop\n\
+        next: pop r4\n\
+        .cfi_restore 4\n\
+        .cfi_def_cfa_offset 2\n\
+        ret\n\
+        .cfi_endproc\n\
+        .cfi_startproc\n\
+        push r6\n\
+        .cfi_def_cfa_offset 4\n\
+        .cfi_offset 6,-4\n\
+        jeq far\n\
+        pop r6\n\
+        .cfi_restore 6\n\
+        .cfi_def_cfa_offset 2\n\
+        ret\n\
+        .cfi_endproc\n\
+        .space 1400\n\
+        far: ret\n",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".eh_frame")[16], 3); // DW_EH_PE_udata4
+    for (name, first, row) in [(".eh_frame", 32, 47), (".debug_frame", 28, 42)] {
+        let bytes = section(&asm, name);
+        let mut actual = Vec::new();
+        for r in &asm.relocs {
+            if asm.interner.get(asm.section(r.section).name) != name {
+                continue;
+            }
+            let sym = asm.symbols.get(r.symbol.unwrap());
+            let rsasm::symbol::SymbolValue::Label { section, frag, .. } = sym.value else {
+                panic!("expected a label");
+            };
+            let s = asm.section(section);
+            if !s.flags.exec {
+                continue; // CIE pointer
+            }
+            assert_eq!(r.addend, 0);
+            let off = s.frags.get(frag as usize).map_or(s.size, |f| f.offset);
+            actual.push((r.offset, r.kind, off));
+        }
+        // R_MSP430_32 for each entry point. For every distance, GNU ld
+        // needs R_MSP430_SYM_DIFF before R_MSP430_32 at the same offset.
+        let mut expected = Vec::new();
+        for (base, start, end) in [(0, 0, 14), (32, 14, 22)] {
+            assert_eq!(bytes[(base + row - 1) as usize], 4); // DW_CFA_advance_loc4
+            expected.extend([
+                (base + first, 1, start),
+                (base + first + 4, 10, start),
+                (base + first + 4, 1, end),
+                (base + row, 10, start + 2),
+                (base + row, 1, end - 2),
+            ]);
+        }
+        assert_eq!(actual, expected, "{name}");
+    }
 }
 
 #[test]

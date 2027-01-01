@@ -163,7 +163,10 @@ impl State {
             | Insn::Undefined(_)
             | Insn::Label(..)
             | Insn::Mark => return Ok(false),
-            Insn::Advance(_) | Insn::AdjustCfaOffset(_) | Insn::RelOffset(..) => {
+            Insn::Advance(_)
+            | Insn::AdvanceReloc(_)
+            | Insn::AdjustCfaOffset(_)
+            | Insn::RelOffset(..) => {
                 unreachable!("advances handled separately and relative directives resolved")
             }
         }
