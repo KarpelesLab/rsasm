@@ -1563,7 +1563,12 @@ impl Assembler {
 
     fn define_macro(&mut self, stmt: &Statement, reader: &mut Reader) {
         let header = self.arg_text(stmt);
-        let (mut name_text, mut params_text) = macros::split_macro_header(&header);
+        let gas = self.options.dialect == Dialect::Gas;
+        let (mut name_text, mut params_text) = if gas {
+            macros::gas::header(&header)
+        } else {
+            macros::split_macro_header(&header)
+        };
         let cc = self.options.dialect.renesas_cc();
         // Devpac writes `name macro`, with the name where a label goes.
         // CC-RL, CC-RH and CC-RX write `NAME .MACRO params`, with the name in
@@ -1608,11 +1613,23 @@ impl Assembler {
             self.diags.error(stmt.span, "`.macro` needs a name");
             return;
         }
-        let params = match macros::parse_params(params_text) {
-            Ok(p) => p,
-            Err(msg) => {
-                self.diags.error(stmt.span, msg);
+        let params = if gas {
+            if header.ends_with(',') {
+                self.diags
+                    .error(stmt.span, "missing macro parameter after comma");
                 return;
+            }
+            let Some(params) = macros::gas::Arguments::new(self, stmt, params_text).params() else {
+                return;
+            };
+            params
+        } else {
+            match macros::parse_params(params_text) {
+                Ok(p) => p,
+                Err(msg) => {
+                    self.diags.error(stmt.span, msg);
+                    return;
+                }
             }
         };
         let name = self.interner.intern(&name_text.to_ascii_lowercase());
@@ -1832,7 +1849,12 @@ impl Assembler {
             }
             return true;
         }
-        let Some(bindings) = self.bind_macro_args(&def, &args, span) else {
+        let bindings = if self.options.dialect == Dialect::Gas {
+            macros::gas::Arguments::new(self, stmt, &args).bind(&def)
+        } else {
+            self.bind_macro_args(&def, &args, span)
+        };
+        let Some(bindings) = bindings else {
             return true;
         };
         self.macro_counter += 1;

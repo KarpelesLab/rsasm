@@ -229,3 +229,61 @@ fn macro_parameters_can_select_a_branch_or_exit_the_expansion() {
     "#;
     assert_eq!(text(src), [4, 9]);
 }
+
+#[test]
+fn gas_keeps_empty_slots_and_accepts_space_separated_parameters() {
+    let src = r#"
+        .macro triple first=1 second=2 last=3
+        .byte \first,\second,\last
+        .endm
+        triple ,10
+        triple 11,,13
+        triple "",,15
+        triple 4 5 6
+        triple 1 + 2, (8 + 1), 4 * 2
+        triple 7, last = 5
+        triple second=9 first=8
+    "#;
+    assert_eq!(
+        text(src),
+        [
+            1, 10, 3, 11, 2, 13, 1, 2, 15, 4, 5, 6, 3, 9, 8, 7, 2, 5, 8, 9, 3
+        ]
+    );
+}
+
+#[test]
+fn gas_quoted_arguments_and_defaults_can_contain_spaces_and_commas() {
+    let src = r#"
+        .macro emit op="a,b"
+        .ascii "[\op]"
+        .endm
+        emit
+        emit "two words"
+        emit op="x,y"
+        .macro assemble line
+        \line
+        .endm
+        assemble ".byte 1,2"
+    "#;
+    assert_eq!(text(src), b"[a,b][two words][x,y]\x01\x02");
+}
+
+#[test]
+fn gas_checks_macro_argument_order_qualifiers_and_missing_values() {
+    let definition = ".macro m a : req, b = 1\n.endm";
+    for (call, message) in [
+        ("m ,2", "requires an argument"),
+        ("m \"\",2", "requires an argument"),
+        ("m a=1,2", "positional argument after"),
+        ("m no=3", "unknown macro argument"),
+        ("m 1,2,3", "too many arguments"),
+    ] {
+        let e = errors(&format!("{definition}\n{call}"));
+        assert!(e.contains(message), "{e}");
+    }
+    for definition in [".macro m,", ".macro m x,", ".macro m ,,x", ".macro m x,,y"] {
+        let e = errors(&format!("{definition}\n.endm"));
+        assert!(e.contains("macro parameter"), "{e}");
+    }
+}

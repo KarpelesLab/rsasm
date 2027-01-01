@@ -39,6 +39,14 @@ uses `.if`, optional `.elseif` and `.else` branches, and `.endif`. The
 - `.ifeqs` and `.ifnes` to compare double-quoted strings after decoding
   escapes. For example, `.ifeqs "\141","a"` is true.
 
+[Macros](https://sourceware.org/binutils/docs/as/Macro.html) accept
+comma-separated or space-separated parameters and arguments. In
+`.macro emit x=1, y=2`, a call `emit ,7` leaves `x` at its default
+and sets `y` to 7. The equivalent named call is `emit y=7`. Use
+`:req` to require a nonblank value and `:vararg` on the last parameter
+to collect the rest of the line. Double quotes group arguments with
+commas or spaces and are removed during substitution.
+
 [`.base64`](https://sourceware.org/binutils/docs/as/Base64.html) decodes
 one or more comma-separated, double-quoted strings into the current
 section. For example, `.base64 "Zg==", "b28="` emits `foo` with no
