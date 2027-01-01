@@ -23,7 +23,7 @@
 | [OMF](omf.md) | 16-bit and 32-bit x86 segments, groups, far pointers, DLLs, line numbers and JWlink |
 | [VOBJ](vobj.md) | Relocatable retro code, address selectors and linking with vlink |
 | [Debug information](debug.md) | DWARF, source locations and call frame information |
-| [Linking](linking.md) | Executables and shared libraries with qld, supported targets and relocations |
+| [Linking](linking.md) | Executables, shared libraries, firmware, Amiga Hunk and linker scripts |
 
 ## Development
 

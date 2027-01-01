@@ -109,6 +109,7 @@ This prints `b8 2a 00 00 00 c3`. In Rust, pass a reader to
 | `o65` | Relocatable 6502-family object | [o65](o65.md) |
 | `vobj` | Relocatable object for retro processors | [VOBJ](vobj.md) |
 | `bin`, `ihex` | Binary image or Intel HEX records | [Flat images](#flat-images) |
+| `--link` with `bin`, `ihex`, `srec` or `hunk` | Linked firmware or an AmigaDOS load file | [Linked images](linking.md#firmware-and-amiga-images) |
 | `--link` | Executable or library for supported ELF, PE and Mach-O targets | [Linking](linking.md) |
 
 Use `--no-pad-sections` to save space when a target normally rounds up
@@ -119,7 +120,8 @@ gets its target-specific end alignment of up to four bytes.
 ## Flat images
 
 `--base` sets the initial address for `bin` and `ihex`. Giving a base,
-including zero, is an error with object output or `--link`. The assembler
+including zero, is an error with object output or `--link`. Use a [linker
+script](linking.md#firmware-and-amiga-images) for linked images. The assembler
 resolves references during layout. An unresolved external reference
 requires an object and a linker.
 
@@ -283,8 +285,13 @@ options:
   -h, --help         show this message
 
 linking (ELF, PE/COFF and Mach-O):
-      --link         link the object into a runnable program instead of
-                     writing it, and write that to <file>
+      --link         link assembled objects in memory
+      --oformat <fmt>
+                     link ELF to binary, ihex, srec or amigahunk (m68k)
+                     -f bin, ihex, srec and hunk also work with --link
+  -T, --script <file>
+                     apply a linker script to ELF input
+      --gc-sections  discard unreferenced sections during linking
   -e, --entry <sym>  entry symbol (ELF: _start, Mach-O: _main, PE: CRT startup)
   -l <name>          link against lib<name>; `-l:<file>` names a file in the
                      search path, which is how `crt1.o` is reached

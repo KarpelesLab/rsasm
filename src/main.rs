@@ -5,7 +5,7 @@ mod response;
 use rsasm::arch::{self, CpuOption, TargetFlag};
 use rsasm::assembler::{Assembler, DebugCompression, ImplicitIt, Options, RelocSectionSym};
 use rsasm::lexer::Dialect;
-use rsasm::output::{self, Format};
+use rsasm::output::{self, Format, LinkImage};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -158,8 +158,13 @@ options:
   -h, --help         show this message
 
 linking (ELF, PE/COFF and Mach-O):
-      --link         link the object into a runnable program instead of
-                     writing it, and write that to <file>
+      --link         link assembled objects in memory
+      --oformat <fmt>
+                     link ELF to binary, ihex, srec or amigahunk (m68k)
+                     -f bin, ihex, srec and hunk also work with --link
+  -T, --script <file>
+                     apply a linker script to ELF input
+      --gc-sections  discard unreferenced sections during linking
   -e, --entry <sym>  entry symbol (ELF: _start, Mach-O: _main, PE: CRT startup)
   -l <name>          link against lib<name>; `-l:<file>` names a file in the
                      search path, which is how `crt1.o` is reached
@@ -180,6 +185,9 @@ linking (ELF, PE/COFF and Mach-O):
 #[derive(Default)]
 struct Link {
     wanted: bool,
+    image: Option<LinkImage>,
+    scripts: Vec<PathBuf>,
+    gc_sections: bool,
     entry: Option<String>,
     libraries: Vec<String>,
     search_paths: Vec<PathBuf>,
@@ -299,6 +307,7 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
     };
     let mut base = None;
     let mut obj_alias = false;
+    let mut format_image = None;
     let mut mips_abi = None;
     let mut x86_mode = None;
     let mut elfx32 = false;
@@ -405,7 +414,12 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             "--noexecstack" | "--execstack" => execstack = Some(arg == "--execstack"),
             "-f" | "--format" => {
                 let v = next(&mut i, arg)?;
-                a.format = Format::from_name(&v).ok_or_else(|| format!("unknown format `{v}`"))?;
+                format_image = LinkImage::from_name(&v);
+                a.format = match Format::from_name(&v) {
+                    Some(format) => format,
+                    None if format_image.is_some() => Format::Elf,
+                    None => return Err(format!("unknown format `{v}`")),
+                };
                 a.format_given = true;
                 obj_alias = v == "obj";
                 elfx32 = v == "elfx32";
@@ -600,6 +614,25 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                 edit(&mut a.options, |o| o.with_reloc_section_sym(mode));
             }
             "--link" => a.link.wanted = true,
+            _ if arg.starts_with("--oformat=") || arg == "--oformat" => {
+                let name = match arg.strip_prefix("--oformat=") {
+                    Some(value) => value.to_string(),
+                    None => next(&mut i, arg)?,
+                };
+                a.link.image = Some(
+                    LinkImage::from_name(&name)
+                        .ok_or_else(|| format!("unknown link output format `{name}`"))?,
+                );
+            }
+            "-T" | "--script" => a.link.scripts.push(next(&mut i, arg)?.into()),
+            _ if arg.starts_with("-T") || arg.starts_with("--script=") => {
+                let path = arg.strip_prefix("--script=").unwrap_or(&arg[2..]);
+                if path.is_empty() {
+                    return Err("missing linker script path".into());
+                }
+                a.link.scripts.push(path.into());
+            }
+            "--gc-sections" => a.link.gc_sections = true,
             "-e" | "--entry" => a.link.entry = Some(next(&mut i, arg)?),
             "-l" => a.link.libraries.push(next(&mut i, "-l")?),
             "-L" if linking => a.link.search_paths.push(PathBuf::from(next(&mut i, "-L")?)),
@@ -748,7 +781,10 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
         );
     }
     if !a.link.wanted
-        && (a.link.entry.is_some()
+        && (a.link.image.is_some()
+            || !a.link.scripts.is_empty()
+            || a.link.gc_sections
+            || a.link.entry.is_some()
             || !a.link.libraries.is_empty()
             || !a.link.search_paths.is_empty()
             || a.link.dynamic_linker.is_some()
@@ -756,14 +792,34 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             || a.link.bundle
             || a.link.pie)
     {
-        return Err(
-            "`-e`, `-l`, `-L`, `--dynamic-linker`, `-shared`, `-bundle` and `-pie` describe a link, \
-             which only `--link` asks for"
-                .into(),
-        );
+        return Err("linker options require `--link`".into());
+    }
+    if let Some(image) = format_image {
+        if a.link.wanted {
+            if a.link.image.is_some_and(|other| image != other) {
+                return Err("`-f` and `--oformat` name different load images".into());
+            }
+            // Keep relocations until qld has applied the linker script
+            // and resolved library symbols. Plain -f bin/ihex stays flat.
+            a.format = Format::Elf;
+            a.link.image = Some(image);
+        } else if !a.format.is_flat() {
+            return Err("S-record and Amiga Hunk output require `--link`".into());
+        }
     }
     if obj_alias && a.options.dialect() == Dialect::Nasm {
         a.format = Format::Omf;
+    }
+    if (!a.link.scripts.is_empty() || a.link.image.is_some()) && a.format != Format::Elf {
+        return Err("`-T` and `--oformat` require ELF input".into());
+    }
+    if a.link.image.is_some()
+        && (a.link.shared || a.link.pie || a.link.bundle || a.link.dynamic_linker.is_some())
+    {
+        return Err("firmware and Hunk images require a static ELF link".into());
+    }
+    if a.link.image == Some(LinkImage::AmigaHunk) && a.arch.is_none() {
+        a.arch = Some("m68k".into());
     }
     if elf_symbols && a.format != Format::Elf {
         return Err("ELF symbol options require ELF output".into());
@@ -838,6 +894,9 @@ fn run(args: Args) -> Result<ExitCode, String> {
 
     // Refuse a link rsasm cannot hand to qld before assembling anything, so
     // that the answer does not arrive after the work.
+    if args.link.image == Some(LinkImage::AmigaHunk) && arch.elf_machine() != 4 {
+        return Err("Amiga Hunk output requires m68k".into());
+    }
     if arch.name() == "x32" && args.format != Format::Elf {
         return Err("x32 requires ELF output".into());
     }
@@ -968,7 +1027,12 @@ fn run(args: Args) -> Result<ExitCode, String> {
 
     if args.hex || args.output == Path::new("-") {
         let mut out = io::BufWriter::new(io::stdout().lock());
-        let result = if !args.hex || args.format == Format::IntelHex {
+        let records = args.format == Format::IntelHex
+            || matches!(
+                args.link.image,
+                Some(LinkImage::IntelHex | LinkImage::SRecord)
+            );
+        let result = if !args.hex || records {
             out.write_all(&bytes)
         } else {
             hex_dump(&mut out, &bytes)
@@ -983,7 +1047,10 @@ fn run(args: Args) -> Result<ExitCode, String> {
         .map_err(|e| format!("cannot write `{}`: {e}", args.output.display()))?;
     // Fullrust exposes Unix file permissions without setting cfg(unix).
     #[cfg(all(feature = "link", any(unix, target_os = "fullrust")))]
-    if args.link.wanted {
+    if args.link.wanted && args.link.image.is_none()
+        // A script can select a firmware format with OUTPUT_FORMAT.
+        && (args.format != Format::Elf || bytes.starts_with(b"\x7fELF"))
+    {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&args.output, std::fs::Permissions::from_mode(0o755))
             .map_err(|e| format!("cannot make `{}` executable: {e}", args.output.display()))?;
@@ -1069,6 +1136,7 @@ fn link_image(args: &Args, asm: &Assembler, object: Vec<u8>) -> Result<Vec<u8>, 
     };
     let mut options = link::Options::new()
         .with_kind(kind)
+        .with_gc_sections(args.link.gc_sections)
         .with_target(args.format, asm.target().elf_machine());
     #[cfg(feature = "compression")]
     {
@@ -1076,6 +1144,12 @@ fn link_image(args: &Args, asm: &Assembler, object: Vec<u8>) -> Result<Vec<u8>, 
     }
     if args.output != Path::new("-") {
         options = options.with_output_name(&args.output);
+    }
+    if let Some(image) = args.link.image {
+        options = options.with_image(image);
+    }
+    for script in &args.link.scripts {
+        options = options.with_script(script);
     }
     if let Some(entry) = &args.link.entry {
         options = options.with_entry(entry);

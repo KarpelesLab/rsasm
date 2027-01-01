@@ -14,7 +14,7 @@
 //! leaves both out.
 
 use crate::diag::{DiagBag, Diagnostic, Severity};
-use crate::output::Format;
+use crate::output::{Format, LinkImage};
 use crate::source::Span;
 use qld::elf::read::consts::{
     EM_68K, EM_386, EM_AARCH64, EM_ARM, EM_LOONGARCH, EM_PPC64, EM_RISCV, EM_S390, EM_X86_64,
@@ -50,6 +50,9 @@ pub struct Options {
     kind: Kind,
     target: Option<(Format, u16)>,
     output: Option<PathBuf>,
+    image: Option<LinkImage>,
+    scripts: Vec<PathBuf>,
+    gc_sections: bool,
     entry: Option<String>,
     libraries: Vec<String>,
     search_paths: Vec<PathBuf>,
@@ -81,6 +84,25 @@ impl Options {
     /// Mach-O to select the corresponding linker backend.
     pub fn with_target(mut self, format: Format, elf_machine: u16) -> Options {
         self.target = Some((format, elf_machine));
+        self
+    }
+
+    /// Render a static ELF link as firmware or an AmigaDOS load file.
+    /// An Amiga Hunk image requires m68k objects.
+    pub fn with_image(mut self, image: LinkImage) -> Options {
+        self.image = Some(image);
+        self
+    }
+
+    /// Apply an ELF linker script (`-T`). Scripts are read in order.
+    pub fn with_script(mut self, path: impl Into<PathBuf>) -> Options {
+        self.scripts.push(path.into());
+        self
+    }
+
+    /// Discard unreferenced input sections during linking.
+    pub fn with_gc_sections(mut self, enabled: bool) -> Options {
+        self.gc_sections = enabled;
         self
     }
 
@@ -211,6 +233,7 @@ pub fn link(
     };
     configure_target(&mut request, options)?;
     request.output = options.output.clone();
+    request.gc_sections = options.gc_sections;
     #[cfg(feature = "compression")]
     {
         request.compress_debug_sections = options.debug_compression.qld();
@@ -222,6 +245,12 @@ pub fn link(
         prepare_x86_64_elf(&name, &mut bytes, diags)?;
         request.push_input(
             qld::InputKind::bytes(name, bytes),
+            qld::InputAttrs::default(),
+        );
+    }
+    for path in &options.scripts {
+        request.push_input(
+            qld::InputKind::Script(path.clone()),
             qld::InputAttrs::default(),
         );
     }
@@ -314,6 +343,37 @@ fn configure_target(request: &mut qld::LinkOptions, options: &Options) -> Result
     if options.dynamic_linker.is_some() && format != Format::Elf {
         return Err(Error {
             message: "`--dynamic-linker` requires ELF output".into(),
+        });
+    }
+    if !options.scripts.is_empty() && format != Format::Elf {
+        return Err(Error {
+            message: "linker scripts require ELF input".into(),
+        });
+    }
+    if let Some(image) = options.image {
+        if format != Format::Elf
+            || options.kind != Kind::StaticExecutable
+            || options.dynamic_linker.is_some()
+        {
+            return Err(Error {
+                message: "firmware and Hunk images require a static ELF link".into(),
+            });
+        }
+        use qld::args::OutputFormat;
+        request.output_format = Some(match image {
+            LinkImage::Binary => OutputFormat::Binary,
+            LinkImage::IntelHex => OutputFormat::Ihex,
+            LinkImage::SRecord => OutputFormat::Srec,
+            LinkImage::AmigaHunk => {
+                if options.target.is_some_and(|(_, machine)| machine != EM_68K) {
+                    return Err(Error {
+                        message: "Amiga Hunk output requires m68k".into(),
+                    });
+                }
+                // Keep the ELF backend for in-memory output. Its amigahunk
+                // writer translates m68k relocations into loader fixups.
+                OutputFormat::Bfd("amigahunk".into())
+            }
         });
     }
     let Some((format, machine)) = options.target else {

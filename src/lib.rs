@@ -59,7 +59,7 @@
     feature = "link",
     doc = "* With the `link` feature, which is in the default set:",
     doc = "  [`link::link`], [`link::supports`], [`link::Options`] with its",
-    doc = "  `with_*` builders, [`link::Kind`] and [`link::Error`]."
+    doc = "  `with_*` builders, [`link::Kind`], [`output::LinkImage`] and [`link::Error`]."
 )]
 //! * Diagnostics: [`diag::DiagBag`], [`diag::Diagnostic`],
 //!   [`diag::Severity`] and [`diag::DiagBag::render`], with

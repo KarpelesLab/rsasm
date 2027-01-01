@@ -105,6 +105,36 @@ impl Format {
     }
 }
 
+/// Alternative load images produced by linking ELF objects in memory.
+/// The assembler uses [`Format::Elf`] for the intermediate object.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[non_exhaustive]
+pub enum LinkImage {
+    /// Loadable contents in address order, with zero-filled gaps.
+    Binary,
+    /// Intel HEX records with load addresses.
+    IntelHex,
+    /// Motorola S-records with load addresses.
+    SRecord,
+    /// An AmigaDOS load file for m68k.
+    AmigaHunk,
+}
+
+impl LinkImage {
+    /// Parse a name accepted by `--oformat`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "srec" | "srecord" => Some(Self::SRecord),
+            "amigahunk" | "hunk" => Some(Self::AmigaHunk),
+            _ => match Format::from_name(name)? {
+                Format::Binary => Some(Self::Binary),
+                Format::IntelHex => Some(Self::IntelHex),
+                _ => None,
+            },
+        }
+    }
+}
+
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum OutputError {

@@ -55,6 +55,7 @@ SuperH and [embedded and retro processors](docs/architectures.md#processor-selec
 | 16-bit or 32-bit x86 OMF | [`-f omf`](docs/omf.md) |
 | Retro object for vlink | [`-f vobj`](docs/vobj.md) or [`-f o65`](docs/o65.md) |
 | Flat binary or Intel HEX | `-f bin` or `-f ihex`, optionally with `--base` |
+| Linked firmware or AmigaDOS image | [`--link` with `bin`, `ihex`, `srec` or `hunk`](docs/linking.md#firmware-and-amiga-images) |
 | Executable or shared library | [`--link`](docs/linking.md) with ELF, PE/COFF or Mach-O |
 
 ## Documentation

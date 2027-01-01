@@ -11,12 +11,10 @@ $ ./hello
 Hello from rsasm!
 ```
 
-Nothing is written between the two steps. The object exists only as bytes in
-memory, and the image comes back the same way, which is why `--link` needs
-neither a temporary file nor a second process. Whatever the link has to
-report arrives through rsasm's own diagnostics, in the shape a refused
-instruction has, and a link that fails exits non-zero instead of leaving
-something unrunnable behind:
+rsasm passes the object to qld in memory and receives the linked bytes
+in the same process. Linker diagnostics go to standard error. If the
+link fails, rsasm returns a nonzero exit status and leaves the output
+path untouched.
 
 ```console
 $ rsasm --link -o bad bad.s
@@ -24,10 +22,12 @@ error: bad.o:(.text+0x1): undefined symbol: nowhere
 rsasm: link failed: 1 error
 ```
 
-A program that calls into a library needs the library and the loader that
-will find it, which `-l`, `-L` and `--dynamic-linker` name exactly as they do
-for GNU ld. `-l:<file>` names a file in the search path rather than a
-`lib<name>`, which is how a C runtime's startup objects are reached:
+## Libraries
+
+Use `-L` to add a search directory and `-l` to name a library.
+`-l:<file>` searches for an exact file name, including startup objects.
+For example, a dynamically linked x86-64 Linux program using glibc
+might use the following command. Adjust the paths for your system.
 
 ```console
 $ rsasm --link -o hi -L/usr/lib64 --dynamic-linker /lib64/ld-linux-x86-64.so.2 \
@@ -75,6 +75,56 @@ class, byte order and machine from the object. A linker target does
 not imply an assembly backend. For example, qld can link existing
 s390x and LoongArch64 ELF objects, but rsasm has no instruction encoder
 for them.
+
+## Firmware and Amiga images
+
+With `--link`, `-f bin` and `-f ihex` assemble an ELF object in memory and
+let qld apply relocations and resolve library references. The same path
+supports Motorola S-records and AmigaDOS load files.
+
+| Output | Short form | Equivalent linker option |
+|---|---|---|
+| Raw binary | `-f bin` | `--oformat binary` |
+| Intel HEX | `-f ihex` | `--oformat ihex` |
+| Motorola S-record | `-f srec` | `--oformat srec` |
+| AmigaDOS Hunk | `-f hunk` | `--oformat amigahunk` |
+
+These options require a static link and one of the ELF targets above.
+Use `-T file.ld` or `--script file.ld` to set addresses and section
+placement. Without a script, qld uses the target's default layout.
+`--gc-sections` drops unreferenced sections. Mark the entry with
+`ENTRY(symbol)` or `-e symbol` and use `KEEP` for sections such as interrupt
+vectors that are reached only by hardware.
+
+For example, this [script](../tests/cli/rom.ld) places `.text` at `0x8000`
+and `.data` at `0x8010`. The first word holds the relocated address of
+`payload`.
+
+```sh
+printf '.globl reset\nreset: .long payload\n.data\npayload: .long 0x12345678\n' |
+  rsasm --32 --link -T tests/cli/rom.ld -f bin --hex -
+# 10 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+# 78 56 34 12
+```
+
+Binary output starts at the lowest load address and fills gaps with
+zeros. Intel HEX and S-records encode addresses in the records. Use
+`-o -` to send the original bytes or records to standard output.
+
+Hunk output selects m68k by default. Execution begins at offset zero
+of the first hunk. The loader applies relocations between hunks.
+
+```sh
+printf '.text\nmoveq #0,%%d0\nrts\n' | rsasm -d gas --link -f hunk -o example -
+```
+
+For [flat images](usage.md#flat-images) on other architectures, omit
+`--link` and use `--base` with `-f bin` or `-f ihex`.
+
+In Rust, assemble with `Format::Elf` and select the final image with
+`link::Options::with_image` and `output::LinkImage`. The builders
+`with_script`, `with_gc_sections` and `with_output_name` set the layout,
+section retention and image name.
 
 ## Build features
 

@@ -172,3 +172,116 @@ fn invalid_link_modes_fail_before_assembly() {
         assert!(!String::from_utf8_lossy(&out.stderr).contains("assembled anyway"));
     }
 }
+
+#[test]
+fn linked_firmware_preserves_addresses_gaps_and_entry_records() {
+    const SOURCE: &str = ".globl reset\nreset: .long payload\n.data\npayload: .long 0x12345678\n";
+    let image = linked(
+        &["-a", "i386", "-f", "bin", "-T", "tests/cli/rom.ld"],
+        SOURCE,
+    );
+    // A flat file starts at its lowest load address. The relocation still
+    // contains the absolute address and the 12 unused bytes are zero.
+    assert_eq!(image.len(), 20);
+    assert_eq!(le32(&image, 0), 0x8010);
+    assert_eq!(&image[4..16], &[0; 12]);
+    assert_eq!(le32(&image, 16), 0x12345678);
+
+    // Intel HEX has a two's-complement checksum. Type 03 carries CS:IP
+    // and type 01 ends the image. --hex must not re-encode these records.
+    let ihex = linked(
+        &[
+            "--32",
+            "--oformat=ihex",
+            "--script=tests/cli/rom.ld",
+            "--hex",
+        ],
+        SOURCE,
+    );
+    assert_eq!(
+        std::str::from_utf8(&ihex)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            ":0480000010800000EC",
+            ":048010007856341258",
+            ":040000030000800079",
+            ":00000001FF"
+        ],
+    );
+
+    // Motorola S1 records have a two-byte address, a count including the
+    // checksum and a one's-complement checksum. S9 carries the entry.
+    let srec = linked(
+        &["--32", "-f", "srec", "-Ttests/cli/rom.ld", "--hex"],
+        SOURCE,
+    );
+    let mut records = std::str::from_utf8(&srec).unwrap().lines();
+    assert!(records.next().unwrap().starts_with("S0"));
+    assert_eq!(
+        records.collect::<Vec<_>>(),
+        ["S107800010800000E8", "S10780107856341254", "S90380007C"]
+    );
+}
+
+#[test]
+fn section_gc_keeps_referenced_data_and_drops_only_unused_sections() {
+    let source = ".globl _start\n_start: .long payload\n.data\npayload: .long 0x12345678\n.section .data.unused,\"aw\"\n.long 0xdeadbeef\n";
+    let mut args = vec!["--32", "--oformat", "binary"];
+    let all = linked(&args, source);
+    assert!(all.ends_with(&0xdeadbeefu32.to_le_bytes()));
+    args.push("--gc-sections");
+    let live = linked(&args, source);
+    assert!(live.ends_with(&0x12345678u32.to_le_bytes()));
+    assert_eq!(live.len() + 4, all.len());
+}
+
+#[cfg(feature = "m68k")]
+#[test]
+fn amiga_load_file_has_code_and_a_data_relocation() {
+    let source = ".text\n.globl _start\n_start: moveq #0,%d0\n rts\n.long hello\n.data\nhello: .long 0x12345678\n";
+    let image = linked(&["-d", "gas", "-f", "hunk"], source);
+    let explicit = linked(
+        &["-a", "m68k", "-d", "gas", "--oformat", "amigahunk"],
+        source,
+    );
+    assert_eq!(image, explicit);
+    let words: Vec<_> = image
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| u32::from_be_bytes(*w))
+        .collect();
+    // AmigaDOS HUNK_HEADER, no resident libraries, two hunks numbered 0
+    // and 1, with sizes in longwords. HUNK_CODE holds the instructions.
+    assert_eq!(&words[..10], &[1011, 0, 2, 0, 1, 2, 1, 1001, 2, 0x70004e75]);
+    // HUNK_RELOC32 adds the start of hunk 1 to the longword at offset 4.
+    assert_eq!(&words[10..16], &[0, 1004, 1, 1, 4, 0]);
+    assert!(words.windows(4).any(|w| w == [1010, 1002, 1, 0x12345678]));
+    assert_eq!(words.last(), Some(&1010)); // HUNK_END
+}
+
+#[test]
+fn firmware_modes_reject_incompatible_arguments_and_failed_links() {
+    for flags in [
+        &["-f", "srec"][..],
+        &["--oformat", "binary"],
+        &["--link", "-f", "coff", "--oformat=ihex"],
+        &["--link", "-f", "bin", "--oformat=srec"],
+        &["--link", "-f", "hunk", "-a", "i386"],
+        &["--link", "-f", "ihex", "-pie"],
+        &["--link", "-f", "bin", "-shared"],
+        &["--link", "-f", "srec", "--dynamic-linker", "ld.so"],
+        &["--link", "-f", "win32", "-T", "tests/cli/rom.ld"],
+        &["--link", "--oformat", "unknown"],
+        &["--link", "--script=tests/cli/does-not-exist.ld"],
+    ] {
+        let mut args = flags.to_vec();
+        args.extend(["-o", "-", "-"]);
+        let result = pipe(&args, b".globl _start\n_start: .long 1\n");
+        assert!(!result.status.success(), "{args:?}");
+        assert!(result.stdout.is_empty(), "{args:?}");
+        assert!(!result.stderr.is_empty(), "{args:?}");
+    }
+}
