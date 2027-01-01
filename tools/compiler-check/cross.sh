@@ -19,6 +19,7 @@ check() {
         *) cc+=(-fno-integrated-as -fPIC) ;;
     esac
     case $target in
+        sparc*-*) assembler+=(-KPIC) ;;
         mipsel-*) assembler+=(-march=mips32r2) ;;
         mips64-*) assembler+=(-march=mips64r2) ;;
     esac
@@ -36,8 +37,18 @@ check() {
     grep -Eq '^_?total [TD] ' symbols.txt
     if [[ $format == elf* ]]; then
         grep -Eq '^increment [TD] ' symbols.txt
-        ld.lld -r -o combined.o output.o
-        test -s combined.o
+        if [[ $target == sparc* ]]; then
+            grep -Fq 'R_SPARC_PC22 _GLOBAL_OFFSET_TABLE_' object.txt
+            grep -Fq 'R_SPARC_PC10 _GLOBAL_OFFSET_TABLE_' object.txt
+            grep -Fq 'R_SPARC_GOT22 external ' object.txt
+            grep -Fq 'R_SPARC_GOT10 external ' object.txt
+            grep -Fq 'R_SPARC_WPLT30 f1 ' object.txt
+        fi
+        # LLD implements EM_SPARCV9, but lacks the 32-bit EM_SPARC target.
+        if [[ $format != elf32-sparc ]]; then
+            ld.lld -r -o combined.o output.o
+            test -s combined.o
+        fi
     fi
     if ! llvm-dwarfdump --verify output.o > verify.log 2>&1; then
         cat verify.log >&2
@@ -54,6 +65,8 @@ check riscv64-linux-gnu elf64-littleriscv -march=rv64gcv_zba_zbb_zbs
 check powerpc64le-linux-gnu elf64-powerpcle -mcpu=power10
 check powerpc64-linux-gnu elf64-powerpc -mcpu=power8
 check powerpc-linux-gnu elf32-powerpc
+check sparc-linux-gnu elf32-sparc -mcpu=v8
+check sparc64-linux-gnu elf64-sparc
 check mipsel-linux-gnu elf32-mips -march=mips32r2
 check mips64-linux-gnuabi64 elf64-mips -march=mips64r2
 check x86_64-w64-windows-gnu COFF-x86-64

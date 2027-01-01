@@ -48,10 +48,12 @@ Set `RSASM` to an absolute path to try another build.
 Run [`tools/compiler-check/cross.sh`](../tools/compiler-check/cross.sh)
 with Clang, LLD and the LLVM utilities on `PATH`. CI uses LLVM 22.
 The script compiles a freestanding C file for Arm, Thumb, AArch64, RISC-V,
-PowerPC, MIPS, Windows x86 and Darwin x86-64 and arm64. Each compile
+PowerPC, MIPS, SPARC V8 and V9, Windows x86 and Darwin x86-64 and arm64. Each compile
 emits assembly for rsasm to read. It checks the object format, defined
 and undefined symbols, a call relocation and the DWARF compilation unit.
-It also performs a relocatable link of each ELF object. The targets need
+The SPARC cases also check the GOT and PLT relocations. LLD performs a
+relocatable link for every ELF target it supports here, which excludes
+32-bit SPARC. The targets need
 no sysroots or emulators. This checks object interoperability and leaves
 execution to the native test.
 
