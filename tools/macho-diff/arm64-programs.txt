@@ -327,3 +327,35 @@ _abs = 17
 	.globl	_f
 _f:
 	ret
+=== arm64 linker optimization hints in a second text section
+.text
+.loh AdrpAdrp L1, L2
+.loh AdrpLdr L2, L1
+.loh AdrpAddLdr L1, L2, L3
+.loh AdrpLdrGotLdr L1, L2, L3
+.loh AdrpAddStr L1, L2, L3
+.loh AdrpLdrGotStr L1, L2, L3
+.loh AdrpAdd L2, L3
+.loh AdrpLdrGot L1, L2
+.loh 7 "L1", L2
+.space 128
+.section __TEXT,__other,regular,pure_instructions
+L1: nop
+L2: nop
+L3: nop
+=== linker hints with data regions and indirect symbols
+.linker_option "-lSystem"
+.globl _main
+_main:
+L0:
+adrp x0, _entry@PAGE
+L1:
+add x0, x0, _entry@PAGEOFF
+ret
+.data_region
+.long 0
+.end_data_region
+.loh AdrpAdd L0, L1
+.non_lazy_symbol_pointer
+.indirect_symbol _ind
+.quad 0

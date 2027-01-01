@@ -37,6 +37,10 @@ The source is Darwin's assembly, as llvm-mc reads it for those triples:
 - **Relocation modifiers** are Darwin's: `sym@GOTPCREL` on x86-64, and
   `sym@PAGE`, `sym@PAGEOFF`, `sym@GOTPAGE`, `sym@GOTPAGEOFF` and `sym@GOT` on
   arm64, where `:lo12:` is not accepted.
+- **arm64 linker optimization hints** use `.loh` followed by a name or
+  number and a comma-separated list of instruction labels. The linker
+  can use these addresses to shorten instruction sequences. See
+  [Linker optimization hints](#linker-optimization-hints).
 - **A thread-local variable** is reached through a descriptor the loader fills
   in for each thread, not through a place in a thread's block as in ELF:
   `sym@TLVP` in a RIP-relative operand on x86-64, and `sym@TLVPPAGE` with
@@ -117,6 +121,29 @@ directive, a fixed distance apart there, already defined. Where Mach-O has no
 relocation for something ELF can express — `adr` or a conditional branch to
 another atom, a 32-bit absolute address on x86-64, a page reference without
 `@PAGE` — the reference is refused, as llvm-mc refuses it.
+
+## Linker optimization hints
+
+On arm64, use a hint to tell the linker which instructions compute an
+address together. If `_item` is close enough, the linker can turn this
+pair into `adr` and `nop`.
+
+```asm
+Lpage: adrp x0, _item@PAGE
+Ladd:  add  x0, x0, _item@PAGEOFF
+       .loh AdrpAdd Lpage, Ladd
+```
+
+The names are case-sensitive. `.loh 7 Lpage, Ladd` is equivalent.
+
+| Labels | Accepted kinds and numbers |
+|---|---|
+| 2 | `AdrpAdrp` (1), `AdrpLdr` (2), `AdrpAdd` (7), `AdrpLdrGot` (8) |
+| 3 | `AdrpAddLdr` (3), `AdrpLdrGotLdr` (4), `AdrpAddStr` (5), `AdrpLdrGotStr` (6) |
+
+Forward references are allowed. Every address must resolve in this
+object. The `LC_LINKER_OPTIMIZATION_HINT` command points to records with
+the kind, label count and addresses in source order, encoded as ULEB128.
 
 ## ARMv7 and Thumb
 

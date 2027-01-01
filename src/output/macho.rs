@@ -31,6 +31,7 @@
 //! target where the target triple or the source gave one, as
 //! `LC_BUILD_VERSION` or the older `LC_VERSION_MIN_*`;
 //! `LC_DATA_IN_CODE` where it marked data in code;
+//! `LC_LINKER_OPTIMIZATION_HINT` for arm64 `.loh` directives;
 //! `LC_SYMTAB` with `LC_DYSYMTAB`, whose three-way split of the symbol table
 //! is required, not optional, unless there are no symbols at all, and which
 //! points at the indirect symbol table `.indirect_symbol` fills; and one
@@ -87,6 +88,7 @@ pub(crate) const LC_VERSION_MIN_MACOSX: u32 = 0x24;
 pub(crate) const LC_VERSION_MIN_IPHONEOS: u32 = 0x25;
 const LC_DATA_IN_CODE: u32 = 0x29;
 pub(crate) const LC_LINKER_OPTION: u32 = 0x2d;
+const LC_LINKER_OPTIMIZATION_HINT: u32 = 0x2e;
 pub(crate) const LC_VERSION_MIN_TVOS: u32 = 0x2f;
 pub(crate) const LC_VERSION_MIN_WATCHOS: u32 = 0x30;
 pub(crate) const LC_BUILD_VERSION: u32 = 0x32;
@@ -364,6 +366,13 @@ pub(crate) struct DataRegion {
     pub(crate) span: crate::source::Span,
 }
 
+/// An arm64 linker optimization hint names two or three instructions.
+/// Their addresses depend on the final placement of their sections.
+struct LinkerHint {
+    kind: u8,
+    labels: Vec<SymbolId>,
+}
+
 /// Everything the source told the assembler that only Mach-O output cares
 /// about.
 #[derive(Default)]
@@ -380,6 +389,7 @@ pub(crate) struct State {
     pub(crate) set_constants: HashSet<SymbolId>,
     /// The data regions, in the order they were opened.
     pub(crate) data_regions: Vec<DataRegion>,
+    linker_hints: Vec<LinkerHint>,
     /// How many symbols there were when each section was created, which is
     /// where its arm64 section label goes among them.
     pub(crate) section_marks: HashMap<SectionId, u32>,
@@ -1052,11 +1062,12 @@ enum Named {
     SectionLabel(SectionId),
 }
 
-/// The indirect symbol table and where each pointer section's own part of it
-/// begins; see [`State::indirect_bound`].
-struct Indirect {
+/// Tables between the relocations and the symbol table, in file order.
+struct LinkEdit {
+    regions: Vec<(u32, u16, u16)>,
+    hints: Vec<u8>,
     /// One entry per `.indirect_symbol`, in source order within a section.
-    entries: Vec<u32>,
+    indirect: Vec<u32>,
     /// The index of a section's first entry, which is its `reserved1`.
     bases: HashMap<SectionId, u32>,
 }
@@ -1449,9 +1460,44 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     for (i, &(section, _)) in asm.macho.indirect_bound.iter().enumerate() {
         bases.entry(section).or_insert(i as u32);
     }
-    let indirect = Indirect { entries, bases };
+    let tables = LinkEdit {
+        regions,
+        hints: linker_hints(asm, &places)?,
+        indirect: entries,
+        bases,
+    };
 
-    Ok(write(asm, cpu, &secs, syms, counts, &regions, &indirect))
+    Ok(write(asm, cpu, &secs, syms, counts, &tables))
+}
+
+/// Each record is a sequence of ULEBs giving its kind, operand count and
+/// object addresses. The load command includes any trailing zero padding.
+fn linker_hints(asm: &Assembler, places: &Places) -> Result<Vec<u8>, OutputError> {
+    let mut bytes = Vec::new();
+    for hint in &asm.macho.linker_hints {
+        // Both the kind (1..=8) and operand count (2 or 3) fit in one byte.
+        bytes.push(hint.kind);
+        bytes.push(hint.labels.len() as u8);
+        for &id in &hint.labels {
+            let address = if let Some((section, offset)) = asm.symbol_target_section(id) {
+                places.addr[section.0 as usize].checked_add(offset)
+            } else {
+                asm.eval_ref_symbol(id)
+                    .ok()
+                    .and_then(|v| v.as_abs())
+                    .and_then(|n| u64::try_from(n).ok())
+            };
+            let Some(address) = address else {
+                return Err(OutputError::Unsupported(format!(
+                    "`.loh` requires a defined address for `{}`",
+                    asm.display_name(id)
+                )));
+            };
+            crate::dwarf::push_uleb(&mut bytes, address);
+        }
+    }
+    bytes.resize(bytes.len().next_multiple_of(8), 0);
+    Ok(bytes)
 }
 
 /// Every section of the object, in the order the source created them.
@@ -1906,9 +1952,14 @@ fn write(
     secs: &[Sec],
     syms: &[OutSym],
     counts: (u32, u32, u32),
-    regions: &[(u32, u16, u16)],
-    indirect: &Indirect,
+    tables: &LinkEdit,
 ) -> Vec<u8> {
+    let LinkEdit {
+        regions,
+        hints,
+        indirect,
+        bases,
+    } = tables;
     // A 64-bit object is padded to a pointer throughout -- the file after
     // the sections, each `LC_LINKER_OPTION` and the string table that ends
     // the file -- and a 32-bit one to four bytes.
@@ -1923,10 +1974,12 @@ fn write(
     // would describe one.
     let has_symtab = !syms.is_empty();
     let data_in_code = !regions.is_empty();
+    let has_hints = !hints.is_empty();
     let options = &asm.macho.linker_options;
     let ncmds = 1
         + version.is_some() as u32
         + data_in_code as u32
+        + has_hints as u32
         + 2 * has_symtab as u32
         + options.len() as u32;
     let (header_size, segment_size, section_size, nlist_size, segment_command) = if wide {
@@ -1948,11 +2001,7 @@ fn write(
     };
     let sizeofcmds = segment_size
         + section_size * secs.len() as u32
-        + if data_in_code {
-            LINKEDIT_DATA_COMMAND_SIZE
-        } else {
-            0
-        }
+        + (data_in_code as u32 + has_hints as u32) * LINKEDIT_DATA_COMMAND_SIZE
         + if has_symtab {
             SYMTAB_COMMAND_SIZE + DYSYMTAB_COMMAND_SIZE
         } else {
@@ -1986,8 +2035,9 @@ fn write(
         off += s.relocs.len() as u64 * RELOCATION_SIZE;
     }
     let dataoff = off;
-    let indirectoff = dataoff + regions.len() as u64 * DATA_IN_CODE_ENTRY_SIZE;
-    let symoff = indirectoff + indirect.entries.len() as u64 * INDIRECT_SYMBOL_SIZE;
+    let hintoff = dataoff + regions.len() as u64 * DATA_IN_CODE_ENTRY_SIZE;
+    let indirectoff = hintoff + hints.len() as u64;
+    let symoff = indirectoff + indirect.len() as u64 * INDIRECT_SYMBOL_SIZE;
     let stroff = symoff + syms.len() as u64 * nlist_size;
 
     let mut b = Buf {
@@ -2039,7 +2089,7 @@ fn write(
         });
         b.u32(s.relocs.len() as u32);
         b.u32(s.flags);
-        b.u32(indirect.bases.get(&s.id).copied().unwrap_or(0)); // reserved1
+        b.u32(bases.get(&s.id).copied().unwrap_or(0)); // reserved1
         b.u32(s.reserved2);
         if wide {
             b.u32(0); // reserved3, which only `section_64` has
@@ -2065,7 +2115,13 @@ fn write(
         b.u32(LC_DATA_IN_CODE);
         b.u32(LINKEDIT_DATA_COMMAND_SIZE);
         b.u32(dataoff as u32);
-        b.u32((regions.len() as u64 * DATA_IN_CODE_ENTRY_SIZE) as u32);
+        b.u32((hintoff - dataoff) as u32);
+    }
+    if has_hints {
+        b.u32(LC_LINKER_OPTIMIZATION_HINT);
+        b.u32(LINKEDIT_DATA_COMMAND_SIZE);
+        b.u32(hintoff as u32);
+        b.u32(hints.len() as u32);
     }
 
     if has_symtab {
@@ -2088,12 +2144,12 @@ fn write(
         for _ in 0..6 {
             b.u32(0); // the tables an assembler never writes
         }
-        b.u32(if indirect.entries.is_empty() {
+        b.u32(if indirect.is_empty() {
             0
         } else {
             indirectoff as u32
         });
-        b.u32(indirect.entries.len() as u32);
+        b.u32(indirect.len() as u32);
         for _ in 0..4 {
             b.u32(0); // the relocations a linker moves into the __LINKEDIT
         }
@@ -2141,7 +2197,8 @@ fn write(
         b.u16(kind);
     }
 
-    for &entry in &indirect.entries {
+    b.out.extend_from_slice(hints);
+    for &entry in indirect {
         b.u32(entry);
     }
 

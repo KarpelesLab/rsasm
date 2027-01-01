@@ -593,6 +593,62 @@ _constant = 42
     );
 }
 
+#[cfg(feature = "aarch64")]
+#[test]
+fn arm64_linker_hints_use_final_addresses_and_leave_room_for_indirect_symbols() {
+    let corpus = include_str!("../tools/macho-diff/arm64-programs.txt");
+    let src = common::corpus_case(
+        corpus,
+        "arm64 linker optimization hints in a second text section",
+    );
+    let b = macho_for("arm64", src).unwrap();
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let hint = command64(&b, 0x2e);
+    let start = word(hint + 8);
+    // All eight kinds and a numeric spelling, with addresses 128, 132, 136.
+    // The final two zeros round LC_LINKER_OPTIMIZATION_HINT to eight bytes.
+    assert_eq!(
+        &b[start..start + word(hint + 12)],
+        unhex(&[
+            "01 02 80 01 84 01 02 02 84 01 80 01",
+            "03 03 80 01 84 01 88 01 04 03 80 01 84 01 88 01",
+            "05 03 80 01 84 01 88 01 06 03 80 01 84 01 88 01",
+            "07 02 84 01 88 01 08 02 80 01 84 01 07 02 80 01 84 01 00 00",
+        ])
+    );
+
+    let src = common::corpus_case(
+        corpus,
+        "linker hints with data regions and indirect symbols",
+    );
+    let b = macho_for("arm64", src).unwrap();
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let start = word(command64(&b, 0x2e) + 8);
+    assert_eq!(&b[start..start + 8], &[7, 2, 0, 4, 0, 0, 0, 0]);
+    assert_eq!(word(command64(&b, 0x29) + 8) + 8, start);
+    assert_eq!(word(command64(&b, 0xb) + 56), start + 8);
+    assert_eq!(word(command64(&b, 2) + 8), start + 12);
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
+fn arm64_linker_hints_require_a_known_kind_and_defined_operands() {
+    for args in [
+        "",
+        "0 L0,L1",
+        "9 L0,L1",
+        "adrpadd L0,L1",
+        "3 L0,L1",
+        "7 L0,L1,L0",
+        "AdrpLdr L0 L1",
+        "AdrpAdrp L0, L1+4",
+        "AdrpAdd L0,missing",
+    ] {
+        let src = format!("L0: nop\nL1: nop\n.loh {args}\n");
+        assert!(macho_for("arm64", &src).is_err(), "{src}");
+    }
+}
+
 /// A C `main` calling `printf`, with Darwin's `;` comments.
 #[cfg(feature = "aarch64")]
 #[test]

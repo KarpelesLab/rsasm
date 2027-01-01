@@ -171,6 +171,9 @@ impl Assembler {
             ".tvos_version_min" => self.macho_dir_version_min(cur, span, LC_VERSION_MIN_TVOS),
             ".watchos_version_min" => self.macho_dir_version_min(cur, span, LC_VERSION_MIN_WATCHOS),
             ".linker_option" => self.macho_dir_linker_option(cur, span),
+            ".loh" if super::Cpu::for_arch(self.target()) == Some(super::Cpu::Arm64) => {
+                self.macho_dir_loh(cur)
+            }
             ".indirect_symbol" => self.macho_dir_indirect_symbol(cur, span),
             ".data_region" => self.macho_dir_data_region(cur, span),
             ".end_data_region" => {
@@ -566,6 +569,57 @@ impl Assembler {
             minos,
             sdk,
         });
+        true
+    }
+
+    /// `.loh Kind label1, label2[, label3]` uses the identifiers and arities
+    /// from Apple's mach-o/loader.h. The spelling is case-sensitive.
+    fn macho_dir_loh(&mut self, cur: &mut Cursor<'_>) -> bool {
+        const KINDS: [&str; 8] = [
+            "AdrpAdrp",
+            "AdrpLdr",
+            "AdrpAddLdr",
+            "AdrpLdrGotLdr",
+            "AdrpAddStr",
+            "AdrpLdrGotStr",
+            "AdrpAdd",
+            "AdrpLdrGot",
+        ];
+        let tok = cur.advance();
+        let kind = match tok.kind {
+            TokKind::Int(n @ 1..=8) => Some(n as u8),
+            TokKind::Ident(name) => KINDS
+                .iter()
+                .position(|&kind| kind == self.interner.get(name))
+                .map(|i| i as u8 + 1),
+            _ => None,
+        };
+        let Some(kind) = kind else {
+            self.diags.error(
+                tok.span,
+                "expected a linker optimization hint name or number from 1 to 8",
+            );
+            cur.set_pos(cur.all().len());
+            return true;
+        };
+        let count = if (3..=6).contains(&kind) { 3 } else { 2 };
+        let mut labels = Vec::with_capacity(count);
+        for i in 0..count {
+            if i > 0 && cur.eat_punct(Punct::Comma).is_none() {
+                self.diags.error(
+                    cur.peek().span,
+                    format!("expected {count} comma-separated labels for `.loh`"),
+                );
+                return true;
+            }
+            let Some((name, span)) = self.expect_name(cur) else {
+                return true;
+            };
+            labels.push(self.symbols.intern(name, span));
+        }
+        self.macho
+            .linker_hints
+            .push(super::LinkerHint { kind, labels });
         true
     }
 

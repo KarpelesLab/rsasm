@@ -171,3 +171,10 @@ Lfoo: ret
 .build_version ios, 17, 0 sdk_version 17, 2
 .globl _f;.weak_def_can_be_hidden _f;_f: ret
 .weak_def_can_be_hidden Lbad;Lbad: nop
+.loh 0 L0,L1
+.loh 9 L0,L1
+.loh BadHint L0,L1
+L0: nop;L1: nop;.loh AdrpAddLdr L0,L1
+L0: nop;L1: nop;.loh AdrpAdd L0,L1,L1
+L0: nop;L1: nop;.loh 7 L0,L1+4
+L0: nop;.loh AdrpAdd L0,Lmissing
