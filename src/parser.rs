@@ -129,6 +129,10 @@ pub struct Parser {
     spare: Vec<Token>,
     /// A recorded GNU body is substituted before strings are decoded.
     pub(crate) template: bool,
+    /// A GNU conditional may skip the body yet read the next `.elseif`,
+    /// or read the body and then skip all remaining branch conditions.
+    pub(crate) inactive: bool,
+    pub(crate) skip_elseif: bool,
 }
 
 impl Parser {
@@ -139,6 +143,8 @@ impl Parser {
             config: Some(config),
             spare: Vec::new(),
             template: false,
+            inactive: false,
+            skip_elseif: false,
         }
     }
 
@@ -197,7 +203,7 @@ impl Parser {
         let char_multi = config.char_multi;
         let at_in_idents = config.at_in_idents;
         let mut lexer = Lexer::at(sm, self.file, config, self.offset);
-        lexer.template = self.template;
+        lexer.template = self.template || self.inactive;
         let mut toks = std::mem::take(&mut self.spare);
         loop {
             let mut t = lexer.next_token(interner, pool, diags);
@@ -233,11 +239,14 @@ impl Parser {
                 TokKind::Ident(name)
                     if lexer.config.dialect == Dialect::Gas
                         && toks.last().is_none_or(|prev| prev.is_punct(Punct::Colon))
-                        && (alt_macros.is_some() || matches!(t.span.len(), 4 | 5)) =>
+                        && (alt_macros.is_some() || matches!(t.span.len(), 4 | 5 | 7)) =>
                 {
                     let word = interner.get(name);
                     if word.eq_ignore_ascii_case(".ifc") || word.eq_ignore_ascii_case(".ifnc") {
                         lexer.config.char_multi = true;
+                    }
+                    if word.eq_ignore_ascii_case(".elseif") || word.eq_ignore_ascii_case(".elif") {
+                        lexer.template = self.template || self.skip_elseif;
                     }
                     // Angle-bracket strings only apply to arguments of
                     // macros and repeat lists. Expressions and instructions
@@ -297,10 +306,16 @@ impl Parser {
                 ..
             }) = toks.get(i + 1).copied()
             {
-                if let TokKind::Str(k) = toks[i].kind
-                    && let Some(name) = quoted_name(pool.get(k), toks[i].span, interner, diags)
-                {
-                    toks[i].kind = TokKind::Ident(name);
+                if let TokKind::Str(k) = toks[i].kind {
+                    // While scanning for a block terminator only the
+                    // syntactic label matters. The name can still contain
+                    // macro parameters. Validate the expanded name later.
+                    let span = toks[i].span;
+                    if self.template || self.inactive {
+                        toks[i].kind = TokKind::Ident(interner.intern(sm.span_text(span)));
+                    } else if let Some(name) = quoted_name(pool.get(k), span, interner, diags) {
+                        toks[i].kind = TokKind::Ident(name);
+                    }
                 }
                 if matches!(p, Punct::Eq | Punct::EqEq) {
                     break;

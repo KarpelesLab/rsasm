@@ -1482,6 +1482,10 @@ impl Assembler {
             *reader.parser.config_mut() = self.lex_config();
             reader.epoch = self.lex_epoch;
         }
+        if self.options.dialect == Dialect::Gas {
+            reader.parser.inactive = !self.cond_active();
+            reader.parser.skip_elseif = self.cond_top().is_some_and(|c| c.taken);
+        }
         reader.parser.next_statement(
             (self.options.dialect == Dialect::Gas && matches!(self.arch.elf_machine(), 3 | 62))
                 .then_some(self.arch_state.syntax),

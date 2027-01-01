@@ -653,7 +653,7 @@ pub struct Lexer<'a> {
     /// True until the first token of a physical line, so line-start comments
     /// can be told apart from the same characters later in the line.
     at_line_start: bool,
-    /// Keep escapes in quoted macro templates until expansion.
+    /// Defer escape diagnostics in GNU templates and skipped branches.
     pub(crate) template: bool,
     /// This statement takes GNU alternate macro arguments.
     pub(crate) alt_args: bool,
@@ -1588,7 +1588,7 @@ impl<'a> Lexer<'a> {
                     self.pos += 1;
                     n += 1;
                 }
-                if n == 0 {
+                if n == 0 && !self.template {
                     diags.emit(Diagnostic::error(
                         self.span_from(esc_start),
                         "`\\x` escape needs at least one hex digit",
@@ -1597,6 +1597,7 @@ impl<'a> Lexer<'a> {
                 buf.push(v as u8);
                 return;
             }
+            other if self.template => Some(other),
             other => {
                 diags.emit(Diagnostic::warning(
                     self.span_from(esc_start),

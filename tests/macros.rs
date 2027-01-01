@@ -169,6 +169,43 @@ fn macros_are_inert_inside_a_false_conditional() {
 }
 
 #[test]
+fn skipped_gas_operands_do_not_decode_macro_escapes() {
+    let src = r#"
+        .if 0
+        .macro ignored x
+        "\x": .ascii "\x"
+        .byte '\x
+        .endm
+        .ifc "\x", "\x"
+        .elseif '\x
+        .endif
+        .elseif '\n == 10
+        .byte 42
+        .elseif '\x
+        .err
+        .endif
+    "#;
+    let asm = assemble(src);
+    assert!(asm.diags.is_empty(), "{}", asm.diags.render(&asm.sm, false));
+    assert_eq!(section(&asm, ".text"), [42]);
+    assert!(errors(".if 0\n.elseif '\\x\n.endif").contains("hex digit"));
+}
+
+#[test]
+fn quoted_macro_labels_expand_before_validation() {
+    let src = r#"
+        .macro put x
+        "\x": .ascii "\x"
+        .endm
+        put A
+        put B
+        .byte "B" - "A"
+    "#;
+    assert_eq!(text(src), [65, 66, 1]);
+    assert!(errors(".macro m\n\"\": .byte 1\n.endm\nm").contains("nonempty symbol"));
+}
+
+#[test]
 fn errors_are_reported_rather_than_looping_forever() {
     assert!(errors(".macro m\n.byte 1\n").contains("unterminated"));
     assert!(errors(".rept 2\n.byte 1\n").contains("unterminated"));
