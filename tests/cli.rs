@@ -760,3 +760,58 @@ fn keep_locals_does_not_consume_the_input_argument() {
     assert!(!out.stdout.windows(7).any(|s| s == b".Lkept\0"));
     assert!(out.stdout.windows(9).any(|s| s == b"remove_me"));
 }
+
+#[cfg(feature = "x86")]
+#[test]
+fn nested_response_files_keep_argument_order_and_literal_input_names() {
+    use std::fs;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("response-files");
+    fs::create_dir_all(dir.join("flags")).unwrap();
+    fs::write(
+        dir.join("flags/outer"),
+        "--32 @'inner flags' -o out\\ file.bin",
+    )
+    .unwrap();
+    fs::write(dir.join("inner flags"), "--64 -f bin\r\n\"one file.s\"").unwrap();
+    fs::write(dir.join("one file.s"), "mov %rax,%rax\n").unwrap();
+    fs::write(dir.join("literal"), ".error\n").unwrap();
+    fs::write(dir.join("@literal"), "ret\n").unwrap();
+    fs::write(dir.join("@no-response"), "nop\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rsasm"))
+        .current_dir(&dir)
+        .args(["@flags/outer", "@no-response", "--", "@literal"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read(dir.join("out file.bin")).unwrap(),
+        [0x48, 0x89, 0xc0, 0x90, 0xc3]
+    );
+}
+
+#[test]
+fn response_files_diagnose_cycles_and_incomplete_arguments() {
+    use std::fs;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("response-errors");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("other"), "@./first").unwrap();
+    for (text, expected) in [
+        ("@other", "recursive response file"),
+        ("@.", "not a regular file"),
+        ("--64 'broken", "unterminated quote"),
+        ("--64 \\", "trailing backslash"),
+        ("--64 \0", "NUL byte"),
+    ] {
+        fs::write(dir.join("first"), text).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_rsasm"))
+            .current_dir(&dir)
+            .arg("@first")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(expected),
+            "{out:?}"
+        );
+    }
+}

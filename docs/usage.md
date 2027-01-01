@@ -2,6 +2,26 @@
 
 [Documentation](README.md) · [Project overview](../README.md)
 
+## Response files
+
+`rsasm @options.rsp` inserts arguments from a UTF-8 file at that position
+in the command line. This example reads two sources and writes one object.
+
+```text
+--64 --noexecstack
+-o "build output/program.o"
+"first file.s" @more.rsp
+```
+
+Here `more.rsp` could contain `second.s`. Relative paths use the working
+directory, including paths to nested response files. Whitespace separates
+arguments. Single and double quotes group words. A backslash outside
+quotes escapes the next character or continues a line.
+
+Use `--` before a literal filename such as `@file.s`. A missing response
+file also leaves the argument intact. The driver reports cycles, malformed
+quotes and attempts to expand more than 2,000 files.
+
 ## Choosing a target
 
 Use `-a` for a backend name or a triple. Without it, rsasm selects the host

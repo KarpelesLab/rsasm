@@ -1,5 +1,7 @@
 //! The `rsasm` command line driver.
 
+mod response;
+
 use rsasm::arch::{self, CpuOption, TargetFlag};
 use rsasm::assembler::{Assembler, DebugCompression, ImplicitIt, Options};
 use rsasm::lexer::Dialect;
@@ -14,6 +16,7 @@ rsasm - a multi-syntax, multi-architecture assembler
 usage: rsasm [options] [input.s ...]
 
 options:
+  @file              read additional arguments from a response file
   -                  read standard input (also the default with no files)
   -v, -V             print the version to stderr and continue
       --version      print the version and exit
@@ -232,8 +235,17 @@ fn edit(o: &mut Options, f: impl FnOnce(Options) -> Options) {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let parsed = match parse_args(&args) {
+    let args = std::env::args_os()
+        .skip(1)
+        .map(|s| {
+            s.into_string()
+                .map_err(|s| format!("argument is not valid UTF-8: {s:?}"))
+        })
+        .collect::<Result<Vec<_>, _>>();
+    let parsed = match args
+        .and_then(response::expand)
+        .and_then(|args| parse_args(&args))
+    {
         Ok(None) => return ExitCode::SUCCESS,
         Ok(Some(a)) => a,
         Err(msg) => {
