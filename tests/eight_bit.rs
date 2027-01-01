@@ -614,6 +614,12 @@ LOAD MACRO T,N
                     bytes: "01 01 0b 0c 0d 0e 07 43 54",
                 },
                 Case {
+                    name: "an EQU plus an offset wraps in a conditional call and a data word",
+                    reference: "Intel, chapter 2, Permissible Range of Values",
+                    src: "C1 EQU 65535\n CC C1+2\n DW C1+1,C1+2\n",
+                    bytes: "dc 01 00 00 00 01 00",
+                },
+                Case {
                     name: "arithmetic wraps at each operation, addresses retain their base",
                     reference: "Intel",
                     src: r#"v EQU 0ffffh+2

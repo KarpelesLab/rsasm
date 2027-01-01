@@ -42,8 +42,8 @@ Each case is classified:
 Intel allows a byte value when its 16-bit high byte is either 00H or FFH
 (8080/8085 Assembly Language Programming Manual, p. 2-15). For valid
 boundary cases outside the range accepted by AS, the generator gives AS
-the equivalent unsigned byte or word. Intel evaluates unary minus modulo
-65536 (same page), so -32769 means 32767. Both complete images still
+the equivalent unsigned byte or word. Intel evaluates arithmetic modulo
+65536 (same page), so -32769 means 32767 and 65535+2 means 1. Both complete images still
 have to match.
 
 Some programs are made invalid on purpose (`--mutations`, default 0.25): an
@@ -82,6 +82,7 @@ import concurrent.futures
 import os
 import builtpath
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -484,6 +485,22 @@ def render_program(items, rng):
         else:
             out.append("\t%s\t%s" % (k.upper(),
                                      ",".join(render_expr(e, rng) for e in it[1])))
+    # The generated word offsets are at most two. AS checks overflow
+    # before truncation even when an EQU and its offset each fit a word.
+    # Keep the original expression for rsasm and give AS the Intel result.
+    high = {it[1]: it[2] for it in items
+            if it[0] == "equ" and it[3] == "EQU" and it[2] >= 0xFFFE}
+    if high:
+        def wrap(match):
+            value = high.get(match[1], 0) + int(match[2])
+            return str(value & 0xFFFF) if value > 0xFFFF else match[0]
+
+        for index, item in enumerate(items):
+            if item[0] in ("insn", "dw"):
+                line = alternate.get(index, out[index])
+                changed = re.sub(r"\b(C[0-9]+)\+([12])\b", wrap, line)
+                if changed != line:
+                    alternate[index] = changed
     text = "\n".join(out) + "\n"
     if not alternate:
         return text, text
