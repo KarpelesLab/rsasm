@@ -356,6 +356,26 @@ fn gas_checks_macro_argument_order_qualifiers_and_missing_values() {
 }
 
 #[test]
+fn gas_macro_defaults_are_local_to_each_definition_and_call() {
+    let src = r#"
+        .macro emit x=11, y=12
+        .byte \x, \y, \+
+        .if \x-11
+        .purgem emit
+        .endif
+        .endm
+        emit
+        emit y=6
+        emit 2
+        .macro emit x=3, y=4
+        .byte \x, \y, \+
+        .endm
+        emit
+    "#;
+    assert_eq!(text(src), [11, 12, 0, 11, 6, 1, 2, 12, 2, 3, 4, 0]);
+}
+
+#[test]
 fn gas_macro_counters_are_zero_based_and_local_counts_reset_on_redefinition() {
     let src = r#"
         .macro first n

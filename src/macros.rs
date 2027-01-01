@@ -15,6 +15,7 @@ pub(crate) mod gas;
 pub(crate) mod intel;
 use crate::intern::Name;
 use crate::source::Span;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct MacroParam {
@@ -30,9 +31,11 @@ pub struct MacroParam {
 #[derive(Clone, Debug)]
 pub struct MacroDef {
     pub name: Name,
-    pub params: Vec<MacroParam>,
+    // Expansion needs a snapshot while it updates the definition's call
+    // counter. Share the immutable text and parameters across snapshots.
+    pub params: Arc<[MacroParam]>,
     /// The body as it was written, ready to be substituted into.
-    pub body: String,
+    pub body: Arc<str>,
     pub def_span: Span,
     /// GNU \+ counts calls to this definition. Reset by redefinition.
     pub instances: u64,

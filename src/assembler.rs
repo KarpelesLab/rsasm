@@ -1913,8 +1913,8 @@ impl Assembler {
             name,
             MacroDef {
                 name,
-                params,
-                body,
+                params: params.into(),
+                body: body.into(),
                 def_span: stmt.span,
                 instances: 0,
             },
@@ -2155,18 +2155,12 @@ impl Assembler {
             }
             return true;
         }
-        let bindings = if self.options.dialect == Dialect::Gas {
-            macros::gas::Arguments::new(self, stmt, &args).bind(&def)
-        } else {
-            self.bind_macro_args(&def, &args, span)
-        };
-        let Some(bindings) = bindings else {
-            return true;
-        };
-        let counter = self.macro_counter;
-        self.macro_counter += 1;
-        let positional = self.options.dialect.dotless_directives();
         let text = if self.options.dialect == Dialect::Gas {
+            let Some(bindings) = macros::gas::Arguments::new(self, stmt, &args).bind(&def) else {
+                return true;
+            };
+            let counter = self.macro_counter;
+            self.macro_counter += 1;
             self.macros.get_mut(&mnemonic).unwrap().instances += 1;
             match macros::gas::expand_macro(self, &def, bindings, counter) {
                 Ok(text) => text,
@@ -2175,22 +2169,29 @@ impl Assembler {
                     return true;
                 }
             }
-        } else if self.options.dialect.renesas_cc() {
-            let bindings = self.cc_local_bindings(&def.body, &bindings);
-            self.cc_substitute(&def.body, &bindings)
-        } else if self.options.dialect == Dialect::EightBit
-            && self.arch.intel_word_operators()
-            && !def.params.is_empty()
-        {
-            macros::intel::expand(&def.body, &bindings)
-        } else if self.options.dialect == Dialect::EightBit && !def.params.is_empty() {
-            // ca65 names its parameters in the body as plain words. With no
-            // parameters declared, vasm's `\1` is what the body uses.
-            macros::substitute_words(&def.body, &bindings, '\0', false)
         } else {
-            macros::substitute_with(&def.body, &bindings, self.macro_counter, positional)
+            let Some(bindings) = self.bind_macro_args(&def, &args, span) else {
+                return true;
+            };
+            self.macro_counter += 1;
+            let positional = self.options.dialect.dotless_directives();
+            if self.options.dialect.renesas_cc() {
+                let bindings = self.cc_local_bindings(&def.body, &bindings);
+                self.cc_substitute(&def.body, &bindings)
+            } else if self.options.dialect == Dialect::EightBit
+                && self.arch.intel_word_operators()
+                && !def.params.is_empty()
+            {
+                macros::intel::expand(&def.body, &bindings)
+            } else if self.options.dialect == Dialect::EightBit && !def.params.is_empty() {
+                // ca65 names its parameters in the body as plain words. With no
+                // parameters declared, vasm's `\1` is what the body uses.
+                macros::substitute_words(&def.body, &bindings, '\0', false)
+            } else {
+                macros::substitute_with(&def.body, &bindings, self.macro_counter, positional)
+            }
         };
-        let name = self.interner.get(def.name).to_string();
+        let name = self.interner.get(def.name);
         self.expand(&format!("macro {name}"), text, span, None);
         true
     }

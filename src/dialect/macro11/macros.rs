@@ -137,8 +137,8 @@ impl Assembler {
             name,
             MacroDef {
                 name,
-                params,
-                body,
+                params: params.into(),
+                body: body.into(),
                 def_span: stmt.span,
                 instances: 0,
             },
@@ -211,7 +211,7 @@ impl Assembler {
             };
             bindings.insert(name, value);
         }
-        for p in &def.params {
+        for p in def.params.iter() {
             let name = p.name.trim_start_matches('?');
             let value = bindings
                 .entry(name.to_owned())

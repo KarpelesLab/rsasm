@@ -5,6 +5,11 @@ use super::{MacroDef, MacroParam};
 use crate::assembler::Assembler;
 use crate::lexer::{Punct, TokKind};
 use crate::parser::Statement;
+use std::borrow::Cow;
+
+// Formal names, default values and LOCAL names live in the definition.
+// Only arguments and generated names need new storage per invocation.
+type Binding<'a> = (&'a str, Cow<'a, str>);
 
 fn name_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '.' | '_' | '$')
@@ -106,8 +111,12 @@ impl<'a> Arguments<'a> {
         Some(params)
     }
 
-    pub(crate) fn bind(mut self, def: &MacroDef) -> Option<Vec<(String, String)>> {
-        let mut values = vec![String::new(); def.params.len()];
+    pub(crate) fn bind<'d>(mut self, def: &'d MacroDef) -> Option<Vec<Binding<'d>>> {
+        let mut bindings: Vec<_> = def
+            .params
+            .iter()
+            .map(|p| (p.name.as_str(), Cow::Borrowed("")))
+            .collect();
         let mut positional = 0;
         let mut named = false;
         while !self.rest.is_empty() {
@@ -122,14 +131,14 @@ impl<'a> Arguments<'a> {
                     self.error(format!("unknown macro argument `{name}`"));
                     return None;
                 };
-                if !values[index].is_empty() {
+                if !bindings[index].1.is_empty() {
                     self.asm.diags.warning(
                         self.stmt.span,
                         format!("macro argument `{name}` was already specified"),
                     );
                 }
                 self.rest = value.trim_start();
-                values[index] = self.value()?;
+                bindings[index].1 = Cow::Owned(self.value()?);
             } else {
                 if named {
                     self.error("positional argument after a named macro argument");
@@ -143,16 +152,15 @@ impl<'a> Arguments<'a> {
                     return None;
                 };
                 if param.vararg {
-                    values[positional] = self.rest.to_string();
+                    bindings[positional].1 = Cow::Owned(self.rest.to_string());
                     break;
                 }
-                values[positional] = self.value()?;
+                bindings[positional].1 = Cow::Owned(self.value()?);
                 positional += 1;
             }
             self.eat(',');
         }
-        let mut out = Vec::with_capacity(values.len());
-        for (p, mut value) in def.params.iter().zip(values) {
+        for (p, (_, value)) in def.params.iter().zip(&mut bindings) {
             if value.is_empty() {
                 if p.required {
                     self.error(format!(
@@ -163,12 +171,11 @@ impl<'a> Arguments<'a> {
                     return None;
                 }
                 if let Some(default) = &p.default {
-                    value.clone_from(default);
+                    *value = Cow::Borrowed(default);
                 }
             }
-            out.push((p.name.clone(), value));
         }
-        Some(out)
+        Some(bindings)
     }
 
     /// .irp reads macro arguments. .irpc visits individual characters,
@@ -182,7 +189,7 @@ impl<'a> Arguments<'a> {
         global: u64,
     ) -> Option<String> {
         let mut text = String::new();
-        let mut bindings = [(var.to_string(), String::new())];
+        let mut bindings = [(var, Cow::Borrowed(""))];
         let mut quoted = false;
         let mut instance = 0;
         let empty = self.rest.is_empty();
@@ -197,10 +204,11 @@ impl<'a> Arguments<'a> {
                 if !quoted && c.is_whitespace() {
                     continue;
                 }
-                bindings[0].1.clear();
-                bindings[0].1.push(c);
+                let value = bindings[0].1.to_mut();
+                value.clear();
+                value.push(c);
             } else if !empty {
-                bindings[0].1 = self.value()?;
+                bindings[0].1 = Cow::Owned(self.value()?);
                 self.eat(',');
             }
             if let Err(msg) = expand(
@@ -340,10 +348,10 @@ impl<'a> Arguments<'a> {
 
 /// LOCAL introduces substitutions for the remainder of one invocation.
 /// Keep a line for each declaration so diagnostics retain their positions.
-pub(crate) fn expand_macro(
+pub(crate) fn expand_macro<'a>(
     asm: &mut Assembler,
-    def: &MacroDef,
-    mut bindings: Vec<(String, String)>,
+    def: &'a MacroDef,
+    mut bindings: Vec<Binding<'a>>,
     global: u64,
 ) -> Result<String, String> {
     let mut out = String::with_capacity(def.body.len());
@@ -360,7 +368,7 @@ pub(crate) fn expand_macro(
                 if name.is_empty() {
                     return Err("expected a macro-local name".into());
                 }
-                if bindings.iter().any(|(n, _)| n == name) {
+                if bindings.iter().any(|(n, _)| *n == name) {
                     return Err(format!("duplicate parameter or local name `{name}`"));
                 }
                 asm.gas_local_counter += 1;
@@ -370,8 +378,8 @@ pub(crate) fn expand_macro(
                     "LL"
                 };
                 bindings.push((
-                    name.to_string(),
-                    format!("{prefix}{:04x}", asm.gas_local_counter),
+                    name,
+                    Cow::Owned(format!("{prefix}{:04x}", asm.gas_local_counter)),
                 ));
                 rest = tail.trim_start();
                 rest = rest.strip_prefix(',').unwrap_or(rest).trim_start();
@@ -386,10 +394,10 @@ pub(crate) fn expand_macro(
 
 /// Append a GNU expansion. The global invocation number and the instance
 /// number in this particular macro both start at zero.
-pub(crate) fn expand(
+fn expand(
     out: &mut String,
     body: &str,
-    bindings: &[(String, String)],
+    bindings: &[Binding<'_>],
     global: u64,
     instance: u64,
     alternate: bool,
@@ -441,7 +449,7 @@ pub(crate) fn expand(
         };
         let (name, tail) = split_name(text);
         if !name.is_empty()
-            && let Some((_, value)) = bindings.iter().find(|(param, _)| param == name)
+            && let Some((_, value)) = bindings.iter().find(|(param, _)| *param == name)
         {
             out.push_str(value);
             let terminator = if sigil == '&' || alternate { '&' } else { '\'' };

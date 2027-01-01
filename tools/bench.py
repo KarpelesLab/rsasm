@@ -49,6 +49,10 @@ def cases(n):
     yield "z80", "-a z80 -f bin", " ld a,(ix+5)\n ld hl,1234h\n add a,b\n" * n
     yield "data", "-a x86-64 -f bin", ".long 1,2,3,4,5,6,7,8\n" * n
     yield "signed", "-a x86-64 -f elf", ".data\n" + ".long -1,-2,-3,-4,-5,-6,-7,-8\n" * n
+    yield "macro", "-a x86-64 -f elf", (
+        ".macro emit x, y, z=4, a=5, b=6, c=7, d=8, e=9\n"
+        ".long \\x,\\y,\\z,\\a,\\b,\\c,\\d,\\e\n.endm\n" + "emit 1,2\n" * n
+    )
     yield "repeat", "-a i386 -d nasm -f bin", f"times {n * 256} db 1,2,3,4\n"
     yield "times", "-a i386 -d nasm -f bin", f"times {n} mov eax, addr1\naddr1: ret\n"
     yield "pattern", "-a x86-64 -f bin", f".byte 0xff\n.fill {n * 341},3,0x123456\n"
