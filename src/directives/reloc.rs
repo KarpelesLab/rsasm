@@ -77,6 +77,35 @@ fn i386(name: &str) -> Option<(u32, u8, bool)> {
     Some((kind, width, matches!(kind, 2 | 4 | 10 | 21 | 23)))
 }
 
+fn mips(name: &str, elf64: bool, rela: bool) -> Option<(u32, u8, bool)> {
+    // MIPS ELF psABI. An instruction field such as HI16 still requires
+    // the whole four-byte instruction, including a JALR linker hint.
+    let kind = number(
+        name,
+        0,
+        "
+        NONE 16 32 REL32 26 HI16 LO16 GPREL16 LITERAL GOT16
+        PC16 CALL16 GPREL32 - - - SHIFT5 SHIFT6 64 GOT_DISP
+        GOT_PAGE GOT_OFST GOT_HI16 GOT_LO16 SUB INSERT_A INSERT_B DELETE HIGHER HIGHEST
+        CALL_HI16 CALL_LO16 SCN_DISP REL16 - - RELGOT JALR TLS_DTPMOD32 TLS_DTPREL32
+        TLS_DTPMOD64 TLS_DTPREL64 TLS_GD TLS_LDM TLS_DTPREL_HI16 TLS_DTPREL_LO16 TLS_GOTTPREL
+        TLS_TPREL32 TLS_TPREL64 TLS_TPREL_HI16 TLS_TPREL_LO16
+    ",
+    )
+    .or_else(|| number(name, 60, "PC21_S2 PC26_S2 PC18_S3 PC19_S2 PCHI16 PCLO16"))
+    .or_else(|| number(name, 248, "PC32 EH GNU_REL16_S2"))?;
+    let width = match kind {
+        25..=27 | 33 | 36 if !rela => return None,
+        38 | 39 | 47 if elf64 => return None,
+        40 | 41 | 48 if !elf64 => return None,
+        0 => 0,
+        33 => 2,
+        18 | 24 | 40 | 41 | 48 => 8,
+        _ => 4,
+    };
+    Some((kind, width, matches!(kind, 10 | 60..=65 | 248 | 250)))
+}
+
 fn riscv(name: &str) -> Option<(u32, u8, bool)> {
     // RISC-V ELF psABI, static instruction and data relocations.
     let kind = number(name, 0, "NONE 32 64")
@@ -150,6 +179,11 @@ impl Assembler {
         match self.target().elf_machine() {
             62 => x86_64(name.strip_prefix("R_X86_64_")?),
             3 => i386(name.strip_prefix("R_386_")?),
+            8 => mips(
+                name.strip_prefix("R_MIPS_")?,
+                elf::is_elf64(self.target()),
+                elf::target_uses_rela(self.target()),
+            ),
             243 => riscv(name.strip_prefix("R_RISCV_")?),
             183 if elf::is_elf64(self.target()) => aarch64(name.strip_prefix("R_AARCH64_")?),
             _ => None,

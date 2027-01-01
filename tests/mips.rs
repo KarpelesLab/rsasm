@@ -867,6 +867,42 @@ fn malformed_input_never_panics() {
 }
 
 #[test]
+fn explicit_mips_relocations_preserve_call_symbols_and_check_the_abi() {
+    let source = "
+        .set noreorder
+        lw $25,%call16(callee)($gp)
+        .reloc $tmp0, R_MIPS_JALR, callee
+    $tmp0:
+        jalr $25
+        nop
+    ";
+    for arch in ["mips", "mipsel", "mipsn32", "mips64el"] {
+        let asm = assemble_for(arch, source);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(asm.relocs.len(), 2);
+        let hint = &asm.relocs[1];
+        assert_eq!((hint.offset, hint.kind), (4, 37));
+        assert_eq!(hint.symbol, asm.relocs[0].symbol);
+        assert_eq!(hint.addend, 0);
+        rsasm::output::elf::build(&asm).unwrap();
+    }
+    assert!(errors_for("mips", ".reloc .,R_MIPS_JALR,f\n.short 0").contains("outside section"));
+    assert!(errors_for("mips", ".reloc .,R_MIPS_JALR,f+1\nnop").contains("addend"));
+    assert!(
+        errors_for("mipsn32", ".reloc .,R_MIPS_TLS_TPREL64,f\n.quad 0")
+            .contains("unknown relocation")
+    );
+    assert!(
+        errors_for("mips64", ".reloc .,R_MIPS_TLS_DTPREL32,f\n.quad 0")
+            .contains("unknown relocation")
+    );
+}
+
+#[test]
 fn procedure_records_preserve_frame_metadata_and_do_not_end_the_input() {
     let src = "
         .globl f

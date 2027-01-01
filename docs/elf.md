@@ -332,8 +332,8 @@ so the addend accounts for the four bytes to the next instruction.
 .long 0
 ```
 
-rsasm recognizes x86-64 and i386 relocation names, common AArch64 and
-RISC-V static relocations, and the target's available `BFD_RELOC_8`,
+rsasm recognizes x86-64 and i386 relocation names, common AArch64,
+MIPS and RISC-V static relocations, and the target's available `BFD_RELOC_8`,
 `BFD_RELOC_16`, `BFD_RELOC_32`, `BFD_RELOC_64` and `BFD_RELOC_NONE`
 aliases. The field must fit in the section. On ELF REL targets such as
 i386, place the addend directly in the field and give `.reloc` just the
