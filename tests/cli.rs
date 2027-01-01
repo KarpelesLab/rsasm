@@ -257,3 +257,80 @@ fn avrasm_command_line_defines_substitute_tokens() {
     assert!(o.status.success(), "{o:?}");
     assert_eq!(o.stdout, [0x0a, 0xe2]);
 }
+
+#[cfg(feature = "x86")]
+#[test]
+fn compiler_pipes_and_command_line_definitions() {
+    let out = pipe(
+        &[
+            "--64",
+            "-f",
+            "bin",
+            "-o",
+            "-",
+            "--defsym=lo=-1",
+            "--defsym",
+            "hi=0x23",
+            "-v",
+        ],
+        b".byte lo,hi\n",
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, [255, 35]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains(env!("CARGO_PKG_VERSION")));
+    for arg in ["--defsym=x", "--defsym=x=", "--defsym==1"] {
+        assert!(!run(&[arg]).status.success(), "{arg}");
+    }
+    let version = run(&["--version"]);
+    assert!(version.status.success());
+    assert_eq!(
+        version.stdout,
+        format!("rsasm {}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+    );
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn warning_policy_applies_only_to_visible_warnings() {
+    let assemble = |flags: &[&str], source: &[u8]| {
+        let mut args = vec!["--64", "-f", "bin", "-o", "-"];
+        args.extend_from_slice(flags);
+        pipe(&args, source)
+    };
+    let source = b".warning \"check this\"\n.byte 42\n";
+    for suppress in ["-W", "--no-warn"] {
+        let out = assemble(&["--fatal-warnings", suppress], source);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, [42]);
+        assert!(out.stderr.is_empty());
+        let out = assemble(&[suppress, "--warn"], source);
+        assert!(out.status.success());
+        assert_eq!(out.stdout, [42]);
+        assert!(String::from_utf8_lossy(&out.stderr).contains("check this"));
+        let out = assemble(&[suppress, "--warn", "--fatal-warnings"], source);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("check this"));
+        let out = assemble(&[suppress], b".error \"bad code\"\n");
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("bad code"));
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn clang_dwarf_options_use_the_requested_version() {
+    let src = b".file 1 \"foo.c\"\n.loc 1 1\nnop\n";
+    for version in 2..=5 {
+        let build = |flag: &str| {
+            let out = pipe(&["--64", flag, "-o", "-"], src);
+            assert!(out.status.success(), "{out:?}");
+            assert!(out.stdout.windows(11).any(|b| b == b".debug_line"));
+            out.stdout
+        };
+        assert_eq!(
+            build(&format!("-gdwarf-{version}")),
+            build(&format!("--gdwarf-{version}"))
+        );
+    }
+}

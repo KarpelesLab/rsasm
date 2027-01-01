@@ -134,6 +134,13 @@ impl DiagBag {
         self.diags.iter()
     }
 
+    /// Discard warnings after assembly, preserving errors and their notes.
+    /// Deferring this until diagnostics are final keeps warning policy from
+    /// affecting the choice between alternative instruction encodings.
+    pub fn remove_warnings(&mut self) {
+        self.diags.retain(|d| d.severity != Severity::Warning);
+    }
+
     pub fn is_empty(&self) -> bool {
         self.diags.is_empty()
     }

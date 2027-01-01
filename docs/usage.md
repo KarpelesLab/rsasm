@@ -39,6 +39,11 @@ ln -s "$(command -v rsasm)" "$as_dir/as"
 CC=gcc CFLAGS="-B$as_dir/ ${CFLAGS:-}" cargo build --release
 ```
 
+GCC can pipe assembly directly to rsasm with `-pipe`. Its `-w` option
+passes `-W` to the assembler. Use `--warn` to undo `-W` or `--no-warn`.
+With `--fatal-warnings`, a visible assembly warning prevents output.
+Clang can use the same directory with `-B` and `-fno-integrated-as`.
+
 GCC preprocesses `.S` files and passes `--64` to rsasm. For 32-bit x86
 it passes `--32`. An explicit `-a` target must match that mode. See the
 [ELF stack marker](elf.md#sections-and-groups) and
@@ -93,10 +98,16 @@ an initial `ORG` set that address separately for each section.
 ## Options
 
 ```text
-rsasm [options] <input.s>...
+rsasm [options] [input.s ...]
 
 options:
-  -                  read one source file from standard input
+  -                  read standard input (also the default with no files)
+  -v, -V             print the version to stderr and continue
+      --version      print the version and exit
+  -W, --no-warn      suppress assembly warnings
+      --warn         restore assembly warnings
+      --fatal-warnings
+                     fail assembly if any warnings are issued
   --                 treat all following arguments as input paths
   -o <file>          write output to <file> (default: a.out), or - for stdout
   -a, --arch <name>  target architecture (default: the host, if supported),
@@ -166,10 +177,13 @@ options:
   -KPIC              MIPS: use GOT loads and indirect calls
   -I <dir>           add <dir> to the .include search path
   -D <sym>[=<val>]   define <sym> before assembling (default value 1)
+      --defsym <sym>=<val>
+                     define a symbol before assembling
       --base <addr>  base address for `bin` and `ihex` output (default 0)
       --hex          print the output as hex instead of writing a file
   -g                 write source lines as DWARF or OMF LINNUM records
-      --gdwarf-<n>   the same, as DWARF version <n> (2 to 5); the version
+      --gdwarf-<n>, -gdwarf-<n>
+                     the same, as DWARF version <n> (2 to 5). The version
                      also applies to `.loc` source
       --dwarf64      use 64-bit DWARF offsets (64-bit ELF or Mach-O,
                      version 3 or newer). --dwarf32 restores the default

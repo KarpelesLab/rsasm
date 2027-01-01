@@ -11,10 +11,16 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 rsasm - a multi-syntax, multi-architecture assembler
 
-usage: rsasm [options] <input.s>...
+usage: rsasm [options] [input.s ...]
 
 options:
-  -                  read one source file from standard input
+  -                  read standard input (also the default with no files)
+  -v, -V             print the version to stderr and continue
+      --version      print the version and exit
+  -W, --no-warn      suppress assembly warnings
+      --warn         restore assembly warnings
+      --fatal-warnings
+                     fail assembly if any warnings are issued
   --                 treat all following arguments as input paths
   -o <file>          write output to <file> (default: a.out), or - for stdout
   -a, --arch <name>  target architecture (default: the host, if supported),
@@ -84,10 +90,13 @@ options:
   -KPIC              MIPS: use GOT loads and indirect calls
   -I <dir>           add <dir> to the .include search path
   -D <sym>[=<val>]   define <sym> before assembling (default value 1)
+      --defsym <sym>=<val>
+                     define a symbol before assembling
       --base <addr>  base address for `bin` and `ihex` output (default 0)
       --hex          print the output as hex instead of writing a file
   -g                 write source lines as DWARF or OMF LINNUM records
-      --gdwarf-<n>   the same, as DWARF version <n> (2 to 5); the version
+      --gdwarf-<n>, -gdwarf-<n>
+                     the same, as DWARF version <n> (2 to 5). The version
                      also applies to `.loc` source
       --dwarf64      use 64-bit DWARF offsets (64-bit ELF or Mach-O,
                      version 3 or newer). --dwarf32 restores the default
@@ -143,6 +152,8 @@ struct Args {
     defines: Vec<(String, String)>,
     hex: bool,
     color: bool,
+    warnings: bool,
+    fatal_warnings: bool,
     link: Link,
     /// Whether `-d` was given; otherwise the architecture picks.
     dialect_given: bool,
@@ -224,6 +235,8 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
         defines: Vec::new(),
         hex: false,
         color: std::io::IsTerminal::is_terminal(&std::io::stderr()),
+        warnings: true,
+        fatal_warnings: false,
         link: Link::default(),
         dialect_given: false,
         format_bits: None,
@@ -279,6 +292,14 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             continue;
         }
         match arg {
+            "--version" => {
+                println!("rsasm {}", env!("CARGO_PKG_VERSION"));
+                return Ok(None);
+            }
+            "-v" | "-V" | "-version" => eprintln!("rsasm {}", env!("CARGO_PKG_VERSION")),
+            "-W" | "--no-warn" => a.warnings = false,
+            "--warn" => a.warnings = true,
+            "--fatal-warnings" => a.fatal_warnings = true,
             "-h" | "--help" => {
                 print!("{USAGE}");
                 return Ok(None);
@@ -370,6 +391,17 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                     None => a.defines.push((v, "1".to_string())),
                 }
             }
+            _ if arg == "--defsym" || arg.starts_with("--defsym=") => {
+                let def = match arg.strip_prefix("--defsym=") {
+                    Some(def) => def,
+                    None => &next(&mut i, arg)?,
+                };
+                let (name, value) = def
+                    .split_once('=')
+                    .filter(|(k, v)| !k.trim().is_empty() && !v.trim().is_empty())
+                    .ok_or("`--defsym` needs NAME=VALUE")?;
+                a.defines.push((name.to_string(), value.to_string()));
+            }
             "--base" => {
                 let v = next(&mut i, "--base")?;
                 let n =
@@ -378,7 +410,8 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             }
             "--hex" => a.hex = true,
             "-g" | "--gen-debug" => edit(&mut a.options, |o| o.with_debug_source(true)),
-            "--gdwarf-2" | "--gdwarf-3" | "--gdwarf-4" | "--gdwarf-5" => {
+            "--gdwarf-2" | "--gdwarf-3" | "--gdwarf-4" | "--gdwarf-5" | "-gdwarf-2"
+            | "-gdwarf-3" | "-gdwarf-4" | "-gdwarf-5" => {
                 edit(&mut a.options, |o| o.with_debug_source(true));
                 if let Ok(v) = arg[arg.len() - 1..].parse() {
                     edit(&mut a.options, |o| o.with_dwarf_version(v));
@@ -457,7 +490,8 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
     }
 
     if a.inputs.is_empty() {
-        return Err("no input files".into());
+        // GCC -pipe omits the source path entirely.
+        a.inputs.push(PathBuf::from("-"));
     }
     if a.inputs
         .iter()
@@ -675,6 +709,9 @@ fn run(args: Args) -> Result<ExitCode, String> {
     }
     let ok = asm.finish();
 
+    if !args.warnings {
+        asm.diags.remove_warnings();
+    }
     let rendered = asm.diags.render(&asm.sm, args.color);
     if !rendered.is_empty() {
         eprint!("{rendered}");
@@ -683,6 +720,14 @@ fn run(args: Args) -> Result<ExitCode, String> {
         let n = asm.diags.error_count();
         eprintln!("rsasm: {n} error{}", if n == 1 { "" } else { "s" });
         return Ok(ExitCode::FAILURE);
+    }
+    if args.fatal_warnings
+        && asm
+            .diags
+            .iter()
+            .any(|d| d.severity == rsasm::diag::Severity::Warning)
+    {
+        return Err("warnings treated as errors".into());
     }
 
     #[cfg(feature = "link")]
