@@ -165,15 +165,19 @@ impl Insn<'_, '_> {
     /// operator names an access only the linker makes, and GNU as refuses a
     /// difference there.
     fn pcrel_expr(&self, cx: &mut AsmCtx<'_>, i: usize) -> Option<ExprRef> {
-        // In a direct branch or address operand a declared label can
-        // have a register's spelling. Clang emits e.g. `bl h0` for a
-        // C function named h0. Keep diagnosing a stray `b x0`.
+        // A declared label can have a register's spelling. Scalar FP
+        // registers cannot serve as indirect targets at all, so allow
+        // external functions such as `bl h0` without a declaration as
+        // well. Keep diagnosing a stray `b x0`.
         let op = self.op(i)?;
         if matches!(op.kind, OperandKind::Reg(_) | OperandKind::Vec(_))
             && let [token] = op.toks
             && let Some(name) = token.ident()
-            && let Some(id) = cx.symbols.lookup(name)
-            && (cx.symbols.get(id).is_defined() || cx.symbols.get(id).declared)
+            && (op.reg().is_some_and(|r| !r.is_gpr())
+                || cx.symbols.lookup(name).is_some_and(|id| {
+                    let sym = cx.symbols.get(id);
+                    sym.is_defined() || sym.declared
+                }))
         {
             return cx.expr_parser().parse(&mut Cursor::new(op.toks));
         }

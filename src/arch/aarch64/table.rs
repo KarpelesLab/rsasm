@@ -1180,12 +1180,41 @@ fn memory_overlap(mnemonic: &str, atoms: &[(Atom, Span)]) -> Option<&'static str
 /// Assembles `mnemonic` from the table.
 pub fn assemble(
     cx: &mut AsmCtx<'_>,
-    forms: &[Form],
+    mut forms: &[Form],
     mnemonic: &str,
     mnemonic_span: Span,
     toks: &[Token],
 ) -> Option<Vec<Variant>> {
-    let atoms = parse(cx, toks)?;
+    let mut atoms = parse(cx, toks)?;
+    // A comparison of equal-sized vectors uses the reversed greater-than
+    // form. The immediate and wide-element variants have their own words.
+    if let [_, _, (Atom::Z(_, left), _), (Atom::Z(_, right), _)] = atoms.as_slice()
+        && left == right
+        && let Some(reversed) = match mnemonic {
+            "cmple" => Some("cmpge"),
+            "cmplt" => Some("cmpgt"),
+            "cmplo" => Some("cmphi"),
+            "cmpls" => Some("cmphs"),
+            _ => None,
+        }
+    {
+        atoms.swap(2, 3);
+        forms = forms_of(reversed)?;
+    }
+    // SVE DUP (indexed), quadword elements. The lowest set bit in
+    // tsz is bit 4. Only imm2 remains available for the lane index.
+    if matches!(mnemonic, "dup" | "mov")
+        && let [(Atom::Z(d, E_Q), _), (Atom::ZIdx(n, E_Q, lane), at)] = atoms.as_slice()
+    {
+        let want = super::cpu::mnemonic_feats("pfalse");
+        super::has_mnemonic(cx, mnemonic_span, mnemonic, want).then_some(())?;
+        if !(0..=3).contains(lane) {
+            cx.error(*at, "quadword index must be in 0..3");
+            return None;
+        }
+        let bits = 0x0530_2000 | (*lane as u32) << 22 | u32::from(*n) << 5 | u32::from(*d);
+        return Some(vec![word(bits)]);
+    }
     let mut range_error = None;
     // The first form whose operands fit and whose features the target has
     // not, for the diagnostic where no form it does have fits.

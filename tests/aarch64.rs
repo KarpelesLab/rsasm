@@ -3034,3 +3034,57 @@ fn buildattr64_checks_subsection_headers_and_conflicting_assignments() {
         assert!(!errors_for(ARCH, src).is_empty());
     }
 }
+
+#[test]
+fn external_callee_can_share_a_scalar_simd_name() {
+    let asm = assemble_for(ARCH, "bl h1");
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let reloc = &asm.relocs[0];
+    assert_eq!(reloc.kind, 283);
+    assert_eq!(
+        asm.interner
+            .get(asm.symbols.get(reloc.symbol.unwrap()).name),
+        "h1"
+    );
+}
+
+#[test]
+fn sve_comparison_aliases_reverse_only_equal_width_vectors() {
+    for (mnemonic, rev) in [
+        ("cmple", "cmpge"),
+        ("cmplt", "cmpgt"),
+        ("cmplo", "cmphi"),
+        ("cmpls", "cmphs"),
+    ] {
+        for e in ["b", "h", "s", "d"] {
+            let forward = format!("{mnemonic} p15.{e},p7/z,z24.{e},z27.{e}");
+            let reversed = format!("{rev} p15.{e},p7/z,z27.{e},z24.{e}");
+            assert_eq!(
+                text_for(ARCH, &forward),
+                text_for(ARCH, &reversed),
+                "{forward}"
+            );
+        }
+    }
+    check(&[
+        ("cmpls p15.s,p7/z,z24.s,z27.s", "6f 1f 98 24"),
+        ("cmplo p15.b,p7/z,z30.b,z31.b", "ff 1f 1e 24"),
+    ]);
+}
+
+#[test]
+fn sve_indexed_quadword_broadcast() {
+    check(&[
+        ("dup z28.q,z28.q[0]", "9c 23 30 05"),
+        ("dup z30.q,z2.q[1]", "5e 20 70 05"),
+        ("dup z0.q,z3.q[2]", "60 20 b0 05"),
+        ("dup z1.q,z8.q[3]", "01 21 f0 05"),
+        ("mov z0.q,z1.q[0]", "20 20 30 05"),
+    ]);
+    rejects("dup z1.q,z8.q[4]", &["quadword index"]);
+    assert!(!errors_for(ARCH, ".arch armv8-a\ndup z1.q,z8.q[0]").is_empty());
+}
