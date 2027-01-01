@@ -510,7 +510,7 @@ impl Assembler {
         let version = self.dwarf_line_version();
         let endian = self.target().endian();
         let ptr = self.target().pointer_bytes(&self.target().initial_state());
-        self.check_file_table(flavor, version);
+        self.check_file_table(flavor);
 
         let line_sec = self.dwarf_section(".debug_line", SectionFlags::default(), 0, 1);
         let str_sec = (version >= 5).then(|| {
@@ -594,25 +594,20 @@ impl Assembler {
                 for d in &dirs {
                     path(self, &mut b, &self.debug_path(d));
                 }
-                let mut files = t.files.clone();
-                if files.is_empty() {
-                    files.push(None);
-                }
                 // File 0 given no `.file 0` is file 1, and the two share
                 // the one string: GNU as shares a string only where the
                 // two slots hold the same pointer, which only this makes.
-                let shared = files[0].is_none() && matches!(files.get(1), Some(Some(_)));
-                if files[0].is_none() {
-                    files[0] = Some(match files.get(1).cloned().flatten() {
-                        Some(f) => f,
-                        None => FileEntry {
-                            name: String::new(),
-                            dir: 0,
-                            md5: None,
-                        },
-                    });
-                }
-                let md5 = files.iter().flatten().any(|f| f.md5.is_some());
+                let empty = FileEntry {
+                    name: String::new(),
+                    dir: 0,
+                    md5: None,
+                };
+                let root = t.files.get(&0);
+                let shared = root.is_none() && t.files.contains_key(&1);
+                let count = t.files.len() as u64 + u64::from(root.is_none());
+                let root = root.or_else(|| t.files.get(&1)).unwrap_or(&empty);
+                let files = std::iter::once(root).chain(t.files.range(1..).map(|(_, f)| f));
+                let md5 = t.files.values().any(|f| f.md5.is_some());
                 b.u8(if md5 { 3 } else { 2 });
                 b.uleb(DW_LNCT_PATH);
                 b.uleb(DW_FORM_LINE_STRP);
@@ -622,9 +617,9 @@ impl Assembler {
                     b.uleb(DW_LNCT_MD5);
                     b.uleb(DW_FORM_DATA16);
                 }
-                b.uleb(files.len() as u64);
+                b.uleb(count);
                 let mut first = 0;
-                for (i, f) in files.iter().flatten().enumerate() {
+                for (i, f) in files.enumerate() {
                     if shared && i == 1 {
                         let pos = str_pos.expect("DWARF 5 has line strings");
                         self.dwarf_offset(&mut b, pos, first);
@@ -651,7 +646,7 @@ impl Assembler {
                     b.str(&self.debug_path(d.as_deref().unwrap_or("")));
                 }
                 b.u8(0);
-                for f in t.files.iter().skip(1).flatten() {
+                for f in t.files.values() {
                     b.str(&f.name);
                     b.uleb(f.dir as u64);
                     b.uleb(0);
@@ -680,13 +675,9 @@ impl Assembler {
                     b.uleb(DW_LNCT_MD5);
                     b.uleb(DW_FORM_DATA16);
                 }
-                b.uleb(if t.files.is_empty() {
-                    1
-                } else {
-                    t.files.len() as u64
-                });
-                let root = t.root.clone().or_else(|| t.files.get(1).cloned().flatten());
-                let entries = root.iter().chain(t.files.iter().skip(1).flatten());
+                b.uleb(t.files.len() as u64 + 1);
+                let root = t.root.as_ref().or_else(|| t.files.get(&1));
+                let entries = root.into_iter().chain(t.files.values());
                 for f in entries {
                     path(self, &mut b, &self.llvm_debug_filename(&f.name));
                     b.uleb(f.dir as u64);
@@ -703,7 +694,7 @@ impl Assembler {
                     b.str(&self.debug_path(d));
                 }
                 b.u8(0);
-                for f in t.files.iter().skip(1).flatten() {
+                for f in t.files.values() {
                     b.str(&self.llvm_debug_filename(&f.name));
                     b.uleb(f.dir as u64);
                     b.u8(0);
@@ -783,31 +774,32 @@ impl Assembler {
         }
     }
 
-    /// Reports gaps in the file table that the references refuse.
-    fn check_file_table(&mut self, flavor: Flavor, version: u16) {
+    /// Report one diagnostic per gap even when a high file number leaves
+    /// billions of slots unassigned.
+    fn check_file_table(&mut self, flavor: Flavor) {
         let span = self
             .dwarf
             .line
             .file_spans
             .last()
             .map_or(Span::DUMMY, |s| s.1);
-        let missing: Vec<usize> = match flavor {
-            Flavor::Gnu => {
-                let files = &self.dwarf.line.gnu.files;
-                (1..files.len()).filter(|&i| files[i].is_none()).collect()
-            }
-            Flavor::Llvm => {
-                let files = &self.dwarf.line.llvm.files;
-                (1..files.len()).filter(|&i| files[i].is_none()).collect()
-            }
+        let files = match flavor {
+            Flavor::Gnu => &self.dwarf.line.gnu.files,
+            Flavor::Llvm => &self.dwarf.line.llvm.files,
         };
-        for i in missing {
-            self.diags.error(
-                span,
-                format!("unassigned file number {i} for .file directives"),
-            );
+        let mut next = 1;
+        for (&n, _) in files.range(1..) {
+            if n > next {
+                let gap = if n == next + 1 {
+                    format!("number {next}")
+                } else {
+                    format!("numbers {next} through {}", n - 1)
+                };
+                self.diags
+                    .error(span, format!("unassigned file {gap} for .file directives"));
+            }
+            next = n.saturating_add(1);
         }
-        let _ = version;
     }
 
     /// The rows of one section, as a sequence.

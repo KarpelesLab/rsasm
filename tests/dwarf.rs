@@ -66,6 +66,60 @@ fn gnu_line_table_is_version_3() {
     assert_eq!(relocs_in(&asm, ".debug_line"), [(0x27, 1)]);
 }
 
+#[cfg(any(feature = "x86", feature = "aarch64"))]
+#[test]
+fn explicit_file_numbers_can_arrive_out_of_order_without_allocating_the_gaps() {
+    let src = corpus_case(
+        include_str!("../tools/dwarf-diff/common.txt"),
+        "file slots declared out of order",
+    );
+    for arch in [
+        #[cfg(feature = "x86")]
+        "x86-64",
+        #[cfg(feature = "aarch64")]
+        "aarch64",
+    ] {
+        let asm = assemble_with(arch, src, false);
+        let bytes = section(&asm, ".debug_line");
+        let positions = ["first.c", "second.h", "third.h"].map(|s| {
+            bytes
+                .windows(s.len())
+                .position(|w| w == s.as_bytes())
+                .unwrap()
+        });
+        assert!(positions[0] < positions[1] && positions[1] < positions[2]);
+
+        let sparse = ".file 4294967295 \"last.c\"\n.loc 4294967295 3\nnop\n";
+        let asm = assemble_for(arch, sparse);
+        assert_eq!(asm.diags.error_count(), 1);
+        let err = asm.diags.render(&asm.sm, false);
+        assert!(
+            err.contains("unassigned file numbers 1 through 4294967294"),
+            "{err}"
+        );
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn dwarf_line_operands_do_not_wrap_into_other_files_or_rows() {
+    for stmt in [
+        ".file 4294967296 \"overflow.c\"",
+        ".loc 4294967297 2",
+        ".loc 1 4294967296",
+        ".loc 1 1 4294967296",
+        ".loc 1 1 isa 4294967296",
+        ".loc 1 1 discriminator 4294967296",
+        ".loc 1 -9223372036854775808",
+    ] {
+        let src = format!(".file 1 \"a.c\"\n{stmt}\nnop\n");
+        let err = errors_for("x86-64", &src);
+        assert!(err.contains("exceeds 32 bits"), "{stmt}: {err}");
+    }
+    let err = errors_for("x86-64", ".file 1 \"a.c\"\n.loc 1 4 -5\nnop\n");
+    assert!(err.contains("column position less than zero"), "{err}");
+}
+
 #[cfg(feature = "aarch64")]
 #[test]
 fn gcc_root_file_slots_and_views_survive_on_llvm_targets() {

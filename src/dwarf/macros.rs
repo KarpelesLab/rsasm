@@ -70,7 +70,7 @@ impl Assembler {
             Flavor::Gnu => self.dwarf.line.gnu.allocate_generated(path, pwd),
             Flavor::Llvm => {
                 let files = &mut self.dwarf.line.llvm;
-                let next = files.files.len().max(1) as u32;
+                let next = files.files.last_key_value().map_or(1, |(&n, _)| n + 1);
                 let md5 = super::md5::md5(self.sm.file(file).src.as_bytes());
                 files
                     .try_get_file(None, path, next, Some(md5), true)

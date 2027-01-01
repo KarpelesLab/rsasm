@@ -26,7 +26,7 @@ use crate::lexer::{Punct, TokKind};
 use crate::section::SectionId;
 use crate::source::Span;
 use crate::symbol::SymbolId;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// A `view` operand of `.loc`, which GNU as numbers the rows at one address
 /// by, for consumers that need to tell them apart.
@@ -107,7 +107,9 @@ pub struct FileEntry {
 #[derive(Default, Debug)]
 pub struct GnuFiles {
     pub dirs: Vec<Option<String>>,
-    pub files: Vec<Option<FileEntry>>,
+    /// Declarations may arrive out of order. Only allocate the slots
+    /// actually supplied, then check continuity when writing the table.
+    pub files: BTreeMap<u32, FileEntry>,
 }
 
 /// The file and directory tables as llvm-mc builds them
@@ -122,7 +124,7 @@ pub struct LlvmFiles {
     pub root: Option<FileEntry>,
     /// Directories 1 and up.
     pub dirs: Vec<String>,
-    pub files: Vec<Option<FileEntry>>,
+    pub files: BTreeMap<u32, FileEntry>,
     pub all_md5: bool,
     pub any_md5: bool,
 }
@@ -133,7 +135,7 @@ impl Default for LlvmFiles {
             comp_dir: None,
             root: None,
             dirs: Vec::new(),
-            files: Vec::new(),
+            files: BTreeMap::new(),
             all_md5: true,
             any_md5: false,
         }
@@ -213,22 +215,23 @@ impl GnuFiles {
         let base = gnu_basename(path);
         let dir = self.directory(path, base, None, false, false, pwd);
         let name = &path[base..];
-        let found = (1..self.files.len()).find(|&i| {
-            self.files[i]
-                .as_ref()
-                .is_some_and(|f| f.dir == dir && f.name == name)
-        });
-        if let Some(i) = found {
-            return i as u32;
+        if let Some((&i, _)) = self
+            .files
+            .range(1..)
+            .find(|(_, f)| f.dir == dir && f.name == name)
+        {
+            return i;
         }
-        let i = self.files.len().max(1);
-        self.files.resize(i + 1, None);
-        self.files[i] = Some(FileEntry {
-            name: name.to_string(),
-            dir,
-            md5: None,
-        });
-        i as u32
+        let i = self.files.last_key_value().map_or(1, |(&n, _)| n + 1);
+        self.files.insert(
+            i,
+            FileEntry {
+                name: name.to_string(),
+                dir,
+                md5: None,
+            },
+        );
+        i
     }
 
     /// `get_directory_table_entry`.
@@ -288,8 +291,7 @@ impl GnuFiles {
         v5: bool,
         pwd: &str,
     ) -> Result<(), String> {
-        let n = num as usize;
-        if let Some(Some(existing)) = self.files.get(n) {
+        if let Some(existing) = self.files.get(&num) {
             // The same file named again is fine; anything else is not.
             let dir = self.dirs.get(existing.dir as usize).and_then(|d| d.clone());
             let same = md5.is_none_or(|m| existing.md5 == Some(m))
@@ -343,14 +345,14 @@ impl GnuFiles {
                 }
             }
         };
-        if self.files.len() <= n {
-            self.files.resize(n + 1, None);
-        }
-        self.files[n] = Some(FileEntry {
-            name: file.to_string(),
-            dir,
-            md5,
-        });
+        self.files.insert(
+            num,
+            FileEntry {
+                name: file.to_string(),
+                dir,
+                md5,
+            },
+        );
         Ok(())
     }
 }
@@ -385,11 +387,7 @@ impl LlvmFiles {
         {
             return Ok(0);
         }
-        let n = num as usize;
-        if self.files.len() <= n {
-            self.files.resize(n + 1, None);
-        }
-        if self.files[n].is_some() {
+        if self.files.contains_key(&num) {
             return Err("file number already allocated".into());
         }
         if directory.is_empty()
@@ -411,11 +409,14 @@ impl LlvmFiles {
                 }
             }
         };
-        self.files[n] = Some(FileEntry {
-            name: filename.to_string(),
-            dir,
-            md5,
-        });
+        self.files.insert(
+            num,
+            FileEntry {
+                name: filename.to_string(),
+                dir,
+                md5,
+            },
+        );
         self.track_md5(md5.is_some());
         Ok(num)
     }
@@ -454,6 +455,11 @@ impl Assembler {
             cur.set_pos(cur.all().len());
             return;
         }
+        let Ok(num) = u32::try_from(num) else {
+            self.diags.error(span, "file number exceeds 32 bits");
+            cur.set_pos(cur.all().len());
+            return;
+        };
         let Some(first) = self.expect_string_arg(cur) else {
             cur.set_pos(cur.all().len());
             return;
@@ -494,7 +500,6 @@ impl Assembler {
         if self.dwarf.line.source.on {
             self.dwarf_stop_generating();
         }
-        let num = num as u32;
         if num == 0 {
             self.dwarf.line.version5 = true;
         }
@@ -567,17 +572,9 @@ impl Assembler {
     fn dwarf_file_assigned(&self, num: u32) -> bool {
         let line = &self.dwarf.line;
         match self.dwarf_target().flavor {
-            Flavor::Gnu => line
-                .gnu
-                .files
-                .get(num as usize)
-                .is_some_and(|f| f.is_some()),
+            Flavor::Gnu => line.gnu.files.contains_key(&num),
             Flavor::Llvm if num == 0 => line.llvm.root.is_some(),
-            Flavor::Llvm => line
-                .llvm
-                .files
-                .get(num as usize)
-                .is_some_and(|f| f.is_some()),
+            Flavor::Llvm => line.llvm.files.contains_key(&num),
         }
     }
 
@@ -645,7 +642,10 @@ impl Assembler {
         loc.file = file as u32;
         loc.line = line as u32;
         loc.span = span;
-        if let TokKind::Int(_) = cur.peek().kind {
+        if matches!(
+            cur.peek().kind,
+            TokKind::Int(_) | TokKind::Punct(Punct::Minus)
+        ) {
             match self.loc_number(cur, "column") {
                 Some(c) if c >= 0 => loc.column = c as u32,
                 Some(_) => {
@@ -739,7 +739,12 @@ impl Assembler {
             return None;
         };
         cur.advance();
-        Some(if neg { -(v as i64) } else { v as i64 })
+        let Ok(v) = u32::try_from(v) else {
+            self.diags
+                .error(tok.span, format!("{what} exceeds 32 bits"));
+            return None;
+        };
+        Some(if neg { -i64::from(v) } else { i64::from(v) })
     }
 
     /// The operand of `view`: `-0`, `0` or a symbol to define.
@@ -875,7 +880,7 @@ impl Assembler {
         if !line.mark_labels || self.dwarf_target().flavor != Flavor::Gnu {
             return;
         }
-        if line.gnu.files.iter().all(|f| f.is_none()) || !self.section(self.cur).flags.exec {
+        if line.gnu.files.is_empty() || !self.section(self.cur).flags.exec {
             return;
         }
         let pos = self.dwarf_pos();
@@ -974,7 +979,7 @@ mod tests {
             t.dirs,
             vec![Some("/w".to_string()), Some("sub".to_string())]
         );
-        let dirs: Vec<u32> = t.files.iter().map(|f| f.as_ref().unwrap().dir).collect();
+        let dirs: Vec<u32> = t.files.values().map(|f| f.dir).collect();
         assert_eq!(dirs, vec![0, 1, 0]);
     }
 }

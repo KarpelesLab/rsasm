@@ -17,6 +17,12 @@ Both numbers remain usable by `.loc`, including on AArch64. A GNU
 has view zero and each subsequent row increments it. Use `view symbol` to
 save the number, `view 0` to check it, or `view -0` to reset it.
 
+Numbered `.file` declarations can appear out of order. Define a file
+before its first `.loc` and fill every slot from 1 through the largest
+file number before the line table is written. File 0 is optional and
+selects DWARF 5. File numbers, lines, columns, ISA numbers and
+discriminators are unsigned 32-bit values.
+
 By default the assembler writes DWARF32 even on 64-bit targets. Use
 `--dwarf64` (also `-dwarf64`, `-gdwarf64` or `Options::with_dwarf64(true)`)
 for eight-byte section offsets and extended unit lengths in generated

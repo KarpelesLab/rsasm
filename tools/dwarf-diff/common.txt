@@ -3,6 +3,17 @@
 	.text
 	.loc 1 1
 	nop
+=== file slots declared out of order
+	.file 3 "third.h"
+	.file 1 "first.c"
+	.text
+	.loc 3 7 2
+	nop
+	.file 2 "second.h"
+	.loc 2 8
+	nop
+	.loc 1 11
+	nop
 === rows, columns and advances
 	.file 1 "a.c"
 	.text

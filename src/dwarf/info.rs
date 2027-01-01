@@ -325,20 +325,12 @@ impl Assembler {
         // .debug_str: the unit's name, directory and producer, then the
         // functions' names.
         let mut s = Blob::new(endian);
-        let first = if version >= 5
-            && self
-                .dwarf
-                .line
-                .gnu
-                .files
-                .first()
-                .is_some_and(|f| f.is_some())
-        {
+        let first = if version >= 5 && self.dwarf.line.gnu.files.contains_key(&0) {
             0
         } else {
             1
         };
-        let (dir, name) = match self.dwarf.line.gnu.files.get(first).cloned().flatten() {
+        let (dir, name) = match self.dwarf.line.gnu.files.get(&first).cloned() {
             Some(f) => (f.dir, f.name),
             None => (0, String::new()),
         };
@@ -644,11 +636,7 @@ impl Assembler {
                 b.bytes.extend_from_slice(self.debug_path(d).as_bytes());
                 b.bytes.push(b'/');
             }
-            let name = l
-                .files
-                .get(1)
-                .and_then(Option::as_ref)
-                .map_or("", |f| &f.name);
+            let name = l.files.get(&1).map_or("", |f| &f.name);
             b.str(&self.llvm_debug_filename(name));
         }
         if !comp_dir.is_empty() {
