@@ -1336,3 +1336,51 @@ fn v9_state_registers_and_register_windows() {
         assert!(!errors_for("sparcv9", bad).is_empty(), "{bad}");
     }
 }
+
+#[test]
+fn v9_compare_and_swap_selects_asi_and_register_fields() {
+    for (input, bytes) in [
+        ("cas [%i0], %g2, %i5", "fb e6 10 02"),
+        ("casx [%i1], %g2, %i3", "f7 f6 50 02"),
+        ("casl [%i1],%i2,%i3", "f7 e6 51 1a"),
+        ("casxl [%i1],%i2,%i3", "f7 f6 51 1a"),
+        ("casa [%g2] 0x80,%l0,%l1", "e3 e0 90 10"),
+        ("casa [%g2] #ASI_P,%l0,%l1", "e3 e0 90 10"),
+        ("casxa [%o1] %asi,%o2,%o3", "d7 f2 60 0a"),
+        ("casxa [%i1] #ASI_PRIMARY_LITTLE,%i2,%i3", "f7 f6 51 1a"),
+    ] {
+        enc9(input, bytes);
+        assert!(errors_for("sparc", input).contains("V9"));
+    }
+    for bad in [
+        "cas [%i0+1],%l0,%l1",
+        "cas [%i0+%l1],%l0,%l1",
+        "cas [%i0],2,%l1",
+        "casa [%i1] 256,%g1,%g2",
+        "casxa [%i0] %ccr,%i1,%i2",
+        "cas [%i0] %asi,%o2,%o3",
+    ] {
+        assert!(!errors_for("sparcv9", bad).is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn v9_memory_barrier_masks_combine_order_and_completion_bits() {
+    enc9("membar #LoadLoad | #LoadStore", "81 43 e0 05");
+    enc9(
+        "membar #StoreLoad | #StoreStore | #Lookaside | #MemIssue | #Sync",
+        "81 43 e0 7a",
+    );
+    enc9("membar 0x7f", "81 43 e0 7f");
+    enc9("membar 0", "81 43 e0 00");
+    for bad in [
+        "membar #Bad",
+        "membar #LoadLoad |",
+        "membar -1",
+        "membar 128",
+        "membar 1,2",
+    ] {
+        assert!(!errors_for("sparcv9", bad).is_empty(), "{bad}");
+    }
+    assert!(errors_for("sparc", "membar 0").contains("V9"));
+}

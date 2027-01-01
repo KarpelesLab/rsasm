@@ -12,6 +12,7 @@
 //! instruction formats, and [`synth`] for the synthetic instructions that
 //! most SPARC assembly is actually written in.
 
+mod atomic;
 pub mod encode;
 pub mod insn;
 pub mod operand;
@@ -316,6 +317,24 @@ impl Architecture for Sparc {
     fn assemble(&self, cx: &mut AsmCtx<'_>, req: &InsnRequest<'_>) -> Option<Vec<Variant>> {
         let m = cx.name(req.mnemonic).to_ascii_lowercase();
         let mut cur = req.cursor();
+
+        // The symbolic barrier masks and the ASI following a bracketed
+        // address have a separate grammar from comma-separated operands.
+        if matches!(
+            m.as_str(),
+            "membar" | "cas" | "casl" | "casx" | "casxl" | "casa" | "casxa"
+        ) {
+            if !self.v9 {
+                cx.error(req.mnemonic_span, format!("`{m}` requires SPARC V9"));
+                return None;
+            }
+            let bits = if m == "membar" {
+                atomic::membar(cx, &mut cur)?
+            } else {
+                atomic::cas(cx, &mut cur, &m)?
+            };
+            return Some(encode::one(encode::Word::plain(bits)));
+        }
 
         if let Some(def) = insn::lookup(&m) {
             if def.v9 && cx.state.bits < 64 {
