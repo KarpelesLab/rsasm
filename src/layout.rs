@@ -2976,12 +2976,14 @@ impl Assembler {
         // And what the symbol makes of it, for the few relocations a target
         // picks by the name a reference happens to carry.
         let reloc = match target {
-            Some(t) => {
+            // NASM uses an explicit WRT ..gotpc and gives the bare
+            // _GLOBAL_OFFSET_TABLE_ symbol its ordinary address.
+            Some(t) if !nasm => {
                 let name = self.symbols.get(t).name;
                 let arch = self.frag_arch(si, fi).0;
                 arch.reloc_for_symbol(reloc, self.interner.get(name))
             }
-            None => reloc,
+            _ => reloc,
         };
         let reloc = self.frag_arch(si, fi).0.reloc_at(reloc, place);
         // A zero-width linker marker may deliberately name relocation
@@ -3017,13 +3019,25 @@ impl Assembler {
         if nasm_modifier == Some("gotpc") && !kind.pcrel {
             addend = addend.wrapping_add(at as i64);
         }
-        // A GOT slot, PLT entry or explicit ..sym belongs to its symbol.
-        // GOTOFF encodes a difference, so a local can use section+offset.
-        let names_symbol = effects.is_some_and(|x| x.names_target)
-            || matches!(
+        // NASM keeps explicit ..sym and GOT/PLT entries. Its ..gotoff
+        // uses section+offset for locals, while GAS can keep the label.
+        let names_symbol = if nasm {
+            matches!(
                 nasm_modifier,
                 Some("got" | "gotpcrel" | "plt" | "sym" | "gotpc")
-            );
+            )
+        } else {
+            effects.is_some_and(|x| {
+                // Even a zero-addend GOT offset (e.g. R_386_GOTOFF)
+                // must follow its literal when the linker merges entries.
+                x.names_target
+                    || x.needs == Some("_GLOBAL_OFFSET_TABLE_")
+                        && self.options.format == crate::output::Format::Elf
+                        && target
+                            .and_then(|t| self.symbol_section(t))
+                            .is_some_and(|s| self.section(s).flags.merge)
+            })
+        };
         let symbol = target.map(|t| {
             self.relocation_symbol(t, kind, si, fi, names_symbol, &mut addend, &mut reloc)
         });

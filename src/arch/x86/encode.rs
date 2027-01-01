@@ -1175,8 +1175,8 @@ pub fn encode(
                 if sign_extended {
                     kind.class = RelocClass::SignExtended;
                 }
-                if abi == reloc::Abi::I386 && width == 4 && names_got(cx, e) {
-                    kind = got_distance(offset);
+                if let Some(got) = got_distance(cx, abi, e, width, offset) {
+                    kind = got;
                 }
                 emit_fixup(Fixup {
                     offset,
@@ -1243,8 +1243,10 @@ pub fn encode(
             FixupKind::data(4)
                 .with_reloc(abi.abs(4).unwrap_or(0))
                 .with_class(RelocClass::SignExtended)
-        } else if abi == reloc::Abi::I386 && names_got(cx, e) {
-            got_distance(offset as u32)
+        } else if abi == reloc::Abi::I386
+            && let Some(got) = got_distance(cx, abi, e, width, offset as u32)
+        {
+            got
         } else if abi == reloc::Abi::I386
             && modifier(cx, e).as_deref() == Some("got")
             && got_load_is_relaxable(def, mem.as_ref(), prefix_len)
@@ -1594,15 +1596,41 @@ fn names_got(cx: &AsmCtx<'_>, e: ExprRef) -> bool {
     }
 }
 
-/// A reference to `_GLOBAL_OFFSET_TABLE_` in i386 code, which GNU as and
-/// llvm-mc both turn into the distance to the GOT from the start of the
-/// instruction: `R_386_GOTPC`, whose addend makes up for the field being
-/// `offset` bytes in. That is what makes `addl $_GLOBAL_OFFSET_TABLE_, %ebx`
-/// after a `call`/`pop` pair load the GOT's address.
-fn got_distance(offset: u32) -> FixupKind {
-    FixupKind::pcrel(4, -(offset as i8))
-        .with_reloc(reloc::Abi::I386_GOTPC)
-        .linker_only()
+/// GAS measures GOT immediates (and i386 displacements) from the start
+/// of the instruction. The psABI's P is the field, `offset` bytes later.
+/// For `_GLOBAL_OFFSET_TABLE_-label` the layout pass already adds P-label.
+/// A difference like `(.-1b)` that folded to a number is a plain addend.
+fn got_distance(
+    cx: &AsmCtx<'_>,
+    abi: reloc::Abi,
+    e: ExprRef,
+    width: u8,
+    offset: u32,
+) -> Option<FixupKind> {
+    fn subtracts_label(cx: &AsmCtx<'_>, e: ExprRef) -> bool {
+        use crate::expr::BinOp;
+        match cx.exprs.get(e).kind {
+            ExprKind::Binary(BinOp::Sub, a, b) => {
+                cx.constant(b).is_none() || subtracts_label(cx, a)
+            }
+            ExprKind::Binary(BinOp::Add, a, b) => subtracts_label(cx, a) || subtracts_label(cx, b),
+            _ => false,
+        }
+    }
+    let reloc = abi.gotpc(width)?;
+    if cx.dialect != crate::lexer::Dialect::Gas || !names_got(cx, e) {
+        return None;
+    }
+    let adjust = if subtracts_label(cx, e) {
+        0
+    } else {
+        -(offset as i8)
+    };
+    Some(
+        FixupKind::pcrel(width, adjust)
+            .with_reloc(reloc)
+            .linker_only(),
+    )
 }
 
 /// True for the GOT loads GNU as marks `R_386_GOT32X`, or

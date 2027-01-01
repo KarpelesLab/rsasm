@@ -189,6 +189,21 @@ hid:    .long   0
     movl $ext@GOTOFF, %eax
     .long ext@GOTOFF
 
+=== local GOT references in mergeable and ordinary sections
+    .section .rodata.str1.1,"aMS",@progbits,1
+.LC0: .asciz "first"
+.LC1: .asciz "second"
+    .data
+    .long 8
+.Litem: .long 42
+    .text
+    leal .LC1@GOTOFF(%ebx), %eax
+    leal .Litem@GOTOFF(%ebx), %eax
+    movl .Litem@GOT(%ebx), %ecx
+
+=== refused: PLTOFF in a 32-bit object
+    .long foo@PLTOFF
+
 === thread-local storage models
     leal ext@TLSGD(,%ebx,1), %eax
     leal ext@TLSLDM(%ebx), %eax

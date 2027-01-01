@@ -38,6 +38,9 @@ mod x86_64 {
     pub const GOT64: u32 = 27;
     pub const PC64: u32 = 24;
     pub const GOTPCREL64: u32 = 28;
+    pub const GOTPC64: u32 = 29;
+    pub const GOTPLT64: u32 = 30;
+    pub const PLTOFF64: u32 = 31;
     pub const GOTPCRELX: u32 = 41;
     pub const REX_GOTPCRELX: u32 = 42;
     pub const CODE_4_GOTPCRELX: u32 = 43;
@@ -203,10 +206,6 @@ impl Abi {
     /// foo@TLSGD` is an error there rather than something to widen. The four
     /// modifiers with no x86-64 relocation at all — `@TLSLDM`, `@NTPOFF`,
     /// `@GOTNTPOFF` and `@INDNTPOFF` — are i386's alone.
-    ///
-    /// The modifiers this backend has no x86-64 number for are refused rather
-    /// than relocated as a plain reference: `@GOTOFF`, `@GOTPLT`, `@PLTOFF`
-    /// and `@DTPMOD`, which GNU as refuses too in the fields tried here.
     pub fn x86_64_tls_modifier(name: &str, size: u8) -> Option<u32> {
         Some(match (name, size) {
             ("tlsgd", 4) => x86_64::TLSGD,
@@ -237,17 +236,13 @@ impl Abi {
     /// when the symbol resolves locally.
     pub const I386_GOT32X: u32 = i386::GOT32X;
 
-    /// `R_386_GOTPC`: the distance from here to the GOT, which is what a
-    /// reference to `_GLOBAL_OFFSET_TABLE_` means in i386 code.
-    pub const I386_GOTPC: u32 = i386::GOTPC;
-
     /// `@GOTPCREL` is RIP-relative, so it only exists on x86-64. An eight-byte
     /// field takes the 64-bit number, as GNU as writes `.quad foo@GOTPCREL`.
     pub fn gotpcrel(self, size: u8) -> Option<u32> {
         match (self, size) {
             (Abi::X86_64, 8) => Some(x86_64::GOTPCREL64),
-            (Abi::X86_64, _) => Some(x86_64::GOTPCREL),
-            (Abi::I386, _) => None,
+            (Abi::X86_64, 4) => Some(x86_64::GOTPCREL),
+            _ => None,
         }
     }
 
@@ -320,10 +315,32 @@ impl Abi {
         }
     }
 
-    /// `wrt ..gotpc`, the distance from the field to the GOT base.
+    /// AMD64 psABI Table 4.10. GNU as still accepts the older GOTPLT64
+    /// relocation, now marked deprecated in that table.
+    pub(super) fn large_model(name: &str, size: u8) -> Option<u32> {
+        match (name, size) {
+            ("gotplt", 8) => Some(x86_64::GOTPLT64),
+            ("pltoff", 8) => Some(x86_64::PLTOFF64),
+            _ => None,
+        }
+    }
+
+    /// A reference to the GOT base itself. Bare data references and
+    /// differences against local labels both measure from the field.
+    pub(super) fn got_base(self, reloc: u32) -> u32 {
+        match (self, reloc) {
+            (Abi::I386, i386::ABS32 | i386::PC32) => i386::GOTPC,
+            (Abi::X86_64, x86_64::ABS32 | x86_64::ABS32S | x86_64::PC32) => x86_64::GOTPC32,
+            (Abi::X86_64, x86_64::ABS64 | x86_64::PC64) => x86_64::GOTPC64,
+            _ => reloc,
+        }
+    }
+
+    /// The distance from the field to the GOT base.
     pub fn gotpc(self, size: u8) -> Option<u32> {
         match (self, size) {
             (Abi::X86_64, 4) => Some(x86_64::GOTPC32),
+            (Abi::X86_64, 8) => Some(x86_64::GOTPC64),
             (Abi::I386, 4) => Some(i386::GOTPC),
             _ => None,
         }

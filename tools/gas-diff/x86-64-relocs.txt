@@ -151,6 +151,42 @@ hid:    .long   0
         .section custom,"a"
         .byte   7
 
+=== large model GOT and PLT offsets
+        .text
+.Lbase:
+        nop
+        movabs $_GLOBAL_OFFSET_TABLE_-.Lbase, %r11
+        movabs $external@PLTOFF, %rax
+        movq $external@GOTPLT, %rcx
+        movq $local@GOTOFF, %rdx
+        movq $external@PLTOFF, %r8
+        .quad external@GOTPLT, external@PLTOFF
+        .data
+        .long 0
+local:  .quad 42
+
+=== GOT base references with different origins
+.Lbase:
+        nop
+        movabs $_GLOBAL_OFFSET_TABLE_, %r11
+        movabs $_GLOBAL_OFFSET_TABLE_+8, %r11
+        movabs $_GLOBAL_OFFSET_TABLE_+(.-.Lbase), %r11
+        leaq _GLOBAL_OFFSET_TABLE_(%rip), %rdi
+        movl $_GLOBAL_OFFSET_TABLE_, %edi
+        movq $_GLOBAL_OFFSET_TABLE_, %rdi
+        movabs _GLOBAL_OFFSET_TABLE_, %rax
+        .long _GLOBAL_OFFSET_TABLE_
+        .quad _GLOBAL_OFFSET_TABLE_-.Lbase
+
+=== refused: truncated PLTOFF
+        .long ext@PLTOFF
+
+=== refused: truncated GOTPLT
+        movq ext@GOTPLT(%rip), %rax
+
+=== refused: PLT32 in a quadword
+        .quad ext@PLT
+
 === general dynamic TLS access with linker padding
         data16 leaq x@tlsgd(%rip), %rdi
         .value 0x6666

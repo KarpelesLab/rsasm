@@ -218,6 +218,14 @@ impl Architecture for X86 {
         }
     }
 
+    fn reloc_for_symbol(&self, reloc: u32, name: &str) -> u32 {
+        if name == "_GLOBAL_OFFSET_TABLE_" {
+            reloc::Abi::for_object_bits(self.bits).got_base(reloc)
+        } else {
+            reloc
+        }
+    }
+
     fn modifier_reloc(&self, name: &str, size: u8, pcrel: bool) -> Option<u32> {
         let abi = reloc::Abi::for_object_bits(self.bits);
         match name {
@@ -243,13 +251,14 @@ impl Architecture for X86 {
                 _ if size == 4 => reloc::Abi::i386_modifier(name),
                 _ => None,
             },
-            "plt" => Some(abi.plt32()),
+            "plt" => (size == 4).then(|| abi.plt32()),
+            "gotplt" | "pltoff" => reloc::Abi::large_model(name, size),
             // NASM spells the RIP-relative GOT load `wrt ..got`; `..gotpcrel`
             // is accepted too, as the GNU `@GOTPCREL` name.
             "gotpcrel" => abi.gotpcrel(size),
             "got" => abi.got(size, pcrel),
             "gotoff" => abi.gotoff(size),
-            "gotpc" => abi.gotpc(size),
+            "gotpc" if size == 4 => abi.gotpc(size),
             _ => reloc::Abi::x86_64_tls_modifier(name, size),
         }
     }
@@ -309,7 +318,9 @@ impl Architecture for X86 {
         crate::arch::ModifierSymbols {
             needs: got.then_some("_GLOBAL_OFFSET_TABLE_"),
             tls,
-            ..crate::arch::ModifierSymbols::default()
+            // GOT entries belong to a symbol. Large-model GOTOFF64
+            // relocations also keep local labels in GNU as.
+            names_target: matches!(name, "got" | "gotpcrel") || name == "gotoff" && self.bits == 64,
         }
     }
 
@@ -1388,6 +1399,7 @@ fn assemble_inner(
     // dialect: a size is unsigned, and the 32-bit form's relocation
     // sign-extends, so only the 64-bit immediate can hold one. `addq
     // $x@SIZE, %rax` has no such form to fall back on and is refused.
+    // The three large-model offsets only exist for eight-byte fields.
     if bits == 64
         && (mnemonic == "mov" || mnemonic == "movq")
         && let [dst, src] = ops.as_slice()
@@ -1396,7 +1408,7 @@ fn assemble_inner(
         && r.size == 8
         && (cx
             .find_modifier_for(*e)
-            .is_some_and(|m| cx.name(m) == "size")
+            .is_some_and(|m| matches!(cx.name(m), "size" | "gotoff" | "gotplt" | "pltoff"))
             || cx.dialect == crate::lexer::Dialect::Nasm && cx.constant(*e).is_none())
         && let Some(pos) = matches.iter().position(|d| d.flags & insn::IMM64 != 0)
     {

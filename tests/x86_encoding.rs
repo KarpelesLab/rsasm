@@ -128,6 +128,83 @@ fn general_dynamic_tls_call_padding_and_relocations() {
 }
 
 #[test]
+fn large_model_got_and_plt_offsets() {
+    const CORPUS: &str = include_str!("../tools/gas-diff/x86-64-relocs.txt");
+    let relocs = |case| {
+        let asm = assemble(corpus_case(CORPUS, case));
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        asm.relocs
+            .iter()
+            .map(|r| (r.offset, r.kind, r.addend))
+            .collect::<Vec<_>>()
+    };
+    // AMD64 psABI Tables 4.9 and 4.10. An immediate measures from
+    // the start of its instruction, unless the source supplies a base.
+    assert_eq!(
+        relocs("large model GOT and PLT offsets"),
+        [
+            (0x03, 29, 3), // GOTPC64, one byte after .Lbase and two into movabs
+            (0x0d, 31, 0), // PLTOFF64
+            (0x17, 30, 0), // GOTPLT64
+            (0x21, 25, 0), // GOTOFF64
+            (0x2b, 31, 0),
+            (0x33, 30, 0),
+            (0x3b, 31, 0),
+        ]
+    );
+    assert_eq!(
+        relocs("GOT base references with different origins"),
+        [
+            (0x03, 29, 2),
+            (0x0d, 29, 10),
+            (0x17, 29, 23),
+            (0x22, 26, -4), // RIP-relative GOTPC32
+            (0x27, 26, 1),
+            (0x2e, 26, 3),
+            (0x34, 29, 0),
+            (0x3c, 26, 0),
+            (0x40, 29, 64),
+        ]
+    );
+    for bad in [
+        ".long ext@PLTOFF",
+        "movq ext@GOTPLT(%rip), %rax",
+        ".quad ext@PLT",
+        ".word ext@GOTPCREL",
+    ] {
+        errors(bad);
+    }
+    errors_for("i386", ".long ext@PLTOFF");
+}
+
+#[test]
+fn i386_got_offsets_keep_mergeable_literals() {
+    let src = corpus_case(
+        include_str!("../tools/gas-diff/i386-relocs.txt"),
+        "local GOT references in mergeable and ordinary sections",
+    );
+    let asm = assemble_for("i386", src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let refs: Vec<_> = asm
+        .relocs
+        .iter()
+        .map(|r| {
+            let target = asm.symbols.get(r.symbol.unwrap());
+            (r.kind, asm.interner.get(target.name))
+        })
+        .collect();
+    assert_eq!(refs, [(9, ".LC1"), (9, ".data"), (43, ".Litem")]);
+}
+
+#[test]
 fn immediate_width_selection() {
     enc("movl $1, %eax", "b8 01 00 00 00");
     // A 64-bit move of a small constant uses the shorter sign-extended form.
