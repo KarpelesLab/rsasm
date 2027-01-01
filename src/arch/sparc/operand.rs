@@ -278,6 +278,14 @@ impl Operand {
     }
 }
 
+fn lowercase(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.as_bytes().iter().any(u8::is_ascii_uppercase) {
+        name.to_ascii_lowercase().into()
+    } else {
+        name.into()
+    }
+}
+
 /// Splits a trailing `, %tie_add(x)` off an instruction's operands.
 ///
 /// A marker is not an operand: it says what the whole instruction is for, and
@@ -289,6 +297,11 @@ pub fn split_mark<'t>(
     cx: &AsmCtx<'_>,
     toks: &'t [Token],
 ) -> (&'t [Token], Option<(TlsOp, &'t [Token])>) {
+    // A mark ends with a closing parenthesis. Avoid walking all the
+    // operands of register-only and plain immediate instructions.
+    if !toks.last().is_some_and(|t| t.is_punct(Punct::RParen)) {
+        return (toks, None);
+    }
     let mut depth = 0i32;
     let mut last = None;
     for (i, t) in toks.iter().enumerate() {
@@ -312,7 +325,7 @@ pub fn split_mark<'t>(
     if !pct.is_punct(Punct::Percent) || word.preceded_by_space || !paren.is_punct(Punct::LParen) {
         return (toks, None);
     }
-    match tls_op(&cx.interner.get(n).to_ascii_lowercase()).filter(|o| o.mark) {
+    match tls_op(&lowercase(cx.interner.get(n))).filter(|o| o.mark) {
         Some(op) => (&toks[..i], Some((op, rest))),
         None => (toks, None),
     }
@@ -378,7 +391,7 @@ impl OperandParser<'_, '_> {
             });
         }
 
-        if self.peek_register(cur) {
+        if self.sigil_word(cur).is_some() {
             let r = self.register(cur)?;
             // Only an integer register can carry an offset, and only then is
             // this an address rather than a plain register operand.
@@ -416,8 +429,9 @@ impl OperandParser<'_, '_> {
     /// disassembler prints one, and both references read it back.
     fn address(&mut self, cur: &mut Cursor<'_>) -> Option<Addr> {
         let start = cur.peek().span;
-        if !self.peek_register(cur) {
-            let offset = if let Some(part) = self.peek_part(cur) {
+        let part = self.peek_part(cur);
+        if part.is_some() || self.sigil_word(cur).is_none() {
+            let offset = if let Some(part) = part {
                 Offset::Imm(self.modifier(cur, part)?)
             } else {
                 let e = self.expr(cur)?;
@@ -467,7 +481,7 @@ impl OperandParser<'_, '_> {
             }
             return Some(Offset::Imm(self.modifier(cur, part)?));
         }
-        if self.peek_register(cur) {
+        if self.sigil_word(cur).is_some() {
             let r = self.register(cur)?;
             if negate {
                 self.cx
@@ -506,8 +520,9 @@ impl OperandParser<'_, '_> {
         p.parse(cur)
     }
 
-    /// The identifier one token past a `%`, lowercased.
-    fn sigil_word(&self, cur: &Cursor<'_>) -> Option<String> {
+    /// Borrow the identifier after a percent sign. Register operands
+    /// need no case conversion until the register is actually read.
+    fn sigil_word(&self, cur: &Cursor<'_>) -> Option<&str> {
         if !cur.check_punct(Punct::Percent) {
             return None;
         }
@@ -520,22 +535,17 @@ impl OperandParser<'_, '_> {
         let TokKind::Ident(n) = tok.kind else {
             return None;
         };
-        Some(self.cx.interner.get(n).to_ascii_lowercase())
-    }
-
-    /// True for anything shaped like `%name`. An unrecognised name is still
-    /// claimed here so that it is reported as an unknown register rather than
-    /// falling through to the expression parser, which would only complain
-    /// about the `%`.
-    fn peek_register(&self, cur: &Cursor<'_>) -> bool {
-        self.sigil_word(cur).is_some() && self.peek_part(cur).is_none()
+        Some(self.cx.interner.get(n))
     }
 
     /// `%hi(`, `%lo(` or a thread-local operator, which only count as
     /// operators when the parenthesis is actually there.
     fn peek_part(&self, cur: &Cursor<'_>) -> Option<ImmPart> {
-        let word = self.sigil_word(cur)?;
-        let part = match word.as_str() {
+        if !cur.nth(2).is_punct(Punct::LParen) {
+            return None;
+        }
+        let word = lowercase(self.sigil_word(cur)?);
+        let part = match word.as_ref() {
             "hi" => ImmPart::Hi,
             "lo" => ImmPart::Lo,
             name => match Split::lookup(name) {
@@ -543,7 +553,7 @@ impl OperandParser<'_, '_> {
                 None => ImmPart::Tls(tls_op(name)?),
             },
         };
-        cur.nth(2).is_punct(Punct::LParen).then_some(part)
+        Some(part)
     }
 
     /// `%hi(x)` and the rest, from the `%` through the closing parenthesis.
@@ -601,7 +611,7 @@ impl OperandParser<'_, '_> {
             return None;
         };
         cur.advance();
-        let text = self.cx.interner.get(n).to_ascii_lowercase();
+        let text = lowercase(self.cx.interner.get(n));
         if let Some(r) = reg::lookup(&text) {
             if self.cx.state.bits < 64
                 && matches!(r.class, reg::RegClass::State | reg::RegClass::Privileged)

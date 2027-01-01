@@ -1620,3 +1620,39 @@ fn v9_setx_relocates_each_field_of_the_same_address() {
     assert!(!asm.finish());
     assert!(asm.diags.render(&asm.sm, false).contains("GOT load"));
 }
+
+#[test]
+fn register_spelling_and_tls_marks_are_case_insensitive() {
+    let lower = "add %i7,%r31,%o3\nldx [%sp+%l4],%g1\nfaddd %f62,%f0,%f34";
+    assert_eq!(
+        text_for("sparcv9", lower),
+        text_for("sparcv9", &lower.to_ascii_uppercase())
+    );
+    let asm = assemble_for(
+        "sparcv9",
+        "sethi %TIE_HI22(Object),%O2\nADD %O1,%O2,%O3,%TIE_ADD(Object)",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(
+        asm.relocs.iter().map(|r| r.kind).collect::<Vec<_>>(),
+        [67, 71]
+    );
+    assert!(
+        asm.relocs
+            .iter()
+            .all(|r| asm.display_name(r.symbol.unwrap()) == "Object")
+    );
+    for src in [
+        "mov %G00,%O0",
+        "mov %R32,%O0",
+        "mov %I8,%O0",
+        "mov %R101,%O0",
+        "fmovs %F09,%F0",
+    ] {
+        assert!(!errors_for("sparcv9", src).is_empty(), "{src}");
+    }
+}

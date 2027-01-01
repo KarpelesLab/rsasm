@@ -136,15 +136,13 @@ pub const I7: Reg = Reg {
 ///
 /// Leading zeros are rejected so that `%g00` is not silently `%g0`.
 fn indexed(name: &str, prefix: &str, max: u8) -> Option<u8> {
-    let digits = name.strip_prefix(prefix)?;
-    if digits.is_empty() || (digits.len() > 1 && digits.starts_with('0')) {
-        return None;
-    }
-    if !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let n: u16 = digits.parse().ok()?;
-    (n <= max as u16).then_some(n as u8)
+    // No register index exceeds two decimal digits.
+    let n = match name.strip_prefix(prefix)?.as_bytes() {
+        [a @ b'0'..=b'9'] => a - b'0',
+        [a @ b'1'..=b'9', b @ b'0'..=b'9'] => (a - b'0') * 10 + (b - b'0'),
+        _ => return None,
+    };
+    (n <= max).then_some(n)
 }
 
 // SPARC V9 manual A.43–44 and A.62–63. TICK also has an RD

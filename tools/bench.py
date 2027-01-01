@@ -39,6 +39,13 @@ def cases(n):
     yield "sve", "-a aarch64 -f bin", "ptrue p0.s\nld1w {z0.s},p0/z,[x0]\nfmla z1.s,p0/m,z0.s,z2.s\n" * n
     yield "riscv", "-a riscv64 -f bin", "li a0,42\nadd a1,a0,a2\nsd a1,8(a3)\n" * n
     yield "powerpc", "-a powerpc -f bin", "li 3,12\naddi 4,3,1\nstw 4,8(1)\n" * n
+    yield "sparc", "-a sparcv9 -f bin", (
+        "add %g1,%g2,%l0\nldx [%o6+32],%i1\nstx %o1,[%o2+%o4]\n"
+        "subcc %i1,1,%i1\nxor %g1,%g2,%o0\n" * n
+    )
+    yield "sparc-relocs", "-a sparcv9 -f elf", (
+        "sethi %hi(addr+4),%o0\nor %o0,%lo(addr+4),%o0\ncall helper\nnop\n" * n
+    )
     yield "m68k", "-a 68020 -f bin", " move.l (a0)+,d1\n add.l d1,d2\n move.w d0,8(a2,d3.w)\n" * n
     yield "m68k-bcc", "-a 68020 -f bin", "".join(
         f"lbl{i}: cmpi.l #17,d1\n beq dst{i}\n bne lbl{i}\ndst{i}: dbra d1,lbl{i}\n" for i in range(n)
