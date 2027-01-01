@@ -438,6 +438,36 @@ Ltable:
 
 #[cfg(feature = "x86")]
 #[test]
+fn mach_o_data_regions_check_the_final_offset_and_length() {
+    let b = macho_for(
+        "x86-64",
+        ".text\nnop\n.data_region jt8\n.space 65535\n.end_data_region\n",
+    )
+    .unwrap();
+    let command = command64(&b, 0x29);
+    let at = u32::from_le_bytes(b[command + 8..command + 12].try_into().unwrap()) as usize;
+    assert_eq!(&b[at..at + 8], &[1, 0, 0, 0, 255, 255, 2, 0]);
+    for (src, message) in [
+        (
+            ".data_region\n.space 65535\n.p2align 2\n.end_data_region",
+            "65535 bytes",
+        ),
+        (
+            ".data_region\n.byte 1\n.data\n.byte 2\n.end_data_region",
+            "same section",
+        ),
+        (
+            ".bss\n.space 4294967296\n.data_region\n.space 4\n.end_data_region",
+            "32 bits",
+        ),
+    ] {
+        let err = macho_for("x86-64", src).unwrap_err();
+        assert!(err.contains(message), "{src}: {err}");
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn darwin_and_coff_padding_use_the_active_x86_code_mode() {
     let src = common::corpus_case(
         include_str!("../tools/macho-diff/x86-64-programs.txt"),

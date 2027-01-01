@@ -61,8 +61,11 @@ The source is Darwin's assembly, as llvm-mc reads it for those triples:
   `.ios_version_min`, `.tvos_version_min` and `.watchos_version_min` write the
   older `LC_VERSION_MIN_*` commands. The last such directive replaces the
   triple's version command. The unwind policy stays the same.
-- `.data_region` with
-  `.end_data_region` writes `LC_DATA_IN_CODE`, `.linker_option "-lfoo"` an
+- **Data in code.** `.data_region` and `.end_data_region` mark a range
+  in one section for `LC_DATA_IN_CODE`. Use `jt8`, `jt16` or `jt32` after
+  `.data_region` for jump tables. Each range starts at a 32-bit object
+  address and holds at most 65,535 bytes including alignment padding.
+- **Linker directives.** `.linker_option "-lfoo"` writes an
   `LC_LINKER_OPTION` of arguments for the linker, and `.indirect_symbol` fills
   the indirect symbol table `LC_DYSYMTAB` points at -- one entry per pointer
   or stub, naming the symbol it stands for, or saying that the linker needs no

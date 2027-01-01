@@ -1468,18 +1468,6 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         s.relocs.reverse();
     }
 
-    // Each region as its address and length.
-    let regions: Vec<(u32, u16, u16)> = asm
-        .macho
-        .data_regions
-        .iter()
-        .filter_map(|d| {
-            let start = places.symbol(asm, d.start);
-            let end = places.symbol(asm, d.end?);
-            Some((start as u32, (end - start) as u16, d.kind))
-        })
-        .collect();
-
     // The indirect symbol table, grouped by pointer or stub section: a
     // symbol's index, or, for a pointer the linker needs no symbol to fill
     // in, the flags that say so.
@@ -1509,13 +1497,49 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         bases.entry(section).or_insert(i as u32);
     }
     let tables = LinkEdit {
-        regions,
+        regions: data_regions(asm, &places)?,
         hints: linker_hints(asm, &places)?,
         indirect: entries,
         bases,
     };
 
     write(asm, cpu, &secs, &table, &tables)
+}
+
+/// The range is measured after layout, including any alignment bytes.
+/// Even in a 64-bit object each data_in_code_entry holds a 32-bit address
+/// and a 16-bit length.
+fn data_regions(asm: &Assembler, places: &Places) -> Result<Vec<(u32, u16, u16)>, OutputError> {
+    let mut regions = Vec::with_capacity(asm.macho.data_regions.len());
+    for region in &asm.macho.data_regions {
+        let (Some((section, start)), Some((end_section, end))) = (
+            asm.symbol_target_section(region.start),
+            region.end.and_then(|id| asm.symbol_target_section(id)),
+        ) else {
+            return Err(OutputError::Unsupported(
+                "a `.data_region` needs two defined section positions".into(),
+            ));
+        };
+        if section != end_section {
+            return Err(OutputError::Unsupported(
+                "`.data_region` and `.end_data_region` must be in the same section".into(),
+            ));
+        }
+        let length = end
+            .checked_sub(start)
+            .and_then(|n| u16::try_from(n).ok())
+            .ok_or_else(|| {
+                OutputError::Unsupported("a `.data_region` must span 0 to 65535 bytes".into())
+            })?;
+        let offset = places.addr[section.0 as usize]
+            .checked_add(start)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| {
+                OutputError::Unsupported("a `.data_region` offset must fit in 32 bits".into())
+            })?;
+        regions.push((offset, length, region.kind));
+    }
+    Ok(regions)
 }
 
 /// Each record is a sequence of ULEBs giving its kind, operand count and
