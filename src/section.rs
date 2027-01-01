@@ -743,6 +743,13 @@ pub enum FragKind {
         fill: ExprRef,
         resolved: u64,
     },
+    /// Keep explicit NOP runs compact until the output writer needs them.
+    #[cfg(feature = "x86")]
+    #[non_exhaustive]
+    X86Nops {
+        spec: crate::arch::x86::nops::Nops,
+        resolved: u64,
+    },
     /// A variable-length integer whose width depends on its value.
     #[non_exhaustive]
     Leb128 {
@@ -765,6 +772,10 @@ pub struct Fragment {
     /// difference of labels on either side of it is then not a constant
     /// while the file is read; see [`crate::arch::AsmCtx::fixed_distance`].
     pub relaxable: bool,
+    /// x86 padding can follow a prefix written as literal data. Distinguish
+    /// raw data from a complete instruction even when both occupy one byte.
+    #[cfg(feature = "x86")]
+    pub(crate) instruction: bool,
 }
 
 impl Fragment {
@@ -774,6 +785,8 @@ impl Fragment {
             span,
             offset: 0,
             relaxable: false,
+            #[cfg(feature = "x86")]
+            instruction: false,
         }
     }
 
@@ -797,6 +810,8 @@ impl Fragment {
             FragKind::Repeat { resolved, .. } => *resolved,
             FragKind::Org { size, .. } => *size,
             FragKind::Reserve { resolved, .. } | FragKind::Space { resolved, .. } => *resolved,
+            #[cfg(feature = "x86")]
+            FragKind::X86Nops { resolved, .. } => *resolved,
             FragKind::Leb128 { encoded, .. } => encoded.len() as u64,
         }
     }
@@ -1058,13 +1073,18 @@ impl Section {
             !variants.is_empty(),
             "an instruction needs at least one encoding"
         );
-        self.push(Fragment::new(
+        let idx = self.push(Fragment::new(
             FragKind::Bytes {
                 variants,
                 chosen: 0,
             },
             span,
-        ))
+        ));
+        #[cfg(feature = "x86")]
+        {
+            self.frags[idx as usize].instruction = true;
+        }
+        idx
     }
 
     pub fn is_empty(&self) -> bool {

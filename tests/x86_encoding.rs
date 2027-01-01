@@ -854,6 +854,70 @@ fn enc16(src: &str, want: &str) {
 }
 
 #[test]
+fn nops_pads_a_byte_count_in_the_current_mode() {
+    enc(".nops 0\n.nops\nret", "c3");
+    enc(".nops 8", "0f 1f 84 00 00 00 00 00");
+    enc(".nops 11", "66 66 2e 0f 1f 84 00 00 00 00 00");
+    enc(".nops 12", "90 66 66 2e 0f 1f 84 00 00 00 00 00");
+    enc(".nops 9,3", "0f 1f 00 0f 1f 00 0f 1f 00");
+    enc(".nops 7,0", "0f 1f 80 00 00 00 00");
+    enc(".code32\n.nops 4", "0f 1f 40 00");
+    enc32(".nops 8", "2e 8d b4 26 00 00 00 00");
+    enc32(".code64\n.nops 4", "48 8d 76 00");
+    enc16(".nops 8,3", "89 f6 8d 74 00 8d 74 00");
+    enc("rex64\n.nops 4", "48 90 0f 1f 00");
+    enc(
+        ".byte 0\nlabel: .nops 4\n.nops 4\nret\n.nops 4",
+        "00 90 0f 1f 00 90 0f 1f 00 c3 0f 1f 40 00",
+    );
+}
+
+#[test]
+fn nops_resolves_label_differences_after_relaxation() {
+    enc(".nops n,2\n.set n, 5", "90 66 90 66 90");
+    // Like kernel alternatives, the replacement code is in a later
+    // section. Its external branch grows to the five-byte near form.
+    enc32(
+        "1: testl %eax,%eax\n2:\n\
+         .nops -(((4f-3f)-(2b-1b)) > 0)*((4f-3f)-(2b-1b)),7\n\
+         ret\n.pushsection .replacement,\"ax\"\n\
+         3: jmp external\n4:\n.popsection",
+        "85 c0 8d 76 00 c3",
+    );
+}
+
+#[test]
+fn nops_jumps_over_long_runs() {
+    assert_eq!(&text(".nops 88")[..2], &[0xeb, 86]);
+    assert_eq!(&text_for("i386", ".nops 24")[..2], &[0xeb, 22]);
+    assert_eq!(&text(".code16\n.nops 129")[..2], &[0xeb, 127]);
+    assert_eq!(
+        &text(".code16\n.nops 130")[..6],
+        &[0x66, 0xe9, 124, 0, 0, 0]
+    );
+    let run = text("nop\n.nops 513,1\nret");
+    assert_eq!(&run[..6], &[0x90, 0xe9, 0xfc, 1, 0, 0]);
+    assert_eq!(&run[6..514], &[0x90; 508]);
+    assert_eq!(run[514..], [0xc3]);
+}
+
+#[test]
+fn nops_validates_the_size_and_instruction_limit() {
+    errors(".nops 8,12");
+    errors_for("i386", ".nops 8,9");
+    errors(".code16\n.nops 8,6");
+    errors(".nops 8,");
+    errors(".nops 8,unknown");
+    errors(".nops unknown");
+    errors(".nops 268435457");
+    errors(".bss\n.nops 1");
+    let asm = assemble(".nops -1\n.nops 3,-1");
+    assert_eq!(section(&asm, ".text"), [0x0f, 0x1f, 0]);
+    assert!(!asm.diags.has_errors());
+    assert_eq!(asm.diags.iter().count(), 2);
+}
+
+#[test]
 fn i386_register_short_forms() {
     enc32("push %eax", "50");
     enc32("dec %eax", "48");

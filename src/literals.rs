@@ -254,6 +254,16 @@ impl Assembler {
                     }
                     self.cur_section().emit_variants(vec![bytes], span);
                 }
+                #[cfg(feature = "x86")]
+                Request::X86Nops(spec) => {
+                    if self.check_nobits(span) {
+                        continue;
+                    }
+                    self.map_code();
+                    self.cur_section().has_instructions = true;
+                    self.cur_section()
+                        .push(Fragment::new(FragKind::X86Nops { spec, resolved: 0 }, span));
+                }
                 // The last word on a tag wins, as it does in GNU as, where
                 // each directive overwrites the attribute.
                 Request::Attribute { vendor, tag, value } => {

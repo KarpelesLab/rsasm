@@ -439,6 +439,9 @@ pub enum Request {
         bytes: Variant,
         code: bool,
     },
+    /// Code padding whose byte count may depend on forward labels.
+    #[cfg(feature = "x86")]
+    X86Nops(x86::nops::Nops),
     /// A relocation that covers no bytes, placed where the section stands,
     /// so on whatever is emitted next: AArch64's `.tlsdesccall sym` marks the
     /// `blr` after it for the linker that rewrites the sequence, and ARM's
@@ -1254,6 +1257,10 @@ pub(crate) fn fixed_distance(
             FragKind::Fill { size, .. } => *size as i64,
             FragKind::Reserve { reservation, .. } => reservation.bytes(constant).ok()?,
             FragKind::Space { size, .. } => constant(*size).filter(|n| *n >= 0)?,
+            #[cfg(feature = "x86")]
+            FragKind::X86Nops { spec, .. } => {
+                x86::nops::Nops::bytes(constant(spec.size)).ok()? as i64
+            }
             FragKind::Leb128 { value, signed, .. } => {
                 let v = constant(*value)?;
                 let n = if *signed {

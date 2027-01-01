@@ -55,6 +55,8 @@ enum Task {
         size: ExprRef,
         span: Span,
     },
+    #[cfg(feature = "x86")]
+    X86Nops(ExprRef),
     Leb {
         value: ExprRef,
         signed: bool,
@@ -705,6 +707,8 @@ impl Assembler {
             FragKind::Reserve { resolved, .. } | FragKind::Space { resolved, .. } => {
                 *resolved = size
             }
+            #[cfg(feature = "x86")]
+            FragKind::X86Nops { resolved, .. } => *resolved = size,
             FragKind::Leb128 { encoded: slot, .. } => {
                 if let Some(e) = encoded {
                     *slot = e;
@@ -735,6 +739,8 @@ impl Assembler {
                 size: *size,
                 span: f.span,
             },
+            #[cfg(feature = "x86")]
+            FragKind::X86Nops { spec, .. } => Task::X86Nops(spec.size),
             FragKind::Leb128 { value, signed, .. } => Task::Leb {
                 value: *value,
                 signed: *signed,
@@ -781,6 +787,11 @@ impl Assembler {
                 // Diagnose errors once, with the final label positions.
                 let bytes = reservation.bytes(|e| self.eval_absolute_quiet(e));
                 (bytes.unwrap_or(0) as u64, None)
+            }
+            #[cfg(feature = "x86")]
+            Task::X86Nops(size) => {
+                let n = self.eval_absolute_quiet(size);
+                (crate::arch::x86::nops::Nops::bytes(n).unwrap_or(0), None)
             }
             Task::Space { size, span } => {
                 let Some(n) = self.eval_absolute_quiet(size) else {
@@ -2180,6 +2191,17 @@ impl Assembler {
                 let frag_off = self.sections[si].frags[fi].offset;
                 // A zero size during layout can also mean the count was
                 // invalid. Report it once, with the final label positions.
+                #[cfg(feature = "x86")]
+                if let FragKind::X86Nops { spec, resolved: 0 } = self.sections[si].frags[fi].kind {
+                    let size = self.eval_absolute_quiet(spec.size);
+                    let span = self.sections[si].frags[fi].span;
+                    if let Err(msg) = crate::arch::x86::nops::Nops::bytes(size) {
+                        self.diags.error(span, msg);
+                    } else if size.is_some_and(|n| n < 0) {
+                        self.diags.warning(span, "negative `.nops` size ignored");
+                    }
+                    continue;
+                }
                 if let FragKind::Reserve {
                     reservation,
                     resolved: 0,
@@ -3701,6 +3723,8 @@ impl Assembler {
                 }
             }
             FragKind::Org { fill, size, .. } => out.resize(out.len() + *size as usize, *fill),
+            #[cfg(feature = "x86")]
+            FragKind::X86Nops { spec, resolved } => spec.append(out, *resolved as usize),
             FragKind::Reserve { .. } | FragKind::Space { .. } | FragKind::Leb128 { .. } => {
                 out.resize(out.len() + f.size() as usize, 0)
             }

@@ -3,6 +3,7 @@
 mod classic;
 pub mod encode;
 pub mod insn;
+pub(crate) mod nops;
 pub mod operand;
 pub mod reg;
 pub mod reloc;
@@ -683,6 +684,10 @@ impl Architecture for X86 {
 
     fn directive(&self, cx: &mut AsmCtx<'_>, name: &str, cur: &mut Cursor<'_>) -> bool {
         match name {
+            ".nops" => {
+                nops::directive(cx, cur, self.bits);
+                true
+            }
             ".code16" | ".code32" | ".code64" => {
                 let bits: u8 = name[5..].parse().expect("literal is numeric");
                 if bits == 64 && cx.format == crate::output::Format::Omf {
