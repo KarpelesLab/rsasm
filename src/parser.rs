@@ -244,36 +244,40 @@ impl Parser {
                     t.kind = TokKind::Punct(Punct::Dot);
                 }
             }
-            // A .symver target is one name, even where '@' normally
-            // introduces a relocation modifier or an ARM comment. Limit
-            // that exception to the token after its first comma.
-            lexer.config.at_in_idents = at_in_idents
-                || (t.is_punct(Punct::Comma)
-                    && lexer.config.dialect == Dialect::Gas
-                    && matches!(toks.as_slice(), [.., directive, _]
-                        if directive.ident().is_some_and(|n| interner.get(n).eq_ignore_ascii_case(".symver"))));
+            lexer.config.at_in_idents = at_in_idents;
             match t.kind {
                 // The lexer does not move past the end of file, so the next
                 // call finds it again and returns `None`.
                 TokKind::Eof => break,
                 // A blank line.
-                TokKind::Eol if toks.is_empty() => {}
+                TokKind::Eol if toks.is_empty() => continue,
                 TokKind::Eol => break,
-                TokKind::Punct(Punct::Comma)
-                    if matches!(toks.last().map(|t| t.kind), Some(TokKind::Int(_)))
+                TokKind::Punct(Punct::Comma) if lexer.config.dialect == Dialect::Gas => {
+                    // Only the token after the first .symver comma can
+                    // contain '@' on targets where it starts a comment or
+                    // relocation. Most commas separate instruction operands.
+                    if !at_in_idents
+                        && let [.., directive, _] = toks.as_slice()
+                        && directive.span.len() == 7
+                        && let Some(name) = directive.ident()
+                        && interner.get(name).eq_ignore_ascii_case(".symver")
+                    {
+                        lexer.config.at_in_idents = true;
+                    } else if matches!(toks.last().map(|t| t.kind), Some(TokKind::Int(_)))
                         && lexer.integer_list_continues()
-                        && lexer.config.at_in_idents == at_in_idents =>
-                {
-                    toks.push(t);
-                    lexer.integer_tail(&mut toks, interner, diags);
+                    {
+                        toks.push(t);
+                        lexer.integer_tail(&mut toks, interner, diags);
+                        continue;
+                    }
                 }
                 // These GNU directives accept single-quoted text, while
                 // ordinary operands can use a one-character literal with
                 // no closing quote. Keep the change local to this line.
                 TokKind::Ident(name)
                     if lexer.config.dialect == Dialect::Gas
-                        && toks.last().is_none_or(|prev| prev.is_punct(Punct::Colon))
-                        && (alt_macros.is_some() || matches!(t.span.len(), 4 | 5 | 7)) =>
+                        && (alt_macros.is_some() || matches!(t.span.len(), 4 | 5 | 7))
+                        && toks.last().is_none_or(|prev| prev.is_punct(Punct::Colon)) =>
                 {
                     let word = interner.get(name);
                     lexer.ppc_byte = self.ppc_byte && word.eq_ignore_ascii_case(".byte");
@@ -296,10 +300,10 @@ impl Parser {
                                     .lookup(&word.to_ascii_lowercase())
                                     .is_some_and(|id| macros.contains_key(&id)));
                     }
-                    toks.push(t);
                 }
-                _ => toks.push(t),
+                _ => {}
             }
+            toks.push(t);
         }
         lexer.config.char_multi = char_multi;
         self.offset = lexer.offset();

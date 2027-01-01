@@ -946,9 +946,11 @@ impl<'a> Lexer<'a> {
         let at = self.config.at_in_idents || self.config.ca65_labels;
         let dollar = self.config.dollar_in_idents;
         let dots = !self.config.bit_dot;
-        let cont = |b: u8| {
-            (is_ident_cont(b) && (dots || b != b'.') && (dollar || b != b'$')) || (at && b == b'@')
-        };
+        let allowed = IDENT_CORE
+            | (IDENT_DOT * dots as u8)
+            | (IDENT_DOLLAR * dollar as u8)
+            | (IDENT_AT * at as u8);
+        let cont = |b: u8| IDENT_BYTES[b as usize] & allowed != 0;
         // A leading `.` introduces a directive name. Where `.` is the bit
         // separator it may only do so before a letter, so `20H.3` splits.
         let dot_starts = c == b'.'
@@ -962,11 +964,9 @@ impl<'a> Lexer<'a> {
             || dot_starts
             || (dollar && self.config.dollar_starts_ident && c == b'$')
         {
-            // The leading `.` is taken here, since where it is the bit
-            // separator it does not continue a name.
-            if c == b'.' {
-                self.pos += 1;
-            }
+            // We already classified the first byte. Even a bit separator
+            // can introduce a directive in this position.
+            self.pos += 1;
             // Every non-ASCII byte continues an identifier, including UTF-8
             // continuation bytes. The scan thus ends on a character boundary.
             while cont(self.peek()) {
@@ -1804,8 +1804,30 @@ fn is_ident_start(c: u8) -> bool {
     c.is_ascii_alphabetic() || c == b'_' || c >= 0x80
 }
 
+// The dialect can change between tokens. Select the extra characters
+// once per name so its inner scan only needs a table lookup and a mask.
+const IDENT_CORE: u8 = 1;
+const IDENT_DOT: u8 = 2;
+const IDENT_DOLLAR: u8 = 4;
+const IDENT_AT: u8 = 8;
+const IDENT_BYTES: [u8; 256] = {
+    let mut classes = [0; 256];
+    let mut i = 0;
+    while i < classes.len() {
+        classes[i] = match i as u8 {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | 0x80..=0xff => IDENT_CORE,
+            b'.' => IDENT_DOT,
+            b'$' => IDENT_DOLLAR,
+            b'@' => IDENT_AT,
+            _ => 0,
+        };
+        i += 1;
+    }
+    classes
+};
+
 fn is_ident_cont(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || c == b'_' || c == b'.' || c == b'$' || c >= 0x80
+    IDENT_BYTES[c as usize] & (IDENT_CORE | IDENT_DOT | IDENT_DOLLAR) != 0
 }
 
 #[cfg(test)]
@@ -2084,6 +2106,38 @@ mod tests {
         let (k, h) = lex_all(".byte .", Dialect::Gas);
         assert_eq!(k[0], TokKind::Ident(h.interner.lookup(".byte").unwrap()));
         assert_eq!(k[1], TokKind::Punct(Punct::Dot));
+    }
+
+    #[test]
+    fn identifiers_follow_the_current_punctuation_rules_on_each_token() {
+        let mut sm = SourceMap::new();
+        let f = sm.add("names.s", "αβ.1$z@V λ@tail .byte p1.3 a$b");
+        let mut lx = Lexer::new(&sm, f, LexConfig::for_dialect(Dialect::Gas));
+        let mut names = Interner::new();
+        let mut pool = LitPool::new();
+        let mut diags = DiagBag::new();
+        let mut next = |lx: &mut Lexer<'_>, expected: &str| {
+            let token = lx.next_token(&mut names, &mut pool, &mut diags);
+            assert_eq!(names.get(token.ident().unwrap()), expected);
+            assert_eq!(sm.span_text(token.span), expected);
+        };
+        lx.config.at_in_idents = true;
+        next(&mut lx, "αβ.1$z@V");
+        lx.config.at_in_idents = false;
+        next(&mut lx, "λ");
+        lx.config.at_in_idents = true;
+        next(&mut lx, "@tail");
+        lx.config.bit_dot = true;
+        next(&mut lx, ".byte");
+        next(&mut lx, "p1");
+        lx.config.bit_dot = false;
+        next(&mut lx, ".3");
+        lx.config.dollar_in_idents = false;
+        next(&mut lx, "a");
+        lx.config.dollar_in_idents = true;
+        lx.config.dollar_starts_ident = true;
+        next(&mut lx, "$b");
+        assert!(!diags.has_errors());
     }
 
     #[test]
