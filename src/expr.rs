@@ -445,35 +445,7 @@ pub fn eval(arena: &ExprArena, r: ExprRef, cx: &mut dyn EvalCtx) -> Result<Value
         }
         ExprKind::Unary(op, inner) => {
             let v = eval(arena, *inner, cx)?;
-            let Some(a) = v.as_abs() else {
-                if matches!(op, UnOp::Plus | UnOp::IntelWord | UnOp::PdpWord) {
-                    return Ok(v);
-                }
-                return Err(EvalError::new(
-                    span,
-                    format!("operand of `{}` must be an absolute value", op.symbol()),
-                ));
-            };
-            Ok(Value::abs(match op {
-                UnOp::Neg => a.wrapping_neg(),
-                UnOp::Abs => a.wrapping_abs(),
-                UnOp::Log2 => i64::from(
-                    a.checked_ilog2()
-                        .ok_or_else(|| EvalError::new(span, "LOG2 expects a positive integer"))?,
-                ),
-                UnOp::Not => !a,
-                UnOp::LogicalNot => (a == 0) as i64,
-                UnOp::Plus => a,
-                UnOp::High => (a >> 8) & 0xff,
-                UnOp::Low => a & 0xff,
-                UnOp::Bank => (a >> 16) & 0xff,
-                UnOp::HighW => (a >> 16) & 0xffff,
-                UnOp::IntelWord | UnOp::LowW => a & 0xffff,
-                UnOp::PdpWord => i64::from(a as i16),
-                // Wraps to 0 when the high half is 0xffff and bit 15 is set
-                // (CC-RH §5.1.8, page 416).
-                UnOp::HighW1 => (((a >> 16) & 0xffff) + ((a >> 15) & 1)) & 0xffff,
-            }))
+            eval_unary(*op, v, span)
         }
         ExprKind::Binary(op, l, r2) => {
             let lv = eval(arena, *l, cx)?;
@@ -481,6 +453,38 @@ pub fn eval(arena: &ExprArena, r: ExprRef, cx: &mut dyn EvalCtx) -> Result<Value
             eval_binary(*op, lv, rv, span)
         }
     }
+}
+
+pub(crate) fn eval_unary(op: UnOp, v: Value, span: Span) -> Result<Value, EvalError> {
+    let Some(a) = v.as_abs() else {
+        if matches!(op, UnOp::Plus | UnOp::IntelWord | UnOp::PdpWord) {
+            return Ok(v);
+        }
+        return Err(EvalError::new(
+            span,
+            format!("operand of `{}` must be an absolute value", op.symbol()),
+        ));
+    };
+    Ok(Value::abs(match op {
+        UnOp::Neg => a.wrapping_neg(),
+        UnOp::Abs => a.wrapping_abs(),
+        UnOp::Log2 => i64::from(
+            a.checked_ilog2()
+                .ok_or_else(|| EvalError::new(span, "LOG2 expects a positive integer"))?,
+        ),
+        UnOp::Not => !a,
+        UnOp::LogicalNot => (a == 0) as i64,
+        UnOp::Plus => a,
+        UnOp::High => (a >> 8) & 0xff,
+        UnOp::Low => a & 0xff,
+        UnOp::Bank => (a >> 16) & 0xff,
+        UnOp::HighW => (a >> 16) & 0xffff,
+        UnOp::IntelWord | UnOp::LowW => a & 0xffff,
+        UnOp::PdpWord => i64::from(a as i16),
+        // Wraps to 0 when the high half is 0xffff and bit 15 is set
+        // (CC-RH §5.1.8, page 416).
+        UnOp::HighW1 => (((a >> 16) & 0xffff) + ((a >> 15) & 1)) & 0xffff,
+    }))
 }
 
 pub(crate) fn eval_binary(op: BinOp, l: Value, r: Value, span: Span) -> Result<Value, EvalError> {

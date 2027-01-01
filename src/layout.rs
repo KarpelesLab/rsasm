@@ -3412,6 +3412,10 @@ impl Assembler {
         let node = self.exprs.get(e);
         let span = node.span;
         match node.kind {
+            ExprKind::Unary(op, inner) => {
+                let v = self.eval_with_distances(inner, kind, si, fi)?;
+                expr::eval_unary(op, fold(self, v)?, span).ok()
+            }
             ExprKind::Binary(op, l, r) => {
                 let r = self.eval_with_distances(r, kind, si, fi)?;
                 let l = match self.eval_with_distances(l, kind, si, fi) {
@@ -3450,7 +3454,7 @@ impl Assembler {
                 if self.symbol_section(p).is_some()
                     && self.symbol_section(p) == self.symbol_section(m) =>
             {
-                let d = self.symbol_addr(p)? - self.symbol_addr(m)?;
+                let d = self.symbol_addr(p)?.wrapping_sub(self.symbol_addr(m)?);
                 Some(Value::abs(v.addend.wrapping_add(d)))
             }
             _ => Some(v),

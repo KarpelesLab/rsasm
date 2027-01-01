@@ -694,3 +694,51 @@ fn nop_emits_whole_instructions_and_consumes_a_location() {
         );
     }
 }
+
+#[test]
+fn location_counter_is_shared_within_one_expression_and_moves_between_items() {
+    let asm = assemble_for(
+        "x86-64",
+        "
+base: .long .-base, 1+(. - base), (. - base) + (. - base)
+      .long -(-(.-base)), .-(base+2)
+",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        "00 00 00 00 05 00 00 00 10 00 00 00 0c 00 00 00 0e 00 00 00"
+    );
+    assert!(asm.relocs.is_empty());
+}
+
+#[test]
+fn unary_operators_fold_only_fixed_label_differences() {
+    let asm = assemble_for(
+        "x86-64",
+        "
+begin: .long -(end-begin), ~(end-begin)
+       .long !(end-begin), !(begin-begin)
+       .long external - (-(end-begin))
+end:
+",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(
+        hex(&section(&asm, ".text")[..16]),
+        "ec ff ff ff eb ff ff ff 00 00 00 00 01 00 00 00"
+    );
+    assert_eq!(asm.relocs.len(), 1);
+    assert_eq!(asm.relocs[0].addend, 20);
+    for src in [".long -external", "a: .long ~(b-a)\n.data\nb: .byte 0"] {
+        assert!(!errors_for("x86-64", src).is_empty());
+    }
+}
