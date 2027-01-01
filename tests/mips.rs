@@ -1217,6 +1217,61 @@ fn elf64le_section(b: &[u8], name: &str) -> Vec<u8> {
 }
 
 #[test]
+fn n64_frames_preserve_four_byte_register_saves_without_rounding() {
+    let src = "
+        .cfi_sections .eh_frame, .debug_frame
+        .cfi_startproc
+        .cfi_def_cfa_offset 16
+        .cfi_offset 31,-8
+        .cfi_rel_offset 59,12
+        nop
+        .cfi_endproc
+        .cfi_startproc
+        .cfi_offset 31,-8
+        nop
+        .cfi_endproc";
+    for arch in ["mips64", "mips64el"] {
+        let asm = assemble_for(arch, src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        for name in [".eh_frame", ".debug_frame"] {
+            let frame = section(&asm, name);
+            // Code alignment 1, data alignment -4 or -8, return column 31.
+            assert!(frame.windows(3).any(|w| w == [1, 0x7c, 31]));
+            assert!(frame.windows(3).any(|w| w == [1, 0x78, 31]));
+            // With the -4 CIE, r31 is at CFA-8 and r59 at CFA-4.
+            assert!(frame.windows(4).any(|w| w == [0x9f, 2, 0xbb, 1]));
+            assert!(frame.windows(2).any(|w| w == [0x9f, 1]));
+        }
+        for directive in [
+            ".cfi_offset 59,-12",
+            ".cfi_val_offset 59,4",
+            ".cfi_adjust_cfa_offset 4\n.cfi_rel_offset 59,0",
+        ] {
+            let asm = assemble_for(
+                arch,
+                &format!(".cfi_startproc\n{directive}\nnop\n.cfi_endproc"),
+            );
+            assert!(
+                !asm.diags.has_errors(),
+                "{}",
+                asm.diags.render(&asm.sm, false)
+            );
+            assert!(
+                section(&asm, ".eh_frame")
+                    .windows(3)
+                    .any(|w| w == [1, 0x7c, 31])
+            );
+        }
+        let bad = ".cfi_startproc\n.cfi_offset 58,-6\nnop\n.cfi_endproc";
+        assert!(errors_for(arch, bad).contains("not a multiple of 4"));
+    }
+}
+
+#[test]
 fn n64_objects_use_rela_with_the_mips64el_info_layout() {
     // llvm-mc for `.quad ext+8` on mips64el: a `.rela.data` entry whose info
     // is the symbol as a little-endian 32-bit word followed by the bytes

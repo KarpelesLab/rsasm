@@ -67,6 +67,10 @@ clang --target=mipsel-linux-gnu -march=mips32r2 -S -fno-integrated-as input.c -o
 rsasm -a mipsel-linux-gnu -march=mips32r2 -o input.o input.s
 ```
 
+For a big-endian n64 build, use `--target=mips64-linux-gnuabi64` with
+Clang, `-a mips64-linux-gnuabi64` with rsasm and `-march=mips64r2`
+with both commands.
+
 The source can select its file ISA and floating-point ABI with `.module`
 before the first instruction or `.set` option. Both `.module mips32r2`
 and `.module arch=mips32r2` set the ELF flags and `.MIPS.abiflags`.
@@ -119,6 +123,13 @@ read_word:
 register. `.mask` and `.fmask` each supply a saved-register bit mask and
 a byte offset for general-purpose or floating-point registers. Use
 `readelf -Wr -x .pdr file.o` to inspect the records and relocations.
+
+For DWARF unwinding, n64 frames normally use a CIE data alignment of
+`-8`. A frame with a four-byte register save uses `-4`, as GNU as does, so
+the unwinder can locate both halves of a saved floating-point register.
+Offsets must still be multiples of four bytes. Use `readelf -wf file.o`
+to inspect the decoded rules. For a GNU-style version 1 CIE in
+`.debug_frame`, pass `--gdwarf-cie-version=1`.
 
 ## Floating point and extensions
 

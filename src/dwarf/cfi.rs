@@ -11,7 +11,7 @@
 //!   before the first FDE that needs it. llvm-mc puts only the target's
 //!   initial instructions in a CIE, sorts the FDEs by the CIE they need, and
 //!   gives `.debug_frame` a single CIE. rsasm keeps separate CIEs for
-//!   procedures with different return columns or initial rules.
+//!   procedures with different return columns, data alignments or initial rules.
 //! - `.cfi_adjust_cfa_offset` and `.cfi_rel_offset` count from the CFA offset
 //!   at the directive. GNU as restores that offset at `.cfi_restore_state`;
 //!   llvm-mc does not.
@@ -121,6 +121,26 @@ pub struct Fde {
     /// Each procedure owns its own remember/restore stack.
     remember_depth: usize,
     compact: Option<Box<compact::Frame>>,
+}
+
+impl Fde {
+    /// Clang can describe n64 floating-point saves as two four-byte
+    /// halves. Check the offsets modulo eight before choosing the CIE.
+    /// The initial MIPS CFA has offset zero. As in `resolve_cfa` for LLVM,
+    /// a relative directive uses the most recently specified CFA offset.
+    fn mips_word_saves(&self) -> bool {
+        let mut cfa = 0i64;
+        for (_, insn) in &self.insns {
+            match *insn {
+                Insn::DefCfa(_, o) | Insn::DefAsCfa(_, o, _) | Insn::DefCfaOffset(o) => cfa = o,
+                Insn::AdjustCfaOffset(o) => cfa = cfa.wrapping_add(o),
+                Insn::Offset(_, o) | Insn::ValOffset(_, o) if o % 8 != 0 => return true,
+                Insn::RelOffset(_, o) if o.wrapping_sub(cfa) % 8 != 0 => return true,
+                _ => {}
+            }
+        }
+        false
+    }
 }
 
 /// Frame state gathered while the source is read.
@@ -1504,7 +1524,24 @@ impl Assembler {
                 f.mte_tagged,
             )
         };
-        let mut keyed: Vec<_> = fdes.drain(..).map(|f| (key(self, &f), f)).collect();
+        // GNU as uses -4 for all MIPS ABIs. Retain LLVM's -8 on n64
+        // unless a frame actually needs a four-byte save. Truncating
+        // such an offset would point the unwinder at the wrong word.
+        let word_cfi =
+            (self.arch.elf_machine() == 8 && cfi.data_align == -8).then(|| super::CfiTarget {
+                data_align: -4,
+                ..cfi.clone()
+            });
+        let mut keyed: Vec<_> = fdes
+            .drain(..)
+            .map(|f| {
+                let rules = word_cfi
+                    .as_ref()
+                    .filter(|_| f.mips_word_saves())
+                    .unwrap_or(cfi);
+                (key(self, &f), f, rules)
+            })
+            .collect();
         keyed.sort_by(|a, b| a.0.cmp(&b.0));
 
         let version = self.dwarf_line_version();
@@ -1522,9 +1559,12 @@ impl Assembler {
         // Index of the frame defining the CIE, offset and initial CFA.
         let mut cies: Vec<(usize, u64, i64)> = Vec::new();
         let count = keyed.len();
-        for (n, (k, fde)) in keyed.iter().enumerate() {
+        for (n, (k, fde, cfi)) in keyed.iter().enumerate() {
             let found = cies.iter().find(|&&(index, _, _)| {
-                let (other_key, other) = &keyed[index];
+                let (other_key, other, rules) = &keyed[index];
+                if cfi.data_align != rules.data_align {
+                    return false;
+                }
                 if eh {
                     other_key == k
                 } else {
