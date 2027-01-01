@@ -462,14 +462,19 @@ impl Assembler {
             return true;
         };
         let id = self.symbols.intern(name, nspan);
+        if !self.prepare_assignment(id, nspan, false) {
+            return true;
+        }
         let sym = self.symbols.get_mut(id);
-        sym.value = SymbolValue::Common {
-            size: size as u64,
-            align,
-        };
+        // A Mach-O common is an undefined external with storage
+        // requirements. Leave it undefined for `.ifdef` and allow a label
+        // or assignment later in this input to supply a definition.
+        sym.value = SymbolValue::Undefined;
         sym.def_span = nspan;
-        sym.ty = SymType::Object;
+        sym.redefinable = false;
         sym.binding = Binding::Global;
+        sym.declared = true;
+        self.macho.commons.insert(id, (size as u64, align));
         true
     }
 
@@ -691,9 +696,35 @@ impl Assembler {
         true
     }
 
-    /// Interns the symbol of every `.indirect_symbol`, once the source has
-    /// been read; see [`super::State::indirect_bound`].
-    pub(crate) fn macho_bind_indirect_symbols(&mut self) {
+    /// Settle outstanding common declarations and intern the symbol of
+    /// every `.indirect_symbol` once the whole source has been read.
+    pub(crate) fn macho_bind_symbols(&mut self) {
+        for (id, (size, align)) in std::mem::take(&mut self.macho.commons) {
+            let sym = self.symbols.get_mut(id);
+            match sym.value {
+                SymbolValue::Undefined => {
+                    let name = self.interner.get(sym.name);
+                    if super::is_temporary(name) {
+                        self.diags.error(
+                            sym.def_span,
+                            format!("undefined assembler-local symbol `{name}`"),
+                        );
+                    }
+                    sym.value = SymbolValue::Common { size, align };
+                    sym.ty = SymType::Object;
+                }
+                SymbolValue::Label { .. } => {
+                    // Darwin retains the declaration's alignment bits in
+                    // n_desc when a later label supplies the storage.
+                    *self.macho.symbol_desc.entry(id).or_default() |=
+                        (align.trailing_zeros() as u16) << 8;
+                }
+                _ => continue,
+            }
+            if self.macho.set_constants.contains(&id) {
+                *self.macho.symbol_desc.entry(id).or_default() |= N_NO_DEAD_STRIP;
+            }
+        }
         if self.macho.indirect_symbols.is_empty() {
             return;
         }

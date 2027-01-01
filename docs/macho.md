@@ -18,8 +18,11 @@ The source is Darwin's assembly, as llvm-mc reads it for those triples:
   `.data`, `.bss`, `.const`, `.const_data`, `.cstring`, `.literal4`,
   `.literal8`, `.literal16`, `.mod_init_func`, `.mod_term_func`,
   `.non_lazy_symbol_pointer`, `.lazy_symbol_pointer`, `.tdata`, `.tlv` and
-  the rest of llvm-mc's list. `.zerofill`, `.lcomm` and `.comm` reserve
-  zero-filled space, and their alignment, like `.align`'s, is a power of two.
+  the rest of llvm-mc's list. `.zerofill` and `.lcomm` reserve zero-filled
+  space. A `.comm` declaration stays undefined for `.ifdef`, and a later
+  label or assignment can provide its definition. Repeating `.comm` updates
+  the size and alignment. A `.comm` may not replace a label. All three
+  directives take a power-of-two alignment exponent, as does `.align`.
   In x86 code, the default padding follows llvm-mc's active code mode.
   For example, `.p2align 4` can use a single 15-byte NOP in 64-bit mode.
   An explicit `.p2align 4, 0x90` fills with one-byte NOPs.

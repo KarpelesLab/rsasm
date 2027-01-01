@@ -678,6 +678,37 @@ fn private_mach_o_aliases_use_their_base_atom_and_keep_the_offset() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn mach_o_commons_stay_tentative_until_the_input_ends() {
+    let source = common::corpus_case(
+        include_str!("../tools/macho-diff/x86-64-programs.txt"),
+        "tentative common declarations and later definitions",
+    );
+    let b = macho_for("x86-64", source).unwrap();
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let text = command64(&b, 0x19) + 72;
+    assert_eq!(b[word(text + 48)], 2); // .ifdef sees an undefined symbol
+    let symbols = command64(&b, 2);
+    let entry = |i: usize| word(symbols + 8) + 16 * i;
+    assert_eq!(word(symbols + 12), 5);
+    assert_eq!(&b[entry(0) + 4..entry(0) + 6], &[0xf, 2]); // _array in __bss
+    assert_eq!(&b[entry(1) + 4..entry(1) + 6], &[0xf, 3]); // _buffer in __data
+    assert_eq!(word(entry(2) + 8), 42);
+    assert_eq!(word(entry(3) + 8), 5);
+    assert_eq!(word(entry(4) + 4), 0x0300_0001); // _reserved, 2^3 alignment
+    assert_eq!(word(entry(4) + 8), 8);
+
+    for src in [
+        "_x:nop\n.comm _x,4",
+        ".lcomm _x,4\n.comm _x,8",
+        ".comm _x,4\n_x:nop\n.comm _x,8",
+        ".comm Lprivate,4",
+    ] {
+        assert!(macho_for("x86-64", src).is_err(), "{src}");
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn mach_o_indirect_aliases_name_the_final_target_in_the_string_table() {
     let source = common::corpus_case(
         include_str!("../tools/macho-diff/x86-64-programs.txt"),

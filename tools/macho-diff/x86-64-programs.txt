@@ -454,3 +454,22 @@ nop
 .comm _storage, 16, 3
 .set _tentative, _storage
 .set Ltemporary, _invisible
+=== tentative common declarations and later definitions
+.comm _buffer, 32, 2
+.ifdef _buffer
+.byte 1
+.else
+.byte 2
+.endif
+.comm _flag, 1
+.comm _array, 16, 2
+.comm _reserved, 4, 1
+.comm _reserved, 8, 3
+.comm _other, 8
+.set _flag, 42
+.lcomm _array, 16, 2
+.data
+_buffer: .long _array, _reserved
+_other = _buffer + 4
+.long _other
+.long _flag

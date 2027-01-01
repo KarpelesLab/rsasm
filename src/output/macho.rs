@@ -388,6 +388,9 @@ pub(crate) struct State {
     pub(crate) symbol_desc: HashMap<SymbolId, u16>,
     /// The symbols `.set` or `.equ` defined, as opposed to `=`.
     pub(crate) set_constants: HashSet<SymbolId>,
+    /// Tentative declarations stay undefined during parsing. A later
+    /// definition takes precedence over the recorded size and alignment.
+    commons: std::collections::BTreeMap<SymbolId, (u64, u64)>,
     /// The data regions, in the order they were opened.
     pub(crate) data_regions: Vec<DataRegion>,
     linker_hints: Vec<LinkerHint>,
