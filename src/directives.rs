@@ -193,6 +193,7 @@ impl Assembler {
                 true
             }
             ".ascii" => self.dir_ascii(&mut cur, false, span),
+            ".base64" => self.dir_base64(&mut cur, span),
             ".asciz" | ".string" | ".asciiz" => self.dir_ascii(&mut cur, true, span),
             ".sleb128" => self.dir_leb(&mut cur, true, span),
             ".uleb128" => self.dir_leb(&mut cur, false, span),
@@ -977,6 +978,51 @@ impl Assembler {
                 break;
             }
         }
+        true
+    }
+
+    fn dir_base64(&mut self, cur: &mut Cursor<'_>, span: Span) -> bool {
+        if cur.at_end() {
+            self.diags.error(span, "expected a string after `.base64`");
+            return true;
+        }
+        let mut bytes = Vec::new();
+        loop {
+            let tok = cur.advance();
+            // The lexer interprets escapes for .ascii. GAS requires the
+            // literal spelling of each .base64 string, with no escapes.
+            let raw = self.sm.span_text(tok.span).as_bytes();
+            let result = match (tok.kind, raw) {
+                (TokKind::Str(_), [b'"', encoded @ .., b'"']) => decode_base64(encoded, &mut bytes),
+                _ => Err("expected a double-quoted string for `.base64`".into()),
+            };
+            if let Err(message) = result {
+                self.diags.error(tok.span, message);
+                cur.set_pos(cur.all().len());
+                return true;
+            }
+            if cur.at_end() {
+                break;
+            }
+            if cur.eat_punct(Punct::Comma).is_none() {
+                self.diags.error(
+                    cur.peek().span,
+                    "expected a comma between `.base64` strings",
+                );
+                cur.set_pos(cur.all().len());
+                return true;
+            }
+        }
+        // On a word-addressed target, pad only the final partial word,
+        // even when the directive contains several strings.
+        if matches!(self.arch.name(), "unsp" | "unsp11") && !bytes.len().is_multiple_of(2) {
+            bytes.push(0);
+        }
+        self.map_data();
+        if self.dwarf.line.pending {
+            self.dwarf_data();
+        }
+        self.emit_bytes(&bytes, span);
         true
     }
 
@@ -2147,6 +2193,49 @@ impl Assembler {
         }
         true
     }
+}
+
+/// Each argument is an independent standard Base64 string. The GAS
+/// manual requires complete quartets, padded only at the end.
+fn decode_base64(encoded: &[u8], out: &mut Vec<u8>) -> Result<(), String> {
+    if encoded.contains(&b'\\') {
+        return Err("escapes are not allowed in a `.base64` string".into());
+    }
+    let (groups, tail) = encoded.as_chunks::<4>();
+    if encoded.is_empty() || !tail.is_empty() {
+        return Err("a `.base64` string must contain a nonzero multiple of four characters".into());
+    }
+    out.reserve(groups.len() * 3);
+    for (index, group) in groups.iter().enumerate() {
+        let mut bits = 0u32;
+        let mut padding = 0;
+        for (pos, &c) in group.iter().enumerate() {
+            let digit = match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                b'=' if pos >= 2 && index + 1 == groups.len() => {
+                    padding += 1;
+                    0
+                }
+                b'=' => return Err("invalid padding in `.base64` string".into()),
+                _ => {
+                    return Err(format!(
+                        "invalid character {:?} in `.base64` string",
+                        char::from(c)
+                    ));
+                }
+            };
+            if padding != 0 && c != b'=' {
+                return Err("invalid padding in `.base64` string".into());
+            }
+            bits = (bits << 6) | u32::from(digit);
+        }
+        out.extend_from_slice(&bits.to_be_bytes()[1..4 - padding]);
+    }
+    Ok(())
 }
 
 /// Whether `name` is one of GNU as's built-in section names, or a subsection

@@ -49,6 +49,59 @@ fn string_directives() {
 }
 
 #[test]
+fn base64_decodes_each_argument_and_preserves_binary_data() {
+    // The padding belongs to each string. No separator or NUL is added.
+    let asm = assemble(
+        r#"
+.data
+first:
+.base64 "Zg==", "b28=", "YmFy", "AAH+/w=="
+last:
+.byte last-first
+"#,
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".data"), b"foobar\x00\x01\xfe\xff\x0a");
+    let src = format!(".base64 \"{}TQ==\"", "QUJD".repeat(4096));
+    let mut expected = b"ABC".repeat(4096);
+    expected.push(b'M');
+    assert_eq!(text(&src), expected);
+    #[cfg(feature = "retro")]
+    assert_eq!(text_for("unsp", r#".base64 "Zg==", "b28=""#), b"foo\0");
+}
+
+#[test]
+fn base64_checks_literals_separators_and_padding() {
+    for (args, expected) in [
+        ("", "expected a string"),
+        ("1234", "double-quoted"),
+        (r#""YQ==","#, "double-quoted"),
+        (r#""YQ==" "Yg==""#, "comma"),
+        (r#""""#, "multiple of four"),
+        (r#""TQ""#, "multiple of four"),
+        (r#""TQ=""#, "multiple of four"),
+        (r#""TW", "Fu""#, "multiple of four"),
+        (r#""=AAA""#, "padding"),
+        (r#""A===""#, "padding"),
+        (r#""AA=A""#, "padding"),
+        (r#""QQ==QUJD""#, "padding"),
+        (r#""AA_+""#, "invalid character"),
+        (r#""A AA""#, "invalid character"),
+        ("\"A\tAA\"", "invalid character"),
+        (r#""\x51Q==""#, "escapes"),
+        ("\"QU\nJD\"", "unterminated"),
+    ] {
+        let message = errors(&format!(".base64 {args}"));
+        assert!(message.contains(expected), "{args:?}: {message}");
+    }
+    assert!(errors(".bss\n.base64 \"QUJD\"").contains("cannot emit data"));
+}
+
+#[test]
 fn leb128_encoding() {
     assert_eq!(text(".uleb128 0"), vec![0]);
     assert_eq!(text(".uleb128 624485"), vec![0xe5, 0x8e, 0x26]);

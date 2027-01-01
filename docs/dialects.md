@@ -26,6 +26,13 @@ tightly than addition and subtraction. Comparisons come after addition.
 For example, `.long 1<<4-1` emits 15. Use parentheses to make the intended
 order portable across dialects.
 
+[`.base64`](https://sourceware.org/binutils/docs/as/Base64.html) decodes
+one or more comma-separated, double-quoted strings into the current
+section. For example, `.base64 "Zg==", "b28="` emits `foo` with no
+terminating zero. Each string must contain complete groups of four
+Base64 characters. Use `=` or `==` for final padding and omit whitespace,
+line breaks and escapes inside the quotes.
+
 A `.set` assignment preserves earlier uses of the symbol. Reassigning a name cannot replace a label or a protected `.equiv`.
 A later `.comm` declaration with a conflicting size keeps the established
 nonzero size. An unresolved `.size` expression is an error.
