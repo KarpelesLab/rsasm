@@ -2945,23 +2945,36 @@ impl Assembler {
     /// to ca65 and vasm: each `.` is read as its item is. Instructions keep
     /// the statement's start, which is also where they begin.
     pub(crate) fn bind_here_to_item(&mut self, e: ExprRef) {
-        let mut here = Vec::new();
-        let mut stack = vec![e];
-        while let Some(r) = stack.pop() {
-            match &self.exprs.get(r).kind {
-                ExprKind::Here => here.push(r),
-                ExprKind::Unary(_, a) | ExprKind::Modifier(_, a) => stack.push(*a),
-                ExprKind::Binary(_, a, b) => stack.extend([*a, *b]),
+        // Walk unary chains and the left spine in place. Most data
+        // expressions are literals, names or name + constant, and need
+        // neither a stack allocation nor a temporary list of dots.
+        let mut pending = Vec::new();
+        let mut item = None;
+        let mut r = e;
+        loop {
+            match self.exprs.get(r).kind {
+                ExprKind::Here => {
+                    let id = *item.get_or_insert_with(|| self.anon_label(self.exprs.span(e)));
+                    self.exprs.set_kind(r, ExprKind::SymId(id));
+                }
+                ExprKind::Unary(_, a) | ExprKind::Modifier(_, a) => {
+                    r = a;
+                    continue;
+                }
+                ExprKind::Binary(_, a, b) => {
+                    if !matches!(
+                        self.exprs.get(b).kind,
+                        ExprKind::Int(_) | ExprKind::Sym(_) | ExprKind::SymId(_)
+                    ) {
+                        pending.push(b);
+                    }
+                    r = a;
+                    continue;
+                }
                 _ => {}
             }
-        }
-        if here.is_empty() {
-            return;
-        }
-        let span = self.exprs.span(e);
-        let label = self.anon_label(span);
-        for r in here {
-            self.exprs.set_kind(r, ExprKind::SymId(label));
+            let Some(next) = pending.pop() else { break };
+            r = next;
         }
     }
 
