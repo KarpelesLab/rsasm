@@ -388,15 +388,28 @@ callbacks: .quad 0
     );
 }
 
-/// Writes `image` somewhere runnable and makes it executable.
+/// Write and run a freshly linked image on the host kernel.
 #[cfg(all(unix, target_os = "linux", target_arch = "x86_64"))]
-fn runnable(name: &str, image: &[u8]) -> std::path::PathBuf {
+fn run_image(name: &str, image: &[u8]) -> std::process::Output {
     use std::os::unix::fs::PermissionsExt;
     let path = std::env::temp_dir().join(format!("rsasm-link-{}-{name}", std::process::id()));
     std::fs::write(&path, image).expect("write the image");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
         .expect("make it executable");
-    path
+
+    // A concurrent fork can briefly hold the writable descriptor until
+    // exec closes it. Retry only ETXTBSY, before the program has started.
+    let mut command = std::process::Command::new(&path);
+    let mut result = command.output();
+    for delay in [1, 2, 4, 8, 16] {
+        if !matches!(&result, Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(delay));
+        result = command.output();
+    }
+    let _ = std::fs::remove_file(&path);
+    result.expect("run the linked program")
 }
 
 /// The same program the `cli_smoke` CI job assembles, links and runs, with
@@ -413,11 +426,7 @@ fn the_linked_program_runs() {
         &mut diags,
     )
     .expect("the link succeeds");
-    let path = runnable("hello", &image);
-    let out = std::process::Command::new(&path)
-        .output()
-        .expect("run the linked program");
-    let _ = std::fs::remove_file(&path);
+    let out = run_image("hello", &image);
     assert!(out.status.success(), "{:?}", out.status);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello from rsasm!\n");
 }
@@ -492,11 +501,7 @@ main:   subq $8, %rsp\n\
     executable_header(&image, 2);
     assert!(segment(&image, 3).is_some(), "PT_INTERP");
 
-    let path = runnable("libc", &image);
-    let out = std::process::Command::new(&path)
-        .output()
-        .expect("run the linked program");
-    let _ = std::fs::remove_file(&path);
+    let out = run_image("libc", &image);
     assert!(out.status.success(), "{:?}", out.status);
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
