@@ -7,16 +7,62 @@
 //! what Mach-O cannot relocate while the source position is still at hand.
 
 use crate::assembler::{Assembler, Relocation};
-use crate::expr::ExprRef;
+use crate::expr::{BinOp, ExprKind, ExprRef};
 use crate::reloc::{RelocClass, RelocDesc};
 use crate::section::{FixupKind, SectionId};
 use crate::source::Span;
+use crate::symbol::SymbolValue;
 
 impl Assembler {
     /// Whether the output is a Mach-O object, whose relocations and
     /// resolution follow rules of their own.
     pub(crate) fn macho_object(&self) -> bool {
         self.options.format == crate::output::Format::MachO && self.options.relocatable
+    }
+
+    /// Darwin evaluates a symbol assignment with the section layout in
+    /// hand. In particular, Clang uses `Lset = Lend - Lbegin` to describe
+    /// a DWARF range spanning multiple functions and alignment fragments.
+    /// A direct `.long Lend - Lbegin` may still need a relocation pair.
+    pub(crate) fn macho_fold_assignments(&mut self) {
+        let assignments: Vec<_> = self
+            .symbols
+            .iter()
+            .filter_map(|(_, sym)| {
+                if let SymbolValue::Expr(e) = sym.value {
+                    Some(e)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for e in assignments {
+            if self.find_modifier(e).is_none() {
+                self.macho_fold_subtractions(e);
+            }
+        }
+    }
+
+    /// Fold the subexpression as well, so the assignment can scale a
+    /// distance or use it as the addend of another symbol.
+    fn macho_fold_subtractions(&mut self, e: ExprRef) {
+        match self.exprs.get(e).kind {
+            ExprKind::Unary(_, arg) => self.macho_fold_subtractions(arg),
+            ExprKind::Binary(op, left, right) => {
+                self.macho_fold_subtractions(left);
+                self.macho_fold_subtractions(right);
+                if op == BinOp::Sub
+                    && let Ok(value) = self.eval_ref(e)
+                    && let (Some(plus), Some(minus)) = (value.plus, value.minus)
+                    && let Some(section) = self.symbol_section(plus)
+                    && self.symbol_section(minus) == Some(section)
+                    && let Some(n) = self.resolve_value(value)
+                {
+                    self.exprs.set_kind(e, ExprKind::Int(n as u64));
+                }
+            }
+            _ => {}
+        }
     }
 
     /// The relocation that leaves a fixup to the linker in a Mach-O object:

@@ -112,19 +112,22 @@ A `.cfi_*` register is in Darwin's own i386 numbering, which swaps `%esp` and
 `%ebp` against the psABI's (LLVM's `DWARFFlavour::X86_32_DarwinEH`);
 `.debug_frame` takes them back, as llvm-mc does.
 
-**What is left to the linker is decided by atoms, not by binding.** A Mach-O
-linker may move or drop the code from one linker-visible label to the next on
-its own, so a reference from one of these atoms into another is relocated
-however close the two are, even to a local symbol, and against the target's
-atom with the distance as the addend; one within an atom is resolved. On arm64
-llvm-mc resolves a branch to any label in the same section unless the file
-has `.subsections_via_symbols`, which is what promises the linker real atoms,
-and rsasm does the same. A difference of two labels is a `SUBTRACTOR` pair
-unless both are in one atom — or, as llvm-mc folds it while reading a data
-directive, a fixed distance apart there, already defined. Where Mach-O has no
-relocation for something ELF can express — `adr` or a conditional branch to
-another atom, a 32-bit absolute address on x86-64, a page reference without
-`@PAGE` — the reference is refused, as llvm-mc refuses it.
+**Atoms and label differences.** A linker can move or drop the code from
+one linker-visible label to the next. A reference across atoms uses a
+relocation against the target atom, with the offset in that atom as an
+addend. On arm64, a branch within a section resolves locally unless
+`.subsections_via_symbols` permits the linker to move the atoms separately.
+
+On 64-bit targets, `.long end-start` uses a `SUBTRACTOR` pair if the labels
+belong to different atoms and the distance is still unknown when the
+assembler reads the directive. To record an assembly-time distance instead,
+use `Lsize = end-start` or `.set Lsize, end-start`, then `.long Lsize`.
+Clang uses this form in DWARF to count bytes across aligned functions in
+the same section. The size includes the final alignment padding.
+
+Mach-O cannot represent every ELF relocation. For example, rsasm rejects
+`adr` and conditional branches to another atom that require relocation,
+32-bit absolute addresses on x86-64 and page references missing `@PAGE`.
 
 ## Linker optimization hints
 

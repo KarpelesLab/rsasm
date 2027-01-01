@@ -402,3 +402,19 @@ Lslot:
 .long _value@GOT+8 - .
 .long _outside@GOT - .
 .quad _value@GOT
+=== assigned and direct distances across aligned functions
+.text
+.globl _before, _after
+_before:
+Lbefore: nop
+.p2align 4, 0x90
+_after: nop
+Lafter: nop
+.section __DWARF,__debug_info
+Lrange = Lafter-Lbefore
+.set Lhalf, (Lafter-Lbefore)/2
+.long Lrange
+.long Lhalf
+.long Lafter-Lbefore
+.quad Lbefore
+.subsections_via_symbols

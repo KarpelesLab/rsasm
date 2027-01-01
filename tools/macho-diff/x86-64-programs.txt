@@ -400,3 +400,16 @@ _f: nop
 .lazy_reference _lazy, _now, _defined
 .globl _now
 _defined: nop
+=== forward symbol assignments across aligned functions
+.data
+.set Ldistance, Lend-Lbegin
+.quad Ldistance
+.quad Ldistance+1
+.quad Lend-Lbegin
+.text
+_first:
+Lbegin: nop
+.p2align 4, 0x90
+_last: nop
+Lend: ret
+.subsections_via_symbols

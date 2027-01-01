@@ -595,6 +595,30 @@ _constant = 42
 
 #[cfg(feature = "aarch64")]
 #[test]
+fn mach_o_folds_assigned_ranges_after_alignment_and_keeps_direct_atom_pairs() {
+    let source = common::corpus_case(
+        include_str!("../tools/macho-diff/arm64-programs.txt"),
+        "assigned and direct distances across aligned functions",
+    );
+    let b = macho_for("arm64", source).unwrap();
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let info = command64(&b, 0x19) + 72 + 80;
+    let data = word(info + 48);
+    assert_eq!(word(data), 20);
+    assert_eq!(word(data + 4), 10);
+    assert_eq!(word(data + 8), 4); // Lafter's offset in _after
+    assert_eq!(word(info + 60), 3);
+    let relocs = word(info + 56);
+    assert_eq!(word(relocs), 12);
+    assert_eq!(word(relocs + 4) >> 24, 0x06); // one section-relative address
+    assert_eq!(word(relocs + 8), 8);
+    assert_eq!(word(relocs + 12) >> 24, 0x1c); // external SUBTRACTOR
+    assert_eq!(word(relocs + 16), 8);
+    assert_eq!(word(relocs + 20) >> 24, 0x0c); // external UNSIGNED
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
 fn arm64_compiler_dwarf_sections_keep_their_flags_and_start_symbols() {
     let source = common::corpus_case(
         include_str!("../tools/macho-diff/arm64-programs.txt"),

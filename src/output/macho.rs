@@ -1603,8 +1603,8 @@ fn debugging(asm: &Assembler, section: SectionId) -> bool {
 
 /// What a relocation against `target` names.
 ///
-/// A relocation in a debugging section names the section its target is in,
-/// whatever the target is; see [`debugging`].
+/// A single relocation in a debugging section names the target's section.
+/// A difference still needs both atoms, as elsewhere in the object.
 ///
 /// A linker-visible or undefined symbol names itself. An assembler-local
 /// label names the atom it is in; with no atom, x86-64 names the section and
@@ -1645,7 +1645,8 @@ fn name_target(
             None => Named::Symbol(target),
         };
     }
-    if debugging(asm, r.section)
+    if r.desc.subtrahend.is_none()
+        && debugging(asm, r.section)
         && let SymbolValue::Label { section, .. } = sym.value
     {
         return Named::Section(section);

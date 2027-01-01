@@ -189,6 +189,9 @@ impl Assembler {
             #[cfg(feature = "powerpc")]
             self.finish_ppc_entries();
         }
+        if self.macho_object() {
+            self.macho_fold_assignments();
+        }
         self.apply_fixups();
         self.apply_explicit_relocs();
         self.bind_elf_versions();
