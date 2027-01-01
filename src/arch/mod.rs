@@ -991,6 +991,8 @@ impl AsmCtx<'_> {
             diags: self.diags,
             // `$` is an immediate marker in AT&T, not the location counter.
             dollar_is_here: self.dialect.dollar_is_here(),
+            // The x86 operand parser handles brackets as memory references.
+            bracket_groups: false,
             star_is_here: self.dialect.star_is_here(),
             dialect: self.dialect,
             bit_dot: self.bit_dot,

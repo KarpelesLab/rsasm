@@ -1867,6 +1867,42 @@ fn register_assignments_are_local_and_resolved_at_each_use() {
 }
 
 #[test]
+fn x86_bracketed_assignments_respect_the_active_register_prefix() {
+    let source = r#"
+        .intel_syntax noprefix
+        ptr = [rdi]
+        .equ dest, [[ecx]]
+        mov dest, [ptr+4]
+        .intel_syntax
+        mem = [rdi]
+        .set src, [%rsi]
+        .att_syntax
+        mov src,%rax
+        mov mem,%rbx
+        .byte [1+2]*[3+4]
+    "#;
+    let asm = assemble(source);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(
+        section(&asm, ".text"),
+        [
+            0x8b, 0x4f, 4, 0x48, 0x89, 0xf0, 0x48, 0x8b, 0x1c, 0x25, 0, 0, 0, 0, 21
+        ]
+    );
+    assert_eq!(asm.relocs.len(), 1);
+    let r = &asm.relocs[0];
+    assert_eq!(asm.display_name(r.symbol.unwrap()), "rdi");
+    assert_eq!((r.kind, r.offset, r.addend), (11, 10, 0));
+    assert!(errors(".intel_syntax noprefix\nptr=[rdi+4]").contains("invalid use of register"));
+    assert!(errors(".set x,[4)").contains("expected `]`"));
+    assert!(errors("ptr=[%rdi)").contains("expression"));
+}
+
+#[test]
 fn local_symbol_options_keep_labels_and_strip_only_local_constants() {
     use rsasm::assembler::{Assembler, Options};
     let options = Options::new()

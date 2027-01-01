@@ -841,6 +841,8 @@ pub struct ExprParser<'a> {
     /// In NASM, `$` is the location counter; in GAS it introduces an immediate
     /// and must not be consumed here.
     pub dollar_is_here: bool,
+    /// GNU x86 permits square brackets to group directive expressions.
+    pub(crate) bracket_groups: bool,
     /// In Motorola source `*` in operand position is the location counter.
     pub star_is_here: bool,
     /// Decides operator precedence and the dialect's own operators, such as
@@ -1500,13 +1502,18 @@ impl<'a> ExprParser<'a> {
                 }
                 Some(self.arena.alloc(ExprKind::Here, tok.span))
             }
-            TokKind::Punct(Punct::LParen) => {
+            TokKind::Punct(open @ (Punct::LParen | Punct::LBracket))
+                if open == Punct::LParen || self.bracket_groups =>
+            {
+                let (close, expected, note) = match open {
+                    Punct::LParen => (Punct::RParen, "expected `)`", "to match this `(`"),
+                    _ => (Punct::RBracket, "expected `]`", "to match this `[`"),
+                };
                 cur.advance();
                 let inner = self.parse_bp(cur, 0)?;
-                if cur.eat_punct(Punct::RParen).is_none() {
+                if cur.eat_punct(close).is_none() {
                     self.diags.emit(
-                        Diagnostic::error(cur.peek().span, "expected `)`")
-                            .with_note(tok.span, "to match this `(`"),
+                        Diagnostic::error(cur.peek().span, expected).with_note(tok.span, note),
                     );
                     return None;
                 }
@@ -1691,6 +1698,7 @@ mod tests {
                 interner: &mut interner,
                 diags: &mut diags,
                 dollar_is_here: false,
+                bracket_groups: false,
                 star_is_here: false,
                 dialect: Dialect::Gas,
                 bit_dot: false,

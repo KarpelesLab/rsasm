@@ -2967,6 +2967,8 @@ impl Assembler {
             interner: &mut self.interner,
             diags: &mut self.diags,
             dollar_is_here: self.options.dialect.dollar_is_here(),
+            bracket_groups: self.options.dialect == Dialect::Gas
+                && matches!(self.arch.elf_machine(), 3 | 62),
             star_is_here: self.options.dialect.star_is_here(),
             dialect: self.options.dialect,
             bit_dot: self.arch.bit_addressing(),

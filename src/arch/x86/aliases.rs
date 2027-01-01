@@ -28,15 +28,35 @@ impl Assembler {
             return false;
         }
         while let [open, body @ .., close] = rhs {
-            if !open.is_punct(Punct::LParen) || !close.is_punct(Punct::RParen) {
-                break;
+            match (open.kind, close.kind) {
+                (TokKind::Punct(Punct::LParen), TokKind::Punct(Punct::RParen))
+                | (TokKind::Punct(Punct::LBracket), TokKind::Punct(Punct::RBracket)) => rhs = body,
+                _ => break,
             }
-            rhs = body;
         }
         let (register, prefixed) = match rhs {
             [pct, t] if pct.is_punct(Punct::Percent) => (t.ident(), true),
             [t] => (t.ident(), false),
-            _ => return false,
+            _ => {
+                // A register may be assigned directly but cannot become a
+                // relocatable expression such as `[rdi+4]` in noprefix mode.
+                if !super::requires_register_prefix(&self.arch_state)
+                    && let Some(tok) = rhs.iter().find(|tok| {
+                        tok.ident().is_some_and(|n| {
+                            super::reg::lookup_in_mode(
+                                &self.interner.get(n).to_ascii_lowercase(),
+                                self.arch_state.bits,
+                            )
+                            .is_some()
+                        })
+                    })
+                {
+                    self.diags
+                        .error(tok.span, "invalid use of register in assignment expression");
+                    return true;
+                }
+                return false;
+            }
         };
         let Some(register) = register else {
             return false;
