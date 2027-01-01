@@ -10,6 +10,12 @@ assembler makes up for the table is written too. `-g` (or `--gdwarf-<n>`)
 instead describes the assembly source: a row for each instruction, at its
 line, and a unit naming the file.
 
+GCC often names the main source twice with `.file 0` and `.file 1`.
+Both numbers remain usable by `.loc`, including on AArch64. A GNU
+`.loc` with `view` emits a row immediately. At one address the first row
+has view zero and each subsequent row increments it. Use `view symbol` to
+save the number, `view 0` to check it, or `view -0` to reset it.
+
 By default the assembler writes DWARF32 even on 64-bit targets. Use
 `--dwarf64` (also `-dwarf64`, `-gdwarf64` or `Options::with_dwarf64(true)`)
 for eight-byte section offsets and extended unit lengths in generated

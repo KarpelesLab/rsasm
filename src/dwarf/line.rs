@@ -11,7 +11,9 @@
 //! | column, `isa` | carry over | reset |
 //! | `is_stmt` | carries over | carries over |
 //! | line 0 | no row | a row |
-//! | `view` | numbered | ignored |
+//!
+//! GNU `view` operands request immediate, numbered rows on either flavor.
+//! GCC emits them even on targets whose usual reference is llvm-mc.
 //!
 //! Either way a second `.loc` with the first unconsumed makes the first's row
 //! where the second is written. The file table is built as each reference
@@ -354,15 +356,15 @@ impl GnuFiles {
 }
 
 impl LlvmFiles {
-    /// `tryGetFile`, for a numbered `.file` other than 0. Returns the number
-    /// the file was given, which is 0 where it is the root file again.
+    /// Only generated entries may reuse slot 0. Explicit file numbers must
+    /// remain addressable by `.loc` even if they name the root file again.
     pub(super) fn try_get_file(
         &mut self,
         dirname: Option<&str>,
         filename: &str,
         num: u32,
         md5: Option<u128>,
-        v5: bool,
+        reuse_root: bool,
     ) -> Result<u32, String> {
         let mut directory = dirname.unwrap_or("");
         if self.comp_dir.as_deref() == Some(directory) {
@@ -376,7 +378,7 @@ impl LlvmFiles {
         if self.files.is_empty() {
             self.track_md5(md5.is_some());
         }
-        if v5
+        if reuse_root
             && let Some(root) = &self.root
             && root.name == filename
             && root.md5 == md5
@@ -520,7 +522,7 @@ impl Assembler {
                 .dwarf
                 .line
                 .llvm
-                .try_get_file(dirname.as_deref(), &filename, num, md5, v5)
+                .try_get_file(dirname.as_deref(), &filename, num, md5, false)
                 .map(|_| ()),
         };
         if let Err(msg) = result {
@@ -698,11 +700,7 @@ impl Assembler {
                         cur.set_pos(cur.all().len());
                         return;
                     };
-                    // llvm-mc has no views; the row is made as if none was
-                    // given.
-                    if flavor == Flavor::Gnu {
-                        loc.view = Some(view);
-                    }
+                    loc.view = Some(view);
                 }
                 _ => {
                     self.diags

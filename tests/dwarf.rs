@@ -68,6 +68,30 @@ fn gnu_line_table_is_version_3() {
 
 #[cfg(feature = "aarch64")]
 #[test]
+fn gcc_root_file_slots_and_views_survive_on_llvm_targets() {
+    for name in ["f.c", "/tmp/compiler/f.c"] {
+        let src = format!(
+            ".file 0 \"/tmp/compiler\" \"{name}\"\n.file 1 \"{name}\"\n.file 2 \"g.h\"\n\
+             .loc 1 2 view -0\n.loc 1 3 view .LVU1\n.loc 2 4 view .LVU2\nnop\n\
+             .loc 0 5 view .LVU3\nnop\n.data\n.uleb128 .LVU1, .LVU2, .LVU3\n"
+        );
+        let asm = assemble_with("aarch64", &src, false);
+        // The same view numbers as GNU as, including the reset at the next PC.
+        assert_eq!(section(&asm, ".data"), [1, 2, 0]);
+        let line = section(&asm, ".debug_line");
+        assert_eq!(&line[4..6], &[5, 0]);
+        // Three five-byte file entries in the DWARF 5 line table header.
+        let header_len = u32::from_le_bytes(line[8..12].try_into().unwrap()) as usize;
+        assert_eq!(line[12 + header_len - 16], 3);
+        let bad = src.replace("view .LVU1", "view 0");
+        assert!(errors_for("aarch64", &bad).contains("view number mismatch"));
+    }
+    let gap = ".file 0 \"f.c\"\n.file 2 \"f.c\"\n.loc 2 1\nnop\n";
+    assert!(errors_for("aarch64", gap).contains("unassigned file number 1"));
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
 fn llvm_line_table_is_version_4() {
     let asm = assemble_with("aarch64", LINES, false);
     assert_eq!(
