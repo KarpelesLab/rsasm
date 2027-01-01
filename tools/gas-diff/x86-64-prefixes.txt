@@ -23,6 +23,17 @@ notrack jmp *0x20(%ebx,%ecx,8)
 notrack call *%ss:(%rbp)
 notrack jmp *%ds:(%rsp)
 
+# Literal REX bytes and extension bits supplied by the operands.
+rex64
+rex.w add (%r8,%rax),%eax
+rex.r add (%rax,%r8),%eax
+rex.x add (%rax,%rax),%rax
+rex64 fxsave (%r8,%r8)
+rex64 call *%r11
+rex64 data16 call .
+rex64 {rex2} nop
+rex64 add %eax,%edx,%ecx
+
 # ModRM direction, including register-only forms of stores.
 {load} add %ecx,%ebx,%eax
 {store} add %ecx,%ebx,%eax

@@ -742,6 +742,8 @@ enum PrefixKind {
     Bnd,
     Notrack,
     Segment(u8),
+    /// A literal REX byte, unlike the optional `{rex}` preference.
+    Rex(u8),
     /// `data16`/`data32`: the operand size override, with its size.
     Data(u8),
     /// `addr16`/`addr32`: the address size override, with its size.
@@ -786,6 +788,23 @@ fn prefix_kind(mnemonic: &str) -> Option<PrefixKind> {
         "data32" => PrefixKind::Data(32),
         "addr16" => PrefixKind::Addr(16),
         "addr32" => PrefixKind::Addr(32),
+        // GNU as spells W/R/X/B as 64/x/y/z in its original syntax.
+        "rex" => PrefixKind::Rex(0x40),
+        "rexz" | "rex.b" => PrefixKind::Rex(0x41),
+        "rexy" | "rex.x" => PrefixKind::Rex(0x42),
+        "rexyz" | "rex.xb" => PrefixKind::Rex(0x43),
+        "rexx" | "rex.r" => PrefixKind::Rex(0x44),
+        "rexxz" | "rex.rb" => PrefixKind::Rex(0x45),
+        "rexxy" | "rex.rx" => PrefixKind::Rex(0x46),
+        "rexxyz" | "rex.rxb" => PrefixKind::Rex(0x47),
+        "rex64" | "rex.w" => PrefixKind::Rex(0x48),
+        "rex64z" | "rex.wb" => PrefixKind::Rex(0x49),
+        "rex64y" | "rex.wx" => PrefixKind::Rex(0x4a),
+        "rex64yz" | "rex.wxb" => PrefixKind::Rex(0x4b),
+        "rex64x" | "rex.wr" => PrefixKind::Rex(0x4c),
+        "rex64xz" | "rex.wrb" => PrefixKind::Rex(0x4d),
+        "rex64xy" | "rex.wrx" => PrefixKind::Rex(0x4e),
+        "rex64xyz" | "rex.wrxb" => PrefixKind::Rex(0x4f),
         _ => return None,
     })
 }
@@ -831,11 +850,13 @@ fn assemble_inner(
     // `lock`, `rep`, `fs` and friends prefix the instruction that follows.
     if let Some(kind) = prefix_kind(mnemonic) {
         let bits = cx.state.bits;
+        let mut cur = req.cursor();
         let repeated = match kind {
             PrefixKind::Lock | PrefixKind::Rep(_) | PrefixKind::Bnd => {
                 prefixes.lock || prefixes.rep.is_some()
             }
             PrefixKind::Segment(_) | PrefixKind::Notrack => prefixes.seg.is_some(),
+            PrefixKind::Rex(byte) => !cur.at_end() && prefixes.rex & byte & 0xf != 0,
             PrefixKind::Data(_) => prefixes.data,
             PrefixKind::Addr(_) => prefixes.addr,
             _ if req.cursor().at_end() => {
@@ -874,6 +895,15 @@ fn assemble_inner(
                 prefixes.notrack = true;
             }
             PrefixKind::Segment(s) => prefixes.seg = Some(s),
+            PrefixKind::Rex(byte) => {
+                if bits != 64 {
+                    cx.error(req.mnemonic_span, "REX prefixes require 64-bit mode");
+                    return None;
+                }
+                if !cur.at_end() {
+                    prefixes.rex |= byte;
+                }
+            }
             PrefixKind::Encoding(e) => {
                 // `{rex2}` wins over `{rex}` whichever order the two were
                 // written in, as GNU as resolves the pair.
@@ -925,7 +955,6 @@ fn assemble_inner(
                 }
             }
         }
-        let mut cur = req.cursor();
         if cur.at_end() {
             // A bare prefix on its own line emits just the prefix byte.
             let mut bytes = Vec::new();
@@ -950,8 +979,18 @@ fn assemble_inner(
             if prefixes.lock {
                 bytes.push(0xf0);
             }
+            if prefixes.rex != 0 {
+                bytes.push(prefixes.rex);
+            }
+            // A final REX mnemonic is a byte in its own right. In the
+            // AMD64 psABI Table 10.1 TLS sequence this is a lone `rex64`.
+            if let PrefixKind::Rex(byte) = kind {
+                bytes.push(byte);
+            }
             return Some(vec![Variant::new(bytes)]);
         }
+        // GNU as on Linux also accepts the older `rex64/fxsave` spelling.
+        cur.eat_punct(Punct::Slash);
         let tok = cur.advance();
         // The parser reads a `{...}` pseudo-prefix as a mnemonic only where a
         // statement begins, so a second one -- `{evex} {nf} add` -- still has

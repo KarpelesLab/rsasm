@@ -53,6 +53,81 @@ fn rex_extension_bits() {
 }
 
 #[test]
+fn explicit_rex_prefixes() {
+    // GNU as supports both 64xyz and .WRXB spellings in that order.
+    let bytes: Vec<_> = (0x40..=0x4f).collect();
+    assert_eq!(
+        text(
+            "rex; rexz; rexy; rexyz; rexx; rexxz; rexxy; rexxyz\n\
+              rex64; rex64z; rex64y; rex64yz; rex64x; rex64xz; rex64xy; rex64xyz"
+        ),
+        bytes
+    );
+    assert_eq!(
+        text(
+            "rex; rex.B; rex.X; rex.XB; rex.R; rex.RB; rex.RX; rex.RXB\n\
+              rex.W; rex.WB; rex.WX; rex.WXB; rex.WR; rex.WRB; rex.WRX; rex.WRXB"
+        ),
+        bytes
+    );
+    enc("rex nop", "40 90");
+    enc("rex64/fxsave (%r8,%r8)", "4b 0f ae 04 00");
+    enc("rex.w rex.b nop", "49 90");
+    enc("rex.w add (%r8,%rax), %eax", "49 03 04 00");
+    enc("rex.r add (%rax,%r8), %eax", "46 03 04 00");
+    enc("rex.x add (%rax,%rax), %rax", "4a 03 04 00");
+    enc("rex64 call *%r11", "49 ff d3");
+    enc("rex64 data16 call .", "66 48 e8 f9 ff ff ff");
+    enc("rex64 {rex2} nop", "d5 08 90");
+    enc("rex64 add %eax,%edx,%ecx", "62 f4 f4 18 01 c2");
+    enc(".intel_syntax noprefix\nrex.W add edx,eax", "48 01 c2");
+
+    for bad in [
+        "rex64 rex.w nop",
+        "rex.w add (%rax,%rax), %rax",
+        "rex.r add (%rax,%rax), %r8",
+        "rex.b add (%r8,%rax), %eax",
+        "rex.x add (%rax,%r8), %eax",
+        "rex64 addq %rax,%rdx,%rcx",
+    ] {
+        assert!(errors(bad).contains("prefix used twice"), "{bad}");
+    }
+    errors("rex mov %ah,%cl");
+    errors("rex vzeroupper");
+    errors("rex.b {evex} add %eax,%edx");
+    errors("rex64 jmpabs $1");
+    errors_for("i386", "rex64");
+    errors_for("i8086", "rex nop");
+}
+
+/// AMD64 psABI Table 10.1, LP64 general dynamic sequence. GCC 15 and
+/// Clang 22 use different spellings for the padding the linker rewrites.
+#[test]
+fn general_dynamic_tls_call_padding_and_relocations() {
+    for src in [
+        "data16 leaq x@tlsgd(%rip),%rdi\n.value 0x6666\nrex64\ncall __tls_get_addr@PLT",
+        "data16\nleaq x@TLSGD(%rip),%rdi\ndata16\ndata16\nrex64\ncallq __tls_get_addr@PLT",
+    ] {
+        let asm = assemble(src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(
+            hex(&section(&asm, ".text")),
+            "66 48 8d 3d 00 00 00 00 66 66 48 e8 00 00 00 00"
+        );
+        let relocs: Vec<_> = asm
+            .relocs
+            .iter()
+            .map(|r| (r.offset, r.kind, r.addend))
+            .collect();
+        assert_eq!(relocs, [(4, 19, -4), (12, 4, -4)]);
+    }
+}
+
+#[test]
 fn immediate_width_selection() {
     enc("movl $1, %eax", "b8 01 00 00 00");
     // A 64-bit move of a small constant uses the shorter sign-extended form.

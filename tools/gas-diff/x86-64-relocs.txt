@@ -151,6 +151,15 @@ hid:    .long   0
         .section custom,"a"
         .byte   7
 
+=== general dynamic TLS access with linker padding
+        data16 leaq x@tlsgd(%rip), %rdi
+        .value 0x6666
+        rex64
+        call __tls_get_addr@PLT
+
+=== refused: REX.B already set by a base register
+        rex.b mov (%r8), %eax
+
 === thread-local storage models
         leaq    ext@TLSGD(%rip), %rdi
         leaq    ext@TLSLD(%rip), %rdi

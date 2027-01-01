@@ -31,6 +31,8 @@ pub struct Prefixes {
     /// address size override whether or not the operands need it.
     pub data: bool,
     pub addr: bool,
+    /// Explicit `rex` family byte (0x40..=0x4f), or zero when absent.
+    pub(crate) rex: u8,
     /// A `{vex}`, `{vex3}`, `{evex}`, `{rex}` or `{rex2}` pseudo-prefix.
     pub(crate) encoding: Option<EncodingPrefix>,
     /// Preferred displacement width in bytes. A short displacement is
@@ -440,6 +442,25 @@ pub fn encode(
         cx.error(span, "`notrack` requires an indirect near call or jump");
         return None;
     }
+    // APX map 4 folds a literal REX.W into EVEX.W. Other VEX/EVEX
+    // instructions have no place for an extra REX prefix.
+    if prefixes.rex != 0 && def.enc != Enc::Legacy {
+        if def.enc != Enc::Apx || def.map != 4 || prefixes.rex != 0x48 {
+            cx.error(span, "invalid REX prefix for this instruction");
+            return None;
+        }
+        if def.vex_w() {
+            cx.error(span, "same type of prefix used twice");
+            return None;
+        }
+    }
+    if def.flags & APX_REX2 != 0
+        && def.opcode == [0xa1]
+        && (prefixes.rex & 8 != 0 || prefixes.addr || prefixes.data)
+    {
+        cx.error(span, "`jmpabs` does not accept a size override");
+        return None;
+    }
     if !prefixes.bnd && prefixes.rep.is_some() && def.flags & super::insn::REP_OK == 0 {
         cx.error(span, "invalid instruction after repeat prefix");
         return None;
@@ -802,10 +823,10 @@ pub fn encode(
             let prefer = prefixes.encoding.filter(|_| !(bits == 64 && has_high_byte));
             let want_rex2 = prefer == Some(EncodingPrefix::Rex2) || def.flags & APX_REX2 != 0;
             let need_rex2 = ext_r4 || ext_b4 || ext_x4 || want_rex2;
-            let need_rex = rex_w
-                || ext_r
-                || ext_b
-                || ext_x
+            let rex_bits =
+                ((rex_w as u8) << 3) | ((ext_r as u8) << 2) | ((ext_x as u8) << 1) | (ext_b as u8);
+            let need_rex = rex_bits != 0
+                || prefixes.rex != 0
                 || forced_rex
                 || prefer == Some(EncodingPrefix::Rex);
             if need_rex || need_rex2 {
@@ -836,19 +857,16 @@ pub fn encode(
                         | ((ext_r4 as u8) << 6)
                         | ((ext_x4 as u8) << 5)
                         | ((ext_b4 as u8) << 4)
-                        | ((rex_w as u8) << 3)
-                        | ((ext_r as u8) << 2)
-                        | ((ext_x as u8) << 1)
-                        | (ext_b as u8),
+                        | rex_bits
+                        | (prefixes.rex & 0xf),
                 );
                 prefix_len = 2;
             } else if need_rex {
-                let rex = 0x40
-                    | ((rex_w as u8) << 3)
-                    | ((ext_r as u8) << 2)
-                    | ((ext_x as u8) << 1)
-                    | (ext_b as u8);
-                bytes.push(rex);
+                if prefixes.rex & rex_bits != 0 {
+                    cx.error(span, "same type of prefix used twice");
+                    return None;
+                }
+                bytes.push(0x40 | rex_bits | prefixes.rex);
                 prefix_len = 1;
             }
         }
@@ -896,7 +914,7 @@ pub fn encode(
                 (None, _) => roles.nds.map_or(0, |r| r.num) & 0xf,
             };
             let ext_v4 = prefixes.dfv.is_none() && roles.nds.is_some_and(|r| r.num & 16 != 0);
-            let w = def.vex_w();
+            let w = def.vex_w() || prefixes.rex & 8 != 0;
             // A 16-bit operation names its size with the `pp` field the
             // legacy `66` prefix would have filled.
             let pp = if def.opsize == 16 {
@@ -1247,7 +1265,11 @@ pub fn encode(
     if let Some((e, width)) = roles.rel {
         // The wide displacement is as wide as the operand size, which in
         // 16-bit mode is a word.
-        let width = if width == 4 && (bits == 16) != prefixes.data && def.opsize == 0 {
+        let width = if width == 4
+            && (bits == 16) != prefixes.data
+            && def.opsize == 0
+            && prefixes.rex & 8 == 0
+        {
             2
         } else {
             width
