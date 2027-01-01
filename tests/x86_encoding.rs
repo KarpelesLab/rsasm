@@ -1172,6 +1172,24 @@ fn intel_syntax() {
 }
 
 #[test]
+fn hardware_random_instructions_take_the_width_from_the_register() {
+    enc(
+        "rdseed %bp\nrdrand %eax\nrdseed %r9",
+        "66 0f c7 fd 0f c7 f0 49 0f c7 f9",
+    );
+    enc(
+        ".intel_syntax noprefix\nrdrand bp\nrdseed eax\nrdrand r9",
+        "66 0f c7 f5 0f c7 f8 49 0f c7 f1",
+    );
+    for mnemonic in ["rdrand", "rdseed"] {
+        for (reg, att, intel) in [("bp", "w", "w"), ("eax", "l", "d"), ("r9", "q", "q")] {
+            errors(&format!("{mnemonic}{att} %{reg}"));
+            errors(&format!(".intel_syntax noprefix\n{mnemonic}{intel} {reg}"));
+        }
+    }
+}
+
+#[test]
 fn gnu_intel_accepts_deprecated_integer_suffixes_without_changing_operand_order() {
     for (src, bytes) in [
         ("pushq rcx\npopq rcx", "51 59"),

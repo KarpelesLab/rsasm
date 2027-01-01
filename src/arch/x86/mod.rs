@@ -2421,7 +2421,9 @@ fn intel_suffix_form(mnemonic: &str) -> Option<Resolved> {
 fn resolve_size_suffix(stem: &str, w: u8) -> Option<Resolved> {
     let defs = insn::lookup(stem)?;
     // `crc32b` and its siblings are already suffixed, and so is `movq`.
-    if stem.starts_with("crc32") || stem == "movq" {
+    // RDRAND and RDSEED take their width solely from the destination
+    // register in both GNU syntaxes, despite having several operand sizes.
+    if stem.starts_with("crc32") || matches!(stem, "movq" | "rdrand" | "rdseed") {
         return None;
     }
     // On the Intel-style names of the extending moves, GNU as reads the
