@@ -281,6 +281,29 @@ fn gnu_x86_optimization_levels() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn gnu_x86_lane_zero_rewrites_keep_unaligned_stores() {
+    let source = r#"
+        pextrd $0,%xmm1,%edx
+        vextractps $0,%xmm1,(%rdx)
+        vextractf128 $0,%ymm1,%xmm2
+        vextracti64x4 $0,%zmm1,(%rdx)
+        insertps $0,%xmm1,%xmm2
+        vinsertps $0xce,(%rcx),%xmm2,%xmm2
+        vinsertps $0xff,%xmm1,%xmm2,%xmm3
+    "#;
+    let out = x86_binary(&["-O2"], source);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        [
+            0x66, 0x0f, 0x7e, 0xca, 0xc5, 0xfa, 0x11, 0x0a, 0xc5, 0xf8, 0x29, 0xca, 0xc5, 0xfe,
+            0x7f, 0x0a, 0xf3, 0x0f, 0x10, 0xd1, 0xc5, 0xfa, 0x10, 0x11, 0xc5, 0xe0, 0x57, 0xdb,
+        ]
+    );
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn gnu_x86_optimization_respects_explicit_encodings_and_register_semantics() {
     let unchanged = [
         "{nooptimize} movq $1,%rax",
@@ -300,6 +323,11 @@ fn gnu_x86_optimization_respects_explicit_encodings_and_register_semantics() {
         "vpxord %zmm1,%zmm1,%zmm2{%k3}",
         "vmovdqa64 %ymm1,128(%rsi)",
         "vmovdqa32 %xmm21,%xmm2",
+        "vmovdqa32 (%r18),%zmm1",
+        "vpcmpeqq %zmm2,%zmm2,%k1",
+        "vextracti64x4 $1,%zmm1,(%rdx)",
+        "vextractf64x4 $0,%zmm1,%ymm2{%k1}",
+        "insertps $0xff,(%rcx),%xmm2",
         "{evex} vmovdqa32 %xmm1,%xmm2",
     ]
     .join("\n");

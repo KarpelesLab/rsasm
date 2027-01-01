@@ -20,7 +20,13 @@ pub(super) fn improve(
     original: &mut Variant,
 ) {
     let mark = cx.diags.len();
-    let candidate = if name.starts_with(['v', 'p', 'k']) {
+    let candidate = if matches!(name, "insertps" | "vinsertps" | "extractps")
+        || name.starts_with("vextract")
+        || name.starts_with("pextr")
+        || name.starts_with("vpextr")
+    {
+        lanes(cx, target, name, ops)
+    } else if name.starts_with(['v', 'p', 'k']) {
         vector(cx, target, name, ops)
     } else {
         integer(cx, target, name, ops)
@@ -40,17 +46,29 @@ fn alternative(
     name: &str,
     ops: &[Operand],
 ) -> Option<Variant> {
+    // A register copy substituted for LEA retains its ModRM direction.
+    let direction =
+        (name == "mov" && ops.iter().all(|o| o.reg().is_some())).then_some(encode::Direction::Load);
+    alternative_direction(cx, target, name, ops, direction)
+}
+
+fn alternative_direction(
+    cx: &mut AsmCtx<'_>,
+    target: Target,
+    name: &str,
+    ops: &[Operand],
+    direction: Option<encode::Direction>,
+) -> Option<Variant> {
     let resolved = resolve_mnemonic(name, cx.state.syntax)?;
     let prefixes = Prefixes::default();
     let matches = select(cx, target.bits, resolved.defs, &resolved, ops, prefixes);
-    let mut matches = super::prefer_evex_when_required(matches, ops, false);
     if matches.is_empty() {
         return None;
     }
-    // A register copy substituted for LEA retains the original ModRM
-    // direction and register extension bits.
-    if name == "mov" && ops.iter().all(|o| o.reg().is_some()) {
-        super::prefer_direction(&mut matches, ops, encode::Direction::Load);
+    let matches = super::prefer_evex_when_required(matches, ops, false);
+    let mut matches = super::prefer_apx_when_required(matches, ops);
+    if let Some(direction) = direction {
+        super::prefer_direction(&mut matches, ops, direction);
     }
     let def = *matches.first()?;
     let mut best = encode::encode(cx, target, def, ops, prefixes, None, Span::DUMMY)?;
@@ -304,7 +322,11 @@ fn vector(cx: &mut AsmCtx<'_>, target: Target, name: &str, ops: &[Operand]) -> O
             "pcmpgtb" | "pcmpgtw" | "pcmpgtd" | "pcmpgtq" => Some("pxor"),
             "vpcmpgtb" | "vpcmpgtw" | "vpcmpgtd" | "vpcmpgtq" => Some("vpxor"),
             "pcmpeqq" if small => Some("pcmpeqd"),
-            "vpcmpeqq" if small && ops.last()?.reg()?.num < 8 => Some("vpcmpeqd"),
+            // An EVEX comparison writes one mask bit per lane. Changing
+            // the lane width would double the number of significant bits.
+            "vpcmpeqq" if small && ops[0].reg()?.is_vector() && ops.last()?.reg()?.num < 8 => {
+                Some("vpcmpeqd")
+            }
             "kxord" | "kxorq" => Some("kxorw"),
             "kandnd" | "kandnq" => Some("kandnw"),
             _ => None,
@@ -398,4 +420,99 @@ fn vector(cx: &mut AsmCtx<'_>, target: Target, name: &str, ops: &[Operand]) -> O
         return None;
     }
     alternative(cx, target, vex, ops)
+}
+
+/// Lane zero can be read with a scalar or short vector move. INSERTPS
+/// also describes a scalar merge, a scalar load, or an all-zero result.
+/// Keep every memory access and preserve the instruction's mask semantics.
+fn lanes(cx: &mut AsmCtx<'_>, target: Target, name: &str, ops: &[Operand]) -> Option<Variant> {
+    let [dst, rest @ .., src, imm] = ops else {
+        return None;
+    };
+    let OperandKind::Imm(e) = imm.kind else {
+        return None;
+    };
+    let control = u8::try_from(cx.constant(e)?).ok()?;
+    if ops.iter().any(|o| !o.decor.is_empty()) {
+        return None;
+    }
+    let avx = name.starts_with('v');
+    if matches!(name, "insertps" | "vinsertps") {
+        let mov = if avx { "vmovss" } else { "movss" };
+        if src.is_mem() {
+            // The top two bits select a register lane and are ignored
+            // by the memory form. All lanes above the first must clear.
+            if control & 0x3f == 0x0e {
+                return alternative(cx, target, mov, &[dst.clone(), src.clone()]);
+            }
+        } else if control == 0 {
+            return alternative(cx, target, mov, &ops[..ops.len() - 1]);
+        } else if control & 15 == 15 {
+            return if avx {
+                alternative(
+                    cx,
+                    target,
+                    "vxorps",
+                    &[dst.clone(), dst.clone(), dst.clone()],
+                )
+            } else {
+                alternative(cx, target, "xorps", &[dst.clone(), dst.clone()])
+            };
+        }
+        return None;
+    }
+
+    if !rest.is_empty() || control != 0 {
+        return None;
+    }
+    let scalar = match name {
+        "extractps" if dst.is_mem() => Some("movss"),
+        "vextractps" if dst.is_mem() => Some("vmovss"),
+        "extractps" | "pextrd" => Some("movd"),
+        "vextractps" | "vpextrd" => Some("vmovd"),
+        "pextrq" => Some("movq"),
+        "vpextrq" => Some("vmovq"),
+        _ => None,
+    };
+    if let Some(mov) = scalar {
+        return alternative(cx, target, mov, &[dst.clone(), src.clone()]);
+    }
+
+    // An extraction store makes no alignment promise. Use an unaligned
+    // move even if the address itself appears to be aligned.
+    let source = src.reg()?;
+    let wide = source.num >= 16
+        || dst.reg().is_some_and(|r| r.num >= 16)
+        || matches!(&dst.kind, OperandKind::Mem(m) if m.base.is_some_and(|r| r.num >= 16) || m.index.is_some_and(|r| r.num >= 16));
+    let (width, aligned, unaligned) = match name {
+        "vextractf128" | "vextractf32x4" => (16, "vmovaps", "vmovups"),
+        "vextractf32x8" => (32, "vmovaps", "vmovups"),
+        "vextractf64x2" => (16, "vmovapd", "vmovupd"),
+        "vextractf64x4" => (32, "vmovapd", "vmovupd"),
+        "vextracti32x4" if wide => (16, "vmovdqa32", "vmovdqu32"),
+        "vextracti32x8" if wide => (32, "vmovdqa32", "vmovdqu32"),
+        "vextracti64x2" if wide => (16, "vmovdqa64", "vmovdqu64"),
+        "vextracti64x4" if wide => (32, "vmovdqa64", "vmovdqu64"),
+        "vextracti128" | "vextracti32x4" | "vextracti64x2" => (16, "vmovdqa", "vmovdqu"),
+        "vextracti32x8" | "vextracti64x4" => (32, "vmovdqa", "vmovdqu"),
+        _ => return None,
+    };
+    let mov = if dst.is_mem() || cx.state.features & super::option::UNALIGNED_MOVES != 0 {
+        unaligned
+    } else {
+        aligned
+    };
+    let class = if width == 16 {
+        RegClass::Xmm
+    } else {
+        RegClass::Ymm
+    };
+    let src = register(Reg { class, ..source }, width);
+    alternative_direction(
+        cx,
+        target,
+        mov,
+        &[dst.clone(), src],
+        Some(encode::Direction::Store),
+    )
 }
