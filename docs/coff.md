@@ -112,8 +112,9 @@ follows llvm-mc:
   GNU as leaves out `.default`.
 - A sign-extended 32-bit field is `IMAGE_REL_AMD64_ADDR32`, the only 32-bit
   absolute type the PE specification has; GNU as writes type 17.
-- Code is padded with llvm-mc's no-ops: up to fifteen bytes at once for
-  x86-64, one-byte `nop`s for i386, whose default Windows CPU has no `nopl`.
+- Code padding follows llvm-mc's current x86 mode. It uses up to fifteen
+  bytes per instruction in 64-bit mode, one-byte `nop` instructions in
+  32-bit mode and up to four bytes per instruction in 16-bit mode.
 - On i386, a local label spelled with a leading `L` is private, as in
   llvm-mc's Microsoft conventions; elsewhere `.L` is.
 

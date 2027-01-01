@@ -1,5 +1,6 @@
-//! GNU as `.nops size[,control]`. This directive specifies a byte count
-//! and a maximum instruction length, independently of section alignment.
+//! Code alignment for LLVM object formats and GNU as `.nops size[,control]`.
+//! The directive specifies a byte count and a maximum instruction length,
+//! independently of section alignment.
 
 use super::{classic, encode};
 use crate::arch::{AsmCtx, Request};
@@ -7,6 +8,32 @@ use crate::cursor::Cursor;
 use crate::expr::ExprRef;
 use crate::lexer::Punct;
 use crate::section::FragKind;
+
+/// LLVM uses the active code mode even inside an object of a different
+/// width. Long mode allows 15-byte NOPs. In 16-bit code, LEA leaves SI
+/// unchanged. The default 32-bit CPU uses single-byte NOPs.
+pub(crate) fn llvm_fill(bits: u8, len: usize) -> Vec<u8> {
+    let pattern: &[u8] = match bits {
+        16 => &[0x8d, 0xb4, 0, 0],
+        64 => &[
+            0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0,
+        ],
+        _ => return vec![0x90; len],
+    };
+    let limit = pattern.len();
+    let tail = len % limit;
+    let mut out = Vec::with_capacity(len);
+    crate::section::append_pattern(&mut out, pattern, len - tail);
+    // Lengths one and two are the same in both modes. Lengths ten
+    // through fourteen drop leading operand-size prefixes.
+    match (bits, tail) {
+        (_, 0) => {}
+        (16, 3) => out.extend([0x8d, 0x74, 0]),
+        (64, 10..=14) => out.extend_from_slice(&pattern[limit - tail..]),
+        _ => out.extend(encode::nop_bytes(64, tail)),
+    }
+    out
+}
 
 /// The short patterns preserve SI/ESI and the flags. Long-mode targets
 /// use the multi-byte NOP instruction instead of LEA.

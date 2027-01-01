@@ -413,3 +413,16 @@ Lbegin: nop
 _last: nop
 Lend: ret
 .subsections_via_symbols
+=== mode switches and explicit code alignment fills
+.text
+.code16
+nop
+.p2align 4
+.code32
+nop
+.p2align 4
+.code64
+nop
+.p2align 4
+nop
+.p2align 4, 0x90

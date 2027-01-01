@@ -3767,6 +3767,21 @@ impl Assembler {
         sym
     }
 
+    fn alignment_nops(
+        &self,
+        arch: &dyn crate::arch::Architecture,
+        state: &crate::arch::ArchState,
+        size: usize,
+    ) -> Vec<u8> {
+        #[cfg(feature = "x86")]
+        if (self.options.format.is_coff() || self.macho_object())
+            && matches!(arch.elf_machine(), 3 | 62)
+        {
+            return crate::arch::x86::nops::llvm_fill(state.bits, size);
+        }
+        arch.nop_fill(state, size as u64)
+    }
+
     /// Encode instruction padding and variable-length integers. The output
     /// writer can expand all other padding directly into its buffer.
     fn materialize(&mut self) {
@@ -3786,14 +3801,7 @@ impl Assembler {
                         if fill.is_empty() && (exec || nop_state.is_some()) {
                             let (arch, state) = self.frag_arch(si, fi);
                             let state = nop_state.as_ref().unwrap_or(state);
-                            // A COFF object follows llvm-mc, whose no-ops are
-                            // not GNU as's; see `output::coff::nop_fill`.
-                            self.options
-                                .format
-                                .is_coff()
-                                .then(|| crate::output::coff::nop_fill(arch, state, size))
-                                .flatten()
-                                .unwrap_or_else(|| arch.nop_fill(state, size as u64))
+                            self.alignment_nops(arch, state, size)
                         } else {
                             continue;
                         }

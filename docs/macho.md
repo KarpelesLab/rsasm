@@ -20,6 +20,9 @@ The source is Darwin's assembly, as llvm-mc reads it for those triples:
   `.non_lazy_symbol_pointer`, `.lazy_symbol_pointer`, `.tdata`, `.tlv` and
   the rest of llvm-mc's list. `.zerofill`, `.lcomm` and `.comm` reserve
   zero-filled space, and their alignment, like `.align`'s, is a power of two.
+  In x86 code, the default padding follows llvm-mc's active code mode.
+  For example, `.p2align 4` can use a single 15-byte NOP in 64-bit mode.
+  An explicit `.p2align 4, 0x90` fills with one-byte NOPs.
   There is no `.rodata`.
 - **Symbols.** A label whose name starts with `L` is the assembler's own;
   every other name, `l_.str` included, reaches the symbol table, with no
@@ -301,9 +304,8 @@ byte for byte; the other 84 cases are refused by both.
 
 Five differences remain, and the corpora leave them out:
 
-- x86-64 instructions are encoded as GNU as encodes them, in either format, so
-  alignment padding in code uses GNU as's no-ops, and `addl $sym, %eax` is the
-  short `05` form where llvm-mc writes `81 c0`.
+- Some x86-64 instructions follow GNU as. For example, `addl $sym, %eax`
+  uses the short `05` form where llvm-mc writes `81 c0`.
 - A negative addend on an arm64 branch or page reference is written as a
   24-bit two's-complement `ARM64_RELOC_ADDEND`. llvm-mc 22 writes the addend
   over the entry's type and length bits, which not even llvm-readobj can read

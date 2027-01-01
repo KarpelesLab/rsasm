@@ -63,3 +63,6 @@ movl _v@TLVP, %ecx
 .tdata; .long 1
 .tlv; .long 0; .long 0; .long 0
 .tbss _t, 4, 2
+nop;.p2align 5;ret
+.code16;nop;.p2align 4;ret
+.code64;nop;.p2align 4;ret

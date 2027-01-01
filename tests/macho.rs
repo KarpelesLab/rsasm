@@ -438,6 +438,36 @@ Ltable:
 
 #[cfg(feature = "x86")]
 #[test]
+fn darwin_and_coff_padding_use_the_active_x86_code_mode() {
+    let src = common::corpus_case(
+        include_str!("../tools/macho-diff/x86-64-programs.txt"),
+        "mode switches and explicit code alignment fills",
+    );
+    let expected = unhex(&[
+        "90 8d b4 00 00 8d b4 00 00 8d b4 00 00 8d 74 00",
+        "90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90",
+        "90 66 66 66 66 66 66 2e 0f 1f 84 00 00 00 00 00",
+        "90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90",
+    ]);
+    for arch in ["i386", "x86_64"] {
+        for format in [Format::Coff, Format::MachO] {
+            let mut asm = Assembler::new(
+                arch::lookup(arch).unwrap(),
+                Options::new().with_format(format),
+            );
+            asm.assemble_str("modes.s", src);
+            assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+            assert_eq!(
+                asm.section_bytes(rsasm::section::SectionId(0)),
+                expected,
+                "{arch} {format:?}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn darwin_symbol_declarations_keep_their_flags_without_references() {
     let source = common::corpus_case(
         include_str!("../tools/macho-diff/x86-64-programs.txt"),
