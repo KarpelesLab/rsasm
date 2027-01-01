@@ -150,6 +150,10 @@ pub enum LinkValue {
     /// An immediate candidate that may shorten a constant or a difference
     /// within one section, never a relocatable address (even in flat output).
     Constant,
+    /// An already encoded LEB128 field inside a byte fragment. The fixup
+    /// has width zero because only the linker's relocation pair remains.
+    #[non_exhaustive]
+    EncodedLeb { signed: bool },
     /// The distance from the page holding the fixup to the target's page,
     /// with pages of `1 << n` bytes: `Page(S + A) - Page(P)`, which is
     /// AArch64's `adrp`. That needs both addresses, not just their

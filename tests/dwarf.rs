@@ -351,6 +351,40 @@ fn cfi_escape_emits_fixed_fields_and_relocations_in_both_frame_sections() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn cfi_escape_encodes_leb128_after_branch_relaxation() {
+    let source = corpus_case(
+        include_str!("../tools/dwarf-diff/x86-64.txt"),
+        "escape LEB128 and relaxed code distances",
+    );
+    let asm = assemble_with("x86-64", source, false);
+    // The five-byte jump makes the signed and unsigned distances -195 and 195.
+    let expected = unhex("2ec301bd7e808001ffffffffffffffffff018001bf7f");
+    for (name, offset) in [(".eh_frame", 43), (".debug_frame", 50)] {
+        assert!(section(&asm, name)[offset..].starts_with(&expected));
+    }
+    let src = ".cfi_startproc\nnop\n.cfi_escape uleb128(0x10000000000000000)\n.cfi_endproc\n";
+    let asm = assemble_with("x86-64", src, false);
+    assert_eq!(
+        &section(&asm, ".eh_frame")[42..52],
+        unhex("80808080808080808002")
+    );
+}
+
+#[cfg(feature = "riscv")]
+#[test]
+fn cfi_escape_preserves_relaxable_riscv_uleb128_distance() {
+    let src = ".cfi_startproc\nbegin:\n.cfi_escape 0x2e,uleb128(end-begin)\n\
+               call helper\nend:\nret\n.cfi_endproc\n";
+    let asm = assemble_with("riscv64", src, false);
+    // The linker's relaxation can replace the eight-byte call with a JAL.
+    assert_eq!(&section(&asm, ".eh_frame")[37..39], &[0x2e, 8]);
+    assert!(relocs_in(&asm, ".eh_frame").ends_with(&[(38, 60), (38, 61)]));
+    let signed = src.replace("uleb128", "sleb128");
+    assert!(errors_for("riscv64", &signed).contains("no relocation"));
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn cfi_escape_address_uses_abi_size_and_rejects_oversized_fields() {
     let src = ".cfi_startproc\nnop\n.cfi_escape 0x2e,1,addr(address),data4(value),data2(0x7654)\n.cfi_endproc\n";
     for (arch, reloc) in [("i386", 1), ("x32", 10)] {
@@ -539,6 +573,10 @@ fn cfi_rejects_bad_encodings_labels_offsets_and_sections() {
         (".cfi_escape 256", "does not fit"),
         (".cfi_escape data2(65536)", "does not fit"),
         (".cfi_escape data1(1)", "unknown .cfi_escape field"),
+        (".cfi_escape uleb128(missing)", "must be an absolute value"),
+        (".cfi_escape sleb128(x@GOTPCREL)", "relocation modifier"),
+        (".cfi_escape uleb128()", "expected an expression"),
+        (".cfi_escape sleb128(1", "expected `)`"),
         (".cfi_b_key_frame", "requires AArch64"),
         (".cfi_val_encoded_addr 1, 0xff, sym", "encoding"),
         (".cfi_val_encoded_addr 1, 1, sym", "encoding"),

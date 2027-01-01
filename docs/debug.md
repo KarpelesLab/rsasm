@@ -267,6 +267,11 @@ address (CFA). A few describe the frame table itself.
   or `data8(expr)` for wider fields in target byte order. The four- and
   eight-byte forms require an address size at least as wide as the field.
   Use `addr(expr)` to follow the ABI, including four-byte x32 pointers.
+  Use `uleb128(expr)` or `sleb128(expr)` for constants or distances
+  between labels in the same section. For example, `.cfi_escape 0x2e,
+  uleb128(end-start)` encodes a GNU argument size. The distance reflects
+  the final instruction sizes. On RISC-V, a distance that can change at
+  link time needs the unsigned form so the linker can adjust it.
 - `.cfi_val_encoded_addr register, encoding, address` emits a
   `DW_CFA_val_expression`. An encoding of zero uses `DW_OP_addr`.
   Other fixed-width absolute and PC-relative encodings use

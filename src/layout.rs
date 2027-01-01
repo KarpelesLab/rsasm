@@ -1530,7 +1530,7 @@ impl Assembler {
     }
 
     /// Evaluates an expression, ignoring errors (the caller reports its own).
-    fn eval_absolute_quiet(&mut self, e: ExprRef) -> Option<i64> {
+    pub(crate) fn eval_absolute_quiet(&mut self, e: ExprRef) -> Option<i64> {
         match self.eval(e) {
             Ok(v) => self.resolve_absolute(v),
             Err(_) => self.placement_free_value(e),
@@ -1650,6 +1650,7 @@ impl Assembler {
         let flat = !self.options.relocatable;
         match kind.link {
             LinkValue::Plain => {}
+            LinkValue::EncodedLeb { .. } => return None,
             LinkValue::Constant => {
                 let value = self.eval(e).ok()?;
                 return self.fold_distance(value)?.as_abs();
@@ -2358,12 +2359,8 @@ impl Assembler {
                                 _ => "LEB128 value must be an absolute value".into(),
                             };
                             self.diags.error(span, msg);
-                        } else if self.options.relocatable {
-                            if signed {
-                                self.refuse_signed_leb128_difference(value, id, fi, span);
-                            } else {
-                                relocs.extend(self.uleb128_relocations(value, id, fi, frag_off));
-                            }
+                        } else {
+                            relocs.extend(self.leb128_relocations(value, signed, id, fi, frag_off));
                         }
                         continue;
                     }
@@ -2387,6 +2384,10 @@ impl Assembler {
                     } = field;
                     let off = offset + base;
                     let at = frag_off + off as u64;
+                    if let LinkValue::EncodedLeb { signed } = kind.link {
+                        relocs.extend(self.leb128_relocations(e, signed, id, fi, at));
+                        continue;
+                    }
                     // A branch that becomes another instruction is rewritten
                     // before its field is filled in, and filled in as the new
                     // instruction's.
@@ -2656,6 +2657,27 @@ impl Assembler {
             }
         }
         self.relocs = relocs;
+    }
+
+    /// Shared by standalone LEB128 fragments and operands encoded in a
+    /// generated frame section. Both must survive linker relaxation.
+    fn leb128_relocations(
+        &mut self,
+        value: ExprRef,
+        signed: bool,
+        section: SectionId,
+        fi: usize,
+        at: u64,
+    ) -> Vec<Relocation> {
+        if !self.options.relocatable {
+            return Vec::new();
+        }
+        if signed {
+            self.refuse_signed_leb128_difference(value, section, fi, self.exprs.span(value));
+            Vec::new()
+        } else {
+            self.uleb128_relocations(value, section, fi, at)
+        }
     }
 
     /// Reports a `.sleb128` of a difference the linker would have to work

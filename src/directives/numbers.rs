@@ -101,30 +101,47 @@ impl Assembler {
         Some(self.exprs.int(low, span))
     }
 
+    pub(super) fn leb_literal(&mut self, cur: &mut Cursor<'_>, signed: bool, span: Span) -> bool {
+        let Some((bits, negative)) = self.leb_literal_bits(cur, signed, false) else {
+            return false;
+        };
+        self.leb_constant(bits, negative, signed, span);
+        true
+    }
+
     /// A plain literal retains its sign even when its magnitude exceeds
     /// i64::MAX. A negative ULEB of an ordinary word wraps at 64 bits.
-    pub(super) fn leb_literal(&mut self, cur: &mut Cursor<'_>, signed: bool, span: Span) -> bool {
-        let sign = matches!(cur.peek().kind, TokKind::Punct(Punct::Plus | Punct::Minus));
-        let token = cur.nth(usize::from(sign));
-        let next = cur.nth(usize::from(sign) + 1);
+    /// In a .cfi_escape wrapper the literal must fill the parentheses,
+    /// and the closing parenthesis must end this operand.
+    pub(crate) fn leb_literal_bits(
+        &mut self,
+        cur: &mut Cursor<'_>,
+        signed: bool,
+        wrapped: bool,
+    ) -> Option<(u128, bool)> {
+        let start = usize::from(wrapped);
+        let first = cur.nth(start);
+        let sign = matches!(first.kind, TokKind::Punct(Punct::Plus | Punct::Minus));
+        let token = cur.nth(start + usize::from(sign));
+        let end = start + usize::from(sign) + 1;
+        if wrapped && !cur.nth(end).is_punct(Punct::RParen) {
+            return None;
+        }
+        let next = cur.nth(end + start);
         if !next.is_eol() && !next.is_punct(Punct::Comma) {
-            return false;
+            return None;
         }
         let mut bits = match token.kind {
             TokKind::Int(n) => u128::from(n),
-            TokKind::BadNumber(_) => {
-                let Some(n) = octa(self.sm.span_text(token.span)) else {
-                    self.diags
-                        .error(token.span, "expected a 128-bit integer literal");
-                    cur.set_pos(cur.pos() + usize::from(sign) + 1);
-                    return true;
-                };
-                n
-            }
-            _ => return false,
+            TokKind::BadNumber(_) => octa(self.sm.span_text(token.span)).unwrap_or_else(|| {
+                self.diags
+                    .error(token.span, "expected a 128-bit integer literal");
+                0
+            }),
+            _ => return None,
         };
-        let mut negative = cur.check_punct(Punct::Minus) && bits != 0;
-        cur.set_pos(cur.pos() + usize::from(sign) + 1);
+        let mut negative = first.is_punct(Punct::Minus) && bits != 0;
+        cur.set_pos(cur.pos() + end + start);
         if negative {
             if !signed && bits <= u128::from(u64::MAX) {
                 bits = u128::from((bits as u64).wrapping_neg());
@@ -142,13 +159,12 @@ impl Assembler {
                 bits = ((bits << shift) as i128 >> shift) as u128;
             }
         }
-        self.leb_constant(bits, negative, signed, span);
-        true
+        Some((bits, negative))
     }
 
     /// GAS reads an absolute symbol and an integer literal as unsigned
     /// words. Preserve their extra sign bit through negation and shifts.
-    pub(super) fn signed_leb_value(&self, e: ExprRef, n: i64) -> i128 {
+    pub(crate) fn signed_leb_value(&self, e: ExprRef, n: i64) -> i128 {
         let unsigned = i128::from(n as u64);
         match self.exprs.get(e).kind {
             ExprKind::Int(_) | ExprKind::Sym(_) | ExprKind::SymId(_) => unsigned,
@@ -178,13 +194,7 @@ impl Assembler {
 
     /// Write a known constant into the current data run without creating
     /// a variable-sized fragment or a temporary vector per operand.
-    pub(super) fn leb_constant(
-        &mut self,
-        mut bits: u128,
-        negative: bool,
-        signed: bool,
-        span: Span,
-    ) {
+    pub(super) fn leb_constant(&mut self, bits: u128, negative: bool, signed: bool, span: Span) {
         if self.in_absolute {
             if bits != 0 {
                 self.diags
@@ -206,6 +216,15 @@ impl Assembler {
             return;
         }
         let out = &mut self.cur_section().data_run(span).bytes;
+        Self::append_leb_constant(out, bits, negative, signed);
+    }
+
+    pub(crate) fn append_leb_constant(
+        out: &mut Vec<u8>,
+        mut bits: u128,
+        negative: bool,
+        signed: bool,
+    ) {
         let extension = if negative { u128::MAX } else { 0 };
         // Negative bignums in `.uleb128` occupy all 20 GNU 16-bit limbs.
         let wide_unsigned = !signed && negative;

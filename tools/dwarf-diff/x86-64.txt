@@ -238,3 +238,14 @@ end:
 2:
         ret
         .cfi_endproc
+=== escape LEB128 and relaxed code distances
+        .cfi_sections .eh_frame, .debug_frame
+        .cfi_startproc
+begin:
+        jmp after
+        .space 190
+after:
+        .cfi_escape 0x2e, uleb128(after-begin), sleb128(begin-after)
+        .cfi_escape uleb128(16384), sleb128(0xffffffffffffffff)
+        .cfi_escape uleb128(127)+1, sleb128(-65)
+        .cfi_endproc
