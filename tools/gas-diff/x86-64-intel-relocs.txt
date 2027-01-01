@@ -30,6 +30,14 @@
         call [QWORD PTR [rax+tls@TLSCALL]]
         mov eax, DWORD PTR fs:[rax]
 
+=== GNU Intel location counter and dollar names
+        movq $-1,rax
+        addb $128,al
+        push $0x1234
+        mov rbx,OFFSET $
+        lea rdi,[$+4]
+        jmp $
+
 === refused: missing address in segmented operand
         mov eax, fs:[]
 

@@ -1192,6 +1192,13 @@ fn assemble_inner(
     } else {
         Dispatch::new(lookup, syntax)
     };
+    let gnu_intel = syntax == Syntax::Intel && cx.dialect == crate::lexer::Dialect::Gas;
+    let mut intel_suffix = gnu_intel && dispatch.is_none();
+    let dispatch = if intel_suffix {
+        intel_suffix_form(lookup).map(|resolved| Dispatch::for_rows(lookup, resolved))
+    } else {
+        dispatch
+    };
     let Some(Dispatch {
         mut resolved,
         relative,
@@ -1457,6 +1464,17 @@ fn assemble_inner(
         }
     }
     let mut matches = select(cx, bits, resolved.defs, &resolved, &ops, prefixes);
+    // MOVD and MOVQ are ordinary MMX/SSE names first. Only fall back to a
+    // suffixed integer MOV when no vector row fits the actual operands.
+    if matches.is_empty()
+        && gnu_intel
+        && matches!(mnemonic, "movd" | "movq")
+        && let Some(integer) = intel_suffix_form(mnemonic)
+    {
+        resolved = integer;
+        matches = select(cx, bits, resolved.defs, &resolved, &ops, prefixes);
+        intel_suffix = true;
+    }
     if prefixes.no_imm8s {
         matches.retain(|d| !d.ops.contains(&Op::Imm8s));
     }
@@ -1466,6 +1484,12 @@ fn assemble_inner(
     if matches.is_empty() {
         report_no_match(cx, req, mnemonic, &resolved, &ops);
         return None;
+    }
+    if intel_suffix && ops.iter().any(|op| op.reg().is_some() || op.is_mem()) {
+        cx.diags.warning(
+            req.mnemonic_span,
+            format!("the mnemonic suffix in `{mnemonic}` is deprecated in GNU Intel syntax"),
+        );
     }
     // A `{1toN}` says how long the vector is where a memory operand alone
     // cannot, as in `vcvtpd2ps (%rax){1to4}, %xmm0`. A count no row has is
@@ -1994,6 +2018,10 @@ struct Dispatch {
 impl Dispatch {
     fn new(mnemonic: &str, syntax: Syntax) -> Option<Self> {
         let resolved = resolve_mnemonic(mnemonic, syntax)?;
+        Some(Self::for_rows(mnemonic, resolved))
+    }
+
+    fn for_rows(mnemonic: &str, resolved: Resolved) -> Self {
         let relative = resolved
             .defs
             .iter()
@@ -2001,11 +2029,11 @@ impl Dispatch {
         let preserve_base = matches!(mnemonic, "bndmk" | "bndldx" | "bndstx")
             || resolved.defs.iter().any(|d| d.flags & insn::SIBMEM != 0);
 
-        Some(Self {
+        Self {
             resolved,
             relative,
             preserve_base,
-        })
+        }
     }
 }
 
@@ -2043,9 +2071,8 @@ fn resolve_mnemonic(mnemonic: &str, syntax: Syntax) -> Option<Resolved> {
     };
     // `movq` names two instructions in AT&T syntax: `mov` with a `q` suffix,
     // and the MMX/SSE quadword move. The GPR reading is tried first, as GNU as
-    // does, and the vector rows only if it matched nothing. Intel syntax has no
-    // size suffixes, so there `movq` is only the vector instruction and the
-    // ordinary exact lookup below handles it.
+    // does, and the vector rows only if it matched nothing. Intel syntax
+    // tries the exact vector mnemonic first.
     if syntax == Syntax::Att
         && mnemonic == "movq"
         && let (Some(defs), Some(vector)) = (insn::lookup("mov"), insn::lookup("movq"))
@@ -2108,6 +2135,26 @@ fn resolve_mnemonic(mnemonic: &str, syntax: Syntax) -> Option<Resolved> {
     }
     let w = suffix_width(last)?;
     let stem = &mnemonic[..mnemonic.len() - 1];
+    resolve_size_suffix(stem, w)
+}
+
+/// GNU as still accepts older Intel source that puts a size on the
+/// mnemonic. The dword suffix is D in this syntax, never the AT&T L.
+fn intel_suffix_form(mnemonic: &str) -> Option<Resolved> {
+    if mnemonic == "cmpxchg8bq" {
+        return resolve_mnemonic("cmpxchg8b", Syntax::Intel);
+    }
+    let width = match mnemonic.as_bytes().last()? {
+        b'b' => 1,
+        b'w' => 2,
+        b'd' => 4,
+        b'q' => 8,
+        _ => return None,
+    };
+    resolve_size_suffix(&mnemonic[..mnemonic.len() - 1], width)
+}
+
+fn resolve_size_suffix(stem: &str, w: u8) -> Option<Resolved> {
     let defs = insn::lookup(stem)?;
     // `crc32b` and its siblings are already suffixed, and so is `movq`.
     if stem.starts_with("crc32") || stem == "movq" {

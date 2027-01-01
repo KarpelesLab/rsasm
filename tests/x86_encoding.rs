@@ -917,6 +917,58 @@ fn intel_syntax() {
 }
 
 #[test]
+fn gnu_intel_accepts_deprecated_integer_suffixes_without_changing_operand_order() {
+    for (src, bytes) in [
+        ("pushq rcx\npopq rcx", "51 59"),
+        ("movq rax,rbx", "48 89 d8"),
+        ("movd eax,ebx", "89 d8"),
+        ("subb al,bl", "28 d8"),
+        ("addd eax,ebx", "01 d8"),
+        ("addw ax,bx", "66 01 d8"),
+        ("movb [rax],1", "c6 00 01"),
+        ("movq [rdi],rcx", "48 89 0f"),
+    ] {
+        let asm = assemble(&format!(".intel_syntax noprefix\n{src}"));
+        assert!(!asm.diags.has_errors(), "{src}");
+        assert_eq!(hex(&section(&asm, ".text")), bytes, "{src}");
+        assert!(asm.diags.render(&asm.sm, false).contains("deprecated"));
+    }
+    let asm = assemble(".intel_syntax noprefix\nmovd xmm0,eax\nmovq xmm0,rax\nmovq mm0,mm1");
+    assert_eq!(asm.diags.len(), 0);
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        "66 0f 6e c0 66 48 0f 6e c0 0f 6f c1"
+    );
+    errors(".intel_syntax noprefix\naddl eax,ebx");
+    errors(".intel_syntax noprefix\nmovb dword ptr [rax],1");
+    errors_dialect(
+        "x86-64",
+        rsasm::lexer::Dialect::Nasm,
+        "bits 64\nmovq rax,rbx",
+    );
+}
+
+#[test]
+fn gnu_intel_dollar_alone_names_the_current_location() {
+    enc(".intel_syntax noprefix\njmp $", "eb fe");
+    enc(
+        ".intel_syntax noprefix\nnop\n.long $-start\nstart:",
+        "90 fc ff ff ff",
+    );
+    let asm = assemble(".intel_syntax noprefix\nmovq $-1,rax\naddb $128,al");
+    assert!(!asm.diags.has_errors());
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        "48 89 04 25 00 00 00 00 00 04 25 00 00 00 00"
+    );
+    assert_eq!(asm.relocs.len(), 2);
+    let first = &asm.relocs[0];
+    let second = &asm.relocs[1];
+    assert_eq!((first.offset, first.kind, first.addend), (4, 11, -1));
+    assert_eq!((second.offset, second.kind, second.addend), (11, 11, 0));
+}
+
+#[test]
 fn intel_prefix_mode_keeps_symbol_and_register_names_distinct() {
     enc(".intel_syntax prefix\nmov %eax,%ebx", "89 d8");
     enc(".intel_syntax\nmov %rax,%rbx", "48 89 d8");

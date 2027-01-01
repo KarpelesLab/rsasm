@@ -206,6 +206,11 @@ impl Parser {
                 && (syntax == crate::arch::Syntax::Intel || dollar_is_name(&toks, interner))
             {
                 lexer.dollar_name(&mut t, interner);
+                // In GNU Intel syntax a lone dollar is the location
+                // counter. Longer names such as $1 and $$ stay symbols.
+                if syntax == crate::arch::Syntax::Intel && t.span.len() == 1 {
+                    t.kind = TokKind::Punct(Punct::Dot);
+                }
             }
             // A .symver target is one name, even where '@' normally
             // introduces a relocation modifier or an ARM comment. Limit
