@@ -255,7 +255,10 @@ fn prepare_large_common(name: &str, bytes: &mut [u8]) {
     };
     // ObjectFile validated the offset, length and ELF64 record width.
     let start = table.sh_offset as usize;
-    for sym in bytes[start..][..table.sh_size as usize].chunks_exact_mut(24) {
+    for sym in bytes[start..][..table.sh_size as usize]
+        .as_chunks_mut::<24>()
+        .0
+    {
         if sym[6..8] == SHN_X86_64_LCOMMON.to_le_bytes() {
             sym[6..8].copy_from_slice(&SHN_COMMON.to_le_bytes());
         }
