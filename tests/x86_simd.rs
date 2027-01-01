@@ -1477,3 +1477,31 @@ fn sse4a_uses_register_only_bit_fields_and_scalar_stores() {
         assert!(!errors_for("x86-64", src).is_empty(), "{src}");
     }
 }
+
+#[test]
+fn amd_bit_matrix_widths_masks_and_compressed_displacements() {
+    // AMD64 Bit Matrix Multiply and Bit Reversal Instructions, map 6.
+    enc("vbmacor16x16x16 %ymm3,%ymm2,%ymm1", "62 f6 6c 28 80 cb");
+    enc("vbmacxor16x16x16 %zmm20,%zmm12,%zmm30", "62 26 9c 48 80 f4");
+    enc(
+        "vbmacor16x16x16 4064(%r10),%ymm17,%ymm6",
+        "62 d6 74 20 80 72 7f",
+    );
+    intel(
+        "vbmacxor16x16x16 zmm7,zmm12,[rax-8192]",
+        "62 f6 9c 48 80 78 80",
+    );
+    enc("vbitrev %xmm1,%xmm2", "62 f6 7c 08 81 d1");
+    enc("vbitrevb %ymm9,%ymm13{%k7}", "62 56 7c 2f 81 e9");
+    enc("vbitrevb -8192(%rax),%zmm2{%k3}{z}", "62 f6 7c cb 81 50 80");
+    for src in [
+        "vbmacor16x16x16 %xmm1,%xmm2,%xmm3",
+        "vbmacxor16x16x16 %ymm1,%ymm2,%ymm3{%k1}",
+        "vbmacor16x16x16 %zmm1,%zmm2,%ymm3",
+        "vbmacor16x16x16 (%rax){1to16},%zmm2,%zmm3",
+        "vbitrevb (%rax){1to8},%ymm3",
+        "vbitrevb %ymm1,%ymm2{z}",
+    ] {
+        assert!(!errors_for("x86-64", src).is_empty(), "{src}");
+    }
+}

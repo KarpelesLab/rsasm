@@ -900,3 +900,10 @@ insertq $9,$12,%xmm14,%xmm9
 insertq %xmm3,%xmm4
 movntss %xmm11,8(%r10)
 movntsd %xmm2,16(%rdx)
+vbmacor16x16x16 %ymm3,%ymm2,%ymm1
+vbmacxor16x16x16 %zmm20,%zmm12,%zmm30
+vbmacor16x16x16 4064(%r10),%ymm17,%ymm6
+vbmacxor16x16x16 -8192(%rax),%zmm12,%zmm7
+vbitrevb %xmm1,%xmm2
+vbitrevb %ymm9,%ymm13{%k7}
+vbitrevb -8192(%rax),%zmm2{%k3}{z}

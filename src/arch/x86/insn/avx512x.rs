@@ -724,6 +724,28 @@ fn install_cd(t: &mut Tbl) {
     }
 }
 
+// AMD64 Bit Matrix Multiply and Bit Reversal Instructions, map 6.
+// W selects OR or XOR reduction. A matrix needs 256 bits, so the
+// 128-bit form exists only for byte-wise bit reversal.
+fn install_bmm(t: &mut Tbl) {
+    for len in ALL {
+        let reverse = d(rm(vk(len)), &[0x81], ModRm::Reg, 0)
+            .map(6)
+            .evex(len, Tuple::Fvm);
+        add(t, "vbitrev", vec![reverse.clone()]);
+        add(t, "vbitrevb", vec![reverse]);
+        if len >= 256 {
+            for (name, w) in [("vbmacor16x16x16", 0), ("vbmacxor16x16x16", 64)] {
+                let matrix = d(nds(vk(len)), &[0x80], ModRm::Reg, w)
+                    .map(6)
+                    .evex(len, Tuple::Fvm)
+                    .flags(NOMASK);
+                add(t, name, vec![matrix]);
+            }
+        }
+    }
+}
+
 fn install_late(t: &mut Tbl) {
     // VBMI: byte permutes, and the multi-shift gather.
     for (mnem, esc, w) in [
@@ -1554,5 +1576,6 @@ pub fn install(t: &mut Tbl) {
     install_dq(t);
     install_cd(t);
     install_late(t);
+    install_bmm(t);
     install_f_rest(t);
 }
