@@ -1498,6 +1498,84 @@ fn the_position_independent_operators_name_the_got() {
     );
 }
 
+#[test]
+fn o32_split_relocations_keep_mergeable_entries() {
+    let src = r#"
+        .section .rodata.cst4,"aM",@progbits,4
+        .word 0
+    $CPI0_1:
+        .word 1
+        .text
+        lw $2,%got($CPI0_1)($3)
+        addiu $2,$2,%lo($CPI0_1)
+        lui $4,%hi($CPI0_1)
+        lw $5,%lo($CPI0_1)($4)
+        .word $CPI0_1
+        .word $CPI0_1+2"#;
+    for arch in [
+        "mips",
+        "mipsel",
+        "mipsn32",
+        "mipsn32el",
+        "mips64",
+        "mips64el",
+    ] {
+        let asm = assemble_for(arch, src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let o32 = matches!(arch, "mips" | "mipsel");
+        assert_eq!(asm.relocs.len(), 6);
+        for (i, r) in asm.relocs.iter().enumerate() {
+            let target = asm.display_name(r.symbol.unwrap());
+            let (name, addend) = if i == 5 {
+                ("$CPI0_1", 2)
+            } else if o32 && i < 4 {
+                ("$CPI0_1", 0)
+            } else {
+                (".rodata.cst4", 4)
+            };
+            assert_eq!((target.as_str(), r.addend), (name, addend), "{arch} {i}");
+        }
+        let obj = rsasm::output::elf::build(&asm).unwrap();
+        assert!(obj.windows(8).any(|w| w == b"$CPI0_1\0"));
+    }
+    enc(
+        src,
+        "8c 62 00 00 24 42 00 00 3c 04 00 00 8c 85 00 00 00 00 00 04 00 00 00 02",
+    );
+}
+
+#[test]
+fn o32_got16_checks_the_page_for_locals_and_the_offset_for_globals() {
+    let src = r#"
+        .section .rodata.cst4,"aM",@progbits,4
+        .word 0
+    entry:
+        .word 1
+        .text
+        lw $2,%got(entry+2)($3)
+        addiu $2,$2,%lo(entry+2)
+        lw $2,%got(entry+0x8000)($3)
+        addiu $2,$2,%lo(entry+0x8000)
+        lw $2,%got(entry+0x7fffffff)($3)
+        addiu $2,$2,%lo(entry+0x7fffffff)
+        lw $2,%got(ext+2)($3)"#;
+    enc(
+        src,
+        "8c 62 00 00 24 42 00 02 8c 62 00 01 24 42 80 00 8c 62 80 00 24 42 ff ff 8c 62 00 02",
+    );
+    for src in [
+        "lw $2,%got(ext+0x8000)($3)",
+        "lw $2,%got(ext+0x8000)($3)\n.globl ext\next:",
+        "lw $2,%got(loc+0x100000000)($3)\n.data\nloc:",
+    ] {
+        assert!(errors_for("mips", src).contains("does not fit"), "{src}");
+    }
+}
+
 /// `%higher` and `%highest` are the two fields above `%hi` that a 64-bit
 /// address needs. o32 has no relocation for either, and GNU as answers
 /// "relocation %highest isn't supported by the current ABI"; llvm-mc

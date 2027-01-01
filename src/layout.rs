@@ -2573,16 +2573,28 @@ impl Assembler {
                                             crate::section::FieldEncoding::Whole
                                         ))
                                 {
+                                    let field = if rela {
+                                        r.addend
+                                    } else {
+                                        let value = r.symbol.map_or(0, |s| self.named_value(s));
+                                        let local = r.symbol.is_some_and(|s| {
+                                            let sym = self.symbols.get(s);
+                                            sym.binding == Binding::Local && sym.is_defined()
+                                        });
+                                        arch.rel_field(r.kind, r.addend, value, local)
+                                    };
                                     // A byte or word field has no room for a
                                     // larger addend, which GNU as refuses
                                     // rather than truncate. It reads a 32-bit
                                     // one as signed first, as `0xffffffff`
                                     // for -1.
                                     let bits = kind.size as u32 * 8;
-                                    let addend = if (0..=0xffff_ffff).contains(&r.addend) {
-                                        r.addend as i32 as i64
+                                    // A local MIPS GOT16 stores only the high
+                                    // half, so check the value going into it.
+                                    let addend = if (0..=0xffff_ffff).contains(&field) {
+                                        field as i32 as i64
                                     } else {
-                                        r.addend
+                                        field
                                     };
                                     // A scattered field says its own bounds,
                                     // since its width is not its bytes'; see
@@ -2619,16 +2631,6 @@ impl Assembler {
                                         );
                                         continue;
                                     }
-                                    let field = if rela {
-                                        r.addend
-                                    } else {
-                                        let value = r.symbol.map_or(0, |s| self.named_value(s));
-                                        let by_section = r.symbol.is_some_and(|s| {
-                                            self.symbols.get(s).ty
-                                                == crate::symbol::SymType::Section
-                                        });
-                                        arch.rel_field(r.kind, r.addend, value, by_section)
-                                    };
                                     let endian = arch.endian();
                                     if let FragKind::Bytes { variants, chosen } =
                                         &mut self.sections[si].frags[fi].kind
@@ -3271,8 +3273,8 @@ impl Assembler {
         // displacement. Folding it into a section offset can select a
         // different entry or even point before the start of the section.
         let merge_reference = self.options.format == crate::output::Format::Elf
-            && (kind.pcrel || *addend != 0)
-            && section.is_some_and(|s| self.section(s).flags.merge);
+            && section.is_some_and(|s| self.section(s).flags.merge)
+            && (kind.pcrel || *addend != 0 || arch.keeps_merge_reloc_symbol(*reloc));
         let keep = arch.keeps_reloc_symbol(sym.target_flags, sym.ty)
             || sym.ty == SymType::GnuIfunc
             || self.is_thread_local(target)

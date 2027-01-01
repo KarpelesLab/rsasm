@@ -293,11 +293,7 @@ impl Mips {
                 reloc::GOT16
             };
             let load = (if wide { LD } else { LW }) | rt(25) | rs(gp.num);
-            let mut kind = got_fixup(relocation, false, true);
-            if !local && !new_abi {
-                kind = kind.with_addend_limits(-0x8000, 0x7fff);
-            }
-            w.push_fixup(load, v.expr, kind, v.span);
+            w.push_fixup(load, v.expr, got_fixup(relocation, false, true), v.span);
             if local && !new_abi {
                 w.push_fixup(
                     ADDIU | rt(25) | rs(25),

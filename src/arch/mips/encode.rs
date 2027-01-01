@@ -162,32 +162,10 @@ fn imm16_fixup(mods: RelocMods) -> FixupKind {
         m => {
             let got = !matches!(m, RelocMod::GpRel | RelocMod::Neg);
             let high = matches!(m, RelocMod::GotHi | RelocMod::CallHi);
-            let k = got_fixup(m.reloc(), high, got);
-            if signed_addend(m) {
-                k.with_addend_limits(-0x8000, 0x7fff)
-            } else {
-                k
-            }
+            got_fixup(m.reloc(), high, got)
         }
     };
     kind.with_reloc(mods.reloc())
-}
-
-/// Whether BFD's howto for this operator is `complain_overflow_signed`, so
-/// that GNU as answers "relocation overflow" for an addend wider than the
-/// field it goes in. The operators that hold a whole offset from `$gp` are
-/// marked so; the halves of one — `%got_hi`, `%got_lo` and their `%call`
-/// twins — are not, holding part of a value being the point of them.
-fn signed_addend(m: RelocMod) -> bool {
-    matches!(
-        m,
-        RelocMod::Got
-            | RelocMod::Call16
-            | RelocMod::GotDisp
-            | RelocMod::GotPage
-            | RelocMod::GotOfst
-            | RelocMod::GpRel
-    )
 }
 
 /// The field of a thread-local operator, given the relocation both references
@@ -212,7 +190,8 @@ fn tls_fixup(reloc: u32, high: bool) -> FixupKind {
 /// [`tls_fixup`]: the GOT is the linker's, and `$gp` points into it, so
 /// neither an object nor a flat image can work the value out. Under `REL`
 /// the field holds the addend, biased by 0x8000 on the half `%got_hi` and
-/// `%call_hi` name, exactly as `%hi` writes it, and plain everywhere else.
+/// `%call_hi` name, exactly as `%hi` writes it. A local `%got` uses the same
+/// bias, applied by `Mips::rel_field` once symbol binding is known.
 /// `got` says the value is a place in the GOT rather than a distance from
 /// `$gp`, which is all a writer that does not number relocations as ELF
 /// does could tell them apart by.
@@ -222,11 +201,22 @@ pub(super) fn got_fixup(reloc: u32, high: bool, got: bool) -> FixupKind {
     } else {
         crate::reloc::RelocClass::Plain
     };
-    FixupKind::data(4)
+    let kind = FixupKind::data(4)
         .with_reloc(reloc)
         .with_class(class)
         .linker_only()
-        .scatter(if high { field_hi16 } else { field_imm16 })
+        .scatter(if high { field_hi16 } else { field_imm16 });
+    // BFD checks signed overflow for offsets that have to fit in a
+    // single field. Apply the same limits to explicit and macro uses.
+    match reloc {
+        reloc::GOT16
+        | reloc::CALL16
+        | reloc::GOT_DISP
+        | reloc::GOT_PAGE
+        | reloc::GOT_OFST
+        | reloc::GPREL16 => kind.with_addend_limits(-0x8000, 0x7fff),
+        _ => kind,
+    }
 }
 
 // ---- the word builder -----------------------------------------------------

@@ -2038,15 +2038,15 @@ pub trait Architecture: sealed::Sealed + Send {
     /// (see [`Architecture::addend_in_field`]) writes there, given the addend
     /// and the value of the symbol the relocation names: its offset in its
     /// section where it is defined, zero where it is undefined or common.
-    /// `by_section` says the relocation names a section rather than the
-    /// symbol the source wrote, which is how a local label is relocated.
+    /// `local` says the reference names a defined local symbol, including
+    /// a section symbol.
     ///
     /// Normally the addend. GNU as for ARM leaves the symbol's value in the
     /// field of some thread-local relocations as well; see `Arm::rel_field`,
     /// and MIPS writes `R_MIPS_GOT16`'s addend as a high half where the
     /// target is local; see `Mips::rel_field`.
     #[doc(hidden)]
-    fn rel_field(&self, _reloc: u32, addend: i64, _symbol_value: i64, _by_section: bool) -> i64 {
+    fn rel_field(&self, _reloc: u32, addend: i64, _symbol_value: i64, _local: bool) -> i64 {
         addend
     }
 
@@ -2229,6 +2229,13 @@ pub trait Architecture: sealed::Sealed + Send {
     /// know which instruction set it is in.
     #[doc(hidden)]
     fn keeps_reloc_symbol(&self, _flags: u8, _ty: crate::symbol::SymType) -> bool {
+        false
+    }
+
+    /// Whether a zero-addend reference to an entry in an ELF `SHF_MERGE`
+    /// section must keep the entry's label for this relocation.
+    #[doc(hidden)]
+    fn keeps_merge_reloc_symbol(&self, _reloc: u32) -> bool {
         false
     }
 

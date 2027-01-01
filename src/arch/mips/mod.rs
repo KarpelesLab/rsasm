@@ -219,17 +219,35 @@ impl Architecture for Mips {
         true
     }
 
+    /// An o32 linker cannot recover a mergeable entry's full section
+    /// offset from a `LO16` alone. Keep the label on both halves, including
+    /// any local `GOT16` that the low part completes. n32 and n64 carry
+    /// complete addends in each RELA entry.
+    fn keeps_merge_reloc_symbol(&self, reloc: u32) -> bool {
+        self.abi == Abi::O32
+            && matches!(
+                reloc,
+                reloc::LO16
+                    | reloc::HI16
+                    | reloc::GOT16
+                    | reloc::TLS_DTPREL_HI16
+                    | reloc::TLS_DTPREL_LO16
+                    | reloc::TLS_TPREL_HI16
+                    | reloc::TLS_TPREL_LO16
+            )
+    }
+
     /// `R_MIPS_GOT16` against a local symbol names the GOT entry for the
     /// symbol's *page*, which a `%lo` of the same address completes, and
     /// BFD installs its `REL` addend the way it installs a `%hi`: shifted
     /// down by sixteen and biased by 0x8000, so that adding the
     /// sign-extended low half gets back to the address. Against a global
     /// symbol the entry is the symbol's own and the addend goes in plainly.
-    /// Both references do this; it is `_bfd_mips_elf_got16_reloc` that
-    /// decides which, by the same test as the `by_section` here.
-    fn rel_field(&self, reloc: u32, addend: i64, _symbol_value: i64, by_section: bool) -> i64 {
-        if reloc == reloc::GOT16 && by_section {
-            addend.wrapping_add(0x8000) >> 16
+    /// The carry wraps in the o32 address space. Leave an out-of-range
+    /// addend intact for the field's overflow check.
+    fn rel_field(&self, reloc: u32, addend: i64, _symbol_value: i64, local: bool) -> i64 {
+        if reloc == reloc::GOT16 && local && (i32::MIN as i64..=u32::MAX as i64).contains(&addend) {
+            i64::from((addend as i32).wrapping_add(0x8000) >> 16)
         } else {
             addend
         }
