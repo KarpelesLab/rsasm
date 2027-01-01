@@ -151,6 +151,20 @@ pub(super) fn abi_name(name: &str, new_abi: bool) -> Option<Reg> {
     }
 }
 
+/// GNU MIPS reads both `$2` and `$tmp2` as names. Recognize the register
+/// spellings in register contexts and leave the rest as ordinary symbols.
+pub(super) fn dollar_register(name: &str, new_abi: bool) -> Option<Reg> {
+    let name = name.strip_prefix('$')?;
+    if let Ok(n) = name.parse::<u8>() {
+        return (n <= 31).then(|| Reg::gpr(n));
+    }
+    if name.bytes().any(|b| b.is_ascii_uppercase()) {
+        abi_name(&name.to_ascii_lowercase(), new_abi)
+    } else {
+        abi_name(name, new_abi)
+    }
+}
+
 /// The canonical name of a register, for diagnostics. Numbers above 31 cannot
 /// be produced by the parser, so they are reported as-is rather than panicking.
 pub fn name_of(r: Reg) -> String {

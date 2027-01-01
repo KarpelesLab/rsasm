@@ -27,6 +27,11 @@ n32 and n64 use registers 8 through 11 for `$a4` through `$a7`.
 The temporary names `$t0` through `$t3` select registers 12 through 15.
 In o32 those eight registers are `$t0` through `$t7`.
 
+GNU syntax accepts dollar-prefixed labels and assignments such as
+`$BB0_1:` and `$func_begin0 = $tmp0`. In o32, ELF output omits local
+dollar names unless a relocation needs them or you use `--keep-locals`.
+The n32 and n64 ABIs retain these names.
+
 ## Absolute field alignment
 
 In a GNU `.struct` or `.offset` layout, `.half`, `.word`, `.dword` and

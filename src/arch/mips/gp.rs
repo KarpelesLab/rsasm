@@ -289,7 +289,7 @@ impl Mips {
         if !comma(cx, cur) {
             return;
         }
-        let save = if cur.check_punct(Punct::Dollar) {
+        let save = if OperandParser::starts_register(cx, cur) {
             let Some(r) = (OperandParser { cx }).gp_register(cur) else {
                 skip(cur);
                 return;

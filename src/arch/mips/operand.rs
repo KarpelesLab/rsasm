@@ -9,9 +9,9 @@
 //! -4             immediate       %lo(sym)($gp)  modifier plus base
 //! ```
 //!
-//! The shared lexer has no notion of a register sigil, so `$t0` arrives as
-//! `Punct::Dollar` followed by `Ident("t0")`, and `$8` as `Punct::Dollar`
-//! followed by `Int(8)`.
+//! In GNU syntax the dollar sign belongs to a name, as in `$BB0_1`.
+//! Recognize registers in the operand parser to keep symbols available
+//! for instructions, data, assignments and debug directives alike.
 
 use super::reg::{self, Reg, RegClass};
 use crate::arch::AsmCtx;
@@ -324,7 +324,7 @@ impl OperandParser<'_, '_> {
     /// directives, whose operands are not an instruction's.
     pub fn gp_register(&mut self, cur: &mut Cursor<'_>) -> Option<Reg> {
         let tok = cur.peek();
-        if !cur.check_punct(Punct::Dollar) {
+        if !Self::starts_register(self.cx, cur) {
             self.cx.error(tok.span, "expected a register, as in `$25`");
             return None;
         }
@@ -344,7 +344,7 @@ impl OperandParser<'_, '_> {
 
     fn parse(&mut self, cur: &mut Cursor<'_>) -> Option<Operand> {
         let start = cur.peek().span;
-        if cur.check_punct(Punct::Dollar) {
+        if Self::starts_register(self.cx, cur) {
             let r = self.register(cur)?;
             return Some(Operand {
                 kind: OperandKind::Reg(r),
@@ -376,9 +376,34 @@ impl OperandParser<'_, '_> {
         })
     }
 
-    /// `$` followed by a number or an ABI name.
+    pub(super) fn starts_register(cx: &AsmCtx<'_>, cur: &Cursor<'_>) -> bool {
+        cur.check_punct(Punct::Dollar)
+            || cur.peek().ident().is_some_and(|n| {
+                let name = cx.name(n);
+                reg::dollar_register(name, cx.state.bits == 64).is_some()
+                    || name
+                        .strip_prefix('$')
+                        .is_some_and(|s| s.bytes().all(|c| c.is_ascii_digit()))
+            })
+    }
+
+    /// `$` followed by a number or an ABI name, either as one GNU token
+    /// or with a separate dollar sign as in the other dialects.
     fn register(&mut self, cur: &mut Cursor<'_>) -> Option<Reg> {
         let dollar = cur.advance();
+        if let Some(n) = dollar.ident()
+            && self.cx.name(n) != "$"
+        {
+            let name = self.cx.name(n);
+            if let Some(r) = reg::dollar_register(name, self.cx.state.bits == 64) {
+                return Some(r);
+            }
+            self.cx.error(
+                dollar.span,
+                format!("`{name}` is not a register; MIPS has $0-$31"),
+            );
+            return None;
+        }
         let tok = cur.peek();
         let span = dollar.span.to(tok.span);
         match tok.kind {
@@ -412,7 +437,7 @@ impl OperandParser<'_, '_> {
     /// `( $reg )`.
     fn base(&mut self, cur: &mut Cursor<'_>) -> Option<Reg> {
         let open = cur.advance();
-        if !cur.check_punct(Punct::Dollar) {
+        if !Self::starts_register(self.cx, cur) {
             self.cx
                 .error(cur.peek().span, "expected a base register after `(`");
             return None;

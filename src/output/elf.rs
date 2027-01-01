@@ -954,6 +954,8 @@ fn collect_symbols<'a>(
     // have to name the label itself (see `RelocSymbol`), and those labels
     // have to be written even when the assembler made them up.
     let mut named = vec![false; asm.symbols.len()];
+    // MIPS o32 uses `$` for assembler-local names. n32 and n64 use `.L`.
+    let mips_o32 = asm.target().elf_machine() == EM_MIPS && asm.target().initial_state().bits == 32;
     for id in asm.relocs.iter().filter_map(|r| r.symbol) {
         named[id.0 as usize] = true;
     }
@@ -1010,16 +1012,17 @@ fn collect_symbols<'a>(
         // for any of this — an undefined symbol there was declared `extern`
         // — and leaves one nothing refers to out of the object, so the NASM
         // dialect does the same.
+        let local_name = raw.starts_with(".L") || (mips_o32 && raw.starts_with('$'));
         let keep_undefined = asm.options.dialect != crate::lexer::Dialect::Nasm
             && (sym.binding == Binding::Global
-                || (sym.declared && sym.binding != Binding::Weak && !raw.starts_with(".L")));
+                || (sym.declared && sym.binding != Binding::Weak && !local_name));
         if !sym.is_defined() && !sym.used && !keep_undefined {
             continue;
         }
         // A `.L` label is local to the assembly, by the ELF convention GNU as
         // and llvm-mc both follow, unless a relocation has to name it.
         if !asm.options.keep_locals
-            && raw.starts_with(".L")
+            && local_name
             && sym.binding == Binding::Local
             && sym.is_defined()
             && !named[id.0 as usize]

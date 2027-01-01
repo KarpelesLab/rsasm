@@ -458,6 +458,13 @@ impl Args<'_> {
         match o.gpr() {
             Some(r) => Some(r),
             None => {
+                if let Some(imm) = o.imm()
+                    && let crate::expr::ExprKind::Sym(n) = cx.exprs.get(imm.expr).kind
+                    && cx.name(n).starts_with('$')
+                {
+                    cx.error(o.span, format!("unknown register `{}`", cx.name(n)));
+                    return None;
+                }
                 cx.error(
                     o.span,
                     format!(

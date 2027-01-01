@@ -180,6 +180,12 @@ impl Architecture for Mips {
         syntax == Syntax::Att
     }
 
+    fn tune_lexer(&self, cfg: &mut crate::lexer::LexConfig) {
+        // o32 compilers use $BB0_1, $tmp0 and $func_begin0 as symbols.
+        // Only an instruction operand can tell these from register names.
+        cfg.dollar_starts_ident = true;
+    }
+
     fn elf_machine(&self) -> u16 {
         8 // EM_MIPS
     }

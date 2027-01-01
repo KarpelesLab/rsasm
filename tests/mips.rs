@@ -28,6 +28,59 @@ fn enc64(src: &str, want: &str) {
 }
 
 #[test]
+fn dollar_labels_work_in_operands_assignments_and_debug_expressions() {
+    let source = "
+        .set noreorder
+    $tmp0:
+    $func_begin0 = $tmp0
+        addiu $v0, $0, 1
+        b $BB0_1
+        nop
+        nop
+    $BB0_1:
+        jr $ra
+        nop
+    $func_end0:
+        .word $func_end0 - $func_begin0
+        .word $BB0_1 - $tmp0";
+    enc(
+        source,
+        "24 02 00 01 10 00 00 02 00 00 00 00 00 00 00 00 03 e0 00 08 00 00 00 00 00 00 00 18 00 00 00 10",
+    );
+    let asm = assemble_for(
+        "mipsel",
+        "lui $2,%hi($CP0)\naddiu $2,$2,%lo($CP0)\n.data\n$CP0: .word 123",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(asm.relocs.len(), 2);
+}
+
+#[test]
+fn dollar_labels_are_assembler_locals_only_under_o32() {
+    use rsasm::assembler::{Assembler, Options};
+    for (target, keep, visible) in [
+        ("mips", false, false),
+        ("mipsel", true, true),
+        ("mipsn32", false, true),
+        ("mips64el", false, true),
+    ] {
+        let mut asm = Assembler::new(
+            rsasm::arch::lookup(target).unwrap(),
+            Options::new().with_keep_locals(keep),
+        );
+        asm.assemble_str("test.s", "$tmp0:\n.globl $entry\n$entry: nop");
+        assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+        let obj = rsasm::output::elf::build(&asm).unwrap();
+        assert_eq!(obj.windows(6).any(|w| w == b"$tmp0\0"), visible, "{target}");
+        assert!(obj.windows(7).any(|w| w == b"$entry\0"));
+    }
+}
+
+#[test]
 fn three_register_arithmetic_and_logic() {
     enc("add $1, $2, $3", "00 43 08 20");
     enc("addu $a0, $a1, $a2", "00 a6 20 21");
