@@ -152,11 +152,20 @@ impl Parser {
     ) -> Option<Statement> {
         let config = self.config.take().expect("not reading a statement");
         let char_multi = config.char_multi;
+        let at_in_idents = config.at_in_idents;
         let mut lexer = Lexer::at(sm, self.file, config, self.offset);
         lexer.template = self.template;
         let mut toks = std::mem::take(&mut self.spare);
         loop {
             let t = lexer.next_token(interner, pool, diags);
+            // A .symver target is one name, even where '@' normally
+            // introduces a relocation modifier or an ARM comment. Limit
+            // that exception to the token after its first comma.
+            lexer.config.at_in_idents = at_in_idents
+                || (t.is_punct(Punct::Comma)
+                    && lexer.config.dialect == Dialect::Gas
+                    && matches!(toks.as_slice(), [.., directive, _]
+                        if directive.ident().is_some_and(|n| interner.get(n).eq_ignore_ascii_case(".symver"))));
             match t.kind {
                 // The lexer does not move past the end of file, so the next
                 // call finds it again and returns `None`.

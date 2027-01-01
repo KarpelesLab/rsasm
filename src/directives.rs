@@ -290,6 +290,10 @@ impl Assembler {
             // ---- symbols --------------------------------------------------
             ".globl" | ".global" => self.dir_binding(&mut cur, Binding::Global, span),
             ".weak" => self.dir_binding(&mut cur, Binding::Weak, span),
+            ".symver" if self.options.format == crate::output::Format::Elf => {
+                self.dir_symver(&mut cur);
+                true
+            }
             ".local" => self.dir_binding(&mut cur, Binding::Local, span),
             ".hidden" => self.dir_visibility(&mut cur, Visibility::Hidden, span),
             ".protected" => self.dir_visibility(&mut cur, Visibility::Protected, span),

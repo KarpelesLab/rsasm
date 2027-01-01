@@ -765,6 +765,64 @@ fn unique_objects_have_gnu_binding_only_on_definitions() {
 }
 
 #[test]
+fn versions_copy_the_definition_before_changing_the_original() {
+    let b = elf(
+        ".globl f,g,h\n.type f,@function\n.symver f,api@LIB_1.0,local\n\
+         f: ret\n.size f,.-f\n.symver f,api @ LIB_1.0\n.symver f,\"api@@LIB_2.0\"\n\
+         g: ret\n.symver g,get@V,hidden\nh: ret\n.symver h,set@@@V\n",
+    );
+    let syms = symbols_of(&b);
+    assert!(syms.contains(&("f".into(), 2, 1, 0, 1)));
+    for name in ["api@LIB_1.0", "api@@LIB_2.0"] {
+        assert_eq!(syms.iter().filter(|s| s.0 == name).count(), 1);
+        assert!(syms.contains(&(name.into(), 0x12, 1, 0, 1)));
+    }
+    assert!(!syms.iter().any(|s| s.0 == "h"));
+    assert!(syms.contains(&("set@@V".into(), 0x10, 1, 2, 0)));
+    let idx = sections_of(&b)
+        .iter()
+        .position(|s| s.0 == ".symtab")
+        .unwrap();
+    let start = u64at(&b, u64at(&b, 0x28) as usize + idx * 64 + 24) as usize;
+    let other = |name: &str| b[start + syms.iter().position(|s| s.0 == name).unwrap() * 24 + 5];
+    assert_eq!(other("g"), 2);
+    assert_eq!(other("get@V"), 0);
+}
+
+#[test]
+fn undefined_versions_are_kept_only_if_referenced() {
+    let b = elf(
+        ".globl unused\n.symver unused,api@V\n.weak old\n.symver old,api@@@V1\n\
+         .quad old,other\n.symver other,api@V2\n",
+    );
+    let syms = symbols_of(&b);
+    assert!(syms.contains(&("api@V1".into(), 0x20, 0, 0, 0)));
+    assert!(syms.contains(&("api@V2".into(), 0x10, 0, 0, 0)));
+    assert!(
+        !syms
+            .iter()
+            .any(|s| matches!(s.0.as_str(), "old" | "other" | "unused" | "api@V"))
+    );
+}
+
+#[test]
+fn invalid_elf_versions_are_rejected_even_if_unused() {
+    for src in [
+        ".symver x,api",
+        ".symver x,api@@@@V",
+        ".symver x,api@V,bad",
+        ".symver x,api@@V",
+        ".symver x,api@V1\n.symver x,api@V2",
+        ".symver x,api@@@V1\n.symver x,api@@@V2\nx:",
+        ".symver x,api@V\n.comm x,4,4",
+        ".comm x,4,4\n.symver x,api@V",
+        ".globl x\nx: .quad x\n.symver x,api@V1,remove\n.symver x,api@V2",
+    ] {
+        assert!(assemble(src).diags.has_errors(), "{src}");
+    }
+}
+
+#[test]
 fn an_unresolved_alias_keeps_its_undefined_target() {
     for alias in [".set alias,missing+4", "alias = missing+4"] {
         let syms = symbols_of(&elf(&format!(".globl alias\n{alias}")));

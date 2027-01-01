@@ -39,6 +39,35 @@ symbol table records an object with `STB_GNU_UNIQUE` binding so the GNU
 dynamic linker can share one definition across loaded libraries. Both
 GNU extensions select the GNU OS ABI in the ELF header.
 
+## Symbol versions
+
+Use `.symver` to export several implementations under the same public
+name. The linker also needs a version script defining the version nodes.
+
+```asm
+.globl old_api, current_api
+.symver old_api, api@LIB_1.0, remove
+.symver current_api, api@@LIB_2.0, remove
+old_api:
+    mov $1, %eax
+    ret
+current_api:
+    mov $2, %eax
+    ret
+```
+
+The double `@@` selects the default version for new callers. To request
+the older version, a consumer can declare `.symver imported, api@LIB_1.0`
+and use `call imported@PLT`. An undefined symbol cannot declare a default
+version. The `@@@` form renames a definition to the default version and
+an undefined reference to the single-`@` version.
+
+The optional third operand controls the original definition. `remove`
+redirects references to the versioned symbol, while `local` and `hidden`
+change the original binding or visibility. Omitting it keeps the original
+and the versioned alias. A definition can have multiple aliases, but a
+relocation to a removed name needs exactly one version to target.
+
 ## ELF32 for 16-bit code
 
 Use `-f elf32` with any of the following targets. The object stores

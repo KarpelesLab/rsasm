@@ -1183,6 +1183,9 @@ impl Assembler {
     /// Not API.
     #[doc(hidden)]
     pub fn display_name(&self, id: SymbolId) -> String {
+        if let Some(&name) = self.elf_symbols.renamed.get(&id) {
+            return self.interner.get(name).to_owned();
+        }
         let s = self.symbols.get(id);
         match s.local_number {
             Some(n) => format!("{n}"),

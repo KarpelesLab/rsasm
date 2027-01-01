@@ -207,6 +207,34 @@ fn numeric_resolver_addresses_are_not_the_function_result() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn versions_redirect_named_relocations_and_preserve_call_modifiers() {
+    let asm = assemble(
+        ".symver ext,api@VER_1\ncall ext@PLT\n.globl f,g\n\
+         f: call f\n.symver f,api@@VER_2,remove\n\
+         g: call g\n.symver g,alias@VER,local\n",
+    );
+    assert_eq!(
+        relocs(&asm),
+        vec![
+            reloc(1, 4, "api@VER_1", -4),
+            reloc(6, 4, "api@@VER_2", -4),
+            reloc(11, 4, "g", -4),
+        ]
+    );
+}
+
+#[cfg(feature = "arm")]
+#[test]
+fn a_version_separator_is_not_an_arm_comment() {
+    let asm = assemble_for(
+        "arm",
+        ".symver ext,api@VER @ comment\n.word ext @ comment\n",
+    );
+    assert_eq!(relocs(&asm), vec![reloc(0, 2, "api@VER", 0)]);
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn a_forward_alias_of_an_indirect_function_is_relocated_by_name() {
     let src =
         ".set alias,pick\ncall alias\njmp alias\n.type pick,@gnu_indirect_function\npick: ret\n";

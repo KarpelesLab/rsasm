@@ -870,7 +870,12 @@ fn collect_symbols(
     let mut temps = 0;
 
     for (id, sym) in asm.symbols.iter() {
-        let raw = asm.interner.get(sym.name);
+        if asm.elf_symbols.omitted.contains(&id) {
+            continue;
+        }
+        let raw = asm
+            .interner
+            .get(*asm.elf_symbols.renamed.get(&id).unwrap_or(&sym.name));
         let is_synthetic = raw.contains('\u{0}') && sym.ty != SymType::Section;
         // Numeric local labels, the anonymous labels standing in for `.` and
         // the ones behind a RISC-V `la` are assembler bookkeeping; they reach
