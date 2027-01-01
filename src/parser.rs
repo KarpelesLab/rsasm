@@ -133,6 +133,8 @@ pub struct Parser {
     /// or read the body and then skip all remaining branch conditions.
     pub(crate) inactive: bool,
     pub(crate) skip_elseif: bool,
+    /// GNU PowerPC accepts one raw string as the argument to `.byte`.
+    pub(crate) ppc_byte: bool,
 }
 
 impl Parser {
@@ -145,6 +147,7 @@ impl Parser {
             template: false,
             inactive: false,
             skip_elseif: false,
+            ppc_byte: false,
         }
     }
 
@@ -207,6 +210,7 @@ impl Parser {
         let mut toks = std::mem::take(&mut self.spare);
         loop {
             let mut t = lexer.next_token(interner, pool, diags);
+            lexer.ppc_byte = false;
             if t.is_punct(Punct::Dollar)
                 && let Some(syntax) = x86_syntax
                 && (syntax == crate::arch::Syntax::Intel || dollar_is_name(&toks, interner))
@@ -242,6 +246,7 @@ impl Parser {
                         && (alt_macros.is_some() || matches!(t.span.len(), 4 | 5 | 7)) =>
                 {
                     let word = interner.get(name);
+                    lexer.ppc_byte = self.ppc_byte && word.eq_ignore_ascii_case(".byte");
                     if word.eq_ignore_ascii_case(".ifc") || word.eq_ignore_ascii_case(".ifnc") {
                         lexer.config.char_multi = true;
                     }

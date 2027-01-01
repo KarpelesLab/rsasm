@@ -228,6 +228,13 @@ impl Assembler {
             }
 
             // ---- data -----------------------------------------------------
+            // Only a leading quoted argument triggers the PowerPC string
+            // form. Later strings and parenthesized names are expressions.
+            ".byte" if self.ppc_byte_string() && matches!(cur.peek().kind, TokKind::Str(_)) => {
+                let mut first = Cursor::new(&cur.rest()[..1]);
+                cur.advance();
+                self.dir_ascii(&mut first, 1, false, span)
+            }
             // The `.Nbyte` spellings are never aligned, even on a target whose
             // other data directives are; see `Architecture::aligns_data`.
             ".byte" => self.dir_data(&mut cur, 1, span, false, &text),
@@ -784,6 +791,10 @@ impl Assembler {
     }
 
     // ---- data -------------------------------------------------------------
+
+    pub(crate) fn ppc_byte_string(&self) -> bool {
+        self.options.dialect == Dialect::Gas && matches!(self.arch.elf_machine(), 20 | 21)
+    }
 
     /// A data directive of `size`-byte values. `aligned` marks the ones that
     /// start on their own boundary where the target asks for that.

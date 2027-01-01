@@ -226,6 +226,62 @@ fn absolute_section_rejects_values_and_requires_known_sizes() {
 }
 
 #[test]
+fn byte_reads_quoted_symbols_as_expressions() {
+    let asm = assemble(r#".byte "name with spaces",1,"more+names"+2"#);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".text"), [0, 1, 0]);
+    let refs: Vec<_> = asm
+        .relocs
+        .iter()
+        .map(|r| {
+            (
+                asm.display_name(r.symbol.unwrap()),
+                r.offset,
+                r.kind,
+                r.addend,
+            )
+        })
+        .collect();
+    assert_eq!(
+        refs,
+        [
+            ("name with spaces".to_string(), 0, 14, 0),
+            ("more+names".to_string(), 2, 14, 2)
+        ]
+    );
+}
+
+#[cfg(feature = "powerpc")]
+#[test]
+fn powerpc_byte_accepts_a_single_raw_string() {
+    for arch in ["powerpc", "powerpc64", "powerpc64le"] {
+        assert_eq!(
+            text_for(
+                arch,
+                r#"
+            a: .byte "a""b\n\x"
+            .byte ""
+            .ascii "\n"
+            "value" = 7
+            .byte "value"
+            .byte 1,"value"
+            .byte ("value")
+            .dc.b "value"
+        "#
+            ),
+            b"a\"b\\n\\x\nvalue\x01\x07\x07\x07"
+        );
+        for invalid in [r#".byte "a" "b""#, r#".byte "a",1"#, r#".byte "a"+1"#] {
+            assert!(errors_for(arch, invalid).contains("trailing"));
+        }
+    }
+}
+
+#[test]
 fn strings_widen_each_byte_and_terminate_each_comma_group() {
     assert_eq!(text(r#".asciz "a" "b","c""#), b"ab\0c\0");
     assert_eq!(text(r#".ascii "a" "b","c""#), b"abc");

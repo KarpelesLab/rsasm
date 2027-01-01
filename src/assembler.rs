@@ -1464,6 +1464,7 @@ impl Assembler {
             parser: Parser::new(file, self.lex_config()),
             epoch: self.lex_epoch,
         };
+        reader.parser.ppc_byte = self.ppc_byte_string();
         let depth = self.cond.len();
         self.run(&mut reader);
         // Only the conditionals this file opened are its to close. One a

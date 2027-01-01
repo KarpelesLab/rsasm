@@ -657,6 +657,8 @@ pub struct Lexer<'a> {
     pub(crate) template: bool,
     /// This statement takes GNU alternate macro arguments.
     pub(crate) alt_args: bool,
+    /// The next token starts the operand of PowerPC `.byte`.
+    pub(crate) ppc_byte: bool,
     /// Within a % expression, < and > retain their operator meanings.
     alt_expr: bool,
 }
@@ -682,6 +684,7 @@ impl<'a> Lexer<'a> {
             at_line_start: offset == 0 || f.src[..offset].ends_with('\n'),
             template: false,
             alt_args: false,
+            ppc_byte: false,
             alt_expr: false,
         }
     }
@@ -1452,14 +1455,14 @@ impl<'a> Lexer<'a> {
             let c = self.peek();
             if c == b'"' {
                 self.pos += 1;
-                if self.config.dialect.doubled_quotes() && self.peek() == b'"' {
+                if (self.ppc_byte || self.config.dialect.doubled_quotes()) && self.peek() == b'"' {
                     buf.push(b'"');
                     self.pos += 1;
                     continue;
                 }
                 break;
             }
-            if c == b'\\' && self.config.dialect.backslash_escapes() {
+            if c == b'\\' && !self.ppc_byte && self.config.dialect.backslash_escapes() {
                 self.pos += 1;
                 if self.template {
                     // \x can name a macro parameter. Only its expansion
