@@ -7,6 +7,201 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1](https://github.com/KarpelesLab/rsasm/compare/v0.4.0...v0.4.1) - 2027-01-01
+
+### Added
+
+- *(x86)* honor -mshared for interposable ELF jump targets
+- *(x86)* optimize low vector lanes and preserve mask result widths
+- *(x86)* implement GNU optimization levels with checked integer and SIMD rewrites
+- *(powerpc)* read raw quoted strings in GAS .byte operands
+- *(gas)* repeat sized integer and floating fills in .ds and .dcb
+- *(x86)* implement GNU syntax, LOCK, BND, fence and unaligned move options
+- *(x86)* accept GAS register assignments in instructions and addresses
+- *(gas)* support .struct and .offset absolute section counters
+- *(elf)* resolve explicit .reloc records after relaxation and validate fields
+- *(x86)* encode and validate XACQUIRE and XRELEASE hardware lock elision hints
+- *(x86)* check GNU generic32 and generic64 baseline processor profiles
+- *(gas)* emit ordinary NOP instructions for .nop and track debug lines
+- *(x86)* support GNU .nops padding with layout-dependent byte counts
+- *(gas)* order numbered subsections before layout and keep literal pools local
+- *(x86)* support -mrelax-relocations for ELF GOT loads and branches
+- *(data)* round floating literals at destination precision and emit 128-bit integers
+- *(gas)* add wide string and alignment directives and stream incbin ranges
+
+### Fixed
+
+- *(gas)* join quoted symbol terms and validate PowerPC byte strings
+- *(gas)* warn on absent names while purging macro lists
+- *(gas)* preserve wide LEB128 literals and defer unresolved diagnostics
+- *(x86)* parse bracketed register aliases and grouped GNU expressions
+- *(x86)* resolve single-suffix extending moves and validate CLR arity
+- *(gas)* defer escape checks in skipped operands and quoted macro labels
+- *(gas)* align MIPS absolute fields and preserve unaligned SuperH labels
+- *(x86)* resolve GNU Intel mnemonic suffixes and dollar location counters
+- *(x86)* respect GNU register prefix settings for Intel and AT&T operands
+- *(x86)* keep AT&T immediate markers after brace-delimited prefixes
+- *(x86)* assemble GCC imulzuw, 64-bit movnti and masked scalar stores
+- *(gas)* accept quoted symbols and distinguish x86 dollar names from immediates
+- *(x86)* honor GNU explicit no-index fields and EIP address widths
+- *(x86)* relocate large-model GOT and PLT references and retain mergeable literals
+- tolerate raw bytes in compiler comments while validating source tokens
+- *(x86)* assemble Clang fcompi and fucompi aliases
+- *(x86)* parse GCC Intel displacements, TLS references and OFFSET FLAT
+- *(elf)* preserve GNU section flags, groups, link order and large sections
+- *(x86)* support explicit GNU REX prefixes and TLS call padding
+- accept GCC pipes, warning controls and Clang DWARF options
+- keep ELF mergeable literal labels separate from relocation addends
+- assemble x86 notrack indirect calls and jumps used in GCC switch tables
+- accept GCC x86 mode, ELF stack and debug prefix options
+- assemble .base64 data emitted by GCC 15 for aws-lc-sys
+- accept .extern in GNU assembler sources without changing symbol bindings
+
+### Other
+
+- Handle transient Linux ETXTBSY when running newly linked test images
+- Check initial Arm data markers against AAELF32 and isolate range comparisons
+- Link firmware and Amiga Hunk images with qld and expose linker scripts and section GC
+- Link more ELF ABIs, i386 PE32 and Darwin executables, dylibs and bundles
+- Raise MSRV to 1.95 and use qld 0.2.1 on oscall hosts
+- Split the nightly fuzz workload and stream progress to Actions
+- Keep embedded APU records when generating shared PowerPC forms
+- Scan identifier bytes with dialect masks and dispatch GNU commas once
+- Stream AArch64 operand slices and diagnose empty register-index shifts
+- Build only missing comparison tools and check executable overrides before running
+- Use exact save offsets in 64-bit DWARF comparisons and test inexact offsets separately
+- Take RDRAND and RDSEED widths only from the register in both GNU syntaxes
+- Exercise GCC and Clang SSE4a output and link both x86 ELF32 ABIs in CI
+- Borrow SPARC register names and skip redundant TLS and operand scans
+- Recognize implicit-operand Zhaoxin GMI instructions
+- Diagnose missing Darwin local labels at first use before expressions fold
+- Accept historical x86 string instructions, branch hints and size prefixes
+- Keep AVR unwind rules and generated DWARF ranges accurate as calls shrink
+- Build SPARC V9 64-bit constants and distinguish signed and unsigned word loads
+- Keep PC-relative displacements and alias offsets valid across address bit 63
+- Relocate AVR code distances and DWARF lengths across repeated linker relaxations
+- Fold local section offsets and PC biases with full-width relocation arithmetic
+- Encode FRED, LKGS, system and undefined instructions and x87 aliases
+- Add AMD AVX512_BMM matrix multiply and byte bit-reversal encodings
+- Preserve full-width Mach-O relocation addends across the sign bit
+- Batch independent x86 LLVM checks with instruction length markers
+- Avoid per-item heap allocation while binding location counters
+- Fold unary operators over fixed label distances after layout
+- Check i386 DWARF REL field offsets after compiler-provided line strings
+- Assemble AMD SSE4a bit field operations and non-temporal scalar stores
+- Preserve ARM Thumb pointer and branch state through Darwin symbol aliases
+- Check Clang SPARC V8 and V9 PIC objects and their GOT and PLT relocations in CI
+- Select SPARC V8 and V9 PIC relocations for calls, GOT setup and data access
+- Check Darwin section stub sizes before encoding reserved2
+- Emit small-model MSP430 call frames and preserve unwind rules through branch relaxation
+- Reuse x86 operand and candidate buffers across instructions
+- Implement Darwin .desc and inherit descriptors for direct aliases
+- Encode SPARC V9 split addresses and correct the ELF 13-bit immediate relocation
+- Keep reduced-feature DWARF and GAS tests warning-free
+- Parse x86 register names without runtime hash tables
+- Emit SPARC V9 ELF register declarations with named or scratch linkage
+- Track declared DWARF file slots sparsely and check line operand widths
+- Reduce repeated x86 operand scans and vector reallocations
+- Index frequently used x86 encoding rows by operand class and width
+- Encode SPARC V9 compare-and-swap ASIs and named memory barrier masks
+- Accept Clang's sign-extended 16-bit AVR load and store addresses
+- Encode SPARC V9 state and privileged registers, window management and population counts
+- Validate Mach-O storage widths and allow larger zero-fill alignment
+- Diagnose section size and padding overflow during layout
+- Test Clang assembly and object interoperability on thirteen target triples in CI
+- Keep Mach-O commons tentative until symbols are bound
+- Keep only referenced AArch64 operand ties on the stack and parse register digits directly
+- Parse PowerPC PLT and no-TOC suffixes after TLS call arguments
+- preserve n64 word-sized register saves in DWARF frames
+- Check AArch64 register lists while parsing without expanding ranges or narrowing lengths
+- Validate Mach-O data-in-code ranges after layout
+- Choose unsized x86 immediate widths from DATA16 and DATA32 before encoding
+- Exercise Arm mapping checks without a single-element loop in reduced builds
+- Write Mach-O N_INDR aliases for undefined and common targets
+- pair o32 REL high and low parts before inserting call hints
+- Pair POWER10 PCREL_OPT hints with address relocations and validate PowerPC .reloc fields
+- Relocate Mach-O label aliases through their owning atoms
+- Support PowerPC64 ELFv1 descriptor TOC base relocations
+- Validate RET and ENTER word constants with the selected stack size
+- account for both registers in high-word FPU transfers
+- Match LLVM x86 alignment padding by code mode in Mach-O and COFF
+- Distinguish unsigned SIMD controls from signed byte masks in GNU and NASM syntax
+- Encode Power ISA selects, byte reversals and scalar FP forms and resolve FPR-like call targets
+- place GNU local common storage in subsection one
+- Evaluate assigned Mach-O label differences after alignment and keep direct atom pairs
+- preserve mergeable constants in o32 split relocations
+- Keep Mach-O slot relocations across local label differences
+- Avoid a broken-pipe race when CLI tests pass invalid options
+- Check x86 byte counts and selectors after choosing the operand size
+- Emit PowerPC64 ELFv2 local entry metadata, TOC entries and relative address halves
+- Parse Apple arm64 vector arrangements, indexed lanes and structured register lists
+- Match the Mach-O flags and local symbols of compiler DWARF sections
+- Allow 16-bit x86 near branches across the full code segment
+- encode COP1X indexed memory, multiply-accumulate and conditional FP moves
+- Emit arm64 Mach-O linker optimization hints from .loh directives
+- Handle SVE predicate comparisons, quadword broadcasts and scalar-shaped external targets
+- recognize named GNU ELF relocations including R_MIPS_JALR
+- Warn when x86 constant immediates lose bits in GNU and NASM syntax
+- Emit AArch64 ELF BuildAttr64 subsections for public and private attributes
+- Handle Darwin weak definitions, symbol attributes and unreferenced declarations
+- emit procedure descriptors and keep assembling past function .end
+- Scale Arm NEON VEXT element indices for byte, halfword, word and doubleword suffixes
+- Encode LEB128 in .cfi_escape after layout and preserve RISC-V linker relaxation
+- Accept AArch64 unsigned word extensions, predicate conditions and register-shaped symbols
+- Generate GNU SFrame v3 stack trace data for x86-64 ELF
+- parse dollar-prefixed compiler symbols alongside register operands
+- Retain explicit DWARF root aliases and honor GCC view numbers on LLVM targets
+- Handle standalone 128-bit integer data literals under --warn-truncate
+- Control ELF relocation targets, symbol size diagnostics and optional section padding
+- Allow opt-in truncation warnings for GNU integer data constants
+- Use GNU address widths for AVR and banked HC12 data fields
+- Add GNU --alternate mode and bounded ELF section name substitutions
+- Emit relocatable and typed fixed-width .cfi_escape operands
+- Validate CFI pointer operands and accept register number expressions
+- Apply GNU .cfi_sections cumulatively from each procedure start
+- *(gas)* tokenize consecutive integer operands in one pass
+- *(macros)* share definitions and borrow GNU parameter bindings
+- *(gas)* emit signed data literals directly and streamline punctuation reads
+- Initialize x86 vector encodings on demand and reuse row allocations
+- Skip repeated layout and relaxation for fixed-size sections
+- Expand nested GNU response files and diagnose cycles and malformed arguments
+- Write COFF BigObj automatically for large section tables or on -mbig-obj
+- Allow byte-checked benchmarks on existing compiler assembly files
+- Batch standalone x86 comparisons with per-encoding lengths and isolated failure reports
+- Use fixed-size ELF64 symbol records when adapting linker input
+- Reset simple call frame rules and validate state restoration and factored offsets
+- Validate ARM subsection ranges against listing addresses and NOP encodings
+- Track independent call frames for interleaved sections and subsections
+- Support x86-64 .largecomm and resolve large common symbols with qld
+- Select DWARF CIE versions and preserve return register columns in both frame sections
+- Place ARM mapping events in one pass and cover initial data before explicit padding
+- Join ARM and AArch64 mapping ranges and select padding in subsection order
+- Restrict ELF common replacement rules to ordinary data and BSS sections
+- Split ELF line programs with --gdwarf-sections and keep COMDAT rows with their code
+- Use R_V850_PC32 for four-byte data differences on V850 and RH850
+- Add ELF options for retaining locals, stripping absolute constants and typing common symbols
+- Relocate generated DWARF strings by section offset before linker deduplication
+- *(i8080)* apply Intel modulo 64K arithmetic to reference word offsets
+- Handle tentative ELF common symbols and reject weak common blocks
+- Encode extended ELF section and symbol indices above SHN_LORESERVE
+- Support the x32 ELF ABI, GCC --x32 and NASM elfx32 output
+- Fold fixed label distances in immediate GNU directive expressions
+- Snapshot GNU .eqv and == expressions at each use
+- *(elf)* bind section names in one pass and reuse interned strings and dense IDs
+- Evaluate GNU repeat expressions and preserve iteration counters and blank inputs
+- Support GNU reporting and stop directives including checks after layout
+- Emit GNU ELF file symbols, compiler comments and version notes
+- Resolve ELF .weakref chains before relaxation and retain direct references
+- Follow GNU string escape rules for literal letters, upper-case hex and Unix octal
+- Support GNU alternate macros, LOCAL labels, expression arguments and dotted calls
+- Support ELF .symver definitions, imports and relocation redirection
+- run GCC, Clang, ring, aws-lc-sys, SQLite and Zstd through rsasm
+- Track GNU macro invocation counters and substitute parameters before decoding escapes
+- Parse GNU macro declarations and calls with blank slots, quotes and whitespace
+- Encode GNU IFUNC and unique ELF objects and preserve resolver relocations
+- Compare addends that share a symbolic base, including unresolved aliases
+- Handle GNU signed and string conditionals and preserve nesting in skipped branches
+
 ## [0.4.0](https://github.com/KarpelesLab/rsasm/compare/v0.3.0...v0.4.0) - 2026-12-31
 
 ### Other
