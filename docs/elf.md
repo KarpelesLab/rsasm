@@ -335,7 +335,7 @@ so the addend accounts for the four bytes to the next instruction.
 ```
 
 rsasm recognizes x86-64 and i386 relocation names, common AArch64,
-MIPS and RISC-V static relocations, and the target's available `BFD_RELOC_8`,
+MIPS, PowerPC and RISC-V static relocations, and the target's available `BFD_RELOC_8`,
 `BFD_RELOC_16`, `BFD_RELOC_32`, `BFD_RELOC_64` and `BFD_RELOC_NONE`
 aliases. The field must fit in the section. On ELF REL targets such as
 i386, place the addend directly in the field and give `.reloc` just the
@@ -524,3 +524,23 @@ example: .quad .Lcode, .TOC.@tocbase, 0
 `.TOC.@tocbase` accepts a constant addend and requires an eight-byte field
 in a relocatable PowerPC64 ELF object. The expression introduces no
 undefined `.TOC.` symbol.
+
+### POWER10 PC-relative optimization
+
+The [ELFv2 ABI](https://openpowerfoundation.org/specifications/64bitelfabi/)
+lets the programmer indicate that a GOT load and a later memory access
+can be combined. The programmer must ensure that the register lifetimes
+permit the change. Use a label after the prefixed load so any automatic
+padding before the instruction stays out of the offset.
+
+```asm
+pld 9, item@got@pcrel(0), 1
+.Lafter:
+.reloc .Lafter-8, R_PPC64_PCREL_OPT, .-(.Lafter-8)
+lwz 3, 0(9)
+```
+
+rsasm places the hint immediately after the address relocation at that
+offset. The addend gives the byte distance to the second instruction.
+The assembler checks the distance, section bounds, and presence of a
+matching relocation. The linker decides whether to combine the accesses.

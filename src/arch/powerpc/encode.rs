@@ -1201,7 +1201,9 @@ impl<'c, 'a> Encoder<'c, 'a> {
                 ((v as u64).wrapping_add(1 << 33) >> 34) as i64
             })),
             reloc::PLT_PCREL34 => kind.link(LinkValue::LinkerOnly(PLT)),
-            reloc::GOT_PCREL34 => kind.link(LinkValue::LinkerOnly(GOT)),
+            reloc::GOT_PCREL34 => kind
+                .link(LinkValue::LinkerOnly(GOT))
+                .with_reloc_symbol(RelocSymbol::Symbol),
             reloc::TPREL34 => kind.link(LinkValue::LinkerOnly(TP)).linker_only(),
             reloc::DTPREL34 => kind.link(LinkValue::LinkerOnly(DTP)).linker_only(),
             reloc::GOT_TLSGD_PCREL34

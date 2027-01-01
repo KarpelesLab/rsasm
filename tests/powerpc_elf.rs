@@ -292,3 +292,65 @@ fn elfv1_descriptors_relocate_the_toc_against_symbol_zero() {
             .has_errors()
     );
 }
+
+#[test]
+fn power10_pcrel_opt_hints_follow_the_address_relocation_after_padding() {
+    let src = ".space 60
+        pld 9,r2@got@pcrel(0),1
+        .Lafter:
+        lwz 3,0(9)
+        pld 10,arg@got@pcrel(0),1
+        .Lsecond:
+        nop
+        .reloc .Lsecond-8,R_PPC64_PCREL_OPT,.-(.Lsecond-8)
+        ld 4,0(10)
+        .reloc .Lafter-8,R_PPC64_PCREL_OPT,8
+        bl f0@notoc
+        .data
+        .quad 0
+        r2: .quad 12\n";
+    for arch in ["powerpc64", "powerpc64le"] {
+        assert_eq!(
+            relocations(arch, src),
+            [
+                (64, 133, 0),
+                (64, 123, 8),
+                (76, 133, 0),
+                (76, 123, 12),
+                (92, 116, 0)
+            ]
+        );
+    }
+    for addend in ["4", "10", "12", "missing"] {
+        let invalid =
+            format!("pld 9,a@got@pcrel(0),1\n.reloc 0,R_PPC64_PCREL_OPT,{addend}\nlwz 3,0(9)\n");
+        assert!(errors_for("powerpc64", &invalid).contains("following instruction"));
+    }
+    let missing = ".space 12\n.reloc 0,R_PPC64_PCREL_OPT,8\n";
+    assert!(errors_for("powerpc64le", missing).contains("same offset"));
+    assert!(errors_for("powerpc", missing).contains("unknown relocation"));
+}
+
+#[test]
+fn explicit_power_relocations_respect_field_width_and_object_class() {
+    assert_eq!(
+        relocations("powerpc", ".long 0\n.reloc 0,R_PPC_PLTREL24,f+4\n"),
+        [(0, 18, 4)]
+    );
+    assert_eq!(
+        relocations("powerpc64", ".quad 0\n.reloc 0,R_PPC64_TOC\n"),
+        [(0, 51, 0)]
+    );
+    assert_eq!(
+        relocations("powerpc64", ".short 0\n.reloc 0,R_PPC64_TOC16_LO_DS,item\n"),
+        [(0, 64, 0)]
+    );
+    assert!(
+        errors_for("powerpc64le", ".long 0\n.reloc 0,R_PPC64_GOT_PCREL34,x\n")
+            .contains("outside section")
+    );
+    assert!(
+        errors_for("powerpc64", ".long 0\n.reloc 0,R_PPC64_PLTREL24,x\n")
+            .contains("unknown relocation")
+    );
+}

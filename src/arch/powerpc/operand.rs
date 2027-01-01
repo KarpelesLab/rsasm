@@ -100,7 +100,14 @@ fn parse_one(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>) -> Option<Operand> {
             span: start,
         });
     }
-    if let Some(r) = try_register(cx, cur) {
+    // A suffix such as @got, @notoc or an explicit addend makes even
+    // r2 or f1 an expression. A register must occupy the entire operand.
+    if (matches!(
+        cur.nth(1).kind,
+        TokKind::Eol | TokKind::Eof | TokKind::Punct(Punct::Comma)
+    ) || cur.check_punct(Punct::Percent))
+        && let Some(r) = try_register(cx, cur)
+    {
         return Some(Operand {
             kind: OperandKind::Value(Value::Reg(r)),
             span: start,
