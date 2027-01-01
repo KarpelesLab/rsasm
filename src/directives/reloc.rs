@@ -13,7 +13,8 @@ use crate::source::Span;
 use crate::symbol::Binding;
 
 pub(crate) struct Explicit {
-    section: SectionId,
+    /// The absolute section has no default relocation destination.
+    section: Option<SectionId>,
     offset: ExprRef,
     target: Option<ExprRef>,
     kind: u32,
@@ -194,7 +195,7 @@ impl Assembler {
             None
         };
         self.explicit_relocs.push(Explicit {
-            section: self.cur,
+            section: (!self.in_absolute).then_some(self.cur),
             offset,
             target,
             kind,
@@ -232,8 +233,14 @@ impl Assembler {
                 return None;
             };
             pos
+        } else if let Some(section) = r.section {
+            (section, 0)
         } else {
-            (r.section, 0)
+            self.diags.error(
+                r.span,
+                "relocation offset in the absolute section must name an output section",
+            );
+            return None;
         };
         let length = self.section(section).size;
         let Some(offset) = base

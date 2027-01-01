@@ -830,6 +830,8 @@ pub fn bind_positional(
 
 /// Parses expressions out of a statement's token stream.
 pub struct ExprParser<'a> {
+    /// Absolute location and already-defined numeric labels in `.struct`.
+    pub(crate) absolute: Option<(u64, &'a SymbolTable)>,
     pub arena: &'a mut ExprArena,
     pub interner: &'a mut Interner,
     pub diags: &'a mut DiagBag,
@@ -891,6 +893,7 @@ impl<'a> ExprParser<'a> {
     }
 
     pub fn parse(&mut self, cur: &mut Cursor<'_>) -> Option<ExprRef> {
+        let first = self.arena.len();
         let e = if self.bit_dot {
             let (byte, bit) = self.parse_bit_operand(cur)?;
             if let Some(bit) = bit {
@@ -905,6 +908,18 @@ impl<'a> ExprParser<'a> {
         };
         if self.dialect == Dialect::Nasm {
             return self.nasm_wrt(cur, e);
+        }
+        // An absolute dot is a number before any possible instruction
+        // sizing. Each item in a data list sees its own dot and even
+        // `.eqv` captures the number when defined in this section.
+        if let Some((offset, symbols)) = self.absolute {
+            bind_positional(self.arena, first, |kind, span| match kind {
+                ExprKind::Here => Some(ExprKind::Int(offset)),
+                ExprKind::LocalRef(n, LocalDir::Backward) => {
+                    symbols.local_backward(*n, span).map(ExprKind::SymId)
+                }
+                _ => None,
+            });
         }
         Some(e)
     }
@@ -1668,6 +1683,7 @@ mod tests {
         let mut cur = Cursor::new(&toks);
         let r = {
             let mut p = ExprParser {
+                absolute: None,
                 arena: &mut arena,
                 interner: &mut interner,
                 diags: &mut diags,

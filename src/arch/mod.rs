@@ -892,6 +892,9 @@ pub struct AsmCtx<'a> {
     pub sections: &'a [crate::section::Section],
     /// The section the statement is assembled into.
     pub section: crate::section::SectionId,
+    /// In `.struct` and `.offset`, operand widths can depend on the
+    /// current absolute value of `.`.
+    pub(crate) absolute_offset: Option<u64>,
     /// Set by a backend whose reference assembler would give this instruction
     /// a fragment that relaxation revisits, though it has one encoding here;
     /// see [`crate::section::Fragment::relaxable`].
@@ -975,6 +978,7 @@ impl AsmCtx<'_> {
 
     pub fn expr_parser(&mut self) -> ExprParser<'_> {
         ExprParser {
+            absolute: self.absolute_offset.map(|offset| (offset, self.symbols)),
             arena: self.exprs,
             interner: self.interner,
             diags: self.diags,

@@ -498,6 +498,14 @@ pub(crate) struct Cond {
 
 pub(crate) type Subsection = (SectionId, u16);
 
+/// A saved section selection. The absolute section has its own counter
+/// and no fragments, so it never needs an index in `Assembler::sections`.
+#[derive(Clone, Copy)]
+pub(crate) enum Location {
+    Stream(Subsection),
+    Absolute,
+}
+
 #[derive(Default)]
 struct SectionState {
     bits: u64,
@@ -549,10 +557,14 @@ pub struct Assembler {
     section_ids: HashMap<(Name, SectionKey), SectionId>,
     pub(crate) pending_link_order: Vec<(SectionId, Name, Span)>,
     pub(crate) explicit_relocs: Vec<crate::directives::reloc::Explicit>,
+    /// The last output section remains selected while `.struct` measures
+    /// absolute offsets. Its instruction state belongs to that stream.
     pub(crate) cur: SectionId,
+    pub(crate) in_absolute: bool,
+    pub(crate) absolute_offset: u64,
     /// Where `.previous` goes back to.
-    previous: Option<Subsection>,
-    section_stack: Vec<(Subsection, Option<Subsection>)>,
+    previous: Option<Location>,
+    section_stack: Vec<(Location, Option<Location>)>,
     /// Not API.
     #[doc(hidden)]
     pub arch: Box<dyn Architecture>,
@@ -757,6 +769,8 @@ impl Assembler {
             pending_link_order: Vec::new(),
             explicit_relocs: Vec::new(),
             cur: SectionId(0),
+            in_absolute: false,
+            absolute_offset: 0,
             previous: None,
             section_stack: Vec::new(),
             arch,
@@ -1038,8 +1052,30 @@ impl Assembler {
     }
 
     pub(crate) fn set_subsection(&mut self, id: SectionId, number: u16) {
-        self.previous = Some(self.current_stream());
-        self.change_subsection((id, number));
+        self.set_location(Location::Stream((id, number)));
+    }
+
+    pub(crate) fn current_location(&self) -> Location {
+        if self.in_absolute {
+            Location::Absolute
+        } else {
+            Location::Stream(self.current_stream())
+        }
+    }
+
+    pub(crate) fn set_location(&mut self, next: Location) {
+        self.previous = Some(self.current_location());
+        self.change_location(next);
+    }
+
+    pub(crate) fn change_location(&mut self, next: Location) {
+        match next {
+            Location::Stream(stream) => self.change_subsection(stream),
+            Location::Absolute => {
+                self.dwarf_section_switch();
+                self.in_absolute = true;
+            }
+        }
     }
 
     /// Enter a section without changing the .previous or .pushsection
@@ -1051,7 +1087,8 @@ impl Assembler {
 
     pub(crate) fn change_subsection(&mut self, stream: Subsection) {
         let current = self.current_stream();
-        if current == stream {
+        let was_absolute = std::mem::take(&mut self.in_absolute);
+        if current == stream && !was_absolute {
             return;
         }
         let (id, number) = stream;
@@ -1112,16 +1149,16 @@ impl Assembler {
 
     pub(crate) fn swap_previous(&mut self) {
         if let Some(prev) = self.previous {
-            self.set_subsection(prev.0, prev.1);
+            self.set_location(prev);
         }
     }
 
     pub(crate) fn push_section_stack(&mut self) {
         self.section_stack
-            .push((self.current_stream(), self.previous));
+            .push((self.current_location(), self.previous));
     }
 
-    pub(crate) fn pop_section(&mut self) -> Option<Subsection> {
+    pub(crate) fn pop_section(&mut self) -> Option<Location> {
         let (cur, prev) = self.section_stack.pop()?;
         self.previous = prev;
         Some(cur)
@@ -1152,6 +1189,10 @@ impl Assembler {
 
     /// Creates an unnamed label pinned to the current position.
     pub(crate) fn anon_label(&mut self, span: Span) -> SymbolId {
+        if self.in_absolute {
+            let value = SymbolValue::Expr(self.exprs.int(self.absolute_offset, span));
+            return self.anon_symbol(value, span);
+        }
         self.cur_section().seal();
         let frag = self.cur_section().next_frag_index();
         self.anon_label_at(self.cur, frag, span)
@@ -1160,11 +1201,15 @@ impl Assembler {
     /// Name a previously sealed fragment boundary, even in a section
     /// that is no longer active.
     pub(crate) fn anon_label_at(&mut self, section: SectionId, frag: u32, span: Span) -> SymbolId {
+        self.anon_symbol(SymbolValue::Label { section, frag }, span)
+    }
+
+    fn anon_symbol(&mut self, value: SymbolValue, span: Span) -> SymbolId {
         let n = self.symbols.len();
         let name = self.interner.intern(&format!(".L\u{0}anon.{n}"));
         let id = self.symbols.intern(name, span);
         let sym = self.symbols.get_mut(id);
-        sym.value = SymbolValue::Label { section, frag };
+        sym.value = value;
         sym.def_span = span;
         self.symbols.mark_defined(id);
         id
@@ -1192,6 +1237,14 @@ impl Assembler {
         }
         #[cfg(feature = "retro")]
         if self.asm51_active() && self.asm51_memory_label(id, span) {
+            return Some(id);
+        }
+        if self.in_absolute {
+            let sym = self.symbols.get_mut(id);
+            sym.value = SymbolValue::Expr(self.exprs.int(self.absolute_offset, span));
+            sym.def_span = span;
+            sym.redefinable = false;
+            self.symbols.mark_defined(id);
             return Some(id);
         }
         self.cur_section().seal();
@@ -2680,13 +2733,19 @@ impl Assembler {
         // reference whose expression will only be evaluated after layout.
         // This determines Mach-O local ordering and COFF symbol indices
         // in .llvm_addrsig, .sxdata and explicit .symidx records.
-        if self.options.format == crate::output::Format::MachO
+        // In the absolute section there are no output fixups to register
+        // references later, even for a measured `call external`.
+        if self.in_absolute
+            || self.options.format == crate::output::Format::MachO
             || (self.options.format.is_coff() && self.options.dialect == Dialect::Gas)
         {
             for i in mark..self.exprs.len() {
                 if let ExprKind::Sym(name) = self.exprs.nodes[i].kind {
                     let span = self.exprs.nodes[i].span;
-                    self.symbols.intern(name, span);
+                    let id = self.symbols.intern(name, span);
+                    if self.in_absolute {
+                        self.symbols.get_mut(id).used = true;
+                    }
                 }
             }
         }
@@ -2755,6 +2814,7 @@ impl Assembler {
             implicit_it_here: self.implicit_it_at.is_some_and(|(s, _)| s == self.cur),
             sections: &self.sections,
             section: self.cur,
+            absolute_offset: self.in_absolute.then_some(self.absolute_offset),
             relaxable: false,
             requests: Vec::new(),
             sources: &self.sm,
@@ -2776,6 +2836,9 @@ impl Assembler {
         suffixes: &'static [&'static str],
     ) -> Option<ExprRef> {
         let mut p = expr::ExprParser {
+            absolute: self
+                .in_absolute
+                .then_some((self.absolute_offset, &self.symbols)),
             arena: &mut self.exprs,
             interner: &mut self.interner,
             diags: &mut self.diags,
@@ -3030,6 +3093,11 @@ impl Assembler {
     /// `.bss`-style sections hold no data, so anything but zero fill is an
     /// error rather than being silently dropped.
     pub(crate) fn check_nobits(&mut self, span: Span) -> bool {
+        if self.in_absolute {
+            self.diags
+                .error(span, "cannot emit data into the absolute section");
+            return true;
+        }
         if self.section(self.cur).kind == SectionKind::Nobits {
             let name = self.interner.get(self.section(self.cur).name).to_string();
             self.diags.error(
@@ -3042,6 +3110,16 @@ impl Assembler {
     }
 
     pub(crate) fn emit_org(&mut self, target: ExprRef, fill: u8, span: Span) {
+        if self.in_absolute {
+            if fill != 0 {
+                self.diags
+                    .warning(span, "ignoring fill value in absolute section");
+            }
+            if let Some(offset) = self.eval_absolute(target, "absolute section offset") {
+                self.absolute_offset = offset as u64;
+            }
+            return;
+        }
         self.cur_section().push(Fragment::new(
             FragKind::Org {
                 target,
@@ -3141,6 +3219,26 @@ impl Assembler {
         span: Span,
         nop_minimum: usize,
     ) {
+        // GNU x86 permits measuring a fixed-size instruction in `.struct`.
+        // No bytes, fixups, or line records survive this measurement.
+        if self.in_absolute {
+            if !matches!(self.arch.elf_machine(), 3 | 62) {
+                self.diags
+                    .error(span, "cannot emit an instruction in the absolute section");
+            } else if let [encoding] = variants.as_slice()
+                && !relaxable
+            {
+                self.absolute_offset = self
+                    .absolute_offset
+                    .wrapping_add(encoding.bytes.len().max(nop_minimum) as u64);
+            } else {
+                self.diags.error(
+                    span,
+                    "relaxable instructions are not supported in the absolute section",
+                );
+            }
+            return;
+        }
         // Motorola syntax aligns code as well as data; see `motorola_align`.
         if self.options.dialect == Dialect::Motorola {
             let unit = self.arch.align_unit();

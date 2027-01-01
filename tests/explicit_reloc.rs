@@ -4,6 +4,24 @@ mod common;
 use common::*;
 
 #[test]
+fn absolute_locations_require_an_explicit_destination() {
+    for offset in [".", "0", "here"] {
+        let src = format!(".long 0\n.struct\nhere:\n.reloc {offset},R_X86_64_32,target");
+        assert!(errors(&src).contains("absolute section"));
+    }
+    let asm = assemble(".struct 3\n.reloc field,R_X86_64_32,target+.\n.data\nfield: .long 0");
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(asm.relocs.len(), 1);
+    let r = &asm.relocs[0];
+    assert_eq!(asm.interner.get(asm.section(r.section).name), ".data");
+    assert_eq!((r.offset, r.addend), (0, 3));
+}
+
+#[test]
 fn positions_are_evaluated_after_relaxation_without_writing_any_field() {
     let source = r#"
         .reloc field, R_X86_64_PC32, target-4

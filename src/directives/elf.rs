@@ -146,11 +146,13 @@ impl Assembler {
         let (name, _) = self.expect_name(cur)?;
         // Clang uses the current section name even when several input
         // sections have that name (unique IDs or function groups).
-        Some(if self.section(self.cur).name == name {
-            Order::Section(self.cur)
-        } else {
-            Order::Symbol(name)
-        })
+        Some(
+            if !self.in_absolute && self.section(self.cur).name == name {
+                Order::Section(self.cur)
+            } else {
+                Order::Symbol(name)
+            },
+        )
     }
 
     pub(super) fn elf_section(
@@ -189,7 +191,13 @@ impl Assembler {
                 return None;
             }
             let previous = self.section(self.cur);
-            if inherit {
+            if inherit && self.in_absolute {
+                // The absolute counter has no section flags or group.
+                // Nothing from the last real section is inherited.
+                if spec.starts_with('-') {
+                    bits = 0;
+                }
+            } else if inherit {
                 let old = elf_flags(&previous.flags) | previous.elf_processor_flags;
                 bits = if spec.starts_with('-') {
                     old & !bits
@@ -201,7 +209,7 @@ impl Assembler {
                     entsize = Some(previous.entsize);
                 }
             }
-            if clone_group && previous.group.is_some() {
+            if clone_group && !self.in_absolute && previous.group.is_some() {
                 bits |= SHF_GROUP;
             }
             key.retain = bits & SHF_GNU_RETAIN != 0;
@@ -247,6 +255,7 @@ impl Assembler {
                 if cur.eat_punct(Punct::Comma).is_some() {
                     key.order = Some(self.order_operand(cur)?);
                 } else if inherit
+                    && !self.in_absolute
                     && self.section(self.cur).elf_processor_flags & SHF_LINK_ORDER != 0
                 {
                     key.order = Some(self.section_order(self.cur));
@@ -256,7 +265,8 @@ impl Assembler {
                 }
             }
             if written.group {
-                if clone_group || (inherit && !cur.check_punct(Punct::Comma)) {
+                if !self.in_absolute && (clone_group || (inherit && !cur.check_punct(Punct::Comma)))
+                {
                     let previous = self.section(self.cur);
                     key.group = previous.group;
                     comdat = previous.comdat;

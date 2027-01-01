@@ -5,6 +5,227 @@ mod common;
 use common::*;
 
 #[test]
+fn absolute_fields_are_numbers_and_do_not_modify_output_sections() {
+    let asm = assemble(
+        "
+        .byte 0xaa
+        .struct 1
+        .globl head
+    head: .byte .-1, .-2
+        .balign 8,,4
+    short_skip: .skip 2
+        .balign 8,,3
+    payload: .long 0
+        .dc.a 0
+        .sleb128 0
+        .uleb128 0
+        .fill 2,3
+        .ds.w 3
+        .dcb.l 2
+        .octa 0
+    end:
+        .if end != .
+        .err
+        .endif
+        .previous
+        .byte head, short_skip, payload, end
+        ",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".text"), [0xaa, 1, 3, 8, 58]);
+    assert_eq!(asm.sections.len(), 1);
+    assert_eq!(asm.sections[0].align, 1);
+    assert!(asm.relocs.is_empty());
+    for (name, value) in [("head", 1), ("payload", 8), ("end", 58)] {
+        let id = asm
+            .symbols
+            .lookup(asm.interner.lookup(name).unwrap())
+            .unwrap();
+        assert_eq!(asm.symbol_number(id), Some(value));
+        assert_eq!(asm.symbol_target_section(id), None);
+    }
+}
+
+#[test]
+fn struct_and_offset_share_an_absolute_dot() {
+    let src = "
+        .struct
+    field1:
+        .struct field1 + 4
+    field2:
+        .offset . + 4
+    1:  .space 1b
+        .eqv saved, .
+        . = .+2
+    here = .
+        .org 5
+    field3:
+        .offset
+    zero:
+        .text
+        .byte field1, field2, 1b, saved, here, field3, zero
+    ";
+    assert_eq!(text(src), [0, 4, 8, 16, 18, 5, 0]);
+    assert_eq!(
+        text(".struct 1\n.fill 1<<30,4\nx:\n.text\n.quad x"),
+        0x100000001u64.to_le_bytes()
+    );
+    assert_eq!(
+        text(".offset\n.ds.d 1\n.ds.s 1\n.ds.x 1\n.ds.p 1\nx:\n.text\n.byte x"),
+        [32]
+    );
+    // A repeated switch to absolute updates `.previous`, just as
+    // switching to the same numbered subsection twice does.
+    assert_eq!(
+        text(".struct 1\n.struct 2\n.previous\nx:\n.text\n.byte x"),
+        [2]
+    );
+}
+
+#[test]
+fn absolute_selection_survives_push_pop_and_internal_switches() {
+    let asm = assemble(
+        "
+        .text 2
+        .byte 20
+        .struct -4
+    one: .space 5
+        .pushsection .data,3
+        .byte 9
+        .popsection
+    two: .zero 2
+        .lcomm scratch,4
+        .previous
+        .byte one, two
+        .previous
+        .p2align 2
+    three:
+        .previous
+        .byte three
+        .text
+        .byte 10
+        ",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".text"), [10, 20, 0xfc, 1, 4]);
+    assert_eq!(section(&asm, ".data"), [9]);
+    let scratch = asm
+        .symbols
+        .lookup(asm.interner.lookup("scratch").unwrap())
+        .unwrap();
+    let (bss, offset) = asm.symbol_target_section(scratch).unwrap();
+    assert_eq!(asm.interner.get(asm.section(bss).name), ".bss");
+    assert_eq!((offset, asm.section(bss).size), (0, 4));
+
+    let asm = assemble(
+        r#"
+        .section .owner,"axG",@progbits,sig,comdat
+        .struct 0
+        .pushsection .copy,"+w"
+        .popsection
+        .section .other,"?"
+        "#,
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    for name in [".copy", ".other"] {
+        let output = asm
+            .sections
+            .iter()
+            .find(|s| asm.interner.get(s.name) == name)
+            .unwrap();
+        assert!(!output.flags.alloc && !output.flags.exec && output.group.is_none());
+        assert_eq!(output.flags.write, name == ".copy");
+    }
+}
+
+#[test]
+fn absolute_measurement_uses_fixed_x86_instruction_lengths() {
+    let src = "
+        .struct
+        inc %eax
+    inc_size = .
+        call helper
+    call_end = .
+        .nop 3
+        .nops 8
+    end:
+        .text
+        .byte inc_size, call_end, end
+    ";
+    let asm = assemble(src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".text"), [2, 7, 10]);
+    assert!(asm.relocs.is_empty());
+    let id = asm
+        .symbols
+        .lookup(asm.interner.lookup("helper").unwrap())
+        .unwrap();
+    assert!(asm.symbols.get(id).used);
+    assert_eq!(text_for("i386", src), [1, 6, 9]);
+    // Both the immediate and the displacement fit their short forms.
+    assert_eq!(
+        text(".struct 1\nadd $.,%eax\nmov .(%rbx),%rax\nx:\n.previous\n.byte x"),
+        [8]
+    );
+    assert!(errors(".struct\njmp target").contains("relaxable"));
+    #[cfg(feature = "v850")]
+    assert_eq!(
+        text_for(
+            "v850",
+            ".byte 10\n.offset 5\n.byte 1\n.struct 12\ntest:\n.text\n.byte test"
+        ),
+        [10, 0, 0, 0, 0, 1, 12]
+    );
+}
+
+#[test]
+fn absolute_section_rejects_values_and_requires_known_sizes() {
+    for stmt in [
+        ".byte 1",
+        ".long sym",
+        ".uleb128 1",
+        ".fill 1,2,3",
+        ".ascii \"abc\"",
+        ".base64 \"Zm9v\"",
+        ".float 0",
+        ".space sym",
+        ".org sym",
+        ".offset sym",
+        ".struct sym",
+    ] {
+        let diag = errors(&format!(".struct 0\n{stmt}\nsym = 7"));
+        assert!(diag.contains("absolute"), "{stmt}: {diag}");
+    }
+    assert!(errors(".struct 0\nx:\n.set x,4").contains("already defined"));
+    let asm = assemble(".struct 1\n.space 2,5\n.balign 4,9\n.org 6,1\nx:\n.text\n.byte x");
+    assert!(!asm.diags.has_errors());
+    assert_eq!(
+        asm.diags
+            .render(&asm.sm, false)
+            .matches("ignoring fill value")
+            .count(),
+        3
+    );
+    assert_eq!(section(&asm, ".text"), [6]);
+}
+
+#[test]
 fn strings_widen_each_byte_and_terminate_each_comma_group() {
     assert_eq!(text(r#".asciz "a" "b","c""#), b"ab\0c\0");
     assert_eq!(text(r#".ascii "a" "b","c""#), b"abc");
@@ -61,6 +282,10 @@ fn incbin_reads_a_bounded_range_without_padding() {
     assert_eq!(text(&source(",4,99")), [10, 4, 0xff, 20]);
     assert_eq!(text(&source(",,1")), [10, 0x80, 20]);
     assert_eq!(text(&source(",1,0")), [10, 20]);
+    let measure = source(",1,2")
+        .replace(".byte 10", ".struct 10")
+        .replace(".byte 20", "end:\n.previous\n.byte end");
+    assert_eq!(text(&measure), [10]);
     assert!(errors(&source(",-1")).contains("nonnegative"));
     assert!(errors(&source(",0,-1")).contains("nonnegative"));
     std::fs::remove_file(path).unwrap();

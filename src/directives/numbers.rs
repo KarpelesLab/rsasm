@@ -49,6 +49,11 @@ impl Assembler {
         }
         let args = cur.comma_slices();
         cur.set_pos(cur.all().len());
+        if self.in_absolute {
+            self.diags
+                .error(span, "cannot store floats in the absolute section");
+            return true;
+        }
         let width = format.map_or(16, Format::width);
         self.map_data();
         if format.is_some() && self.arch.aligns_data() {

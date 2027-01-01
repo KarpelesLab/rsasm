@@ -800,6 +800,15 @@ fn symbols_of(b: &[u8]) -> Vec<(String, u8, u16, u64, u64)> {
 }
 
 #[test]
+fn struct_labels_use_shn_abs_without_an_extra_output_section() {
+    let bytes = elf(".globl field\n.struct 8\nfield: .short 0\nend:\n.text\n.long field,end");
+    let syms = symbols_of(&bytes);
+    assert!(syms.contains(&("field".into(), 0x10, 0xfff1, 8, 0)));
+    assert!(syms.contains(&("end".into(), 0, 0xfff1, 10, 0)));
+    assert_eq!(sections_of(&bytes).iter().filter(|s| s.1 == 1).count(), 1);
+}
+
+#[test]
 fn indirect_function_aliases_copy_the_resolver_size_and_keep_their_type() {
     for ty in [
         ",@gnu_indirect_function",

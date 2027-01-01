@@ -133,6 +133,29 @@ separate literal pool in each stream.
 On ELF, `.pushsection .data,2,"aw"` saves the current and previous
 positions and opens subsection 2. Use `.popsection` to restore both.
 
+[`.struct`](https://sourceware.org/binutils/docs/as/Struct.html) and
+[`.offset`](https://sourceware.org/binutils/docs/as/Offset.html) switch
+to the absolute section. Their argument sets `.` to an absolute value
+and defaults to zero. Labels there are numbers. Reservations, zero
+integer fields and alignment advance the counter without allocating
+storage in the output file.
+
+```asm
+.struct 0
+tag:    .byte 0
+        .balign 4
+length: .long 0
+size = .
+.previous
+.byte tag, length, size
+```
+
+This emits `00 04 08` in the preceding subsection. A nonzero integer
+field, string or float in the absolute section is an error. On x86,
+fixed-size instructions also advance the counter, which lets a macro
+measure an instruction. On V850 and RH850 use `.struct` for absolute
+offsets because `.offset` acts as `.org`.
+
 GAS [ignores `.extern`](https://sourceware.org/binutils/docs/as/Extern.html).
 Undefined references are already external. A declaration alone creates
 no symbol, and a later definition stays local unless exported.

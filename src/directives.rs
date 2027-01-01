@@ -4,13 +4,14 @@
 //! architecture backend, which is how `.code64` and `.intel_syntax` are
 //! handled without the core knowing about x86.
 
+mod absolute;
 pub(crate) mod elf;
 mod numbers;
 pub(crate) mod reloc;
 
 use crate::float::Format as Float;
 
-use crate::assembler::{Assembler, Cond};
+use crate::assembler::{Assembler, Cond, Location};
 use crate::cursor::Cursor;
 use crate::expr::ExprRef;
 use crate::intern::Name;
@@ -184,7 +185,16 @@ impl Assembler {
             }
             ".subsection" if self.options.dialect == Dialect::Gas => {
                 let number = self.subsection_number(&mut cur);
-                self.set_subsection(self.cur, number);
+                if self.in_absolute {
+                    // All absolute subsections share one location counter.
+                    self.set_location(Location::Absolute);
+                } else {
+                    self.set_subsection(self.cur, number);
+                }
+                true
+            }
+            ".struct" | ".offset" if self.options.dialect == Dialect::Gas => {
+                self.dir_struct(&mut cur, &text, span);
                 true
             }
             ".section" => self.dir_section(&mut cur, span, false),
@@ -193,12 +203,17 @@ impl Assembler {
                 self.dir_reloc(&mut cur, span);
                 true
             }
+            ".attach_to_group" if self.in_absolute => {
+                self.diags
+                    .error(span, "the absolute section cannot belong to a group");
+                return;
+            }
             ".attach_to_group" if self.options.format == crate::output::Format::Elf => {
                 self.attach_to_group(&mut cur, span)
             }
             ".popsection" => {
                 match self.pop_section() {
-                    Some(stream) => self.change_subsection(stream),
+                    Some(location) => self.change_location(location),
                     // GNU as warns and carries on, which keeps a file that
                     // pops one section too many assembling.
                     None => self
@@ -237,6 +252,7 @@ impl Assembler {
             // neither has a different meaning on any other target.
             ".quad" => self.dir_data(&mut cur, 8, span, true, &text),
             ".8byte" | ".dword" | ".xword" => self.dir_data(&mut cur, 8, span, false, &text),
+            ".octa" if self.in_absolute => self.absolute_fields(&mut cur, 16, span, false, &text),
             ".octa" => self.numeric_literals(&mut cur, span, None),
             ".float" | ".single" | ".dc.s" => {
                 self.numeric_literals(&mut cur, span, Some(Float::Single))
@@ -278,12 +294,28 @@ impl Assembler {
                 let w = motorola_width(&text);
                 self.dir_data(&mut cur, w, span, w > 1, &text)
             }
-            ".ds" | ".ds.b" | ".ds.w" | ".ds.l" => {
-                self.alias_space(&mut cur, motorola_width(&text), span);
+            ".ds" | ".ds.b" | ".ds.w" | ".ds.l" | ".ds.s" | ".ds.d" | ".ds.x" | ".ds.p" => {
+                let width = match text.as_str() {
+                    ".ds.s" => 4,
+                    ".ds.d" => 8,
+                    ".ds.x" | ".ds.p" if matches!(self.arch.elf_machine(), 3 | 62) => 10,
+                    ".ds.x" | ".ds.p" => 12,
+                    _ => motorola_width(&text),
+                };
+                if self.in_absolute {
+                    self.absolute_space(&mut cur, width, span);
+                } else {
+                    self.alias_space(&mut cur, width, span);
+                }
                 true
             }
             ".dcb" | ".dcb.b" | ".dcb.w" | ".dcb.l" => {
-                self.alias_fill(&mut cur, motorola_width(&text), span);
+                let width = motorola_width(&text);
+                if self.in_absolute {
+                    self.absolute_space(&mut cur, width, span);
+                } else {
+                    self.alias_fill(&mut cur, width, span);
+                }
                 true
             }
             ".ascii" => self.dir_ascii(&mut cur, 1, false, span),
@@ -294,6 +326,9 @@ impl Assembler {
             ".string16" => self.dir_ascii(&mut cur, 2, true, span),
             ".string32" => self.dir_ascii(&mut cur, 4, true, span),
             ".string64" => self.dir_ascii(&mut cur, 8, true, span),
+            ".sleb128" | ".uleb128" if self.in_absolute => {
+                self.absolute_fields(&mut cur, 1, span, false, &text)
+            }
             ".sleb128" => self.dir_leb(&mut cur, true, span),
             ".uleb128" => self.dir_leb(&mut cur, false, span),
             ".zero" | ".space" | ".skip" => self.dir_space(&mut cur, span),
@@ -331,14 +366,7 @@ impl Assembler {
             ".org" => {
                 if let Some(e) = self.parse_expr(&mut cur) {
                     let fill = self.optional_byte(&mut cur, 0);
-                    self.push_frag(
-                        FragKind::Org {
-                            target: e,
-                            fill,
-                            size: 0,
-                        },
-                        span,
-                    );
+                    self.emit_org(e, fill, span);
                 }
                 true
             }
@@ -739,6 +767,9 @@ impl Assembler {
     ) -> bool {
         if cur.at_end() {
             return true;
+        }
+        if self.in_absolute {
+            return self.absolute_fields(cur, size, span, aligned, directive);
         }
         self.map_data();
         if aligned && self.arch.aligns_data() {
@@ -1269,6 +1300,10 @@ impl Assembler {
     }
 
     fn dir_space(&mut self, cur: &mut Cursor<'_>, span: Span) -> bool {
+        if self.in_absolute {
+            self.absolute_space(cur, 1, span);
+            return true;
+        }
         let Some(size) = self.parse_expr(cur) else {
             return true;
         };
@@ -1322,6 +1357,10 @@ impl Assembler {
                 };
                 value = self.eval_absolute(e, "`.fill` value").unwrap_or(0);
             }
+        }
+        if self.in_absolute {
+            self.absolute_fill(count, size, value, span);
+            return true;
         }
         if count < 0 || size < 0 {
             self.diags
@@ -1393,6 +1432,14 @@ impl Assembler {
             self.diags.error(span, format!("cannot find `{name}`"));
             return true;
         };
+        // `.incbin` writes file contents directly to a fragment. GNU as
+        // checks the input but advances no counter in the absolute section.
+        if self.in_absolute {
+            if !path.is_file() {
+                self.diags.error(span, format!("cannot read `{name}`"));
+            }
+            return true;
+        }
         if self.check_nobits(span) {
             return true;
         }
@@ -1449,7 +1496,7 @@ impl Assembler {
             self.diags.error(span, "alignment is out of range");
             return true;
         }
-        let align: u64 = if power_of_two {
+        let align: u64 = if power_of_two || (n == 0 && self.in_absolute) {
             1u64 << n
         } else {
             if n == 0 {
@@ -1488,6 +1535,14 @@ impl Assembler {
             None if self.section(self.cur).flags.exec => Vec::new(),
             None => vec![0],
         };
+        if self.in_absolute {
+            if fill.iter().any(|&b| b != 0) {
+                self.diags
+                    .warning(span, "ignoring fill value in absolute section");
+            }
+            self.absolute_align(align, max_skip);
+            return true;
+        }
         // GNU as makes no fragment for an alignment of one byte, and marks
         // the start of any other: as code where no-ops pad it.
         // No-ops are for the instruction set of the last instruction, if one
@@ -2169,7 +2224,7 @@ impl Assembler {
         span: Span,
     ) {
         let bss = self.standard_section(".bss");
-        let saved = self.current_stream();
+        let saved = self.current_location();
         self.change_subsection((bss, 0));
         // GNU as pads to the alignment with a fragment of zeros, which on ARM
         // and AArch64 is data the first time; the object itself it reserves
@@ -2197,7 +2252,7 @@ impl Assembler {
             },
             span,
         ));
-        self.change_subsection(saved);
+        self.change_location(saved);
     }
 
     // ---- conditionals -----------------------------------------------------

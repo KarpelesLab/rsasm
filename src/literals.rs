@@ -158,6 +158,21 @@ impl Assembler {
     pub(crate) fn run_requests(&mut self, requests: Vec<Request>, span: Span) {
         for r in requests {
             match r {
+                // No backend directive may consume the real section's
+                // pool, padding or relocation state from `.struct`.
+                Request::AlignZero(align) if self.in_absolute => {
+                    if align > 1 {
+                        self.absolute_align(align, None);
+                    }
+                }
+                Request::FlushLiterals
+                | Request::RecordAlign(_)
+                | Request::ElfProcessorFlags(_)
+                    if self.in_absolute => {}
+                Request::Mark { .. } if self.in_absolute => {
+                    self.diags
+                        .error(span, "cannot place a relocation in the absolute section");
+                }
                 #[cfg(feature = "retro")]
                 Request::CheckMcs51Address(e, space) => self.asm51.operand(e, space),
                 Request::AlignZero(align) => {
@@ -256,6 +271,11 @@ impl Assembler {
                 }
                 #[cfg(feature = "x86")]
                 Request::X86Nops(spec) => {
+                    // `.nops` is a layout fragment. Unlike `.nop` it does
+                    // not assemble instructions to measure in `.struct`.
+                    if self.in_absolute {
+                        continue;
+                    }
                     if self.check_nobits(span) {
                         continue;
                     }
@@ -328,12 +348,12 @@ impl Assembler {
     pub(crate) fn flush_all_literals(&mut self) {
         let mut open: Vec<_> = self.literal_pools.keys().copied().collect();
         open.sort();
-        let saved = self.current_stream();
+        let saved = self.current_location();
         for stream in open {
             self.change_subsection(stream);
             self.flush_literals(Span::DUMMY);
         }
-        self.change_subsection(saved);
+        self.change_location(saved);
     }
 
     /// Writes the current section's pool here, and starts a new one.
