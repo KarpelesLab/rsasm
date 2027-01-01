@@ -524,6 +524,11 @@ pub struct Assembler {
     /// Not API.
     #[doc(hidden)]
     pub diags: DiagBag,
+    /// Conditions held until after relaxation, with their original span
+    /// and whether a true result is an error (.errif) or warning (.warnif).
+    pub(crate) deferred_diags: Vec<(ExprRef, Span, bool)>,
+    pub(crate) print_output: Vec<u8>,
+    pub(crate) aborted: bool,
     pub(crate) exprs: ExprArena,
     #[cfg(any(feature = "aarch64", feature = "arm"))]
     pub(crate) arm_aliases: HashMap<&'static str, crate::arch::arm_alias::Aliases>,
@@ -589,7 +594,7 @@ pub struct Assembler {
     macro_depth: u32,
     /// Set by `.exitm`; unwinds the innermost expansion.
     exiting_macro: bool,
-    /// Set by a vendor `END`: nothing after it in the source is assembled.
+    /// Set by GNU `.end` or a vendor `END` to stop reading the source.
     pub(crate) end_of_source: bool,
     /// While relaxation weighs another size for one fragment: labels in that
     /// section after that fragment, and still at an offset past `pc`, move
@@ -732,6 +737,9 @@ impl Assembler {
             interner,
             pool: LitPool::new(),
             diags: DiagBag::new(),
+            deferred_diags: Vec::new(),
+            print_output: Vec::new(),
+            aborted: false,
             exprs: ExprArena::new(),
             #[cfg(any(feature = "aarch64", feature = "arm"))]
             arm_aliases: HashMap::new(),
@@ -902,6 +910,12 @@ impl Assembler {
     /// [`DiagBag::render`] and [`Assembler::source_map`].
     pub fn diags(&self) -> &DiagBag {
         &self.diags
+    }
+
+    /// The bytes emitted so far by GNU `.print`, including a newline after
+    /// each message. The library leaves writing these bytes to the caller.
+    pub fn print_output(&self) -> &[u8] {
+        &self.print_output
     }
 
     /// The files read so far, which a diagnostic's span points into.
@@ -1209,6 +1223,9 @@ impl Assembler {
     // ---- driving ----------------------------------------------------------
 
     pub fn assemble_path(&mut self, path: &std::path::Path) -> std::io::Result<()> {
+        if self.aborted {
+            return Ok(());
+        }
         let file = self.sm.load(path)?;
         self.assemble_source(file);
         Ok(())
@@ -1222,6 +1239,9 @@ impl Assembler {
         name: &str,
         mut reader: impl std::io::Read,
     ) -> std::io::Result<()> {
+        if self.aborted {
+            return Ok(());
+        }
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes)?;
         let file = self.sm.add_bytes(name, bytes);
@@ -1258,6 +1278,15 @@ impl Assembler {
     }
 
     pub fn assemble_file(&mut self, file: FileId) {
+        if self.aborted {
+            return;
+        }
+        // GNU .end also unwinds includes and macro expansions. A separate
+        // top-level input starts reading again.
+        if self.options.dialect == Dialect::Gas && self.macro_depth == 0 && self.include_depth == 0
+        {
+            self.end_of_source = false;
+        }
         self.assemble_file_in(file, true);
     }
 
@@ -1276,7 +1305,7 @@ impl Assembler {
         // macro left open by `.exitm` ends with the expansion.
         if own_conditionals && self.cond.len() > depth {
             for c in self.cond.split_off(depth) {
-                if !self.exiting_macro {
+                if !self.exiting_macro && !self.aborted {
                     self.diags
                         .error(c.span, "unterminated `.if`, expected `.endif`");
                 }
@@ -1422,7 +1451,7 @@ impl Assembler {
                 }
                 Some(BlockKind::Repeat(kind)) => {
                     self.expand_repeat(stmt, kind, reader);
-                    return true;
+                    return !self.end_of_source && !self.diags.saturated();
                 }
                 Some(BlockKind::EndMacro) => {
                     self.diags

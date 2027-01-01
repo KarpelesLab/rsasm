@@ -34,6 +34,7 @@
 //!   [`finish`](assembler::Assembler::finish),
 //!   [`section_bytes`](assembler::Assembler::section_bytes),
 //!   [`diags`](assembler::Assembler::diags),
+//!   [`print_output`](assembler::Assembler::print_output),
 //!   [`source_map`](assembler::Assembler::source_map),
 //!   [`options`](assembler::Assembler::options) and
 //!   [`target`](assembler::Assembler::target).

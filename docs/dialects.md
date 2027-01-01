@@ -74,6 +74,18 @@ expression to decimal text. Single or double quotes pass a quoted string.
 Angle brackets group text without adding quotes and can nest. Use `!`
 to escape one character, as in `<a!>b!!>` for `a>b!`.
 
+The directives `.warning` and `.error` take an optional double-quoted
+message. Use `.fail n` for a numbered error below 500 or a warning at
+500 and above. Checks with `.errif` or `.warnif` run after layout, so
+`.errif end-start > 16` can check the size of a block declared later.
+An unresolved check produces a warning. See also
+[`.print` and shell pipelines](usage.md#shell-pipelines).
+
+Use `.end` to stop processing the current input, including any macro or
+include that contains the directive. A subsequent top-level file can
+continue the assembly. The `.abort` directive stops the whole assembly
+with an error.
+
 [`.base64`](https://sourceware.org/binutils/docs/as/Base64.html) decodes
 one or more comma-separated, double-quoted strings into the current
 section. For example, `.base64 "Zg==", "b28="` emits `foo` with no

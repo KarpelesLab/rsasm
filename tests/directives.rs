@@ -810,3 +810,94 @@ fn gas_string_escapes_accept_uppercase_hex_and_unix_octal_digits() {
     );
     assert_eq!(text(r".byte '\a,'\e,'\v"), b"aev");
 }
+
+#[test]
+fn gas_print_is_binary_safe_and_does_not_emit_section_bytes() {
+    let asm = assemble(
+        r#"
+        .print "a\nb"
+        .byte 11
+        .if 0
+        .print "no"
+        .abort
+        .endif
+        .macro say arg
+        .print "\arg"
+        .endm
+        say hello
+        .print "\377"
+    "#,
+    );
+    assert_eq!(asm.print_output(), b"a\nb\nhello\n\xff\n");
+    assert!(asm.diags.is_empty());
+    assert_eq!(section(&asm, ".text"), [11]);
+    for directive in [".print", ".warning", ".error"] {
+        let e = errors(&format!("{directive} 12"));
+        assert!(e.contains("double-quoted"), "{e}");
+        let e = errors(&format!("{directive} \"a\\0b\""));
+        assert!(e.contains("NUL"), "{e}");
+    }
+}
+
+#[test]
+fn gas_end_stops_one_input_and_abort_stops_the_whole_assembly() {
+    assert_eq!(text(".byte 1\n.end\n.not_a_directive\n.byte 2"), [1]);
+    assert_eq!(text(".if 0\n.end\n.endif\n.byte 5"), [5]);
+    assert_eq!(text(".rept 2\n.byte 3\n.end\n.endr\n.byte 4"), [3]);
+    let mut asm = rsasm::assembler::Assembler::new(
+        rsasm::arch::lookup("x86-64").unwrap(),
+        rsasm::assembler::Options::new(),
+    );
+    asm.assemble_str("a.s", ".macro stop\n.end\n.endm\nstop\n.byte 1");
+    asm.assemble_str("b.s", ".byte 2");
+    assert!(asm.finish());
+    assert_eq!(section(&asm, ".text"), [2]);
+    let mut asm = rsasm::assembler::Assembler::new(
+        rsasm::arch::lookup("x86-64").unwrap(),
+        rsasm::assembler::Options::new(),
+    );
+    asm.assemble_str("a.s", ".abort\n.print \"ignored\"");
+    asm.assemble_str("b.s", ".print \"also ignored\"");
+    assert!(!asm.finish());
+    assert_eq!(asm.diags.error_count(), 1);
+    assert!(asm.diags.render(&asm.sm, false).contains(".abort"));
+    assert!(asm.print_output().is_empty());
+}
+
+#[test]
+fn gas_fail_threshold_and_deferred_diagnostics() {
+    assert!(errors(".fail 500-1").contains(".fail 499"));
+    let asm = assemble(".fail 2*250");
+    assert!(!asm.diags.has_errors());
+    assert!(asm.diags.render(&asm.sm, false).contains(".fail 500"));
+    let asm = assemble(
+        "
+        .warnif end-start < 16
+        .errif end-start >= 16
+        .warnif 0
+        start:
+        .uleb128 end-start
+        end:
+        .errif end-. != 0
+    ",
+    );
+    let diags = asm.diags.render(&asm.sm, false);
+    assert_eq!(asm.diags.len(), 1, "{diags}");
+    assert!(
+        diags.contains(".warnif expression evaluates to true"),
+        "{diags}"
+    );
+    assert!(diags.contains("test.s:2:"), "{diags}");
+    assert!(!asm.diags.has_errors());
+    assert_eq!(section(&asm, ".text"), [1]);
+    let e = errors(".errif target-1f > 0\n1: .byte 0\ntarget:");
+    assert!(e.contains(".errif expression evaluates to true"), "{e}");
+    let asm = assemble(".errif unresolved");
+    assert!(!asm.diags.has_errors());
+    assert!(asm.diags.render(&asm.sm, false).contains("constant"));
+    assert!(
+        asm.symbols
+            .iter()
+            .all(|(_, sym)| asm.interner.get(sym.name) != "unresolved")
+    );
+}

@@ -56,6 +56,11 @@ Inputs share symbols and are assembled in command-line order. Diagnostics
 go to standard error. Add `--hex` for a printable byte dump. Put `--` before
 paths that start with a dash.
 
+In GNU mode, `.print "message"` sends the string and a newline to standard
+output. With `-o -` or `--hex`, the message goes to standard error so it
+cannot enter the output data. The Rust API collects these bytes in
+`Assembler::print_output()`.
+
 ```sh
 printf 'mov $42, %%eax\nret\n' | rsasm -a x86-64 -f bin -o - - | od -An -tx1
 ```

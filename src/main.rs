@@ -712,6 +712,16 @@ fn run(args: Args) -> Result<ExitCode, String> {
     if !args.warnings {
         asm.diags.remove_warnings();
     }
+    // GNU .print normally writes to stdout. Reserve that stream for
+    // the assembled output when it is part of a pipeline.
+    if !asm.print_output().is_empty() {
+        let result = if args.hex || args.output == Path::new("-") {
+            io::stderr().lock().write_all(asm.print_output())
+        } else {
+            io::stdout().lock().write_all(asm.print_output())
+        };
+        result.map_err(|e| format!("cannot write .print output: {e}"))?;
+    }
     let rendered = asm.diags.render(&asm.sm, args.color);
     if !rendered.is_empty() {
         eprint!("{rendered}");

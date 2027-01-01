@@ -66,6 +66,9 @@ impl Assembler {
     /// Resolves everything and prepares the sections for output. Returns false
     /// if errors were reported.
     pub fn finish(&mut self) -> bool {
+        if self.aborted {
+            return false;
+        }
         self.warn_open_instruction_blocks();
         #[cfg(feature = "arm")]
         if let Some(frame) = &self.arm_frame {
@@ -155,6 +158,7 @@ impl Assembler {
         if self.options.dialect == crate::lexer::Dialect::Macro11 {
             self.macro11_limits();
         }
+        self.report_deferred_diags();
         self.report_misaligned_data();
         self.report_uncontained_marks();
         if self.options.relocatable && self.options.format == crate::output::Format::Elf {
@@ -1439,6 +1443,30 @@ impl Assembler {
             self.fold_distance(v)?.as_abs()
         } else {
             self.resolve_value(v)
+        }
+    }
+
+    /// GNU .errif and .warnif can depend on forward labels, branch sizes
+    /// and alignment. A reference here alone must not add an external
+    /// symbol to the output, so use the read-only evaluator.
+    fn report_deferred_diags(&mut self) {
+        for (expr, span, error) in std::mem::take(&mut self.deferred_diags) {
+            let value = match self.eval_ref(expr) {
+                Ok(v) => self.resolve_absolute(v),
+                Err(_) => self.placement_free_value(expr),
+            };
+            match value {
+                Some(0) => {}
+                Some(_) if error => self
+                    .diags
+                    .error(span, ".errif expression evaluates to true"),
+                Some(_) => self
+                    .diags
+                    .warning(span, ".warnif expression evaluates to true"),
+                None => self
+                    .diags
+                    .warning(span, "expression does not evaluate to a constant"),
+            }
         }
     }
 

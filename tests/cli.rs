@@ -364,3 +364,27 @@ fn compiler_comments_can_contain_raw_bytes_but_operands_must_be_utf8() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("invalid UTF-8"));
     }
 }
+
+#[cfg(feature = "x86")]
+#[test]
+fn print_uses_stdout_unless_reserved_for_assembled_output() {
+    let src = b".print \"hello\"\n.byte 1\n";
+    let path = std::env::temp_dir().join(format!("rsasm-print-{}.bin", std::process::id()));
+    let o = pipe(
+        &["--64", "-f", "bin", "-o", path.to_str().unwrap(), "-"],
+        src,
+    );
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(o.stdout, b"hello\n");
+    assert!(o.stderr.is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), [1]);
+    std::fs::remove_file(path).unwrap();
+    let o = pipe(&["--64", "-f", "bin", "-o", "-", "-"], src);
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(o.stdout, [1]);
+    assert_eq!(o.stderr, b"hello\n");
+    let o = pipe(&["--64", "-f", "bin", "--hex", "-"], src);
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(o.stdout, b"01\n");
+    assert_eq!(o.stderr, b"hello\n");
+}

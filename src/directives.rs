@@ -368,18 +368,61 @@ impl Assembler {
             }
 
             // ---- diagnostics ----------------------------------------------
-            ".error" | ".err" => {
-                let msg = self
-                    .optional_string(&mut cur)
-                    .unwrap_or_else(|| ".error directive".into());
-                self.diags.error(span, msg);
+            ".end" | ".abort" if self.options.dialect == Dialect::Gas => {
+                if text == ".abort" {
+                    self.aborted = true;
+                    self.diags.error(span, "assembly stopped by .abort");
+                }
+                self.end_of_source = true;
+                cur.set_pos(cur.all().len());
                 true
             }
-            ".warning" => {
-                let msg = self
-                    .optional_string(&mut cur)
-                    .unwrap_or_else(|| ".warning directive".into());
-                self.diags.warning(span, msg);
+            ".print" if self.options.dialect == Dialect::Gas => {
+                if let Some(index) = self.expect_c_string(&mut cur) {
+                    self.print_output.extend_from_slice(self.pool.get(index));
+                    self.print_output.push(b'\n');
+                }
+                true
+            }
+            ".fail" if self.options.dialect == Dialect::Gas => {
+                if let Some(e) = self.parse_expr(&mut cur)
+                    && let Some(value) = self.eval_absolute(e, "`.fail` value")
+                {
+                    let message = format!(".fail {value} encountered");
+                    if value < 500 {
+                        self.diags.error(span, message);
+                    } else {
+                        self.diags.warning(span, message);
+                    }
+                }
+                true
+            }
+            ".errif" | ".warnif" if self.options.dialect == Dialect::Gas => {
+                if let Some(expr) = self.parse_expr(&mut cur) {
+                    self.deferred_diags.push((expr, span, text == ".errif"));
+                }
+                true
+            }
+            ".err" if self.options.dialect == Dialect::Gas => {
+                self.diags.error(span, ".err encountered");
+                true
+            }
+            ".error" | ".err" | ".warning" => {
+                let msg = if self.options.dialect != Dialect::Gas {
+                    self.optional_string(&mut cur)
+                        .unwrap_or_else(|| format!("{text} directive"))
+                } else if cur.at_end() {
+                    format!("{text} directive invoked in source file")
+                } else if let Some(index) = self.expect_c_string(&mut cur) {
+                    String::from_utf8_lossy(self.pool.get(index)).into_owned()
+                } else {
+                    return;
+                };
+                if text == ".warning" {
+                    self.diags.warning(span, msg);
+                } else {
+                    self.diags.error(span, msg);
+                }
                 true
             }
 
@@ -623,6 +666,25 @@ impl Assembler {
         };
         cur.advance();
         Some(String::from_utf8_lossy(self.pool.get(i)).into_owned())
+    }
+
+    /// As in GNU as, these operands are decoded C strings, including
+    /// non-UTF-8 bytes but excluding embedded NULs.
+    fn expect_c_string(&mut self, cur: &mut Cursor<'_>) -> Option<u32> {
+        let token = cur.peek();
+        let TokKind::Str(index) = token.kind else {
+            self.diags
+                .error(token.span, "expected a double-quoted string");
+            cur.set_pos(cur.all().len());
+            return None;
+        };
+        cur.advance();
+        if self.pool.get(index).contains(&0) {
+            self.diags.error(token.span, "string contains a NUL byte");
+            cur.set_pos(cur.all().len());
+            return None;
+        }
+        Some(index)
     }
 
     pub(crate) fn expect_string(&mut self, cur: &mut Cursor<'_>, what: &str) -> Option<Vec<u8>> {
@@ -2142,7 +2204,7 @@ impl Assembler {
                 (left == right) == (kind == ".ifc")
             }
             ".ifeqs" | ".ifnes" => {
-                let Some(left) = self.condition_string(cur) else {
+                let Some(left) = self.expect_c_string(cur) else {
                     return false;
                 };
                 if cur.eat_punct(Punct::Comma).is_none() {
@@ -2151,7 +2213,7 @@ impl Assembler {
                     cur.set_pos(cur.all().len());
                     return false;
                 }
-                let Some(right) = self.condition_string(cur) else {
+                let Some(right) = self.expect_c_string(cur) else {
                     return false;
                 };
                 (self.pool.get(left) == self.pool.get(right)) == (kind == ".ifeqs")
@@ -2184,26 +2246,6 @@ impl Assembler {
                 }
             }
         }
-    }
-
-    /// As in GNU as, these operands are decoded C strings, including
-    /// non-UTF-8 bytes but excluding embedded NULs.
-    fn condition_string(&mut self, cur: &mut Cursor<'_>) -> Option<u32> {
-        let token = cur.peek();
-        let TokKind::Str(index) = token.kind else {
-            self.diags
-                .error(token.span, "expected a double-quoted string");
-            cur.set_pos(cur.all().len());
-            return None;
-        };
-        cur.advance();
-        if self.pool.get(index).contains(&0) {
-            self.diags
-                .error(token.span, "conditional string contains a NUL byte");
-            cur.set_pos(cur.all().len());
-            return None;
-        }
-        Some(index)
     }
 
     fn dir_elseif(&mut self, cur: &mut Cursor<'_>, span: Span) -> bool {
