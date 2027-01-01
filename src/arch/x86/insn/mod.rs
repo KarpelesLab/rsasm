@@ -654,54 +654,95 @@ pub type Tbl = HashMap<&'static str, Vec<Def>>;
 /// installed later offers its forms only after the earlier ones have been
 /// tried. `movq` relies on that — the GPR forms must win over the MMX ones.
 pub fn add(t: &mut Tbl, mnem: &'static str, defs: Vec<Def>) {
-    t.entry(mnem).or_default().extend(defs);
+    use std::collections::hash_map::Entry;
+    match t.entry(mnem) {
+        Entry::Vacant(e) => {
+            e.insert(defs);
+        }
+        Entry::Occupied(mut e) => e.get_mut().extend(defs),
+    }
 }
 
-fn build() -> Tbl {
-    let mut t: Tbl = HashMap::new();
-    base::install(&mut t);
-    x87::install(&mut t);
-    mmx::install(&mut t);
-    sse::install(&mut t);
-    avx::install(&mut t);
-    vexext::install(&mut t);
-    bmi::install(&mut t);
-    mpx::install(&mut t);
-    sys::install(&mut t);
-    virt::install(&mut t);
-    amx::install(&mut t);
-    xop::install(&mut t);
-    avx512::install(&mut t);
-    avx512x::install(&mut t);
-    vexext::install_late(&mut t);
-    fma::install(&mut t);
-    fp16::install(&mut t);
-    avx10::install(&mut t);
-    cmpalias::install(&mut t);
-    lenalias::install(&mut t);
-    // Last, because it reads the rows it promotes out of the finished table,
-    // and because a promoted row must be offered only after the legacy one.
-    apx::install(&mut t);
-    t
+// Keep the VEX/EVEX families separate. Even a one-instruction file used
+// to build every form of every SIMD operation. Initializing only the
+// required tables saves that work for integer, x87 and SSE inputs.
+// Within a table installation order still determines encoding priority.
+fn general() -> &'static Tbl {
+    static TABLE: OnceLock<Tbl> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut t = Tbl::with_capacity(1250);
+        base::install(&mut t);
+        x87::install(&mut t);
+        mmx::install(&mut t);
+        sse::install(&mut t);
+        bmi::install(&mut t);
+        mpx::install(&mut t);
+        sys::install(&mut t);
+        virt::install(&mut t);
+        amx::install(&mut t);
+        cmpalias::install(&mut t);
+        // Promoted APX forms come last because they copy the earlier rows.
+        apx::install(&mut t);
+        t
+    })
 }
 
-pub fn table() -> &'static HashMap<&'static str, Vec<Def>> {
-    static TABLE: OnceLock<HashMap<&'static str, Vec<Def>>> = OnceLock::new();
-    TABLE.get_or_init(build)
+fn vector() -> &'static Tbl {
+    static TABLE: OnceLock<Tbl> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut t = Tbl::with_capacity(1450);
+        avx::install(&mut t);
+        vexext::install(&mut t);
+        xop::install(&mut t);
+        avx512::install(&mut t);
+        avx512x::install(&mut t);
+        vexext::install_late(&mut t);
+        fma::install(&mut t);
+        fp16::install(&mut t);
+        avx10::install(&mut t);
+        cmpalias::install(&mut t);
+        lenalias::install(&mut t);
+        apx::install_mask_moves(&mut t);
+        t
+    })
+}
+
+fn vector_name(name: &str) -> bool {
+    matches!(name.as_bytes().first(), Some(b'v' | b'k'))
+        || name.starts_with("gf2p8")
+        || name.starts_with("sha")
 }
 
 pub fn lookup(mnemonic: &str) -> Option<&'static [Def]> {
-    table().get(mnemonic).map(|v| v.as_slice())
+    // VMX and other system instructions can also start with 'v'.
+    if vector_name(mnemonic)
+        && let Some(rows) = vector().get(mnemonic)
+    {
+        return Some(rows);
+    }
+    general().get(mnemonic).map(Vec::as_slice)
 }
 
 /// True if `name` names an instruction, ignoring AT&T size suffixes.
 pub fn is_mnemonic(name: &str) -> bool {
-    table().contains_key(name)
+    lookup(name).is_some()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_table_entry_is_reachable_and_unique() {
+        let mut names = std::collections::HashSet::new();
+        for (name, rows) in general().iter().chain(vector()) {
+            // Some suffixes have an empty row list (e.g. fidivq).
+            // They must still stop generic suffix lookup.
+            assert!(names.insert(name), "duplicate mnemonic {name}");
+            let found = lookup(name).unwrap_or_else(|| panic!("unreachable mnemonic {name}"));
+            assert!(std::ptr::eq(rows.as_slice(), found), "{name}");
+        }
+    }
 
     #[test]
     fn table_covers_the_expected_groups() {
@@ -736,8 +777,9 @@ mod tests {
 
     /// Every row across every family, with its mnemonic.
     fn all_rows() -> impl Iterator<Item = (&'static str, &'static Def)> {
-        table()
+        general()
             .iter()
+            .chain(vector())
             .flat_map(|(m, defs)| defs.iter().map(move |d| (*m, d)))
     }
 

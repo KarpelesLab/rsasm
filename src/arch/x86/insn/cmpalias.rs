@@ -109,6 +109,9 @@ pub fn install(t: &mut Tbl) {
     for stem in ["pclmul", "vpclmul"] {
         let base = format!("{stem}qdq");
         let rows = predicate_rows(t, &base);
+        if rows.is_empty() {
+            continue;
+        }
         for (name, imm) in PCLMUL {
             let alias = leak(format!("{stem}{name}dq"));
             add(

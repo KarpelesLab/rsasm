@@ -139,7 +139,6 @@ const PROMOTED_VEX: &[(&str, bool)] = &[
     ("blsr", true), ("bzhi", true),
     ("mulx", false), ("pdep", false), ("pext", false), ("rorx", false),
     ("sarx", false), ("shlx", false), ("shrx", false),
-    ("kmovb", false), ("kmovw", false), ("kmovd", false), ("kmovq", false),
     ("rdmsr", false), ("wrmsrns", false),
     ("urdmsr", false), ("uwrmsr", false),
     ("ldtilecfg", false), ("sttilecfg", false),
@@ -555,7 +554,7 @@ fn install_stack(t: &mut Tbl) {
 /// Repeats the legacy rows [`PROMOTED`] names under the extended EVEX prefix.
 fn install_promoted(t: &mut Tbl) {
     for &(mnem, from, to, pfx, extra) in PROMOTED {
-        let Some(rows) = t.get(mnem).cloned() else {
+        let Some(rows) = t.get(mnem) else {
             continue;
         };
         let promoted: Vec<Def> = rows
@@ -590,22 +589,33 @@ fn install_promoted_vex(t: &mut Tbl) {
         .chain(conditional)
         .chain(tile_loads)
     {
-        let Some(rows) = t.get(mnem).cloned() else {
-            continue;
-        };
-        let nf = if nf { APX_NF } else { 0 };
-        let promoted: Vec<Def> = rows
-            .iter()
-            .filter(|x| x.enc == Enc::Vex && x.vlen == 128 && x.map < 8)
-            .map(|x| {
-                let mut y = x.clone();
-                // The extended EVEX prefix has no vector length and no
-                // compressed displacement to scale.
-                y.vlen = 0;
-                y.tuple = super::Tuple::None;
-                y.apx(x.map).flags(ONLY64 | nf)
-            })
-            .collect();
-        add(t, mnem, promoted);
+        promote_vex(t, mnem, nf);
     }
+}
+
+/// The opmask rows live with AVX-512, separate from the integer VEX rows.
+pub(super) fn install_mask_moves(t: &mut Tbl) {
+    for name in ["kmovb", "kmovw", "kmovd", "kmovq"] {
+        promote_vex(t, name, false);
+    }
+}
+
+fn promote_vex(t: &mut Tbl, mnem: &'static str, nf: bool) {
+    let Some(rows) = t.get(mnem) else {
+        return;
+    };
+    let nf = if nf { APX_NF } else { 0 };
+    let promoted: Vec<Def> = rows
+        .iter()
+        .filter(|x| x.enc == Enc::Vex && x.vlen == 128 && x.map < 8)
+        .map(|x| {
+            let mut y = x.clone();
+            // The extended EVEX prefix has no vector length and no
+            // compressed displacement to scale.
+            y.vlen = 0;
+            y.tuple = super::Tuple::None;
+            y.apx(x.map).flags(ONLY64 | nf)
+        })
+        .collect();
+    add(t, mnem, promoted);
 }
