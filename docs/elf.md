@@ -442,3 +442,27 @@ Use only one of `.cantunwind`, `.personality` and `.personalityindex` per
 function. A function marked `.cantunwind` cannot have handler data.
 See [EHABI32](https://github.com/ARM-software/abi-aa/blob/main/ehabi32/ehabi32.rst)
 for opcode meanings and descriptor layouts.
+
+## AArch64 build attributes
+
+The AArch64 backend writes the ELF `.ARM.attributes` format defined by
+[Arm BuildAttr64](https://github.com/ARM-software/abi-aa/blob/main/buildattr64/buildattr64.rst).
+For example, Clang uses the following directives to describe Branch Target
+Identification and pointer authentication.
+
+```asm
+.aeabi_subsection aeabi_feature_and_bits, optional, uleb128
+.aeabi_attribute Tag_Feature_BTI, 1
+.aeabi_attribute Tag_Feature_PAC, 1
+```
+
+The feature tags BTI, PAC and GCS have numbers 0, 1 and 2 and take
+values 0 or 1. The `aeabi_pauthabi` subsection uses `required, uleb128`.
+Its tags `Tag_PAuth_Platform` and `Tag_PAuth_Schema` have numbers 1 and 2.
+These declarations describe the object. They do not insert instructions
+or generate `.note.gnu.property`.
+
+Private subsections can also use `ntbs` for NUL-terminated byte strings.
+To return to a previously declared subsection, use `.aeabi_subsection name`.
+A repeated declaration must keep the same header, and repeated assignments
+to a tag must agree. Use `readelf -A file.o` to inspect the result.

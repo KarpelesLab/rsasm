@@ -26,6 +26,7 @@
 //! only in the first column (see `comments` below), so both `add x0, x1,
 //! #1` and the bare `add x0, x1, 1` that GNU as and llvm-mc also accept work.
 
+mod attributes;
 pub(crate) mod cpu;
 #[doc(hidden)]
 pub mod cpu_data;
@@ -63,6 +64,7 @@ pub fn lookup(name: &str) -> Option<Box<dyn Architecture>> {
 
 #[derive(Default)]
 pub struct AArch64 {
+    attributes: std::cell::RefCell<attributes::Attributes>,
     mnemonics: super::Mnemonics<Dispatch>,
 }
 
@@ -434,6 +436,10 @@ impl Architecture for AArch64 {
         Some(word)
     }
 
+    fn elf_attributes(&self, _state: &ArchState) -> Vec<crate::arch::AttrSection> {
+        self.attributes.borrow().sections()
+    }
+
     /// `.ltorg` and `.pool` write the section's literal pool out here.
     ///
     /// `.tlsdesccall sym`, `.tlsdescadd sym` and `.tlsdescldr sym` put a
@@ -449,6 +455,10 @@ impl Architecture for AArch64 {
         cur: &mut crate::cursor::Cursor<'_>,
     ) -> bool {
         let mark = match name {
+            ".aeabi_attribute" | ".aeabi_subsection" => {
+                self.attributes.borrow_mut().parse(cx, cur, name);
+                return true;
+            }
             ".inst" => {
                 cx.arm_inst_words(cur);
                 if let Some(crate::arch::Request::Emit { bytes, code: true }) = cx.requests.last()

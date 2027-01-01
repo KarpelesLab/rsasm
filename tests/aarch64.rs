@@ -2976,3 +2976,61 @@ fn register_spellings_can_name_direct_targets_and_got_entries() {
         .collect();
     assert_eq!(relocs, [(283, "h0"), (283, "w1"), (311, "p2"), (312, "p2")]);
 }
+
+#[test]
+fn buildattr64_public_and_private_subsections_preserve_tag_types() {
+    // BuildAttr64 defines the feature tags by bit number and the PAuth
+    // platform and schema tags as 1 and 2. Subsection sizes include the
+    // length field, vendor name, two header bytes and tagged payload.
+    let asm = assemble_for(
+        ARCH,
+        r#"
+        .aeabi_subsection aeabi_feature_and_bits,optional,ULEB128
+        .aeabi_attribute Tag_Feature_GCS,1
+        .aeabi_attribute 0,1
+        .aeabi_subsection aeabi_pauthabi,required,uleb128
+        .aeabi_attribute Tag_PAuth_Platform,1
+        .aeabi_attribute Tag_PAuth_Schema,128
+        .aeabi_subsection anon_test,optional,NTBS
+        .aeabi_attribute 130,"abc"
+        .aeabi_subsection aeabi_feature_and_bits
+        .aeabi_attribute Tag_Feature_PAC,2-1
+        .aeabi_attribute Tag_Feature_BTI,1
+        ret
+    "#,
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let expected = b"A\x23\0\0\0aeabi_feature_and_bits\0\x01\0\0\x01\x01\x01\x02\x01\x1a\0\0\0aeabi_pauthabi\0\0\0\x01\x01\x02\x80\x01\x16\0\0\0anon_test\0\x01\x01\x82\x01abc\0";
+    assert_eq!(section(&asm, ".ARM.attributes"), expected);
+    let attrs = asm.attribute_sections();
+    assert_eq!(attrs[0].sh_type, 0x7000_0003);
+    assert_eq!(
+        (attrs[0].align, attrs[0].sh_flags, attrs[0].entsize),
+        (1, 0, 0)
+    );
+    assert_eq!(section(&asm, ".text"), [0xc0, 3, 0x5f, 0xd6]);
+    rsasm::output::elf::build(&asm).unwrap();
+}
+
+#[test]
+fn buildattr64_checks_subsection_headers_and_conflicting_assignments() {
+    for src in [
+        ".aeabi_attribute 1,1",
+        ".aeabi_subsection anon_new",
+        ".aeabi_subsection aeabi_feature_and_bits,required,uleb128",
+        ".aeabi_subsection aeabi_feature_and_bits,optional,uleb128\n.aeabi_attribute 0,2",
+        ".aeabi_subsection aeabi_pauthabi,required,ntbs",
+        ".aeabi_subsection anon_test,optional,ntbs\n.aeabi_subsection anon_test,required,ntbs",
+        ".aeabi_subsection anon_test,optional,ntbs\n.aeabi_attribute 0,42",
+        ".aeabi_subsection anon_test,optional,ntbs\n.aeabi_attribute 0,\"x\\0y\"",
+        ".aeabi_subsection anon_test,optional,uleb128\n.aeabi_attribute 0,-1",
+        ".aeabi_subsection anon_test,optional,uleb128\n.aeabi_attribute 0,10\n.aeabi_attribute 0,11",
+        ".aeabi_subsection anon_test,optional,uleb128\n.aeabi_attribute Tag_Feature_BTI,1",
+    ] {
+        assert!(!errors_for(ARCH, src).is_empty());
+    }
+}
