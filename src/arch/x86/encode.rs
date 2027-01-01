@@ -1200,7 +1200,10 @@ pub fn encode(
             .constant(e)
             .filter(|_| modifier(cx, e).as_deref() != Some("size"));
         match folded {
-            Some(v) => bytes.extend_from_slice(&v.to_le_bytes()[..width as usize]),
+            Some(v) => {
+                warn_immediate(cx, abi, def, e, width, v);
+                bytes.extend_from_slice(&v.to_le_bytes()[..width as usize]);
+            }
             None => {
                 bytes.extend(std::iter::repeat_n(0u8, width as usize));
                 // A 32-bit immediate in a 64-bit operation is sign-extended by
@@ -1379,6 +1382,64 @@ pub fn encode(
     }
 
     Some(Variant { bytes, fixups })
+}
+
+/// The matcher permits full-width immediates to wrap. Diagnose the loss
+/// only for the selected encoding, after folding constants. Forward
+/// references still go through the ordinary fixup range checks.
+fn warn_immediate(
+    cx: &mut AsmCtx<'_>,
+    abi: reloc::Abi,
+    def: &Def,
+    expr: ExprRef,
+    width: u8,
+    value: i64,
+) {
+    use crate::lexer::Dialect;
+    if width == 8 || i8::try_from(value).is_ok() {
+        return;
+    }
+    if width * 8 != def.opsize {
+        // NASM's explicit byte qualifier can request an imm8s whose
+        // sign extension changes the intended value. Automatic shortening
+        // of e.g. 0xffff in a word operation preserves all operand bits.
+        if cx.dialect == Dialect::Nasm && def.ops.contains(&Op::Imm8s) {
+            let signed = value as i8;
+            let extended = (i64::from(signed) as u64) & (u64::MAX >> (64 - def.opsize));
+            if value as u64 != extended {
+                cx.diags.warning(
+                    cx.exprs.span(expr),
+                    format!("immediate {value} becomes {signed} after byte sign extension"),
+                );
+            }
+        }
+        return;
+    }
+    // GNU as recognizes both word and dword spellings of negative
+    // constants before checking their magnitude. An i386 object's
+    // arithmetic is itself 32-bit, even under .code16.
+    let mut n = value;
+    if cx.dialect == Dialect::Gas {
+        if abi == reloc::Abi::I386 && n.unsigned_abs() <= u64::from(u32::MAX) {
+            n = i64::from(n as i32);
+        }
+        n = match n {
+            0..=0xffff => i64::from(n as i16),
+            0x10000..=0xffff_ffff => i64::from(n as i32),
+            _ => n,
+        };
+    }
+    let mask = (1u64 << def.opsize) - 1;
+    if n.unsigned_abs() > mask {
+        let low = value as u64 & mask;
+        cx.diags.warning(
+            cx.exprs.span(expr),
+            format!(
+                "immediate {value} truncated to {low:#x} in {} bits",
+                def.opsize
+            ),
+        );
+    }
 }
 
 /// True for the `@` modifiers that name a thread-local access model.

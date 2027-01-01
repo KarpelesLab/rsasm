@@ -610,6 +610,71 @@ fn oversized_gnu_data_constants_follow_the_visible_warning_policy() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn x86_instruction_truncation_warns_by_default() {
+    let src = "movb $256,%al\nmovw $-65536,%ax\nmovl $(1<<32)+4,%eax\n";
+    let normal = x86_binary(&[], src);
+    assert!(normal.status.success(), "{normal:?}");
+    assert_eq!(normal.stdout, [0xb0, 0, 0x66, 0xb8, 0, 0, 0xb8, 4, 0, 0, 0]);
+    let log = String::from_utf8_lossy(&normal.stderr);
+    assert_eq!(log.matches("warning:").count(), 3, "{log}");
+    assert!(log.contains("immediate 256 truncated to 0x0 in 8 bits"));
+    assert!(log.contains("immediate -65536 truncated to 0x0 in 16 bits"));
+    assert!(log.contains("immediate 4294967300 truncated to 0x4 in 32 bits"));
+    assert_eq!(x86_binary(&["--warn-truncate"], src), normal);
+    let fatal = x86_binary(&["--fatal-warnings"], src);
+    assert!(!fatal.status.success() && fatal.stdout.is_empty());
+    let quiet = x86_binary(&["--no-warn", "--fatal-warnings"], src);
+    assert!(quiet.status.success() && quiet.stderr.is_empty());
+    assert_eq!(quiet.stdout, normal.stdout);
+    for invalid in [
+        "movb $n,%al\n.set n,256",
+        "shll $256,%eax",
+        "addq $0xffffffff,%rax",
+    ] {
+        assert!(
+            !x86_binary(&["--no-warn"], invalid).status.success(),
+            "{invalid}"
+        );
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn x86_narrow_immediates_follow_the_source_dialect() {
+    // GAS recognizes sign-extended words and dwords, including for Intel syntax.
+    let good = x86_binary(
+        &["--fatal-warnings"],
+        "movb $-255,%al\nmovb $0xff01,%al\nmovw $0xffff0001,%ax\n\
+         .intel_syntax noprefix\nmov al,0xffffffff\nadd ax,0xffff\nadd eax,0xffffffff\n",
+    );
+    assert!(good.status.success(), "{good:?}");
+    assert_eq!(
+        good.stdout,
+        [
+            0xb0, 1, 0xb0, 1, 0x66, 0xb8, 1, 0, 0xb0, 0xff, 0x66, 0x83, 0xc0, 0xff, 0x83, 0xc0,
+            0xff
+        ]
+    );
+    let nasm = x86_binary(
+        &["-d", "nasm"],
+        "mov al,0xffff\nadd eax,strict byte 255\npush byte 128\nadd ax,0xffff\nadd eax,0xffffffff\n",
+    );
+    assert!(nasm.status.success(), "{nasm:?}");
+    assert_eq!(
+        nasm.stdout,
+        [
+            0xb0, 0xff, 0x83, 0xc0, 0xff, 0x6a, 0x80, 0x66, 0x83, 0xc0, 0xff, 0x83, 0xc0, 0xff
+        ]
+    );
+    let log = String::from_utf8_lossy(&nasm.stderr);
+    assert_eq!(log.matches("warning:").count(), 3, "{log}");
+    assert!(log.contains("immediate 65535 truncated to 0xff"));
+    assert!(log.contains("immediate 255 becomes -1"));
+    assert!(log.contains("immediate 128 becomes -128"));
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn warn_truncate_is_limited_to_unmodified_gnu_data_constants() {
     for source in [
         "ret $65536",
