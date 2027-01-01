@@ -11,6 +11,16 @@ does not:
 $ rsasm -f win64 -o hello.obj hello.s     # then link.exe, lld-link or mingw ld
 ```
 
+Objects with more than 65,279 sections automatically use the BigObj format,
+which extends section numbers to 32 bits. For smaller objects you can force
+this format with `-mbig-obj` or the library method
+`Options::with_coff_bigobj(true)`. The switch applies to all three machines.
+File offsets remain 32 bits in either format.
+
+When linking with MinGW GNU ld, use `-mbig-obj` above 32,767 sections.
+Binutils 2.47 reads standard COFF section numbers as signed 16-bit values.
+LLVM and the built-in linker accept the full standard range.
+
 What the source can say:
 
 - sections with `.section name,"flags"`, in llvm-mc's reading of the flag

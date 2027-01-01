@@ -765,22 +765,80 @@ fn codeview_directives_need_a_coff_object() {
 }
 
 #[test]
-fn file_name_fits_the_auxiliary_record_count() {
-    let name = "a".repeat(255 * 18);
-    let b = coff("i386", &format!(".file \"{name}\"\n"));
-    assert_eq!(u32at(&b, 12), 6 + 1 + 255);
-    let file = u32at(&b, 8) as usize + 6 * 18;
-    assert_eq!(b[file + 17], 255);
-    assert_eq!(&b[file + 18..file + 18 + name.len()], name.as_bytes());
+fn large_section_numbers_in_symbols_comdats_and_weak_aliases() {
+    use rsasm::section::SectionKind;
 
-    let asm = assemble(
-        "i386",
-        Dialect::Gas,
-        Format::Coff,
-        &format!(".file \"{name}b\"\n"),
-    );
-    let err = output::coff::build(&asm).unwrap_err().to_string();
-    assert!(err.contains("too many auxiliary records"), "{err}");
+    // The last standard COFF count, the first BigObj count and a number
+    // high enough to exercise the upper half in an associative COMDAT.
+    for count in [0xfeff, 0xff00, 0x10003] {
+        let opts = Options::new().with_format(Format::Coff);
+        let mut asm = Assembler::new(arch::lookup("x86-64").unwrap(), opts);
+        // The writer adds .text, .data and .bss before these sections.
+        for i in 0..count - 5 {
+            let name = asm.interner.intern(&format!(".d{i}"));
+            asm.get_or_create_section(name, SectionKind::Progbits, Default::default(), 1);
+        }
+        asm.assemble_str(
+            "big.s",
+            ".text\ncall leaf\n\
+             .section .text$leaf,\"xr\",discard,leaf\n.globl leaf\nleaf: ret\n\
+             .section .rdata$leaf,\"dr\",associative,leaf\n.symidx leaf\n\
+             .weak extra\nextra: .byte 9\n",
+        );
+        assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+        let b = output::coff::build(&asm).unwrap();
+        let (header, table, size) = if count == 0xfeff {
+            assert_eq!(u16at(&b, 2) as usize, count);
+            (20, u32at(&b, 8) as usize, 18)
+        } else {
+            assert_eq!(u32at(&b, 44) as usize, count);
+            (56, u32at(&b, 48) as usize, 20)
+        };
+        let section = |symbol| {
+            let off = table + symbol * size + 12;
+            if size == 18 {
+                u16at(&b, off) as usize
+            } else {
+                u32at(&b, off) as usize
+            }
+        };
+        let call = u32at(&b, header + 24) as usize;
+        let leaf = u32at(&b, call + 4) as usize;
+        assert_eq!(section(leaf), count - 1);
+        assert_eq!(section(leaf + 1), count);
+        let aux = table + (leaf + 2) * size;
+        assert_eq!(b[aux + 14], 5); // IMAGE_COMDAT_SELECT_ASSOCIATIVE
+        let parent = u16at(&b, aux + 12) as usize | ((u16at(&b, aux + 16) as usize) << 16);
+        assert_eq!(parent, count - 1);
+        let data = u32at(&b, header + 40 * (count - 1) + 20) as usize;
+        assert_eq!(u32at(&b, data) as usize, leaf);
+        let alias = u32at(&b, table + (leaf + 4) * size) as usize;
+        assert_eq!(alias, leaf + 5);
+        assert_eq!(section(alias), count);
+    }
+}
+
+#[test]
+fn file_name_fits_the_auxiliary_record_count() {
+    for (force, size, at) in [(false, 18, 8), (true, 20, 48)] {
+        let build = |name: &str| {
+            let opts = Options::new()
+                .with_format(Format::Coff)
+                .with_coff_bigobj(force);
+            let mut asm = Assembler::new(arch::lookup("i386").unwrap(), opts);
+            asm.assemble_str("file.s", &format!(".file \"{name}\"\n"));
+            assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+            output::coff::build(&asm)
+        };
+        let name = "a".repeat(255 * size);
+        let b = build(&name).unwrap();
+        assert_eq!(u32at(&b, at + 4), 6 + 1 + 255);
+        let file = u32at(&b, at) as usize + 6 * size;
+        assert_eq!(b[file + size - 1], 255);
+        assert_eq!(&b[file + size..file + size + name.len()], name.as_bytes());
+        let err = build(&format!("{name}b")).unwrap_err().to_string();
+        assert!(err.contains("too many auxiliary records"), "{err}");
+    }
 }
 
 #[test]

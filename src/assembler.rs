@@ -182,6 +182,7 @@ pub struct Options {
     /// has directives of its own, keeps relocation addends in the bytes they
     /// relocate, and starts its sections with alignments of its own.
     pub(crate) format: crate::output::Format,
+    pub(crate) coff_bigobj: bool,
     /// Whether a conditional Thumb instruction with no `it` block of its own
     /// gets one made up for it, which only the ARM backend reads.
     pub(crate) implicit_it: ImplicitIt,
@@ -221,6 +222,7 @@ impl Default for Options {
             debug_names: false,
             debug_macro: false,
             format: crate::output::Format::Elf,
+            coff_bigobj: false,
             implicit_it: ImplicitIt::Arm,
             cpu_options: Vec::new(),
             target_flags: Vec::new(),
@@ -377,6 +379,13 @@ impl Options {
         self
     }
 
+    /// Force the BigObj header and 32-bit section numbers for COFF output.
+    /// By default the writer switches automatically above 65,279 sections.
+    pub fn with_coff_bigobj(mut self, yes: bool) -> Options {
+        self.coff_bigobj = yes;
+        self
+    }
+
     /// When a conditional Thumb instruction with no `it` block of its own
     /// gets one made up for it; see [`ImplicitIt`].
     pub fn with_implicit_it(mut self, mode: ImplicitIt) -> Options {
@@ -514,6 +523,11 @@ impl Options {
     /// The object format being written.
     pub fn format(&self) -> crate::output::Format {
         self.format
+    }
+
+    /// Whether BigObj is forced even for small COFF objects.
+    pub fn coff_bigobj(&self) -> bool {
+        self.coff_bigobj
     }
 
     /// When an `it` block is made up for a conditional Thumb instruction.

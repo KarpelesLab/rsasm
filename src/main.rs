@@ -42,6 +42,7 @@ options:
                      win64, win32, macho, vobj, o65, omf, omf16, omf32, bin or ihex.
                      NASM also accepts obj for OMF. An explicit word size
                      must agree with the selected architecture
+  -mbig-obj          force COFF BigObj output (automatic above 65,279 sections)
   -s, --syntax <s>   initial operand syntax: att (default) or intel
   -d, --dialect <d>  source dialect: gas, nasm, motorola, renesas (CA78K0),
                      ccrl (Renesas CC-RL), ccrh (Renesas CC-RH),
@@ -416,6 +417,7 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                     o.with_target_flag(TargetFlag::SparcMemoryModel(model))
                 });
             }
+            "-mbig-obj" | "--mbig-obj" => edit(&mut a.options, |o| o.with_coff_bigobj(true)),
             "-mrelax" | "--mrelax" | "-mno-relax" | "--mno-relax" => {
                 let enabled = matches!(arg, "-mrelax" | "--mrelax");
                 edit(&mut a.options, |o| {
@@ -697,6 +699,9 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
     }
     if elf_symbols && a.format != Format::Elf {
         return Err("ELF symbol options require ELF output".into());
+    }
+    if a.options.coff_bigobj() && a.format != Format::Coff {
+        return Err("`-mbig-obj` requires COFF output".into());
     }
     if let Some(exec) = execstack {
         if a.format != Format::Elf {

@@ -131,6 +131,7 @@ options:
                      win64, win32, macho, vobj, o65, omf, omf16, omf32, bin or ihex.
                      NASM also accepts obj for OMF. An explicit word size
                      must agree with the selected architecture
+  -mbig-obj          force COFF BigObj output (automatic above 65,279 sections)
   -s, --syntax <s>   initial operand syntax: att (default) or intel
   -d, --dialect <d>  source dialect: gas, nasm, motorola, renesas (CA78K0),
                      ccrl (Renesas CC-RL), ccrh (Renesas CC-RH),

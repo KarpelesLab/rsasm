@@ -20,6 +20,29 @@ fn triples_use_the_longest_matching_architecture() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn bigobj_can_be_forced_only_with_coff_output() {
+    let empty = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_rsasm"))
+            .args(args)
+            .args(["--hex", "-"])
+            .output()
+            .unwrap()
+    };
+    let result = empty(&["-mbig-obj", "-a", "x86_64-pc-windows-msvc"]);
+    assert!(result.status.success(), "{result:?}");
+    assert!(result.stdout.starts_with(
+        b"00 00 ff ff 02 00 64 86 00 00 00 00 c7 a1 ba d1\nee ba a9 4b af 20 fa f6 6a a4 dc b8"
+    ));
+    let result = empty(&["-f", "win32", "--mbig-obj"]);
+    assert!(result.status.success(), "{result:?}");
+    assert!(result.stdout.starts_with(b"00 00 ff ff 02 00 4c 01"));
+    let result = empty(&["-a", "x86-64", "-mbig-obj"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("requires COFF"));
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn explicit_word_size_must_agree_with_target() {
     for (target, fmt) in [("x86-64", "elf32"), ("i386", "win64"), ("i386", "macho64")] {
         let result = run(&["-a", target, "-f", fmt]);

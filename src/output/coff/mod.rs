@@ -59,9 +59,9 @@ pub(crate) const SYM_CLASS_WEAK_EXTERNAL: u8 = 105;
 /// what `.def foo; .type 32; .endef` records.
 pub(crate) const SYM_TYPE_FUNCTION: u16 = 0x20;
 
-const SYM_UNDEFINED: i16 = 0;
-const SYM_ABSOLUTE: i16 = -1;
-const SYM_DEBUG: i16 = -2;
+const SYM_UNDEFINED: i32 = 0;
+const SYM_ABSOLUTE: i32 = -1;
+const SYM_DEBUG: i32 = -2;
 
 /// `IMAGE_COMDAT_SELECT_ASSOCIATIVE`: the section is kept exactly when the
 /// one its auxiliary record names is.
@@ -71,8 +71,72 @@ pub(crate) const SELECT_ASSOCIATIVE: u8 = 5;
 /// nothing else defines the name.
 const WEAK_SEARCH_ALIAS: u32 = 3;
 
-const HEADER_SIZE: u64 = 20;
 const SECTION_HEADER_SIZE: u64 = 40;
+
+/// COFF reserves 0xff00..=0xffff for special section numbers. The rest
+/// are positive even with the high bit set (LLVM MaxNumberOfSections16).
+#[derive(Clone, Copy)]
+enum Layout {
+    Standard,
+    BigObj,
+}
+
+impl Layout {
+    fn select(count: usize, force_bigobj: bool) -> Result<Self, OutputError> {
+        if count > i32::MAX as usize {
+            return Err(OutputError::Unsupported("too many COFF sections".into()));
+        }
+        Ok(if force_bigobj || count >= 0xff00 {
+            Self::BigObj
+        } else {
+            Self::Standard
+        })
+    }
+
+    fn header_size(self) -> u64 {
+        match self {
+            Self::Standard => 20,
+            Self::BigObj => 56,
+        }
+    }
+
+    fn symbol_size(self) -> usize {
+        match self {
+            Self::Standard => 18,
+            Self::BigObj => 20,
+        }
+    }
+
+    fn header(self, buf: &mut Buf, machine: u16, sections: u32, symbols_at: u32, symbols: u32) {
+        match self {
+            Self::Standard => {
+                buf.u16(machine);
+                buf.u16(sections as u16);
+                buf.u32(0); // TimeDateStamp
+                buf.u32(symbols_at);
+                buf.u32(symbols);
+                buf.u16(0); // no optional header
+                buf.u16(0); // Characteristics
+            }
+            Self::BigObj => {
+                // ANON_OBJECT_HEADER_BIGOBJ, version 2 and its class ID.
+                buf.u16(0);
+                buf.u16(0xffff);
+                buf.u16(2);
+                buf.u16(machine);
+                buf.u32(0); // TimeDateStamp
+                buf.out.extend_from_slice(&[
+                    0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a,
+                    0xa4, 0xdc, 0xb8,
+                ]);
+                buf.zeros(16); // unused fields
+                buf.u32(sections);
+                buf.u32(symbols_at);
+                buf.u32(symbols);
+            }
+        }
+    }
+}
 
 /// The COFF machine an architecture's objects are for, or `None` for a target
 /// Windows has never run on, which has no machine number to write.
@@ -430,7 +494,7 @@ impl StrTab {
 struct OutSym<'a> {
     name: Cow<'a, str>,
     value: u32,
-    section: i16,
+    section: i32,
     ty: u16,
     class: u8,
     aux: Option<Aux>,
@@ -442,7 +506,7 @@ enum Aux {
         /// Index in the section list. Its length and checksum are known
         /// only after .llvm_addrsig has been filled in.
         index: usize,
-        number: u16,
+        number: u32,
         selection: u8,
     },
     /// The definition a weak external falls back on.
@@ -451,11 +515,12 @@ enum Aux {
     File(String),
 }
 
-impl Aux {
-    fn count(&self) -> usize {
-        match self {
-            Aux::File(name) => name.len().div_ceil(18).max(1),
-            _ => 1,
+impl OutSym<'_> {
+    fn aux_count(&self, layout: Layout) -> usize {
+        match &self.aux {
+            Some(Aux::File(name)) => name.len().div_ceil(layout.symbol_size()).max(1),
+            Some(_) => 1,
+            None => 0,
         }
     }
 }
@@ -472,9 +537,6 @@ impl Buf {
         self.out.push(v);
     }
     fn u16(&mut self, v: u16) {
-        self.out.extend_from_slice(&v.to_le_bytes());
-    }
-    fn i16(&mut self, v: i16) {
         self.out.extend_from_slice(&v.to_le_bytes());
     }
     fn u32(&mut self, v: u32) {
@@ -496,7 +558,7 @@ struct OutSec<'a> {
     reloc_at: u32,
     relocs: Vec<&'a Relocation>,
     /// Index in the section table, counting from one.
-    number: u16,
+    number: u32,
     comdat: Option<Comdat>,
 }
 
@@ -526,7 +588,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         }
     }
     let mut secs: Vec<OutSec> = Vec::new();
-    let mut number = 0u16;
+    let mut number = 0u32;
     // NASM writes the sections the source named, in that order, and the
     // default `.text` only if something went into it.
     let nasm = asm.options.dialect == crate::lexer::Dialect::Nasm;
@@ -576,9 +638,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     if asm.addrsig.emit {
         order.push(addrsig_id);
     }
-    if order.len() + secs.len() > i16::MAX as usize {
-        return Err(OutputError::Unsupported("too many COFF sections".into()));
-    }
+    let layout = Layout::select(order.len() + secs.len(), asm.options.coff_bigobj)?;
     // An associative COMDAT is numbered after every section that is not
     // one, so that it never points forward at the section it goes with
     // (`WinCOFFWriter::assignSectionNumbers`, which says MSVC's linker cannot
@@ -623,7 +683,11 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     }
 
     // ---- symbols ----------------------------------------------------------
-    let (syms, index) = collect_symbols(asm, &secs, &sec_number, nasm);
+    let Symbols {
+        entries: syms,
+        index,
+        count: nsyms,
+    } = collect_symbols(asm, &secs, &sec_number, nasm, layout)?;
     let sym_index = |id: SymbolId| index[id.0 as usize];
     let mut addrsig = Vec::new();
     if asm.addrsig.emit {
@@ -637,7 +701,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     // ---- lay the file out -------------------------------------------------
     // Each section's bytes are followed by its own relocations, as llvm-mc
     // writes them, with no padding anywhere.
-    let headers = HEADER_SIZE + SECTION_HEADER_SIZE * secs.len() as u64;
+    let headers = layout.header_size() + SECTION_HEADER_SIZE * secs.len() as u64;
     let mut end = headers;
     let offset = |n: u64| {
         u32::try_from(n)
@@ -656,31 +720,17 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         }
     }
     let symbol_table_at = offset(end)?;
-    let mut nsyms = 0u32;
-    for s in &syms {
-        let aux_count = u8::try_from(s.aux.as_ref().map_or(0, Aux::count)).map_err(|_| {
-            OutputError::Unsupported(format!(
-                "too many auxiliary records for COFF symbol `{}`",
-                s.name
-            ))
-        })?;
-        nsyms += 1 + u32::from(aux_count);
-    }
     let strtab = StrTab::build(&syms, secs.len(), nasm);
-    let length = offset(end + 18 * u64::from(nsyms) + strtab.bytes.len() as u64)? as usize;
+    let length =
+        offset(end + layout.symbol_size() as u64 * u64::from(nsyms) + strtab.bytes.len() as u64)?
+            as usize;
     let mut buf = Buf::default();
     buf.out
         .try_reserve_exact(length)
         .map_err(|_| OutputError::Unsupported("COFF object too large to buffer".into()))?;
 
     // ---- headers ----------------------------------------------------------
-    buf.u16(machine);
-    buf.u16(secs.len() as u16);
-    buf.u32(0); // TimeDateStamp: zero, so the same source gives the same object
-    buf.u32(symbol_table_at);
-    buf.u32(nsyms);
-    buf.u16(0); // no optional header in an object
-    buf.u16(0); // Characteristics
+    layout.header(&mut buf, machine, secs.len() as u32, symbol_table_at, nsyms);
     for (s, &offset) in secs.iter().zip(&strtab.sections) {
         let mut name = [0u8; 8];
         if s.name.len() <= 8 {
@@ -742,7 +792,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     }
 
     for (s, &offset) in syms.iter().zip(&strtab.symbols) {
-        write_symbol(&mut buf, s, offset, &secs, nasm);
+        write_symbol(&mut buf, s, offset, &secs, nasm, layout);
     }
     buf.out.extend_from_slice(&strtab.bytes);
     debug_assert_eq!(buf.out.len(), length);
@@ -771,7 +821,14 @@ fn long_section_name(mut offset: u32) -> [u8; 8] {
 
 /// A long name is written as four zero bytes and an offset into the string
 /// table; a short one sits in the eight bytes themselves.
-fn write_symbol(buf: &mut Buf, s: &OutSym, offset: u32, secs: &[OutSec], nasm: bool) {
+fn write_symbol(
+    buf: &mut Buf,
+    s: &OutSym,
+    offset: u32,
+    secs: &[OutSec],
+    nasm: bool,
+    layout: Layout,
+) {
     if s.name.len() <= 8 {
         let mut name = [0u8; 8];
         name[..s.name.len()].copy_from_slice(s.name.as_bytes());
@@ -781,10 +838,14 @@ fn write_symbol(buf: &mut Buf, s: &OutSym, offset: u32, secs: &[OutSec], nasm: b
         buf.u32(offset);
     }
     buf.u32(s.value);
-    buf.i16(s.section);
+    match layout {
+        Layout::Standard => buf.u16(s.section as u16),
+        Layout::BigObj => buf.u32(s.section as u32),
+    }
     buf.u16(s.ty);
     buf.u8(s.class);
-    buf.u8(s.aux.as_ref().map_or(0, Aux::count) as u8);
+    let count = s.aux_count(layout);
+    buf.u8(count as u8);
     if let Some(a) = &s.aux {
         match a {
             Aux::Section {
@@ -805,17 +866,21 @@ fn write_symbol(buf: &mut Buf, s: &OutSym, offset: u32, secs: &[OutSec], nasm: b
                         jam_crc(&buf.out[at..at + sec.size as usize])
                     },
                 );
-                buf.u16(*number);
+                // IMAGE_AUX_SYMBOL_EX keeps the low half in the same
+                // place as IMAGE_AUX_SYMBOL and splits off the high half.
+                buf.u16(*number as u16);
                 buf.u8(*selection);
-                buf.zeros(3);
+                buf.u8(0);
+                buf.u16((*number >> 16) as u16);
+                buf.zeros(layout.symbol_size() - 18);
             }
             Aux::Weak { tag } => {
                 buf.u32(*tag);
                 buf.u32(WEAK_SEARCH_ALIAS);
-                buf.zeros(10);
+                buf.zeros(layout.symbol_size() - 8);
             }
             Aux::File(name) => {
-                let n = a.count() * 18;
+                let n = count * layout.symbol_size();
                 let bytes = name.as_bytes();
                 buf.out.extend_from_slice(bytes);
                 buf.zeros(n - bytes.len());
@@ -824,7 +889,7 @@ fn write_symbol(buf: &mut Buf, s: &OutSym, offset: u32, secs: &[OutSec], nasm: b
     }
 }
 
-fn out_section(asm: &Assembler, id: SectionId, number: u16) -> Result<OutSec<'_>, OutputError> {
+fn out_section(asm: &Assembler, id: SectionId, number: u32) -> Result<OutSec<'_>, OutputError> {
     let s = asm.section(id);
     let name = coff::section_name(asm.interner.get(s.name));
     let info = asm.coff.sections.get(&id);
@@ -853,6 +918,12 @@ fn out_section(asm: &Assembler, id: SectionId, number: u16) -> Result<OutSec<'_>
     })
 }
 
+struct Symbols<'a> {
+    entries: Vec<OutSym<'a>>,
+    index: Vec<Option<u32>>,
+    count: u32,
+}
+
 /// Builds the symbol table and the index every relocation names.
 ///
 /// The order is llvm-mc's: each section's own symbol, in section order, with
@@ -862,19 +933,31 @@ fn out_section(asm: &Assembler, id: SectionId, number: u16) -> Result<OutSec<'_>
 fn collect_symbols<'a>(
     asm: &'a Assembler,
     secs: &[OutSec<'a>],
-    sec_number: &[Option<u16>],
+    sec_number: &[Option<u32>],
     nasm: bool,
-) -> (Vec<OutSym<'a>>, Vec<Option<u32>>) {
-    let mut out = Vec::with_capacity(secs.len() + asm.symbols.len());
+    layout: Layout,
+) -> Result<Symbols<'a>, OutputError> {
+    let mut entries = Vec::with_capacity(secs.len() + asm.symbols.len());
     let mut index = vec![None; asm.symbols.len()];
     // Auxiliary records take symbol table slots of their own, so an entry's
     // index is not its position in the list.
-    fn push<'a>(out: &mut Vec<OutSym<'a>>, next: &mut u32, s: OutSym<'a>) -> u32 {
+    let mut push = |next: &mut u32, s: OutSym<'a>| -> Result<u32, OutputError> {
         let at = *next;
-        *next += 1 + s.aux.as_ref().map_or(0, Aux::count) as u32;
-        out.push(s);
-        at
-    }
+        let aux_count = u8::try_from(s.aux_count(layout)).map_err(|_| {
+            OutputError::Unsupported(format!(
+                "too many auxiliary records for COFF symbol `{}`",
+                s.name
+            ))
+        })?;
+        *next += 1 + u32::from(aux_count);
+        if *next > u32::MAX / layout.symbol_size() as u32 {
+            return Err(OutputError::Unsupported(
+                "COFF symbol table exceeds 32 bits".into(),
+            ));
+        }
+        entries.push(s);
+        Ok(at)
+    };
     let mut next = 0u32;
 
     for (i, s) in secs.iter().enumerate() {
@@ -884,12 +967,11 @@ fn collect_symbols<'a>(
             index[sym.0 as usize] = Some(next);
         }
         push(
-            &mut out,
             &mut next,
             OutSym {
                 name: Cow::Borrowed(s.name),
                 value: 0,
-                section: s.number as i16,
+                section: s.number as i32,
                 ty: 0,
                 class: SYM_CLASS_STATIC,
                 aux: Some(Aux::Section {
@@ -898,7 +980,7 @@ fn collect_symbols<'a>(
                     selection: s.comdat.map_or(0, |c| c.selection),
                 }),
             },
-        );
+        )?;
         // An associative section's symbol belongs to the section it goes
         // with, and is placed there.
         if let Some(id) = s
@@ -910,7 +992,7 @@ fn collect_symbols<'a>(
             let Some(sym) = out_symbol(asm, id, sec_number) else {
                 continue;
             };
-            index[id.0 as usize] = Some(push(&mut out, &mut next, sym));
+            index[id.0 as usize] = Some(push(&mut next, sym)?);
         }
     }
 
@@ -939,7 +1021,6 @@ fn collect_symbols<'a>(
             let at = next;
             index[id.0 as usize] = Some(at);
             push(
-                &mut out,
                 &mut next,
                 OutSym {
                     name,
@@ -949,13 +1030,12 @@ fn collect_symbols<'a>(
                     class: SYM_CLASS_WEAK_EXTERNAL,
                     aux: Some(Aux::Weak { tag: at + 2 }),
                 },
-            );
+            )?;
             let (section, value) = match out_symbol(asm, id, sec_number) {
                 Some(s) if s.section > 0 => (s.section, s.value),
                 _ => (SYM_ABSOLUTE, 0),
             };
             push(
-                &mut out,
                 &mut next,
                 OutSym {
                     name: Cow::Owned(alias),
@@ -965,13 +1045,13 @@ fn collect_symbols<'a>(
                     class: SYM_CLASS_EXTERNAL,
                     aux: None,
                 },
-            );
+            )?;
             continue;
         }
         let Some(s) = out_symbol(asm, id, sec_number) else {
             continue;
         };
-        index[id.0 as usize] = Some(push(&mut out, &mut next, s));
+        index[id.0 as usize] = Some(push(&mut next, s)?);
     }
 
     // NASM names the source file whether or not the source did, and adds
@@ -994,7 +1074,6 @@ fn collect_symbols<'a>(
         }
         for (name, value) in extra {
             push(
-                &mut out,
                 &mut next,
                 OutSym {
                     name: Cow::Borrowed(name),
@@ -1004,12 +1083,11 @@ fn collect_symbols<'a>(
                     class: SYM_CLASS_STATIC,
                     aux: None,
                 },
-            );
+            )?;
         }
     }
     for name in &files {
         push(
-            &mut out,
             &mut next,
             OutSym {
                 name: Cow::Borrowed(".file"),
@@ -1019,15 +1097,19 @@ fn collect_symbols<'a>(
                 class: SYM_CLASS_FILE,
                 aux: Some(Aux::File(name.clone())),
             },
-        );
+        )?;
     }
-    (out, index)
+    Ok(Symbols {
+        entries,
+        index,
+        count: next,
+    })
 }
 
 /// For an associative COMDAT, the number of the section it goes with: the one
 /// its symbol is defined in, which is what the auxiliary record's section
 /// number holds instead of the section's own.
-fn associated(asm: &Assembler, s: &OutSec, sec_number: &[Option<u16>]) -> Option<u16> {
+fn associated(asm: &Assembler, s: &OutSec, sec_number: &[Option<u32>]) -> Option<u32> {
     let c = s.comdat.filter(|c| c.selection == SELECT_ASSOCIATIVE)?;
     let section = asm.symbol_section(c.symbol?)?;
     sec_number[section.0 as usize]
@@ -1038,21 +1120,21 @@ fn associated(asm: &Assembler, s: &OutSec, sec_number: &[Option<u16>]) -> Option
 fn out_symbol<'a>(
     asm: &'a Assembler,
     id: SymbolId,
-    sec_number: &[Option<u16>],
+    sec_number: &[Option<u32>],
 ) -> Option<OutSym<'a>> {
     let sym = asm.symbols.get(id);
     let name = Cow::Borrowed(asm.interner.get(sym.name));
     let (section, value) = match &sym.value {
         SymbolValue::Register(_) => return None,
         SymbolValue::Label { section, .. } => (
-            sec_number[section.0 as usize]? as i16,
+            sec_number[section.0 as usize]? as i32,
             asm.symbol_addr(id).unwrap_or(0),
         ),
         // A common block is an undefined external whose value is its size,
         // which is all COFF records; the alignment is the linker's choice.
         SymbolValue::Common { size, .. } => (SYM_UNDEFINED, *size as i64),
         SymbolValue::Expr(_) => match asm.symbol_target_section(id) {
-            Some((section, off)) => (sec_number[section.0 as usize]? as i16, off as i64),
+            Some((section, off)) => (sec_number[section.0 as usize]? as i32, off as i64),
             None => (SYM_ABSOLUTE, asm.symbol_number(id).unwrap_or(0)),
         },
         SymbolValue::Undefined => (SYM_UNDEFINED, 0),
