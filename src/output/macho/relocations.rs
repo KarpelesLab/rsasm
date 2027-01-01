@@ -54,8 +54,7 @@ impl Assembler {
             return Vec::new();
         }
         let mut desc = RelocDesc::of(kind);
-        if let Some(m) = self.find_modifier(e) {
-            let name = self.interner.get(m).to_string();
+        if let Some(name) = self.modifier_chain(e) {
             match arch.modifier_class(&name, kind) {
                 Some(class) => desc.class = class,
                 None => {

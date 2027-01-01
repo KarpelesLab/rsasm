@@ -1411,10 +1411,15 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
                         field = 0;
                     }
                     AddendPlace::Entry => {}
-                    // llvm-mc keeps the constant of `sym@GOT`, less the offset
-                    // of `.` in its section for `sym@GOT - .`.
+                    // For `sym@GOT - .` llvm-mc leaves the difference of
+                    // the section-relative offsets in the field. A bare
+                    // `sym@GOT` keeps only its constant addend.
                     AddendPlace::None if ty == arm64_reloc::POINTER_TO_GOT => {
-                        field = r.addend - if r.desc.pcrel { r.offset as i64 } else { 0 };
+                        field = r.addend;
+                        if r.desc.pcrel {
+                            let offset = r.symbol.and_then(|id| asm.symbol_addr(id)).unwrap_or(0);
+                            field = field.wrapping_add(offset).wrapping_sub(r.offset as i64);
+                        }
                     }
                     AddendPlace::None if field != 0 => {
                         return Err(OutputError::Unsupported(format!(

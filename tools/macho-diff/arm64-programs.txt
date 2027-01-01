@@ -388,3 +388,17 @@ nop
 .long 12
 .section __DWARF,__unknown
 .long 13
+=== PC-relative GOT references in code and exception tables
+.text
+.space 16
+.globl _value
+_value: ret
+.long _value@GOT - .
+Lslot:
+.long _value@GOT - Lslot
+.section __TEXT,__gcc_except_tab
+.long 0
+.long _value@GOT - .
+.long _value@GOT+8 - .
+.long _outside@GOT - .
+.quad _value@GOT

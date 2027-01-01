@@ -1098,11 +1098,16 @@ impl Assembler {
         // an error instead. The check comes before the constant fold below
         // because a modifier can be wrong for the field's width whatever the
         // value is: AVR has `pm()` for a `.word` and none for a `.byte`.
-        // A Mach-O object checks its modifiers against its own
-        // relocations, once it builds them.
-        if let Some(name) = self.modifier_chain(e)
-            && !self.macho_object()
-        {
+        if let Some(name) = self.modifier_chain(e) {
+            // Even if the labels are a fixed distance apart, `sym@GOT - .`
+            // measures from the field to a slot the linker still has to
+            // create. Keep the modifier for Mach-O's relocation checks.
+            if self.macho_object() {
+                let espan = self.exprs.span(e);
+                self.cur_section()
+                    .emit_fixup(size, e, kind.with_reloc(reloc).linker_only(), espan);
+                return;
+            }
             if self.options.format == crate::output::Format::Omf {
                 let espan = self.exprs.span(e);
                 self.cur_section().emit_fixup(size, e, kind, espan);

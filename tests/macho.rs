@@ -918,6 +918,35 @@ fn arm64_move_wide_groups_are_refused() {
     assert!(err.contains("16-bit group of an address"), "{err}");
 }
 
+#[cfg(feature = "aarch64")]
+#[test]
+fn arm64_pc_relative_got_references_keep_relocations_and_section_offsets() {
+    let source = common::corpus_case(
+        include_str!("../tools/macho-diff/arm64-programs.txt"),
+        "PC-relative GOT references in code and exception tables",
+    );
+    let b = macho_for("arm64", source).unwrap();
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let text = command64(&b, 0x19) + 72;
+    let table = text + 80;
+    assert_eq!(word(text + 60), 2);
+    assert_eq!(word(table + 60), 4);
+    for site in [word(text + 56), word(text + 56) + 8] {
+        assert_eq!(word(site + 4) >> 24, 0x7d); // PC-relative ARM64_RELOC_POINTER_TO_GOT
+    }
+    let field = |header, offset| word(word(header + 48) + offset) as i32;
+    assert_eq!(field(text, 20), -4);
+    assert_eq!(field(text, 24), -8);
+    assert_eq!(field(table, 4), 12);
+    assert_eq!(field(table, 8), 16);
+    assert_eq!(field(table, 12), -12);
+    assert_eq!(field(table, 16), 0);
+    for op in ["PAGEOFF", "GOT@GOT", "bad"] {
+        let src = format!("_value: ret\n.long _value@{op} - .\n");
+        assert!(macho_for("arm64", &src).is_err(), "{src}");
+    }
+}
+
 /// llvm-mc refuses this too.
 #[cfg(feature = "aarch64")]
 #[test]

@@ -36,7 +36,9 @@ The source is Darwin's assembly, as llvm-mc reads it for those triples:
   the order of its pointers even when declarations are interleaved.
 - **Relocation modifiers** are Darwin's: `sym@GOTPCREL` on x86-64, and
   `sym@PAGE`, `sym@PAGEOFF`, `sym@GOTPAGE`, `sym@GOTPAGEOFF` and `sym@GOT` on
-  arm64, where `:lo12:` is not accepted.
+  arm64, where `:lo12:` is not accepted. A data field such as
+  `.long _item@GOT - .` keeps its PC-relative slot relocation even when
+  `_item` is defined in the same section.
 - **arm64 linker optimization hints** use `.loh` followed by a name or
   number and a comma-separated list of instruction labels. The linker
   can use these addresses to shorten instruction sequences. See
