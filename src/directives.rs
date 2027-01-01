@@ -610,48 +610,7 @@ impl Assembler {
         span: Span,
     ) -> bool {
         let mut cur = Cursor::new(args);
-        let Assembler {
-            arch,
-            interner,
-            exprs,
-            diags,
-            pool,
-            symbols,
-            arch_state,
-            options,
-            sections,
-            cur: section,
-            sm,
-            implicit_it_at,
-            ..
-        } = self;
-        let dialect = options.dialect;
-        let bit_dot = arch.bit_addressing();
-        let upper_modifiers = arch.uppercase_modifiers();
-        let implicit_it = options.implicit_it;
-        let implicit_it_here = implicit_it_at.is_some_and(|(s, _)| s == *section);
-        let mut cx = crate::arch::AsmCtx {
-            #[cfg(any(feature = "aarch64", feature = "arm"))]
-            arm_aliases: self.arm_aliases.get(arch.name()),
-            interner,
-            exprs,
-            diags,
-            pool,
-            symbols,
-            state: arch_state,
-            dialect,
-            format: options.format,
-            bit_dot,
-            intel_words: dialect == Dialect::EightBit && arch.intel_word_operators(),
-            upper_modifiers,
-            implicit_it,
-            implicit_it_here,
-            sections,
-            section: *section,
-            relaxable: false,
-            requests: Vec::new(),
-            sources: sm,
-        };
+        let (arch, mut cx) = self.arch_context();
         if arch.directive(&mut cx, text, &mut cur) {
             let requests = std::mem::take(&mut cx.requests);
             self.run_requests(requests, span);

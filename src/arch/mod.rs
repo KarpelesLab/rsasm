@@ -1115,39 +1115,87 @@ impl AsmCtx<'_> {
 /// pool entry has to be a number.
 #[cfg(any(feature = "x86", feature = "aarch64", feature = "arm"))]
 pub(crate) fn fold_differences(cx: &mut AsmCtx<'_>, e: ExprRef) -> ExprRef {
-    use crate::expr::{BinOp, ExprKind};
+    fold_known_distances(cx, e, false)
+}
+
+/// An immediate directive operand can also be a comparison of two
+/// addresses or a name assigned a label difference. Keep the existing
+/// relocation choices for instruction operands.
+pub(crate) fn fold_absolute_distances(cx: &mut AsmCtx<'_>, e: ExprRef) -> ExprRef {
+    fold_known_distances(cx, e, true)
+}
+
+fn fold_known_distances(cx: &mut AsmCtx<'_>, e: ExprRef, absolute: bool) -> ExprRef {
+    use crate::expr::{BinOp, ExprKind, SymbolEnv, Value};
     let node = cx.exprs.get(e).clone();
     match node.kind {
         ExprKind::Binary(op, l, r) => {
-            if op == BinOp::Sub
-                && let (Some(to), Some(from)) =
-                    (expr_label_position(cx, l), expr_label_position(cx, r))
+            let comparison = matches!(
+                op,
+                BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge
+            );
+            let address = |r| {
+                if let Some(pos) = expr_label_position(cx, r) {
+                    return Some((pos, 0));
+                }
+                if !absolute {
+                    return None;
+                }
+                let value = SymbolEnv::new(cx.exprs, cx.symbols).value(r)?;
+                if value.minus.is_some() {
+                    return None;
+                }
+                Some((symbol_position(cx, value.plus?)?, value.addend))
+            };
+            if (op == BinOp::Sub || (absolute && comparison))
+                && let (Some((to, a)), Some((from, b))) = (address(l), address(r))
                 && let Some(d) = cx.fixed_label_distance(from, to)
+                && let Ok(value) = crate::expr::eval_binary(
+                    op,
+                    Value::abs(d.wrapping_add(a)),
+                    Value::abs(b),
+                    node.span,
+                )
             {
-                return cx.exprs.int(d as u64, node.span);
+                return cx.exprs.int(value.addend as u64, node.span);
             }
-            let (fl, fr) = (fold_differences(cx, l), fold_differences(cx, r));
+            let (fl, fr) = (
+                fold_known_distances(cx, l, absolute),
+                fold_known_distances(cx, r, absolute),
+            );
             if (fl, fr) == (l, r) {
                 e
             } else {
                 cx.exprs.alloc(ExprKind::Binary(op, fl, fr), node.span)
             }
         }
-        ExprKind::Unary(op, x) => match fold_differences(cx, x) {
+        ExprKind::Unary(op, x) => match fold_known_distances(cx, x, absolute) {
             fx if fx == x => e,
             fx => cx.exprs.alloc(ExprKind::Unary(op, fx), node.span),
         },
-        ExprKind::Modifier(name, x) => match fold_differences(cx, x) {
+        ExprKind::Modifier(name, x) => match fold_known_distances(cx, x, absolute) {
             fx if fx == x => e,
             fx => cx.exprs.alloc(ExprKind::Modifier(name, fx), node.span),
         },
+        ExprKind::Sym(_) | ExprKind::SymId(_) if absolute => {
+            if let Some(Value {
+                plus: Some(to),
+                minus: Some(from),
+                addend,
+            }) = SymbolEnv::new(cx.exprs, cx.symbols).value(e)
+                && let (Some(to), Some(from)) = (symbol_position(cx, to), symbol_position(cx, from))
+                && let Some(d) = cx.fixed_label_distance(from, to)
+            {
+                return cx.exprs.int(d.wrapping_add(addend) as u64, node.span);
+            }
+            e
+        }
         _ => e,
     }
 }
 
 /// Where a label an expression names was defined, or where `.` is, with the
 /// order it was defined in; see [`AsmCtx::fixed_label_distance`].
-#[cfg(any(feature = "x86", feature = "aarch64", feature = "arm"))]
 fn expr_label_position(cx: &AsmCtx<'_>, e: ExprRef) -> Option<(SectionId, u32, u32)> {
     use crate::expr::ExprKind;
     let node = cx.exprs.get(e);
@@ -1163,6 +1211,10 @@ fn expr_label_position(cx: &AsmCtx<'_>, e: ExprRef) -> Option<(SectionId, u32, u
         }
         _ => return None,
     };
+    symbol_position(cx, id)
+}
+
+fn symbol_position(cx: &AsmCtx<'_>, id: SymbolId) -> Option<(SectionId, u32, u32)> {
     let (section, frag) = cx.label_position(id)?;
     Some((section, frag, cx.symbols.get(id).def_order))
 }

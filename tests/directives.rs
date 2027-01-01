@@ -970,3 +970,32 @@ fn eqv_is_protected_and_reports_cycles() {
     assert!(errors(".eqv n, m\nm == n+1\n.byte m").contains("circular"));
     assert!(errors(".eqv x 1").contains("after the symbol name"));
 }
+
+#[test]
+fn gas_checks_label_distances_only_when_fixed_before_layout() {
+    let source = "
+        a:
+        .eqv here,.-a
+        .long 0
+        b:
+        .set len,b-a
+        .if b-a == 4 && b > a && len == 4 && here == 4
+        .byte 1
+        .endif
+        .if . - (a+1) == 4
+        .byte 2
+        .endif
+        1: .byte 3
+        .ifgt . - 1b
+        .byte 4
+        .endif
+        .rept b-a-2
+        .byte 5
+        .endr
+    ";
+    assert_eq!(text(source), [0, 0, 0, 0, 1, 2, 3, 4, 5, 5]);
+    for between in [".align 8", "jmp b", ".data"] {
+        let e = errors(&format!("a: .byte 0\n{between}\nb:\n.if b-a\n.endif"));
+        assert!(e.contains("absolute"), "{between}: {e}");
+    }
+}

@@ -81,6 +81,11 @@ outside double quotes. An omitted list supplies one empty value. Each
 block has a zero-based `\+` counter. To refer to an inner repeat's
 counter from a counted `.rept`, escape it as `\\+`.
 
+An immediate test such as `.if end-start > 16` can use an earlier label
+difference when the intervening bytes have a fixed length. Alignment,
+a variable-length branch or an unresolved count can leave that distance
+unknown until layout.
+
 The directives `.warning` and `.error` take an optional double-quoted
 message. Use `.fail n` for a numbered error below 500 or a warning at
 500 and above. Checks with `.errif` or `.warnif` run after layout, so

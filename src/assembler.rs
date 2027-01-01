@@ -2725,6 +2725,37 @@ impl Assembler {
 
     // ---- expressions ------------------------------------------------------
 
+    /// Share the current target, location and expression rules across
+    /// instructions, directives and assembly-time distance evaluation.
+    #[inline]
+    pub(crate) fn arch_context(&mut self) -> (&dyn Architecture, AsmCtx<'_>) {
+        let arch = self.arch.as_ref();
+        let dialect = self.options.dialect;
+        let cx = AsmCtx {
+            #[cfg(any(feature = "aarch64", feature = "arm"))]
+            arm_aliases: self.arm_aliases.get(arch.name()),
+            interner: &mut self.interner,
+            exprs: &mut self.exprs,
+            diags: &mut self.diags,
+            pool: &self.pool,
+            symbols: &self.symbols,
+            state: &mut self.arch_state,
+            dialect,
+            format: self.options.format,
+            bit_dot: arch.bit_addressing(),
+            intel_words: dialect == Dialect::EightBit && arch.intel_word_operators(),
+            upper_modifiers: arch.uppercase_modifiers(),
+            implicit_it: self.options.implicit_it,
+            implicit_it_here: self.implicit_it_at.is_some_and(|(s, _)| s == self.cur),
+            sections: &self.sections,
+            section: self.cur,
+            relaxable: false,
+            requests: Vec::new(),
+            sources: &self.sm,
+        };
+        (arch, cx)
+    }
+
     /// Not API.
     #[doc(hidden)]
     pub fn parse_expr(&mut self, cur: &mut Cursor<'_>) -> Option<ExprRef> {
@@ -2839,7 +2870,15 @@ impl Assembler {
     /// Not API.
     #[doc(hidden)]
     pub fn eval_absolute(&mut self, e: ExprRef, what: &str) -> Option<i64> {
-        match self.eval(e) {
+        let mut value = self.eval(e);
+        if self.options.dialect == Dialect::Gas && !value.as_ref().is_ok_and(Value::is_absolute) {
+            let (_, mut cx) = self.arch_context();
+            let folded = crate::arch::fold_absolute_distances(&mut cx, e);
+            if folded != e {
+                value = self.eval(folded);
+            }
+        }
+        match value {
             Ok(v) => match v.as_abs() {
                 Some(n) => Some(n),
                 None => {
@@ -3162,50 +3201,7 @@ impl Assembler {
             operands,
             span,
         };
-        // Disjoint field borrows keep the architecture object accessible while
-        // it mutates the interner, expression arena and diagnostics.
-        let Assembler {
-            arch,
-            interner,
-            exprs,
-            diags,
-            pool,
-            symbols,
-            arch_state,
-            options,
-            sections,
-            cur,
-            sm,
-            implicit_it_at,
-            ..
-        } = self;
-        let dialect = options.dialect;
-        let bit_dot = arch.bit_addressing();
-        let upper_modifiers = arch.uppercase_modifiers();
-        let implicit_it = options.implicit_it;
-        let implicit_it_here = implicit_it_at.is_some_and(|(s, _)| s == *cur);
-        let mut cx = AsmCtx {
-            #[cfg(any(feature = "aarch64", feature = "arm"))]
-            arm_aliases: self.arm_aliases.get(arch.name()),
-            interner,
-            exprs,
-            diags,
-            pool,
-            symbols,
-            state: arch_state,
-            dialect,
-            format: options.format,
-            bit_dot,
-            intel_words: dialect == Dialect::EightBit && arch.intel_word_operators(),
-            upper_modifiers,
-            implicit_it,
-            implicit_it_here,
-            sections,
-            section: *cur,
-            relaxable: false,
-            requests: Vec::new(),
-            sources: sm,
-        };
+        let (arch, mut cx) = self.arch_context();
         let variants = arch.assemble(&mut cx, &req);
         let relaxable = cx.relaxable;
         let requests = std::mem::take(&mut cx.requests);
