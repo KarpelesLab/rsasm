@@ -450,3 +450,16 @@ uwrmsr %r14,$control+2
         call helper
         .long .Lnext - .
         .quad .Lnext, .Lnext+1
+
+=== full-width addends after local-section and PC-relative folding
+.text
+.long 0
+.La: .long 0
+.data
+.long 0
+.Lb: .long 0
+.quad .La+0x7fffffffffffffff
+.quad .Lb+0x7fffffffffffffff
+.quad .La-.Lb+0x7fffffffffffffff
+.quad .La-.+0x7fffffffffffffff
+.quad ext-.Lb+0x7fffffffffffffff

@@ -71,6 +71,37 @@ fn mergeable_literal_relocations_keep_the_entry_and_addend_separate() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn full_width_relocation_addends_keep_the_local_and_pc_offsets() {
+    let src = corpus_case(
+        include_str!("../tools/gas-diff/x86-64-relocs.txt"),
+        "full-width addends after local-section and PC-relative folding",
+    );
+    let asm = assemble(src);
+    // Adding the section offset (4) to i64::MAX sets the high bit.
+    // For PC64, the field can also be past the subtracted label.
+    let top = i64::MIN;
+    assert_eq!(
+        relocs(&asm),
+        [
+            reloc(8, 1, ".text", top + 3),
+            reloc(16, 1, ".data", top + 3),
+            reloc(24, 24, ".text", top + 23),
+            reloc(32, 24, ".text", top + 3),
+            reloc(40, 24, "ext", top + 35),
+        ]
+    );
+
+    // i386 REL stores the low 32 bits of each value in the data itself.
+    let asm = assemble_for("i386", &src.replace(".quad", ".long"));
+    assert_eq!(relocs(&asm).len(), 5);
+    let data = section(&asm, ".data");
+    let fields =
+        [8, 12, 16, 20, 24].map(|i| u32::from_le_bytes(data[i..i + 4].try_into().unwrap()));
+    assert_eq!(fields, [3, 3, 15, 3, 19]);
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn gas_space_relocates_each_symbolic_fill_byte() {
     for (arch, kind, addend, byte) in [("x86-64", 14, 1, 0), ("i386", 22, 1, 1)] {
         let asm = assemble_for(arch, ".byte 7\n.space 3,missing+1");

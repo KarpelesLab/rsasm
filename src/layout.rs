@@ -2992,7 +2992,7 @@ impl Assembler {
             && self.symbol_section(p) == self.symbol_section(m)
             && let (Some(pa), Some(ma)) = (self.symbol_addr(p), self.symbol_addr(m))
         {
-            v.addend += pa - ma;
+            v.addend = v.addend.wrapping_add(pa.wrapping_sub(ma));
             v.plus = None;
             v.minus = None;
         }
@@ -3012,7 +3012,7 @@ impl Assembler {
             // place, so it needs no counterpart, only the distance: GNU as
             // writes `adr x0, there - here` as an ordinary `adr` relocation
             // on `there` with `here`'s distance from the field as its addend.
-            let here = self.section(section).addr as i64 + at as i64;
+            let here = self.section(section).addr.wrapping_add(at) as i64;
             let pcrel = if self.symbol_section(minus) != Some(section) {
                 None
             } else if kind.pcrel {
@@ -3032,7 +3032,7 @@ impl Assembler {
                 self.diags.error(span, msg);
                 return Vec::new();
             };
-            v.addend += here - label;
+            v.addend = v.addend.wrapping_add(here.wrapping_sub(label));
             v.minus = None;
             kind.pcrel = true;
             kind.reloc = r;
@@ -3344,7 +3344,13 @@ impl Assembler {
                 if kind.pcrel && binding == Binding::Local {
                     *reloc = arch.section_relative_reloc(*reloc);
                 }
-                *addend += self.symbol_addr(target).unwrap_or(0) - self.section(sec).addr as i64;
+                // Fold the section offset in the same 64-bit arithmetic
+                // as the source expression, including unsigned addends.
+                let offset = self
+                    .symbol_addr(target)
+                    .unwrap_or(0)
+                    .wrapping_sub(self.section(sec).addr as i64);
+                *addend = addend.wrapping_add(offset);
                 self.section_symbol(sec)
             }
             _ => {
