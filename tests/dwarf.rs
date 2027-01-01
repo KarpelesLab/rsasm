@@ -495,6 +495,51 @@ fn dwarf64_widens_debug_frame_only() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn dwarf_string_offsets_select_entries_before_the_linker_merges_pools() {
+    for wide in [false, true] {
+        let options = Options::new().with_dwarf64(wide).with_debug_names(true);
+        let mut asm = Assembler::new(rsasm::arch::lookup("x86-64").unwrap(), options);
+        asm.assemble_str(
+            "second.s",
+            ".section .debug_str,\"MS\",@progbits,1\n.asciz \"first\"\n\
+            .text\nsecond:\nnop\nthird:\nret\n",
+        );
+        assert!(asm.finish());
+        for (from, to) in [
+            (".debug_info", ".debug_str"),
+            (".debug_line", ".debug_line_str"),
+            (".debug_names", ".debug_str"),
+        ] {
+            let pool = asm
+                .sections
+                .iter()
+                .find(|s| asm.interner.get(s.name) == to)
+                .unwrap();
+            let mut offsets = vec![];
+            for r in &asm.relocs {
+                let Some(id) = r.symbol else { continue };
+                if asm.interner.get(asm.section(r.section).name) == from
+                    && asm
+                        .symbol_target_section(id)
+                        .is_some_and(|(s, _)| s == pool.id)
+                {
+                    assert_eq!(pool.sym, Some(id), "{from} to {to}");
+                    offsets.push(r.addend);
+                }
+            }
+            assert!(
+                offsets.iter().any(|&n| n > 0),
+                "{from} to {to}: {offsets:?}"
+            );
+            if to == ".debug_str" {
+                assert!(offsets.iter().all(|&n| n >= 6), "{offsets:?}");
+            }
+        }
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn dwarf64_ranges_offsets_and_forms() {
     let src = format!("{LINES}.section .text.other,\"ax\"\n.loc 1 8 0\nnop\n");
     for version in 3..=5 {

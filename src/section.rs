@@ -361,6 +361,9 @@ pub enum RelocSymbol {
     /// keeps local labels out of the symbol table.
     #[default]
     Section,
+    /// A section offset including its addend. Use the section symbol even
+    /// in mergeable sections, where the addend selects a particular entry.
+    SectionOffset,
     /// The symbol in the expression, even a local label, which is then
     /// written to the symbol table. For relocations whose linker looks the
     /// symbol itself up, rather than just its address: RISC-V's

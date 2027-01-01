@@ -408,6 +408,11 @@ impl Assembler {
         let mut kind = self.abs_kind(width);
         if self.options.format.is_coff() {
             kind = kind.with_class(crate::reloc::RelocClass::SectionRelative);
+        } else if self.section(pos.0).flags.merge {
+            // The offset selects a string in a pool. A relocation against
+            // the label at the start of the pool would add the offset to
+            // the first string *after* the linker deduplicated the pool.
+            kind = kind.with_reloc_symbol(crate::section::RelocSymbol::SectionOffset);
         }
         b.fixup(width, e, kind);
     }

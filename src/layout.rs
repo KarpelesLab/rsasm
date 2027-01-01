@@ -3215,9 +3215,10 @@ impl Assembler {
             // Unless the target's reference names the label for this
             // relocation; see `Architecture::relocates_with_label`.
             Some(sec)
-                if by_section
-                    && kind.reloc_symbol == RelocSymbol::Section
-                    && !(binding == Binding::Local && arch.relocates_with_label(*reloc)) =>
+                if kind.reloc_symbol == RelocSymbol::SectionOffset
+                    || (by_section
+                        && kind.reloc_symbol == RelocSymbol::Section
+                        && !(binding == Binding::Local && arch.relocates_with_label(*reloc))) =>
             {
                 if kind.pcrel && binding == Binding::Local {
                     *reloc = arch.section_relative_reloc(*reloc);
