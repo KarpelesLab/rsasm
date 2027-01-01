@@ -203,6 +203,19 @@ their own. See [PE/COFF](coff.md).
 
 ## Call frame directives
 
+Use `--gdwarf-cie-version=1`, `=3` or `=4` to select the common information
+entry (CIE) version in both `.eh_frame` and `.debug_frame`. Library callers
+can use `Options::with_dwarf_cie_version(4)`. Version 1 limits the return
+address register to 255. Versions 3 and 4 use an unsigned LEB128 column
+number. Version 4 also records the target address size. On 32-bit targets
+rsasm writes 4 in this field, where GNU as 2.47 writes 8.
+
+The option leaves source debugging off unless requested separately.
+It raises the current DWARF version to at least 3 or 4 for the corresponding
+CIE version. A later `-g` or `--gdwarf-<n>` resets the line and unit version
+while preserving the CIE choice. For example, use
+`--gdwarf-cie-version=4 --gdwarf-3` for version 4 CIEs with DWARF 3 lines.
+
 `.cfi_startproc` and `.cfi_endproc` delimit one procedure in one section.
 Use `.cfi_sections .eh_frame` for runtime unwind information or
 `.cfi_sections .debug_frame` for a debugger. Most directives describe a

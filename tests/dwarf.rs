@@ -495,6 +495,85 @@ fn dwarf64_widens_debug_frame_only() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn explicit_cie_versions_apply_to_both_frame_sections() {
+    let src = ".text\n.cfi_sections .eh_frame,.debug_frame\n.cfi_startproc\n\
+               .cfi_return_column 128\nnop\n.cfi_endproc\n";
+    // GNU as 2.47 on x86-64. Column 128 is one byte in CIE version 1
+    // and a two-byte ULEB128 in the later versions.
+    for (version, eh, debug) in [
+        (1, "017a5200017880011b", "01000178800c"),
+        (3, "037a520001788001011b", "0300017880010c"),
+        (4, "047a5200080001788001011b", "04000800017880010c"),
+    ] {
+        let options = Options::new().with_dwarf_cie_version(version);
+        assert_eq!(options.dwarf_cie_version(), Some(version));
+        let mut asm = Assembler::new(rsasm::arch::lookup("x86-64").unwrap(), options);
+        asm.assemble_str("test.s", src);
+        assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+        assert!(section(&asm, ".eh_frame")[8..].starts_with(&unhex(eh)));
+        assert!(section(&asm, ".debug_frame")[8..].starts_with(&unhex(debug)));
+        assert!(
+            !asm.sections
+                .iter()
+                .any(|s| asm.interner.get(s.name) == ".debug_line")
+        );
+    }
+    for arch in ["i386", "x32"] {
+        let mut asm = Assembler::new(
+            rsasm::arch::lookup(arch).unwrap(),
+            Options::new().with_dwarf_cie_version(4),
+        );
+        asm.assemble_str("test.s", src);
+        assert!(asm.finish());
+        assert_eq!(&section(&asm, ".eh_frame")[12..14], &[4, 0]);
+        assert_eq!(&section(&asm, ".debug_frame")[10..12], &[4, 0]);
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn cie_rejects_invalid_versions_and_wide_return_columns_in_version_one() {
+    let src = ".cfi_startproc\n.cfi_return_column 300\nnop\n.cfi_endproc";
+    assert!(errors(src).contains("return column 300 overflows CIE version 1"));
+    for version in [0, 1, 2, 3, 4, 5] {
+        let mut asm = Assembler::new(
+            rsasm::arch::lookup("x86-64").unwrap(),
+            Options::new().with_dwarf_cie_version(version),
+        );
+        asm.assemble_str("test.s", src);
+        if matches!(version, 3 | 4) {
+            assert!(asm.finish());
+            let at = if version == 3 { 14 } else { 16 };
+            assert_eq!(&section(&asm, ".eh_frame")[at..at + 2], &[0xac, 2]);
+        } else {
+            assert!(!asm.finish());
+            assert!(asm.diags.render(&asm.sm, false).contains("CIE version"));
+        }
+    }
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
+fn debug_frame_distinguishes_return_columns() {
+    let mut asm = Assembler::new(
+        rsasm::arch::lookup("aarch64").unwrap(),
+        Options::new().with_dwarf_cie_version(3),
+    );
+    asm.assemble_str(
+        "test.s",
+        ".cfi_sections .debug_frame\n\
+        .cfi_startproc\n.cfi_return_column 12\nnop\n.cfi_endproc\n\
+        .cfi_startproc\n.cfi_return_column 13\nnop\n.cfi_endproc\n",
+    );
+    assert!(asm.finish());
+    let debug = section(&asm, ".debug_frame");
+    for column in [12, 13] {
+        assert!(debug.windows(5).any(|s| s == [3, 0, 1, 0x7c, column]));
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn split_line_table_shares_a_header_and_tracks_comdat_membership() {
     let src = format!(
         "{LINES}.section .text.foo,\"axG\",@progbits,foo,comdat\n\

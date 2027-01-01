@@ -209,6 +209,13 @@ impl Assembler {
                 .error(Span::DUMMY, "expected DWARF version 2 to 5");
             return false;
         }
+        if let Some(version) = self.options.dwarf_cie_version
+            && !matches!(version, 1 | 3 | 4)
+        {
+            self.diags
+                .error(Span::DUMMY, "expected DWARF CIE version 1, 3 or 4");
+            return false;
+        }
         if self.options.dwarf64 {
             use crate::output::Format;
             let ptr = self.target().pointer_bytes(&self.target().initial_state());
@@ -219,7 +226,7 @@ impl Assembler {
                 );
                 return false;
             }
-            if self.options.dwarf_version == Some(2) {
+            if self.dwarf_line_version() == 2 {
                 self.diags
                     .error(Span::DUMMY, "DWARF64 requires DWARF version 3 or newer");
                 return false;
@@ -228,6 +235,7 @@ impl Assembler {
         // OMF consumes the settled source rows in LINNUM records.
         if self.options.format == crate::output::Format::Omf {
             if self.options.dwarf_version.is_some()
+                || self.options.dwarf_cie_version.is_some()
                 || self.options.debug_names
                 || self.options.debug_macro
                 || self.dwarf.line.used

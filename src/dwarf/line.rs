@@ -550,14 +550,15 @@ impl Assembler {
         {
             return 5;
         }
-        match (flavor, requested) {
+        let version = match (flavor, requested) {
             (Flavor::Gnu, Some(v)) => v as u16,
             // GNU as's `-g` alone asks for version 2.
             (Flavor::Gnu, None) if self.options.debug_source && !self.options.dwarf64 => 2,
             (Flavor::Gnu, None) => 3,
             (Flavor::Llvm, Some(v)) => v as u16,
             (Flavor::Llvm, None) => 4,
-        }
+        };
+        version.max(self.options.dwarf_min_version as u16)
     }
 
     /// Whether file number `num` is in the table.

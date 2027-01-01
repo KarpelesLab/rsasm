@@ -478,6 +478,31 @@ fn warning_policy_applies_only_to_visible_warnings() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn dwarf_cie_version_raises_the_current_line_version_but_does_not_enable_g() {
+    let build = |flags: &[&str]| {
+        let mut args = vec!["--64", "-o", "-"];
+        args.extend_from_slice(flags);
+        let out = pipe(&args, b".cfi_startproc\nnop\n.cfi_endproc\n");
+        assert!(out.status.success(), "{out:?}");
+        out.stdout
+    };
+    let cie = "--gdwarf-cie-version=4";
+    let frames = build(&[cie]);
+    assert_eq!(frames, build(&["-gdwarf-cie-version", "4"]));
+    assert!(!frames.windows(11).any(|w| w == b".debug_line"));
+    assert_eq!(build(&["-g", cie]), build(&[cie, "--gdwarf-4"]));
+    assert_eq!(build(&[cie, "-g"]), build(&[cie, "--gdwarf-2"]));
+    assert_ne!(build(&["-g", cie]), build(&[cie, "-g"]));
+    assert_eq!(build(&["--gdwarf-5", cie]), build(&[cie, "--gdwarf-5"]));
+    for arg in ["0", "2", "5", "3ab", ""] {
+        let out = run(&[&format!("--gdwarf-cie-version={arg}")]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("expected 1, 3 or 4"));
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn gdwarf_sections_splits_existing_elf_debug_output() {
     let src = b".section .text.other,\"ax\"\nnop\n";
     let plain = pipe(&["--64", "--gdwarf-sections", "-o", "-"], src);

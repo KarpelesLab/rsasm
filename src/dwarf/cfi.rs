@@ -10,14 +10,16 @@
 //!   between FDEs whose leading instructions match. It writes each CIE just
 //!   before the first FDE that needs it. llvm-mc puts only the target's
 //!   initial instructions in a CIE, sorts the FDEs by the CIE they need, and
-//!   gives `.debug_frame` a single CIE.
+//!   gives `.debug_frame` a single CIE. rsasm keeps separate CIEs for
+//!   procedures with different return columns.
 //! - `.cfi_adjust_cfa_offset` and `.cfi_rel_offset` count from the CFA offset
 //!   at the directive. GNU as restores that offset at `.cfi_restore_state`;
 //!   llvm-mc does not.
 //! - GNU as writes a negative CFA offset in a `_sf` instruction; llvm-mc
 //!   writes its two's complement as an unsigned number.
-//! - `.debug_frame`'s CIE is version 1 in GNU as and follows the DWARF
-//!   version in llvm-mc.
+//! - The CIE in `.debug_frame` defaults to version 1 in GNU as and follows
+//!   the DWARF version in llvm-mc. An explicit CIE version applies to both
+//!   frame sections.
 
 mod compact;
 
@@ -1186,8 +1188,7 @@ impl Assembler {
                         offset,
                     };
                     self.gnu_cie(
-                        &mut b, base, eh, &cie.insns, cie.ra, cie.signal, cie.per, lsda, cfi,
-                        target, ptr,
+                        &mut b, base, eh, &cie.insns, fde, cie.per, lsda, cfi, target, ptr,
                     );
                     b.align(0, if eh { 4 } else { ptr as u64 }, 0);
                     cies.push(cie);
@@ -1255,6 +1256,38 @@ impl Assembler {
         Some((enc, v.plus, v.minus, v.addend))
     }
 
+    /// The common fields following the CIE augmentation string. Version 4
+    /// describes the target address size even when the DWARF offsets are
+    /// smaller. Version 1 stores the return column in a single byte.
+    fn cie_fields(
+        &mut self,
+        b: &mut Blob,
+        version: u8,
+        ptr: u8,
+        target: &super::DwarfTarget,
+        cfi: &super::CfiTarget,
+        fde: &Fde,
+    ) {
+        if version >= 4 {
+            b.u8(ptr);
+            b.u8(0);
+        }
+        b.uleb(target.min_insn_length as u64);
+        b.sleb(i64::from(cfi.data_align));
+        let ra = fde.ra_column.unwrap_or(cfi.ra_column);
+        if version == 1 {
+            if ra > u8::MAX as u32 {
+                self.diags.error(
+                    fde.span,
+                    format!("return column {ra} overflows CIE version 1"),
+                );
+            }
+            b.u8(ra as u8);
+        } else {
+            b.uleb(ra as u64);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn gnu_cie(
         &mut self,
@@ -1262,8 +1295,7 @@ impl Assembler {
         base: Pos,
         eh: bool,
         insns: &[Insn],
-        ra: u32,
-        signal: bool,
+        fde: &Fde,
         per: Option<(u8, ExprRef)>,
         lsda: u8,
         cfi: &super::CfiTarget,
@@ -1272,7 +1304,10 @@ impl Assembler {
     ) {
         let length = b.start_unit(!eh && self.options.dwarf64);
         b.int(if eh { 0 } else { u64::MAX }, length.width);
-        let version = if eh { cfi.cie_version } else { 1 };
+        let version =
+            self.options
+                .dwarf_cie_version
+                .unwrap_or(if eh { cfi.cie_version } else { 1 });
         b.u8(version);
         if eh {
             b.u8(b'z');
@@ -1284,17 +1319,11 @@ impl Assembler {
             }
             b.u8(b'R');
         }
-        if signal {
+        if fde.signal {
             b.u8(b'S');
         }
         b.u8(0);
-        b.uleb(target.min_insn_length as u64);
-        b.sleb(cfi.data_align as i64);
-        if version == 1 {
-            b.u8(ra as u8);
-        } else {
-            b.uleb(ra as u64);
-        }
+        self.cie_fields(b, version, ptr, target, cfi, fde);
         if eh {
             let mut size = 1 + (lsda != DW_EH_PE_OMIT) as u64;
             if let Some((enc, _)) = per {
@@ -1369,8 +1398,10 @@ impl Assembler {
         keyed.sort_by(|a, b| a.0.cmp(&b.0));
 
         let version = self.dwarf_line_version();
-        let cie_version = if eh {
-            1
+        let cie_version = if let Some(version) = self.options.dwarf_cie_version {
+            version
+        } else if eh {
+            cfi.cie_version
         } else {
             match version {
                 2 => 1,
@@ -1378,17 +1409,24 @@ impl Assembler {
                 _ => 4,
             }
         };
-        let mut cies: Vec<(_, u64, i64)> = Vec::new();
+        // Index of the frame defining the CIE, offset and initial CFA.
+        let mut cies: Vec<(usize, u64, i64)> = Vec::new();
         let mut cfa = 0i64;
         let count = keyed.len();
         for (n, (k, fde)) in keyed.iter().enumerate() {
-            let found = if eh {
-                cies.iter().find(|c| c.0 == *k).map(|c| (c.1, c.2))
-            } else {
-                cies.first().map(|c| (c.1, c.2))
-            };
+            let found = cies.iter().find(|&&(index, _, _)| {
+                let (other_key, other) = &keyed[index];
+                if eh {
+                    other_key == k
+                } else {
+                    // .debug_frame omits the personality and LSDA, but two
+                    // return columns still require distinct CIEs.
+                    other.ra_column.unwrap_or(cfi.ra_column)
+                        == fde.ra_column.unwrap_or(cfi.ra_column)
+                }
+            });
             let (cie_off, initial_cfa) = match found {
-                Some(c) => c,
+                Some(&(_, offset, initial)) => (offset, initial),
                 None => {
                     let off = b.len();
                     let length = b.start_unit(!eh && self.options.dwarf64);
@@ -1414,18 +1452,7 @@ impl Assembler {
                         }
                     }
                     b.u8(0);
-                    if cie_version >= 4 {
-                        b.u8(ptr);
-                        b.u8(0);
-                    }
-                    b.uleb(target.min_insn_length as u64);
-                    b.sleb(i64::from(cfi.data_align));
-                    let ra = fde.ra_column.unwrap_or(cfi.ra_column);
-                    if cie_version == 1 {
-                        b.u8(ra as u8);
-                    } else {
-                        b.uleb(ra as u64);
-                    }
+                    self.cie_fields(&mut b, cie_version, ptr, target, cfi, fde);
                     if eh {
                         let mut size = 1u64;
                         if let Some((enc, _)) = fde.personality {
@@ -1461,7 +1488,7 @@ impl Assembler {
                     }
                     b.align(0, if eh { 4 } else { ptr as u64 }, 0);
                     length.finish(&mut b);
-                    cies.push((k.clone(), off, cfa));
+                    cies.push((n, off, cfa));
                     (off, cfa)
                 }
             };

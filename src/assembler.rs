@@ -162,6 +162,9 @@ pub struct Options {
     /// and `.debug_frame` follow unless the source asks for version 5 with
     /// `.file 0`.
     pub(crate) dwarf_version: Option<u8>,
+    pub(crate) dwarf_cie_version: Option<u8>,
+    /// The minimum requested by CIE options since the last -g or --gdwarf-N.
+    pub(crate) dwarf_min_version: u8,
     /// Split generated ELF line programs by their input code sections.
     pub(crate) dwarf_sections: bool,
     /// Use the DWARF64 initial length and eight-byte section offsets.
@@ -208,6 +211,8 @@ impl Default for Options {
             dialect: Dialect::Gas,
             syntax: None,
             dwarf_version: None,
+            dwarf_cie_version: None,
+            dwarf_min_version: 0,
             dwarf_sections: false,
             dwarf64: false,
             debug_compression: DebugCompression::None,
@@ -286,6 +291,26 @@ impl Options {
     /// version 5 with `.file 0`.
     pub fn with_dwarf_version(mut self, version: u8) -> Options {
         self.dwarf_version = Some(version);
+        self.dwarf_min_version = 0;
+        self
+    }
+
+    /// Restore the target's default DWARF version, keeping any explicit
+    /// CIE version. The command line uses this when it encounters `-g`.
+    pub fn with_default_dwarf_version(mut self) -> Options {
+        self.dwarf_version = None;
+        self.dwarf_min_version = 0;
+        self
+    }
+
+    /// Set the common information entry version (1, 3 or 4) for both
+    /// frame sections. As in GNU as, this can raise the line and unit
+    /// version. A subsequent `with_dwarf_version` takes precedence there.
+    pub fn with_dwarf_cie_version(mut self, version: u8) -> Options {
+        self.dwarf_cie_version = Some(version);
+        if matches!(version, 3 | 4) {
+            self.dwarf_min_version = self.dwarf_min_version.max(version);
+        }
         self
     }
 
@@ -444,6 +469,11 @@ impl Options {
     /// The DWARF version asked for, if any.
     pub fn dwarf_version(&self) -> Option<u8> {
         self.dwarf_version
+    }
+
+    /// The requested common information entry version, if any.
+    pub fn dwarf_cie_version(&self) -> Option<u8> {
+        self.dwarf_cie_version
     }
 
     /// Whether to write per-section ELF line programs.
