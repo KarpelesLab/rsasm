@@ -709,7 +709,7 @@ impl Assembler {
             );
             frame.end = Some(frame.start);
         }
-        let target = self.dwarf_target();
+        let mut target = self.dwarf_target();
         let Some(cfi) = target.cfi.clone() else {
             return;
         };
@@ -720,6 +720,23 @@ impl Assembler {
         }
         if target.flavor == Flavor::Gnu {
             let frames = std::mem::take(&mut self.dwarf.cfi.fdes);
+            // AVR usually counts words, but R_AVR_DIFF32 updates a byte
+            // distance. If any rule follows an instruction the linker
+            // can shorten, use a byte code-alignment factor throughout
+            // the frame tables. The line table keeps its original unit.
+            if target.min_insn_length != 1
+                && frames.iter().any(|fde| {
+                    fde.insns.last().is_some_and(|(last, _)| {
+                        self.code_moves_between(
+                            fde.start.0,
+                            self.pos_offset(fde.start),
+                            self.pos_offset(*last),
+                        )
+                    })
+                })
+            {
+                target.min_insn_length = 1;
+            }
             if self.dwarf.cfi.gnu_eh_frame {
                 self.gnu_frames(&target, &cfi, true, ptr, frames.iter());
             }
@@ -980,8 +997,8 @@ impl Assembler {
         match *insn {
             Insn::Advance(delta) => Self::advance(b, delta, unit),
             Insn::AdvanceReloc(expr) => {
-                // MSP430 jumps may grow as well as shrink. There is no
-                // relocation for a packed six-bit DW_CFA_advance_loc.
+                // MSP430 and AVR have no relocations for a packed
+                // six-bit DW_CFA_advance_loc. Use a full byte distance.
                 debug_assert_eq!(unit, 1);
                 b.u8(DW_CFA_ADVANCE_LOC4);
                 b.fixup(4, expr, self.abs_kind(4));

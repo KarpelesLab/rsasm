@@ -84,7 +84,8 @@ impl DwarfTarget {
 }
 
 /// The per-target constants of a CIE. Its code alignment factor is the line
-/// table's [`DwarfTarget::min_insn_length`], in both references.
+/// table's [`DwarfTarget::min_insn_length`] by default. AVR uses byte
+/// units for frames with advances the linker needs to adjust.
 #[derive(Clone, Debug)]
 pub struct CfiTarget {
     pub data_align: i32,

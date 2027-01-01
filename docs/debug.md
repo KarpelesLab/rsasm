@@ -196,7 +196,12 @@ On [AVR](avr.md), fixed line advances, frame lengths and address range
 lengths carry `R_AVR_DIFF*` relocations so GNU ld can update the byte
 counts when it shortens instructions. The assembler starts a new
 address for line advances larger than 32,767 bytes because the linker
-interprets `R_AVR_DIFF16` as a signed value.
+interprets `R_AVR_DIFF16` as a signed value. When a frame rule follows a
+call or jump that can shrink, the frame tables count bytes and mark
+the affected `DW_CFA_advance_loc4` distances for the linker. For code
+that can shrink, generated DWARF 4 and 5 units use relocated end
+addresses for `DW_AT_high_pc` and range lists. This lets the linker
+adjust both ends without changing the size of a variable-length field.
 
 Four differences remain:
 

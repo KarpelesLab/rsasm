@@ -553,6 +553,64 @@ fn generated_dwarf_marks_line_advances_and_frame_and_section_lengths() {
 }
 
 #[test]
+fn linker_can_update_frame_rules_and_generated_ranges_when_calls_shrink() {
+    // With avr-elf-ld --relax, both CALLs become RCALLs. The restore
+    // moves from PC 12 to 8, the function end from 14 to 10 and the
+    // first range end from 16 to 12. Check the fields ld adjusts.
+    let src = "\
+        .file 0 \"a.c\"\n\
+        .globl f\n.type f,@function\nf:\n.loc 0 2\n\
+        .cfi_sections .eh_frame,.debug_frame\n.cfi_startproc\n\
+        push r16\n.cfi_def_cfa_offset 3\n.cfi_offset 16,-2\n\
+        call target\ncall target\n.loc 0 5\n\
+        pop r16\n.cfi_restore 16\n.cfi_def_cfa_offset 2\nret\n\
+        .cfi_endproc\n.size f,.-f\ntarget:\nret\n";
+    let asm = object("avr5", src);
+    let fixed = with_options("avr5", &["-mno-link-relax"], src);
+    assert!(!fixed.diags.has_errors());
+    assert!(!fixed.relocs.iter().any(|r| (30..=32).contains(&r.kind)));
+    for (name, align) in [(".eh_frame", 12), (".debug_frame", 10)] {
+        let bytes = section(&asm, name);
+        assert_eq!(bytes[align], 1); // code alignment in bytes
+        assert_eq!(section(&fixed, name)[align], 2);
+        let markers: Vec<_> = asm
+            .relocs
+            .iter()
+            .filter(|r| r.kind == 32 && asm.interner.get(asm.section(r.section).name) == name)
+            .collect();
+        assert_eq!(markers.len(), 2);
+        assert_eq!(markers[0].addend, 14);
+        let advance = markers[1];
+        let at = advance.offset as usize;
+        assert_eq!(bytes[at - 1], 4); // DW_CFA_advance_loc4
+        assert_eq!(&bytes[at..at + 4], &10u32.to_le_bytes());
+        assert_eq!(advance.addend, 10);
+        assert_eq!(asm.symbol_number(advance.symbol.unwrap()), Some(2));
+    }
+    let high_pc = asm
+        .relocs
+        .iter()
+        .rfind(|r| asm.interner.get(asm.section(r.section).name) == ".debug_info")
+        .unwrap();
+    let anchor = high_pc.symbol.unwrap();
+    assert_eq!((high_pc.kind, high_pc.addend), (1, 14));
+    assert_eq!(
+        asm.symbols.get(anchor).binding,
+        rsasm::symbol::Binding::Local
+    );
+    assert_eq!(asm.symbol_number(anchor), Some(0));
+
+    let two = format!("{src}.section .text.alt,\"ax\",@progbits\n.loc 0 9\nnop\n");
+    let ranges = section(&object("avr5", &two), ".debug_rnglists");
+    assert_eq!((ranges[12], ranges[21]), (6, 6)); // DW_RLE_start_end
+    let fields: Vec<_> = relocs("avr5", &two)
+        .into_iter()
+        .filter_map(|(s, off, k, _, _)| (s == ".debug_rnglists").then_some((off, k)))
+        .collect();
+    assert_eq!(fields, [(13, 1), (17, 1), (22, 1), (26, 1)]);
+}
+
+#[test]
 fn alignment_and_org_in_code_are_recorded_for_the_linker() {
     // `avr-elf-objdump -s -j .avr.prop` and `avr-elf-readelf -rW`.
     let asm = object(

@@ -48,6 +48,7 @@ const DW_FORM_FLAG_PRESENT: u64 = 0x19;
 const DW_LANG_MIPS_ASSEMBLER: u64 = 0x8001;
 const DW_UT_COMPILE: u8 = 0x01;
 const DW_RLE_END_OF_LIST: u8 = 0x00;
+const DW_RLE_START_END: u8 = 0x06;
 const DW_RLE_START_LENGTH: u8 = 0x07;
 
 /// The producer string of a generated unit.
@@ -135,6 +136,21 @@ impl Assembler {
         let ptr = self.target().pointer_bytes(&self.target().initial_state());
         let segs: Vec<SectionId> = self.dwarf.line.sequences.iter().map(|s| s.0).collect();
         let single = segs.len() == 1;
+        // AVR cannot mark a variable-length ULEB128 code size for
+        // relaxation. When code can shrink use relocated end addresses,
+        // which DWARF 4 and 5 still allow in place of a size.
+        let moving = self
+            .target()
+            .difference_marker(&self.abs_kind(ptr))
+            .is_some()
+            && segs
+                .iter()
+                .any(|&s| self.code_moves_between(s, 0, self.code_end(s)));
+        let high_pc = if version < 4 || moving {
+            DW_FORM_ADDR
+        } else {
+            DW_FORM_UDATA
+        };
 
         let info_sec = self.debug_section(".debug_info", 1);
         let abbrev_sec = self.debug_section(".debug_abbrev", 1);
@@ -180,9 +196,17 @@ impl Assembler {
                 b.int(0, 4); // offset_entry_count
                 ranges_at = Some((start, b.len()));
                 for &s in &segs {
-                    b.u8(DW_RLE_START_LENGTH);
+                    b.u8(if moving {
+                        DW_RLE_START_END
+                    } else {
+                        DW_RLE_START_LENGTH
+                    });
                     self.address(&mut b, (s, 0), 0, ptr);
-                    b.uleb(self.code_end(s));
+                    if moving {
+                        self.address(&mut b, self.code_end_pos(s), 0, ptr);
+                    } else {
+                        b.uleb(self.code_end(s));
+                    }
                 }
                 b.u8(DW_RLE_END_OF_LIST);
                 length.finish(&mut b);
@@ -261,15 +285,7 @@ impl Assembler {
         }
         if single {
             attr(&mut a, DW_AT_LOW_PC, DW_FORM_ADDR);
-            attr(
-                &mut a,
-                DW_AT_HIGH_PC,
-                if version < 4 {
-                    DW_FORM_ADDR
-                } else {
-                    DW_FORM_UDATA
-                },
-            );
+            attr(&mut a, DW_AT_HIGH_PC, high_pc);
         } else {
             attr(&mut a, DW_AT_RANGES, secoff);
         }
@@ -298,15 +314,7 @@ impl Assembler {
                 attr(&mut a, DW_AT_TYPE, DW_FORM_REF_UDATA);
             }
             attr(&mut a, DW_AT_LOW_PC, DW_FORM_ADDR);
-            attr(
-                &mut a,
-                DW_AT_HIGH_PC,
-                if version < 4 {
-                    DW_FORM_ADDR
-                } else {
-                    DW_FORM_UDATA
-                },
-            );
+            attr(&mut a, DW_AT_HIGH_PC, high_pc);
             attr(&mut a, 0, 0);
             if version > 2 {
                 a.uleb(3);
@@ -386,7 +394,7 @@ impl Assembler {
                 None => {
                     let s = segs[0];
                     asm.address(&mut b, (s, 0), 0, ptr);
-                    if version < 4 {
+                    if high_pc == DW_FORM_ADDR {
                         asm.address(&mut b, asm.code_end_pos(s), 0, ptr);
                     } else {
                         b.uleb(asm.code_end(s));
@@ -430,7 +438,13 @@ impl Assembler {
                     let e = asm.exprs.alloc(ExprKind::SymId(f.symbol), Span::DUMMY);
                     let kind = asm.abs_kind(ptr);
                     b.fixup(ptr, e, kind);
-                    if version < 4 {
+                    if moving
+                        && let SymbolValue::Label { section, frag } =
+                            asm.symbols.get(f.symbol).value
+                    {
+                        // avr-elf-ld updates addends on local symbols only.
+                        asm.address(&mut b, (section, frag), f.size, ptr);
+                    } else if high_pc == DW_FORM_ADDR {
                         let sym = asm.exprs.alloc(ExprKind::SymId(f.symbol), Span::DUMMY);
                         let size = asm.exprs.int(f.size, Span::DUMMY);
                         let e = asm

@@ -271,6 +271,11 @@ impl Architecture for Avr {
         }
     }
 
+    /// GNU ld can shorten CALL and JMP or remove a return after a jump.
+    fn moves_code(&self, kind: &crate::section::FixupKind) -> bool {
+        self.relax.get() && matches!(kind.reloc, reloc::R_AVR_CALL | reloc::R_AVR_13_PCREL)
+    }
+
     /// GNU as for AVR aligns nothing in `.bss` by its size.
     fn local_common(&self) -> crate::arch::LocalCommon {
         crate::arch::LocalCommon::PACKED
