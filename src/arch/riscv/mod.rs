@@ -168,7 +168,7 @@ impl Architecture for Riscv {
             TargetFlag::Relax(enabled) => (RELAX, enabled),
             TargetFlag::Pic(enabled) => (PIC, enabled),
             #[cfg(feature = "x86")]
-            TargetFlag::X86RelaxRelocations(_) => return false,
+            TargetFlag::X86RelaxRelocations(_) | TargetFlag::X86(_) => return false,
             #[cfg(feature = "avr")]
             TargetFlag::Avr(_) => return false,
             #[cfg(feature = "msp430")]

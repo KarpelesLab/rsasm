@@ -6,6 +6,7 @@ pub mod encode;
 pub mod insn;
 pub(crate) mod nops;
 pub mod operand;
+pub(crate) mod option;
 pub mod reg;
 pub mod reloc;
 
@@ -209,21 +210,33 @@ impl Architecture for X86 {
         if opt == CpuOption::Fpu {
             return Err("no separate x86 FPU selector".into());
         }
-        if self.selects_cpu(state, &name.to_ascii_lowercase(), true)? {
-            Ok(())
-        } else {
-            Err(format!("unknown x86 CPU `{name}`"))
+        // -march=+mpx leaves the current processor intact. An explicit
+        // processor followed by +extensions resets its overrides first.
+        let name = name.to_ascii_lowercase();
+        let mut parts = name.split('+');
+        let cpu = parts.next().unwrap_or_default();
+        if (cpu.is_empty() && !name.starts_with('+'))
+            || (!cpu.is_empty() && !self.selects_cpu(state, cpu, true)?)
+        {
+            return Err(format!("unknown x86 CPU `{cpu}`"));
         }
+        for extension in parts {
+            if opt != CpuOption::Arch
+                || !self.selects_cpu(state, &format!(".{extension}"), false)?
+            {
+                return Err(format!("unsupported x86 extension `+{extension}`"));
+            }
+        }
+        Ok(())
     }
 
     fn select_flag(&self, state: &mut ArchState, flag: crate::arch::TargetFlag) -> bool {
-        let crate::arch::TargetFlag::X86RelaxRelocations(enabled) = flag else {
-            return false;
-        };
-        if enabled {
-            state.features &= !NO_RELAX_RELOCATIONS;
-        } else {
-            state.features |= NO_RELAX_RELOCATIONS;
+        use crate::arch::TargetFlag;
+        match flag {
+            TargetFlag::X86(flag) => flag.apply(state),
+            TargetFlag::X86RelaxRelocations(true) => state.features &= !NO_RELAX_RELOCATIONS,
+            TargetFlag::X86RelaxRelocations(false) => state.features |= NO_RELAX_RELOCATIONS,
+            _ => return false,
         }
         true
     }
@@ -1111,7 +1124,7 @@ fn assemble_inner(
             if let Some(r) = prefixes.rep {
                 bytes.push(r);
             }
-            if prefixes.lock {
+            if prefixes.lock && cx.state.features & option::OMIT_LOCK == 0 {
                 bytes.push(0xf0);
             }
             if prefixes.rex != 0 {
@@ -1185,8 +1198,25 @@ fn assemble_inner(
     } else {
         mnemonic
     };
-    // Hyphenated aliases and NASM far branches can change the lookup
-    // spelling after the first token. Their operand tokens choose the row.
+    // Changing the mnemonic before row selection preserves all ordinary
+    // register, memory and EVEX decorator checks on the unaligned form.
+    let lookup = if cx.state.features & option::UNALIGNED_MOVES != 0 {
+        match lookup {
+            "movaps" => "movups",
+            "movapd" => "movupd",
+            "movdqa" => "movdqu",
+            "vmovaps" => "vmovups",
+            "vmovapd" => "vmovupd",
+            "vmovdqa" => "vmovdqu",
+            "vmovdqa32" => "vmovdqu32",
+            "vmovdqa64" => "vmovdqu64",
+            _ => lookup,
+        }
+    } else {
+        lookup
+    };
+    // Hyphenated aliases, NASM far branches and unaligned moves can
+    // change the lookup spelling after the first token.
     let dispatch = if lookup == entry.text {
         entry.info
     } else {

@@ -60,6 +60,16 @@ options:
                      block of its own gets one made up for it -- never, arm
                      (default), thumb or always -- spelled as GNU as spells
                      it, `-mimplicit-it=<m>`, as well
+  -msyntax=att|intel x86: set operand order, requiring % on registers
+  -mnaked-reg        x86: allow registers without %
+  -mindex-reg        x86: allow the EIZ and RIZ pseudo-index registers
+  -muse-unaligned-vector-move
+                     x86: use unaligned SIMD move instructions
+  -madd-bnd-prefix   x86: prefix near branches with BND
+  -momit-lock-prefix=yes|no
+                     x86: omit explicit LOCK prefixes (default no)
+  -mfence-as-lock-add=yes|no
+                     x86: use a locked stack add for memory fences (default no)
   -mrelax-relocations=yes|no
                      Allow the linker to relax x86 GOT references (default yes)
   -mrelax, -mno-relax
@@ -298,6 +308,14 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             };
             edit(&mut a.options, |o| {
                 o.with_target_flag(TargetFlag::X86RelaxRelocations(enabled))
+            });
+            i += 1;
+            continue;
+        }
+        #[cfg(feature = "x86")]
+        if let Some(flag) = arch::X86Flag::parse(arg)? {
+            edit(&mut a.options, |o| {
+                o.with_target_flag(TargetFlag::X86(flag))
             });
             i += 1;
             continue;

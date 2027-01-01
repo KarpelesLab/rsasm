@@ -71,6 +71,8 @@ pub(crate) mod superh;
 pub(crate) mod v850;
 #[cfg(feature = "x86")]
 pub(crate) mod x86;
+#[cfg(feature = "x86")]
+pub use x86::option::X86Flag;
 
 // Not API. These two are reached from the integration tests, which are their
 // own crates, so `pub(crate)` is not enough for them; they are no more part
@@ -224,6 +226,9 @@ pub enum TargetFlag {
     /// Emit x86 GOT relocations that permit linker relaxation.
     #[cfg(feature = "x86")]
     X86RelaxRelocations(bool),
+    /// x86 syntax and instruction encoding settings.
+    #[cfg(feature = "x86")]
+    X86(X86Flag),
     /// Allow linker relaxation on RISC-V.
     Relax(bool),
     /// Select position-independent addressing for RISC-V or MIPS.
@@ -248,6 +253,8 @@ impl TargetFlag {
     /// Canonical command-line spelling.
     pub fn flag(&self) -> &'static str {
         match self {
+            #[cfg(feature = "x86")]
+            Self::X86(flag) => flag.flag(),
             #[cfg(feature = "x86")]
             Self::X86RelaxRelocations(true) => "-mrelax-relocations=yes",
             #[cfg(feature = "x86")]

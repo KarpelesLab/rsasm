@@ -184,6 +184,109 @@ fn pipe(args: &[&str], source: &[u8]) -> std::process::Output {
 }
 
 #[cfg(feature = "x86")]
+fn x86_binary(flags: &[&str], source: &str) -> std::process::Output {
+    let mut args = vec!["--64", "-f", "bin", "-o", "-"];
+    args.extend_from_slice(flags);
+    pipe(&args, source.as_bytes())
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn gnu_x86_syntax_switches() {
+    for (flags, text, expected) in [
+        (
+            &["-msyntax=intel"][..],
+            "mov %rax,%rbx",
+            &[0x48, 0x89, 0xd8][..],
+        ),
+        (
+            &["-mnaked-reg", "-msyntax=intel"],
+            "mov rax,rbx",
+            &[0x48, 0x89, 0xd8],
+        ),
+        (
+            &["-msyntax=att", "-mnaked-reg"],
+            "mov rax,rbx",
+            &[0x48, 0x89, 0xc3],
+        ),
+        (
+            &["-mindex-reg"],
+            "mov (%rax,%riz,2),%eax",
+            &[0x8b, 0x04, 0x60],
+        ),
+    ] {
+        let out = x86_binary(flags, text);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, expected);
+    }
+    for (flags, text) in [
+        (&["-msyntax=intel"][..], "mov rax,rbx"),
+        (&["-mnaked-reg"], ".att_syntax prefix\nmov rax,rbx"),
+        (
+            &["-mindex-reg"],
+            ".disallow_index_reg\nmov (%rax,%riz,2),%eax",
+        ),
+        (&["-msyntax=wrong"], "nop"),
+    ] {
+        assert!(!x86_binary(flags, text).status.success());
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn gnu_x86_encoding_switches() {
+    let hle = "xacquire lock addl $1,(%rax)";
+    assert!(x86_binary(&["-march=generic64+hle"], hle).status.success());
+    assert!(!x86_binary(&["-march=+hle+nohle"], hle).status.success());
+    assert!(!x86_binary(&["-march=+unknown"], "nop").status.success());
+    let omit = "-momit-lock-prefix=yes";
+    let fences = "-mfence-as-lock-add=yes";
+    for (flags, text, expected) in [
+        (&[omit][..], "lock\nlock addl $1,(%rax)", &[0x83, 0, 1][..]),
+        (&[omit], "xacquire lock addl $1,(%rax)", &[0xf2, 0x83, 0, 1]),
+        (
+            &[omit, "-momit-lock-prefix=no"],
+            "lock addl $1,(%rax)",
+            &[0xf0, 0x83, 0, 1],
+        ),
+        (&[fences], "lfence", &[0xf0, 0x83, 4, 0x24, 0]),
+        (&[fences], ".code32\nmfence", &[0xf0, 0x83, 4, 0x24, 0]),
+        (
+            &[fences, "-mfence-as-lock-add=no"],
+            "sfence",
+            &[0x0f, 0xae, 0xf8],
+        ),
+        (
+            &["-madd-bnd-prefix"],
+            "jmp .\njnz .\nret",
+            &[0xf2, 0xeb, 0xfd, 0xf2, 0x75, 0xfd, 0xf2, 0xc3],
+        ),
+        (
+            &["-muse-unaligned-vector-move"],
+            "movaps %xmm0,%xmm1\nvmovdqa64 (%rax),%zmm17",
+            &[0x0f, 0x10, 0xc8, 0x62, 0xe1, 0xfe, 0x48, 0x6f, 0x08],
+        ),
+    ] {
+        let out = x86_binary(flags, text);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, expected, "{text}");
+    }
+    for (flags, text) in [
+        (&[omit][..], "lock nop"),
+        (&[omit], "lock addl %ecx,%edx"),
+        (&[fences], ".code16\nlfence"),
+        (&[fences, omit], "mfence"),
+        (&["-mfence-as-lock-add=x"], "nop"),
+        (&["-momit-lock-prefix=x"], "nop"),
+    ] {
+        assert!(
+            !x86_binary(flags, text).status.success(),
+            "{flags:?} {text}"
+        );
+    }
+}
+
+#[cfg(feature = "x86")]
 #[test]
 fn gcc_x86_options_select_the_machine_and_stack_marker() {
     let src = b".extern helper\ncall helper\n";

@@ -311,7 +311,7 @@ pub fn encode(
     target: Target,
     def: &Def,
     ops: &[Operand],
-    prefixes: Prefixes,
+    mut prefixes: Prefixes,
     rounding: Option<(RoundCtl, Span)>,
     span: Span,
 ) -> Option<Variant> {
@@ -440,14 +440,18 @@ pub fn encode(
             return None;
         }
     }
-    if prefixes.bnd
-        && !(def.enc == Enc::Legacy
-            && match def.opcode.as_slice() {
-                [0xc2 | 0xc3 | 0xe8 | 0xe9 | 0xeb | 0x70..=0x7f] | [0x0f, 0x80..=0x8f] => true,
-                [0xff] => matches!(def.modrm, ModRm::Ext(2 | 4)),
-                _ => false,
-            })
-    {
+    // Strip LOCK only after validating the original instruction, including
+    // an HLE hint whose eligibility depends on the written prefix.
+    if cx.state.features & super::option::OMIT_LOCK != 0 {
+        prefixes.lock = false;
+    }
+    let near_branch = def.enc == Enc::Legacy
+        && match def.opcode.as_slice() {
+            [0xc2 | 0xc3 | 0xe8 | 0xe9 | 0xeb | 0x70..=0x7f] | [0x0f, 0x80..=0x8f] => true,
+            [0xff] => matches!(def.modrm, ModRm::Ext(2 | 4)),
+            _ => false,
+        };
+    if prefixes.bnd && !near_branch {
         cx.error(span, "`bnd` requires a near call, jump or return");
         return None;
     }
@@ -483,6 +487,12 @@ pub fn encode(
     {
         cx.error(span, "invalid instruction after repeat prefix");
         return None;
+    }
+    if near_branch && cx.state.features & super::option::ADD_BND != 0 {
+        if prefixes.rep == Some(0xf3) {
+            cx.diags.warning(span, "replacing repeat prefix with BND");
+        }
+        prefixes.rep = Some(0xf2);
     }
     if matches!(def.opcode.as_slice(), [0x0f, 0xa6 | 0xa7])
         && def.flags & super::insn::REP_OK != 0
@@ -1010,6 +1020,16 @@ pub fn encode(
             format!("this instruction or addressing mode is not available on the {cpu}"),
         );
         return None;
+    }
+    if cx.state.features & super::option::FENCE_AS_LOCK_ADD != 0
+        && matches!(def.opcode.as_slice(), [0x0f, 0xae, 0xe8 | 0xf0 | 0xf8])
+    {
+        if bits == 16 || cx.state.features & super::option::OMIT_LOCK != 0 {
+            cx.error(span, "a fence requires 32- or 64-bit mode and LOCK enabled for `-mfence-as-lock-add=yes`");
+            return None;
+        }
+        // Every fence uses the same LOCK ADDL $0,(%esp) or (%rsp).
+        return Some(Variant::new(vec![0xf0, 0x83, 0x04, 0x24, 0]));
     }
     if bits == 16
         && super::classic::pre_386(cx.state)
