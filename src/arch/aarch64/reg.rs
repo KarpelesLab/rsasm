@@ -230,11 +230,19 @@ const CONDS: [&str; 16] = [
     "eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al", "nv",
 ];
 
-/// Parses a condition name, including the `hs`/`lo` spellings of `cs`/`cc`.
+/// Parses a condition name, including the SVE predicate-test aliases.
 pub fn cond(name: &str) -> Option<u8> {
     match name {
-        "hs" => return Some(2),
-        "lo" => return Some(3),
+        "none" => return Some(0),
+        "any" => return Some(1),
+        "hs" | "nlast" => return Some(2),
+        "lo" | "ul" | "last" => return Some(3),
+        "first" => return Some(4),
+        "nfrst" => return Some(5),
+        "pmore" => return Some(8),
+        "plast" => return Some(9),
+        "tcont" => return Some(10),
+        "tstop" => return Some(11),
         _ => {}
     }
     CONDS.iter().position(|c| *c == name).map(|i| i as u8)

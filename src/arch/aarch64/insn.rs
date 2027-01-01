@@ -165,6 +165,18 @@ impl Insn<'_, '_> {
     /// operator names an access only the linker makes, and GNU as refuses a
     /// difference there.
     fn pcrel_expr(&self, cx: &mut AsmCtx<'_>, i: usize) -> Option<ExprRef> {
+        // In a direct branch or address operand a declared label can
+        // have a register's spelling. Clang emits e.g. `bl h0` for a
+        // C function named h0. Keep diagnosing a stray `b x0`.
+        let op = self.op(i)?;
+        if matches!(op.kind, OperandKind::Reg(_) | OperandKind::Vec(_))
+            && let [token] = op.toks
+            && let Some(name) = token.ident()
+            && let Some(id) = cx.symbols.lookup(name)
+            && (cx.symbols.get(id).is_defined() || cx.symbols.get(id).declared)
+        {
+            return cx.expr_parser().parse(&mut Cursor::new(op.toks));
+        }
         let e = self.expr(cx, i)?;
         Some(crate::arch::fold_differences(cx, e))
     }
@@ -324,6 +336,7 @@ pub(crate) fn handwritten(mnemonic: &str) -> bool {
                 | "sxtb"
                 | "sxth"
                 | "sxtw"
+                | "uxtw"
                 | "uxtb"
                 | "uxth"
                 | "lsl"
@@ -532,7 +545,7 @@ pub fn assemble(
         "sbfm" | "ubfm" | "bfm" => bitfield_raw(cx, &i),
         "sbfx" | "ubfx" | "bfxil" => bitfield_extract(cx, &i),
         "sbfiz" | "ubfiz" | "bfi" | "bfc" => bitfield_insert(cx, &i),
-        "sxtb" | "sxth" | "sxtw" | "uxtb" | "uxth" => extend(cx, &i),
+        "sxtb" | "sxth" | "sxtw" | "uxtb" | "uxth" | "uxtw" => extend(cx, &i),
         "lsl" | "lsr" | "asr" | "ror" => shift(cx, &i),
         "lslv" | "lsrv" | "asrv" | "rorv" => shift_reg(cx, &i, mnemonic.trim_end_matches('v')),
         "extr" => extr(cx, &i),
@@ -1385,7 +1398,7 @@ fn bitfield_insert(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>
     )
 }
 
-/// `sxtb`/`sxth`/`sxtw`/`uxtb`/`uxth`, all bitfield moves from bit 0.
+/// Sign and zero extension from bit zero.
 fn extend(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
     i.arity(cx, &[2]).then_some(())?;
     let rd = i.gpr(cx, 0)?;
@@ -1397,6 +1410,12 @@ fn extend(cx: &mut AsmCtx<'_>, i: &Insn<'_, '_>) -> Option<Vec<Variant>> {
             format!("`{}` reads a 32-bit register", i.mnemonic),
         );
         return None;
+    }
+    if i.mnemonic == "uxtw" {
+        // A W-register write zeroes the upper half of the corresponding
+        // X register. MOV Wd,Wn (ORR Wd,WZR,Wn) thus implements GNU's
+        // UXTW pseudo-instruction for both destination spellings.
+        return one(0x2a00_03e0 | field(rn.num as u32, 16, 5) | rd.num as u32);
     }
     let imms = match i.mnemonic {
         "sxtb" | "uxtb" => 7,

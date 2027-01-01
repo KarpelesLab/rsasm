@@ -2920,3 +2920,59 @@ fn named_system_registers_and_fields_follow_the_selected_isa() {
         ),
     ]);
 }
+
+#[test]
+fn scalar_uxtw_uses_a_zero_extending_word_write() {
+    check(&[
+        ("uxtw x0, w1", "e0 03 01 2a"),
+        ("uxtw w12, w7", "ec 03 07 2a"),
+        ("uxtw x3, wzr", "e3 03 1f 2a"),
+    ]);
+    for bad in ["uxtw x0, x1", "uxtw sp, w0", "uxtw w0, wsp"] {
+        assert!(!errors_for(ARCH, bad).is_empty());
+    }
+}
+
+#[test]
+fn sve_condition_names_describe_nzcv_after_a_predicate_test() {
+    // Z set means no active elements, N means the first is active,
+    // and C clear means the last element is active.
+    for (name, code) in [
+        ("none", 0),
+        ("any", 1),
+        ("nlast", 2),
+        ("last", 3),
+        ("first", 4),
+        ("nfrst", 5),
+        ("pmore", 8),
+        ("plast", 9),
+        ("tcont", 10),
+        ("tstop", 11),
+    ] {
+        assert_eq!(text_for(ARCH, &format!("b.{name} 0")), [code, 0, 0, 0x54]);
+    }
+}
+
+#[test]
+fn register_spellings_can_name_direct_targets_and_got_entries() {
+    let asm = assemble_for(
+        ARCH,
+        ".globl h0,w1\nh0: ret\nw1: ret\nbl h0\nbl w1\nadrp x8,:got:p2\nldr x8,[x8,:got_lo12:p2]",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let relocs: Vec<_> = asm
+        .relocs
+        .iter()
+        .map(|r| {
+            (
+                r.kind,
+                asm.interner.get(asm.symbols.get(r.symbol.unwrap()).name),
+            )
+        })
+        .collect();
+    assert_eq!(relocs, [(283, "h0"), (283, "w1"), (311, "p2"), (312, "p2")]);
+}

@@ -1108,9 +1108,14 @@ pub(super) fn forms_of(mnemonic: &str) -> Option<&'static [Form]> {
 /// True if the operand tokens name a register only a table form can take:
 /// a vector, SVE or predicate register, a scalar SIMD register, or a list.
 pub fn has_simd_operand(cx: &AsmCtx<'_>, toks: &[Token], scalar: bool) -> bool {
-    toks.iter().any(|t| {
+    toks.iter().enumerate().any(|(i, t)| {
         if t.is_punct(Punct::LBrace) {
             return true;
+        }
+        // The name in `:got_lo12:p2` denotes a symbol, even if it
+        // happens to be spelled like an SVE predicate register.
+        if i != 0 && toks[i - 1].is_punct(Punct::Colon) {
+            return false;
         }
         let Some(word) = ident(cx, t) else {
             return false;
