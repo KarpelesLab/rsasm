@@ -4,9 +4,10 @@
 //! Nothing runs differently for them, but a disassembler needs them to read a
 //! literal pool as data and Thumb as Thumb, and a linker that swaps byte order
 //! for BE8, or patches an erratum, needs them to find the instructions. So
-//! they are part of what an object has to get right, and there is a
-//! reference to get them right against: GNU as's ARM port, which is followed
-//! here rule for rule, oddities included.
+//! they are part of what an object has to get right. AAELF32 and AAELF64
+//! define ranges in the final section. With numbered subsections the
+//! stream boundaries have to be joined in layout order, even where GNU as
+//! reports a transition in source order instead. See `subsections`.
 //!
 //! GNU as keeps one state per section — nothing yet, data, ARM or Thumb — and
 //! writes a symbol where the state changes:

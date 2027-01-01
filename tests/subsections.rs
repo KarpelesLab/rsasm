@@ -123,3 +123,56 @@ fn literal_pools_are_local_to_each_subsection() {
         ordered
     );
 }
+
+#[cfg(feature = "arm")]
+#[test]
+fn mapping_ranges_follow_the_emitted_bytes_across_streams() {
+    fn mapping(source: &str) -> Vec<(u64, &'static str)> {
+        let asm = assemble_for("arm", source);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        asm.mapping_symbols
+            .iter()
+            .filter(|m| m.section.0 == 0)
+            .map(|m| (m.offset, m.name))
+            .collect()
+    }
+    for source in [
+        "nop\n.text 1",
+        ".text 1\nnop\n.text 0\nnop",
+        "nop\n.text 1\nnop\n.text 0\nnop",
+    ] {
+        assert_eq!(mapping(source), [(0, "$a")], "{source}");
+    }
+    for source in ["nop\n.text 1\n.word 0", ".text 1\n.word 0\n.text 0\nnop"] {
+        assert_eq!(mapping(source), [(0, "$a"), (4, "$d")], "{source}");
+    }
+    assert_eq!(mapping(".text 1\n.word 0\n.text 0\n.word 1"), [(0, "$d")]);
+    assert_eq!(
+        mapping(".text 1\nnop\n.text 0\n.word 1"),
+        [(0, "$d"), (4, "$a")]
+    );
+    let mixed = ".text 2\n.thumb\nbx lr\n.text 1\n.word 0\n.text\n.arm\nnop";
+    assert_eq!(mapping(mixed), [(0, "$a"), (4, "$d"), (8, "$t")]);
+    assert_eq!(&text_for("arm", mixed)[8..], [0x70, 0x47, 0x00, 0xbf]);
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
+fn a64_data_between_code_streams_has_its_own_range() {
+    let asm = assemble_for("aarch64", ".text 2\nret\n.text 1\n.word 42\n.text\nnop");
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let ranges: Vec<_> = asm
+        .mapping_symbols
+        .iter()
+        .map(|m| (m.offset, m.name))
+        .collect();
+    assert_eq!(ranges, [(0, "$x"), (4, "$d"), (8, "$x")]);
+}

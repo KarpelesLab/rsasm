@@ -6,6 +6,7 @@
 
 use crate::arch::ArchState;
 use crate::assembler::Assembler;
+use crate::mapping::{MapEvent, MapEventKind};
 use crate::section::{FragKind, Fragment, Section, SectionId};
 use crate::source::Span;
 use crate::symbol::{SymbolId, SymbolValue};
@@ -70,11 +71,14 @@ impl Section {
             mapping: self.map_state.take(),
             nop: self.nop_state.take(),
         };
+        let nonempty = state.start != self.next_frag_index();
         self.end_run();
         let next = self.next_frag_index();
         let sub = self.subsections.get_or_insert_with(Default::default);
         sub.switches.push((next, number));
-        sub.saved.insert(old, state);
+        if nonempty {
+            sub.saved.insert(old, state);
+        }
         let saved = sub.saved.remove(&number).unwrap_or(StreamState {
             start: next,
             ..StreamState::default()
@@ -84,14 +88,64 @@ impl Section {
         sub.start = saved.start;
     }
 
+    // A stream with only data may have no events at all. Once it follows
+    // code that data must interrupt the code range (AAELF32, mapping
+    // symbols). Likewise the section's tail follows the highest nonempty
+    // subsection, regardless of which stream was being parsed at EOF.
+    fn join_mappings(&mut self, sub: &mut Subsections, data: &'static str) {
+        if sub.start != self.next_frag_index() {
+            let number = sub.switches.last().unwrap().1;
+            sub.saved.insert(
+                number,
+                StreamState {
+                    start: sub.start,
+                    mapping: self.map_state.take(),
+                    nop: self.nop_state.take(),
+                },
+            );
+        }
+        let mut streams: Vec<_> = sub.saved.drain().collect();
+        streams.sort_unstable_by_key(|&(n, _)| n);
+        let mut boundaries = HashMap::with_capacity(streams.len());
+        self.map_state = None;
+        for (_, state) in streams {
+            boundaries.insert(state.start, self.map_state);
+            self.map_state = state.mapping.or(Some(data));
+            self.nop_state = state.nop;
+        }
+        // Coalesce a transition at a stream boundary only. Keep explicit
+        // pool marks and odd padding events within each stream.
+        self.map_events.retain(|event| {
+            event.kind != MapEventKind::At
+                || boundaries.remove(&event.frag) != Some(Some(event.name))
+        });
+        if self.flags.exec || self.has_instructions {
+            for (frag, prev) in boundaries {
+                if prev != Some(data) {
+                    self.map_events.push(MapEvent {
+                        frag,
+                        name: data,
+                        kind: MapEventKind::At,
+                    });
+                }
+            }
+        }
+    }
+
     /// Return a translation from source-order fragment indices to layout
     /// indices. Keep the fragments themselves in their original allocation.
-    fn order_runs(&mut self) -> Option<Vec<u32>> {
-        let sub = self.subsections.take()?;
+    fn order_runs(&mut self, data: Option<&'static str>) -> Option<Vec<u32>> {
+        let mut sub = self.subsections.take()?;
+        if let Some(data) = data {
+            self.join_mappings(&mut sub, data);
+        }
         if sub.switches.is_sorted_by_key(|&(_, n)| n) {
+            self.map_events.sort_by_key(|event| event.frag);
             return None;
         }
+        let nop = self.nop_state.take();
         self.end_run();
+        self.nop_state = nop;
         let mut runs = Vec::with_capacity(sub.switches.len() + 1);
         let (mut start, mut number) = (0, 0);
         for (at, n) in sub.switches {
@@ -141,8 +195,11 @@ impl Section {
 impl Assembler {
     pub(crate) fn order_subsections(&mut self) {
         let mut moves = HashMap::new();
+        let data = self
+            .mapping_names_for(&self.arch_state)
+            .map(|(_, _, data)| data);
         for section in &mut self.sections {
-            if let Some(indices) = section.order_runs() {
+            if let Some(indices) = section.order_runs(data) {
                 moves.insert(section.id, indices);
             }
         }
