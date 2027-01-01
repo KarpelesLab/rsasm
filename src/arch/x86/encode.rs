@@ -1355,14 +1355,21 @@ pub fn encode(
             4 if bits == 64 && !nasm && !local_call => abi.plt32(),
             _ => abi.pcrel(width).unwrap_or(0),
         };
+        // The displacement is measured from the end of the instruction,
+        // which is `width` bytes past the start of this field.
+        let mut kind = FixupKind::pcrel(width, width as i8)
+            .with_reloc(reloc)
+            .with_class(RelocClass::Branch);
+        if width == 2 && bits != 64 {
+            // A 16-bit near branch truncates the resulting IP to 16 bits.
+            // The difference of two offsets within a segment can need 17
+            // signed bits, but only the low word goes in the instruction.
+            kind = kind.with_field(17, 1).with_limits(-65535, 65535);
+        }
         emit_fixup(Fixup {
             offset,
             expr: e,
-            // The displacement is measured from the end of the instruction,
-            // which is `width` bytes past the start of this field.
-            kind: FixupKind::pcrel(width, width as i8)
-                .with_reloc(reloc)
-                .with_class(RelocClass::Branch),
+            kind,
             span: cx.exprs.span(e),
         });
     }

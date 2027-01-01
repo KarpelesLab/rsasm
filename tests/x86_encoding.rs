@@ -570,6 +570,44 @@ fn branch_hints_keep_short_only_instructions_and_promote_long_jumps() {
 }
 
 #[test]
+fn near_branches_wrap_only_for_a_16_bit_ip() {
+    let code = text_for(
+        "i386",
+        ".code16gcc\nstart: jne end\n.space 40000\nend: jmp start\ncall start\ncallw start",
+    );
+    assert_eq!(hex(&code[..4]), "0f 85 40 9c");
+    assert_eq!(hex(&code[40004..]), "e9 b9 63 66 e8 b3 63 ff ff e8 b0 63");
+
+    let code = text_for(
+        "i386",
+        "start: data16 jne end\n.space 40000\nend: callw start",
+    );
+    assert_eq!(hex(&code[..5]), "66 0f 85 40 9c");
+    assert_eq!(hex(&code[40005..]), "66 e8 b7 63");
+
+    let code = text(".code16\nstart: call end\n.space 40000\nend: data32 jmp start");
+    assert_eq!(hex(&code[..3]), "e8 40 9c");
+    assert_eq!(hex(&code[40003..]), "66 e9 b7 63 ff ff");
+
+    for bad in [
+        ".code16\nloop end\n.space 128\nend:",
+        ".code16\ncall end\n.space 65536\nend:",
+        ".code16gcc\nstart: .space 65534\njmp start",
+    ] {
+        assert!(errors_for("i386", bad).contains("out of range"), "{bad}");
+    }
+
+    let asm = assemble_for("i386", ".code16gcc\njmp ext\ncall ext\ncallw ext");
+    assert!(!asm.diags.has_errors());
+    let relocs: Vec<_> = asm
+        .relocs
+        .iter()
+        .map(|r| (r.offset, r.kind, r.addend))
+        .collect();
+    assert_eq!(relocs, [(1, 21, -2), (5, 2, -4), (10, 21, -2)]);
+}
+
+#[test]
 fn direction_selects_equivalent_register_and_modrm_forms() {
     enc("{load} mov %eax,%ecx", "8b c8");
     enc("{store} mov %eax,%ecx", "89 c1");
