@@ -6,6 +6,7 @@ pub mod encode;
 pub mod insn;
 pub(crate) mod nops;
 pub mod operand;
+mod optimize;
 pub(crate) mod option;
 pub mod reg;
 pub mod reloc;
@@ -1059,9 +1060,7 @@ fn assemble_inner(
             }
             PrefixKind::NoFlags => prefixes.nf = true,
             PrefixKind::NoImm8s => prefixes.no_imm8s = true,
-            // GNU as uses this to suppress its optional -O rewrites. We
-            // already preserve the unoptimized instruction by default.
-            PrefixKind::NoOptimize => {}
+            PrefixKind::NoOptimize => prefixes.no_optimize = true,
             PrefixKind::Direction(d) => prefixes.direction = Some(d),
             PrefixKind::Displacement(2) if bits == 64 => {
                 cx.error(
@@ -1844,6 +1843,31 @@ fn assemble_inner(
             prefixes,
             &mut variants[0],
         );
+    }
+    // Validate the exact requested form first. An alternative must never
+    // turn an invalid source instruction into an accepted one.
+    if cx.state.features & option::OPTIMIZE != 0
+        && !is_rel
+        && rounding.is_none()
+        && cx.dialect == crate::lexer::Dialect::Gas
+    {
+        // An explicitly promoted TEST is the always-true CTEST form.
+        // Keep that encoding even if a byte immediate would suffice.
+        let promoted_test =
+            lookup == "test" && prefixes.encoding == Some(encode::EncodingPrefix::Evex);
+        let mut required = prefixes;
+        if promoted_test {
+            required.encoding = None;
+        }
+        if required == Prefixes::default() {
+            optimize::improve(
+                cx,
+                encode::Target { bits, abi },
+                if promoted_test { "ctestt" } else { lookup },
+                &ops,
+                &mut variants[0],
+            );
+        }
     }
     Some(variants)
 }

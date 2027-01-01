@@ -16,7 +16,7 @@ use crate::section::{Fixup, FixupKind, Variant};
 use crate::source::Span;
 
 /// Prefix bytes and encoding preferences supplied before the mnemonic.
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Prefixes {
     pub lock: bool,
     /// 0xF3 (`rep`/`repe`) or 0xF2 (`repne`), whichever was written.
@@ -43,6 +43,8 @@ pub struct Prefixes {
     pub(crate) displacement: Option<u8>,
     pub(crate) direction: Option<Direction>,
     pub(crate) no_imm8s: bool,
+    /// Suppress optional GNU -O rewrites for this instruction.
+    pub(crate) no_optimize: bool,
     /// `{nf}`: APX's no-flags form, which leaves the flags as they were.
     pub(crate) nf: bool,
     /// The mask `{dfv=...}` supplies for `ccmp` and `ctest`, in the prefix's
@@ -442,7 +444,13 @@ pub fn encode(
     }
     // Strip LOCK only after validating the original instruction, including
     // an HLE hint whose eligibility depends on the written prefix.
-    if cx.state.features & super::option::OMIT_LOCK != 0 {
+    // Memory XCHG already locks, so GNU -O removes a redundant LOCK.
+    if cx.state.features & super::option::OMIT_LOCK != 0
+        || cx.state.features & super::option::OPTIMIZE != 0
+            && !prefixes.no_optimize
+            && !prefixes.hle
+            && matches!(def.opcode.as_slice(), [0x86 | 0x87])
+    {
         prefixes.lock = false;
     }
     let near_branch = def.enc == Enc::Legacy

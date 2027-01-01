@@ -234,6 +234,86 @@ fn gnu_x86_syntax_switches() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn gnu_x86_optimization_levels() {
+    let bytes = |flags: &[&str], source: &str| {
+        let out = x86_binary(flags, source);
+        assert!(out.status.success(), "{source}: {out:?}");
+        out.stdout
+    };
+    let src = "movq $0xffffffff,%rax\nsubq %r14,%r14\nandq $127,%rdi";
+    let expected = [
+        0xb8, 0xff, 0xff, 0xff, 0xff, 0x45, 0x29, 0xf6, 0x83, 0xe7, 0x7f,
+    ];
+    for level in ["-O", "-O1", "-O2", "-Os"] {
+        assert_eq!(bytes(&[level], src), expected);
+        assert_eq!(bytes(&[level, "-O0"], src), bytes(&[], src));
+        assert_eq!(
+            bytes(
+                &[level],
+                ".intel_syntax noprefix\nmov rax,0xffffffff\nsub r14,r14\nand rdi,127"
+            ),
+            expected
+        );
+    }
+    assert_eq!(
+        bytes(&["-O"], "lea (%r9d),%rax\nmovslq %eax,%rax\nbtw $7,%ax"),
+        [0x41, 0x8b, 0xc1, 0x48, 0x98, 0x0f, 0xba, 0xe0, 7]
+    );
+    assert_eq!(
+        bytes(&["-O2"], "testq $127,%rdi\nshlq $1,%rsi\nandq %rcx,%rcx"),
+        [0xf7, 0xc7, 127, 0, 0, 0, 0x48, 1, 0xf6, 0x48, 0x85, 0xc9]
+    );
+    assert_eq!(
+        bytes(&["-Os"], "testq $127,%rdi\nshlq $1,%rsi\nandq %rcx,%rcx"),
+        [0x40, 0xf6, 0xc7, 127, 0x48, 0xd1, 0xe6, 0x48, 0x21, 0xc9]
+    );
+    assert_eq!(
+        bytes(&["-O"], "xor %r17,%r17,%r18\nlock xchg %rax,(%rdi)"),
+        [0xd5, 0x50, 0x31, 0xd2, 0x48, 0x87, 7]
+    );
+    assert_eq!(
+        bytes(&["-O"], "vpxord %zmm1,%zmm1,%zmm2\nvmovdqa64 %ymm1,%ymm2"),
+        [0xc5, 0xf1, 0xef, 0xd1, 0xc5, 0xfd, 0x6f, 0xd1]
+    );
+    assert!(!x86_binary(&["-O2"], "lock xorq %rax,%rax").status.success());
+    assert!(!x86_binary(&["-O2"], "movq $1,%eax").status.success());
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn gnu_x86_optimization_respects_explicit_encodings_and_register_semantics() {
+    let unchanged = [
+        "{nooptimize} movq $1,%rax",
+        "{nooptimize} lock xchg %rax,(%rdi)",
+        "{nooptimize} shlq $1,%rsi",
+        "{nf} xorq %rdi,%rdi",
+        "movabsq $1,%rax",
+        "movq $-1,%rax",
+        "movq $0x100000000,%rax",
+        "movq $1,(%rax)",
+        "andq $-1,%rax",
+        "testq $1,(%rax)",
+        "xorw %ax,%ax",
+        "orl %edx,%edx",
+        "shlq %cl,%rax",
+        "shld $1,%edx,%eax",
+        "vpxord %zmm1,%zmm1,%zmm2{%k3}",
+        "vmovdqa64 %ymm1,128(%rsi)",
+        "vmovdqa32 %xmm21,%xmm2",
+        "{evex} vmovdqa32 %xmm1,%xmm2",
+    ]
+    .join("\n");
+    let plain = x86_binary(&[], &unchanged);
+    assert!(plain.status.success(), "{plain:?}");
+    for level in ["-O", "-O2", "-Os"] {
+        let out = x86_binary(&[level], &unchanged);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, plain.stdout, "{level}");
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn gnu_x86_encoding_switches() {
     let hle = "xacquire lock addl $1,(%rax)";
     assert!(x86_binary(&["-march=generic64+hle"], hle).status.success());

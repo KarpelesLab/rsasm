@@ -60,6 +60,8 @@ options:
                      block of its own gets one made up for it -- never, arm
                      (default), thumb or always -- spelled as GNU as spells
                      it, `-mimplicit-it=<m>`, as well
+  -O, -O0, -O1, -O2, -Os
+                     x86: basic, off (default), basic, speed or size rewrites
   -msyntax=att|intel x86: set operand order, requiring % on registers
   -mnaked-reg        x86: allow registers without %
   -mindex-reg        x86: allow the EIZ and RIZ pseudo-index registers

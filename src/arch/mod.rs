@@ -72,7 +72,7 @@ pub(crate) mod v850;
 #[cfg(feature = "x86")]
 pub(crate) mod x86;
 #[cfg(feature = "x86")]
-pub use x86::option::X86Flag;
+pub use x86::option::{X86Flag, X86Optimization};
 
 // Not API. These two are reached from the integration tests, which are their
 // own crates, so `pub(crate)` is not enough for them; they are no more part

@@ -6,11 +6,29 @@ pub(super) const OMIT_LOCK: u64 = 1 << 6;
 pub(super) const FENCE_AS_LOCK_ADD: u64 = 1 << 7;
 pub(super) const UNALIGNED_MOVES: u64 = 1 << 8;
 pub(super) const ADD_BND: u64 = 1 << 9;
+pub(super) const OPTIMIZE: u64 = 1 << 10;
+pub(super) const SPEED: u64 = 1 << 11;
+pub(super) const SIZE: u64 = 1 << 12;
+
+/// Level of optional x86 instruction rewrites.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum X86Optimization {
+    /// Preserve original instructions (the default).
+    Off,
+    /// Basic rewrites, as requested by `-O` and `-O1`.
+    Basic,
+    /// Prefer speed, as requested by `-O2`.
+    Speed,
+    /// Prefer shorter instructions, as requested by `-Os`.
+    Size,
+}
 
 /// GNU x86 options for [`crate::arch::TargetFlag::X86`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum X86Flag {
+    /// Select optional instruction rewrites.
+    Optimize(X86Optimization),
     /// Set operand order. GNU as requires register prefixes unless
     /// `-mnaked-reg` is also present.
     Syntax(Syntax),
@@ -40,6 +58,10 @@ impl X86Flag {
             _ => Err(format!("invalid `{arg}`, expected yes or no")),
         };
         Ok(Some(match s {
+            "O0" => Self::Optimize(X86Optimization::Off),
+            "O" | "O1" => Self::Optimize(X86Optimization::Basic),
+            "O2" | "O3" => Self::Optimize(X86Optimization::Speed),
+            "Os" => Self::Optimize(X86Optimization::Size),
             "mnaked-reg" => Self::NakedReg,
             "mindex-reg" => Self::IndexReg,
             "muse-unaligned-vector-move" => Self::UnalignedVectorMove,
@@ -59,6 +81,10 @@ impl X86Flag {
 
     pub(crate) fn flag(&self) -> &'static str {
         match self {
+            Self::Optimize(X86Optimization::Off) => "-O0",
+            Self::Optimize(X86Optimization::Basic) => "-O1",
+            Self::Optimize(X86Optimization::Speed) => "-O2",
+            Self::Optimize(X86Optimization::Size) => "-Os",
             Self::Syntax(Syntax::Att) => "-msyntax=att",
             Self::Syntax(Syntax::Intel) => "-msyntax=intel",
             Self::NakedReg => "-mnaked-reg",
@@ -74,6 +100,16 @@ impl X86Flag {
 
     pub(super) fn apply(self, state: &mut ArchState) {
         let (mask, enabled) = match self {
+            Self::Optimize(level) => {
+                state.features &= !(OPTIMIZE | SPEED | SIZE);
+                state.features |= match level {
+                    X86Optimization::Off => 0,
+                    X86Optimization::Basic => OPTIMIZE,
+                    X86Optimization::Speed => OPTIMIZE | SPEED,
+                    X86Optimization::Size => OPTIMIZE | SIZE,
+                };
+                return;
+            }
             Self::Syntax(syntax) => {
                 state.syntax = syntax;
                 state.intel_register_prefix = state.features & super::ATT_NOPREFIX == 0;
