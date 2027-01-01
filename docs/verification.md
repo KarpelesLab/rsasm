@@ -31,6 +31,14 @@ relocation that causes a linker to change its destination register.
 across register combinations. [Arm EHABI tests](../tests/arm_ehabi.rs)
 check code-section links and the program that restores a frame.
 
+[AAELF32 mapping symbols](https://github.com/ARM-software/abi-aa/blob/main/aaelf32/aaelf32.rst#mapping-symbols)
+must cover a mixed code and data section from offset zero. With an initial
+`.word` followed by `.space` and an instruction, GNU as 2.47 starts its
+first `$d` at offset four. The [Arm ELF tests](../tests/arm_gas.rs) check
+the initial `$d` and the instruction encoding directly. The cross-assembler
+range tests use one `.space` for the same bytes so both assemblers describe
+the full data range.
+
 ## Compiler-generated assembly
 
 On x86-64 Linux, run `cargo build --release` and

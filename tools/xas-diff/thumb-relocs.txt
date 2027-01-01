@@ -313,13 +313,11 @@ fwd:    bx      lr
 fwd:    bx      lr
 === a coprocessor transfer reaches 1020 bytes back
         .syntax unified
-back:   .word   0
-        .space  1012
+back:   .space  1016
         ldc     p1, c2, back
 === refused: a coprocessor transfer further back than that
         .syntax unified
-back:   .word   0
-        .space  1016
+back:   .space  1020
         ldc     p1, c2, back
 === refused: a coprocessor transfer that names a label off a word boundary
         .syntax unified

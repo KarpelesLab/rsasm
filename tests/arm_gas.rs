@@ -1,9 +1,6 @@
-//! ARM and Thumb features whose reference is GNU as: literal pools, mapping
-//! symbols, `adr`, interworking and `it` blocks.
-//!
-//! Every expected value here was taken from `arm-none-eabi-as -march=armv7-a`
-//! 2.47, the reference `tools/xas-diff/run.sh arm thumb` compares whole
-//! objects against; the cases are the corpora's, or cut down from them.
+//! ARM and Thumb literal pools, mapping symbols, `adr`, interworking and
+//! `it` blocks. The whole-object comparisons in `tools/xas-diff` use GNU
+//! as 2.47. Where it differs from AAELF32 we check the ABI directly.
 
 #![cfg(feature = "arm")]
 
@@ -282,6 +279,52 @@ fn data_before_code_is_marked_from_the_start() {
     );
 }
 
+/// AAELF32, "Mapping symbols", requires a marker at the beginning of
+/// every mixed section. GNU as 2.47 starts its first `$d` at the `.space`,
+/// leaving the initial word uncovered. The differential range tests use
+/// a single `.space` for the same zero bytes. Check the split form here.
+#[test]
+fn backward_loads_mark_the_initial_word_in_the_elf_symbol_table() {
+    // The PC base is the instruction address plus 8 for A32, plus 4
+    // and rounded down to a word for Thumb. LDR subtracts 0xffc bytes
+    // and LDC subtracts 0xff words to reach offset zero.
+    for (arch, space, instruction, code, encoding) in [
+        ("arm", 4080, "ldr r0, back", "$a", [0xfc, 0x0f, 0x1f, 0xe5]),
+        (
+            "arm",
+            1008,
+            "ldc p1, c2, back",
+            "$a",
+            [0xff, 0x21, 0x1f, 0xed],
+        ),
+        (
+            "thumb",
+            1012,
+            "ldc p1, c2, back",
+            "$t",
+            [0x1f, 0xed, 0xff, 0x21],
+        ),
+    ] {
+        let src = format!(".syntax unified\nback: .word 0\n.space {space}\n{instruction}\n");
+        let asm = assemble_for(arch, &src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let at = space + 4;
+        assert_eq!(
+            &section(&asm, ".text")[at..],
+            &encoding,
+            "{arch} {instruction}"
+        );
+        let syms = symbols(&asm);
+        // st_info == 0 means STB_LOCAL and STT_NOTYPE.
+        assert!(syms.contains(&("$d".into(), 0, 0)), "{syms:?}");
+        assert!(syms.contains(&(code.into(), at as u32, 0)), "{syms:?}");
+    }
+}
+
 /// The no-ops padding a section's tail are the instruction set recorded on
 /// the fragment they land in. An instruction stamps its own set on the
 /// fragment it is written into, so a `.arm` after the section was left
@@ -304,8 +347,7 @@ fn a_section_tail_is_padded_for_its_last_fragment() {
 
 // ---- interworking ----------------------------------------------------------------
 
-/// The ELF symbol table of an object, as `(name, value, st_info)`, without
-/// the null, section and mapping symbols.
+/// Named ELF symbols as `(name, value, st_info)`, including mapping symbols.
 fn symbols(asm: &rsasm::assembler::Assembler) -> Vec<(String, u32, u8)> {
     let b = rsasm::output::elf::build(asm).expect("ELF output");
     let u16at = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]) as usize;
@@ -322,8 +364,7 @@ fn symbols(asm: &rsasm::assembler::Assembler) -> Vec<(String, u32, u8)> {
             let end = b[name_at..].iter().position(|&c| c == 0).unwrap() + name_at;
             let name = String::from_utf8_lossy(&b[name_at..end]).into_owned();
             let info = b[off + e + 12];
-            (!name.is_empty() && !name.starts_with('$'))
-                .then(|| (name, u32at(off + e + 4) as u32, info))
+            (!name.is_empty()).then(|| (name, u32at(off + e + 4) as u32, info))
         })
         .collect()
 }
