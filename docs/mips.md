@@ -27,6 +27,14 @@ n32 and n64 use registers 8 through 11 for `$a4` through `$a7`.
 The temporary names `$t0` through `$t3` select registers 12 through 15.
 In o32 those eight registers are `$t0` through `$t7`.
 
+## Absolute field alignment
+
+In a GNU `.struct` or `.offset` layout, `.half`, `.word`, `.dword` and
+`.octa` align the field to its width. Labels immediately before the
+field follow it to the aligned offset. Use `.2byte`, `.4byte` or `.8byte`
+to reserve one unaligned field. Use `.align 0` for a packed layout until
+the next section change or positive `.align`.
+
 ## Select the instruction set
 
 Use `-march=`, `-mcpu=` or the corresponding GNU short option, such as

@@ -51,6 +51,64 @@ align_counts! {
     "superh", align_is_a_power_of_two_on_superh, "sh" => "01 00 00 00 02";
 }
 
+#[cfg(feature = "mips")]
+#[test]
+fn mips_absolute_fields_align_their_labels_unless_packed() {
+    let source = "
+        .struct 1
+    first:
+    alias: .word 0
+    byte_field: .byte 0
+        .align 0
+    packed: .half 0
+    unaligned: .4byte 0
+        .align 1
+    large: .dword 0
+    native: .octa 0
+    tail:
+        .text
+        .byte first,alias,byte_field,packed,unaligned,large,native,tail
+    ";
+    assert_eq!(text_for("mips64", source), [4, 4, 8, 9, 11, 16, 32, 48]);
+    let source = "
+        .struct 1
+    first: .align 1
+    field: .word 0
+        .byte 0
+    previous: .p2align 1
+    unaligned: .2byte 0
+    last: .word 0
+        .text
+        .byte first,field,previous,unaligned,last
+    ";
+    assert_eq!(text_for("mips", source), [2, 4, 9, 10, 12]);
+    assert_eq!(
+        text_for(
+            "mipsel",
+            ".struct 1\n.align 0\n.struct 1\nx: .word 0\n.text\n.byte x"
+        ),
+        [4]
+    );
+}
+
+#[cfg(feature = "superh")]
+#[test]
+fn superh_warns_but_keeps_misaligned_absolute_fields() {
+    let asm = assemble_for(
+        "sh",
+        ".struct 1\nx: .word 0\ny: .2byte 0\nz:\n.text\n.byte x,y,z",
+    );
+    assert!(!asm.diags.has_errors());
+    assert_eq!(
+        asm.diags
+            .render(&asm.sm, false)
+            .matches("misaligned data")
+            .count(),
+        1
+    );
+    assert_eq!(section(&asm, ".text"), [1, 3, 5]);
+}
+
 #[allow(dead_code)]
 const TAIL: &str = ".byte 1\n.balign 4\n.byte 2\n\
                     .data\n.byte 3\n.balign 4\n.byte 4\n\

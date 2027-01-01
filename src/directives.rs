@@ -353,6 +353,10 @@ impl Assembler {
             ".incbin" => self.dir_incbin(&mut cur, span),
 
             // ---- layout ---------------------------------------------------
+            ".align" if self.in_absolute && self.arch.elf_machine() == 8 => {
+                self.mips_absolute_align(&mut cur, span);
+                true
+            }
             ".align" => {
                 let log2 = self.arch.align_is_log2();
                 self.dir_align(&mut cur, span, log2)
@@ -1543,6 +1547,7 @@ impl Assembler {
                 self.diags
                     .warning(span, "ignoring fill value in absolute section");
             }
+            self.absolute_labels.clear();
             self.absolute_align(align, max_skip);
             return true;
         }

@@ -40,9 +40,29 @@ impl Assembler {
         directive: &str,
     ) -> bool {
         let size = u64::from(size);
+        // Native MIPS integer directives align fields and the labels
+        // immediately before them. `.Nbyte` and `.dc` stay unaligned.
+        if self.arch.elf_machine() == 8
+            && !self.absolute_packed
+            && matches!(
+                directive,
+                ".half"
+                    | ".hword"
+                    | ".short"
+                    | ".word"
+                    | ".long"
+                    | ".int"
+                    | ".quad"
+                    | ".dword"
+                    | ".octa"
+            )
+        {
+            self.align_field(size);
+        }
+        self.absolute_labels.clear();
         if aligned && self.arch.aligns_data() && !self.absolute_offset.is_multiple_of(size) {
             self.diags
-                .error(span, "misaligned data in absolute section");
+                .warning(span, "misaligned data in absolute section");
         }
         while let Some(e) = self.parse_data_expr(cur, directive) {
             if self
@@ -63,6 +83,7 @@ impl Assembler {
     }
 
     pub(super) fn absolute_space(&mut self, cur: &mut Cursor<'_>, unit: u8, span: Span) {
+        self.absolute_labels.clear();
         let Some(e) = self.parse_expr(cur) else {
             return;
         };
@@ -88,6 +109,7 @@ impl Assembler {
     }
 
     pub(super) fn absolute_fill(&mut self, count: i64, size: i64, value: i64, span: Span) {
+        self.absolute_labels.clear();
         if count < 0 || size < 0 {
             self.diags
                 .warning(span, "negative repeat or size, `.fill` ignored");
@@ -105,6 +127,42 @@ impl Assembler {
         }
         let bytes = (count as u64).wrapping_mul(size.min(8) as u64);
         self.absolute_offset = self.absolute_offset.wrapping_add(bytes);
+    }
+
+    fn align_field(&mut self, align: u64) {
+        self.absolute_align(align, None);
+        for label in self.absolute_labels.drain(..) {
+            self.exprs
+                .set_kind(label, crate::expr::ExprKind::Int(self.absolute_offset));
+        }
+    }
+
+    /// On MIPS, `.align 0` disables automatic alignment until the next
+    /// section switch or positive `.align`. `.balign` and `.p2align` do
+    /// not change this setting or move the labels that precede them.
+    pub(super) fn mips_absolute_align(&mut self, cur: &mut Cursor<'_>, span: Span) {
+        let Some(e) = self.parse_expr(cur) else {
+            return;
+        };
+        let Some(power) = self.eval_absolute(e, "alignment") else {
+            return;
+        };
+        if self.optional_byte(cur, 0) != 0 {
+            self.diags
+                .warning(span, "ignoring fill value in absolute section");
+        }
+        if power > 28 {
+            self.diags.error(span, "MIPS alignment must be at most 28");
+            return;
+        }
+        if power < 0 {
+            self.diags
+                .warning(span, "negative alignment, assuming zero");
+        }
+        self.absolute_packed = power <= 0;
+        if !self.absolute_packed {
+            self.align_field(1 << power);
+        }
     }
 
     pub(crate) fn absolute_align(&mut self, align: u64, max_skip: Option<u64>) {

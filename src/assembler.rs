@@ -564,6 +564,10 @@ pub struct Assembler {
     pub(crate) cur: SectionId,
     pub(crate) in_absolute: bool,
     pub(crate) absolute_offset: u64,
+    /// GNU MIPS moves consecutive absolute labels to the aligned field.
+    /// The entries are the integer expression nodes owned by those labels.
+    pub(crate) absolute_labels: Vec<ExprRef>,
+    pub(crate) absolute_packed: bool,
     /// Where `.previous` goes back to.
     previous: Option<Location>,
     section_stack: Vec<(Location, Option<Location>)>,
@@ -775,6 +779,8 @@ impl Assembler {
             cur: SectionId(0),
             in_absolute: false,
             absolute_offset: 0,
+            absolute_labels: Vec::new(),
+            absolute_packed: false,
             previous: None,
             section_stack: Vec::new(),
             arch,
@@ -1069,6 +1075,10 @@ impl Assembler {
 
     pub(crate) fn set_location(&mut self, next: Location) {
         self.previous = Some(self.current_location());
+        if self.in_absolute || matches!(next, Location::Absolute) {
+            self.absolute_labels.clear();
+            self.absolute_packed = false;
+        }
         self.change_location(next);
     }
 
@@ -1263,8 +1273,12 @@ impl Assembler {
             return Some(id);
         }
         if self.in_absolute {
+            let value = self.exprs.int(self.absolute_offset, span);
+            if self.arch.elf_machine() == 8 {
+                self.absolute_labels.push(value);
+            }
             let sym = self.symbols.get_mut(id);
-            sym.value = SymbolValue::Expr(self.exprs.int(self.absolute_offset, span));
+            sym.value = SymbolValue::Expr(value);
             sym.def_span = span;
             sym.redefinable = false;
             self.symbols.mark_defined(id);
@@ -3137,6 +3151,7 @@ impl Assembler {
 
     pub(crate) fn emit_org(&mut self, target: ExprRef, fill: u8, span: Span) {
         if self.in_absolute {
+            self.absolute_labels.clear();
             if fill != 0 {
                 self.diags
                     .warning(span, "ignoring fill value in absolute section");
