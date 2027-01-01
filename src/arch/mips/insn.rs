@@ -74,6 +74,10 @@ pub enum Form {
     RtMem,
     /// `op ft, off(base)` — FPU loads and stores.
     FtMem,
+    /// COP1X load into `fd`, store from `fs`, or indexed prefetch.
+    FdIndexed,
+    FsIndexed,
+    Prefx,
     /// `op rs, rt, target` — `beq` / `bne`.
     RsRtOff,
     /// `op rs, target` — the `rt` field is part of the opcode.
@@ -95,6 +99,10 @@ pub enum Form {
     Sync,
     /// `op fd, fs, ft` — FPU arithmetic.
     FdFsFt,
+    /// COP1X multiply and add or subtract, with four register operands.
+    FdFrFsFt,
+    /// Floating-point conditional move tested by an integer register.
+    FdFsRt,
     /// `op fd, fs` — FPU unary operations and conversions.
     FdFs,
     /// `op fs, ft` / `op $fccN, fs, ft` — `c.cond.fmt`, whose result goes to
@@ -187,6 +195,7 @@ const SPECIAL3: u32 = op(0x1f);
 const REGIMM: u32 = op(0x01);
 const COP0: u32 = op(0x10);
 const COP1: u32 = op(0x11);
+const COP1X: u32 = op(0x13);
 
 /// FPU format codes, occupying the `rs` field of a COP1 instruction.
 const FMT_S: u32 = 16;
@@ -329,6 +338,13 @@ static TABLE: &[Def] = &[
     d("ldc1",   Form::FtMem, op(0x35)).wide(1),
     d("swc1",   Form::FtMem, op(0x39)),
     d("sdc1",   Form::FtMem, op(0x3d)).wide(1),
+    d("lwxc1",  Form::FdIndexed, COP1X),
+    d("ldxc1",  Form::FdIndexed, COP1X | 1).wide(1),
+    d("luxc1",  Form::FdIndexed, COP1X | 5).wide(1),
+    d("swxc1",  Form::FsIndexed, COP1X | 8),
+    d("sdxc1",  Form::FsIndexed, COP1X | 9).wide(1),
+    d("suxc1",  Form::FsIndexed, COP1X | 13).wide(1),
+    d("prefx",  Form::Prefx,     COP1X | 15),
 
     // ---- branches and jumps -----------------------------------------------
     d("beq",    Form::RsRtOff, op(0x04)),
@@ -617,6 +633,31 @@ fn fpu(name: &str) -> Option<Def> {
     // The conditional moves, whose `tf` bit sits below the flag number just
     // as it does in the branches. Only the two floating-point formats have
     // one, so `movf.w` is not an instruction.
+    if matches!(fmt, FMT_S | FMT_D) {
+        if matches!(base, "movz" | "movn") {
+            let word = cop1(fmt, 0x12 | u32::from(base == "movn"));
+            return Some(
+                d("movz/movn.fmt", Form::FdFsRt, word).wide(if fmt == FMT_D { 0b011 } else { 0 }),
+            );
+        }
+        if let Some(func) = match base {
+            "madd" => Some(0x20),
+            "msub" => Some(0x28),
+            "nmadd" => Some(0x30),
+            "nmsub" => Some(0x38),
+            _ => None,
+        } {
+            let word = COP1X | func | u32::from(fmt == FMT_D);
+            return Some(
+                d("madd/msub.fmt", Form::FdFrFsFt, word).wide(if fmt == FMT_D {
+                    0b1111
+                } else {
+                    0
+                }),
+            );
+        }
+    }
+
     if base == "movf" || base == "movt" {
         if fmt != FMT_S && fmt != FMT_D {
             return None;
@@ -689,7 +730,10 @@ mod tests {
             Form::Scaled => 0x03ff_f8c0,
             Form::Crc => 0x03ff_0000,
             Form::Ginvt => 0x03e0_0300,
-            Form::RdRtSa | Form::FdFsFt => 0x001f_ffc0,
+            Form::RdRtSa | Form::FdFsFt | Form::FdFsRt => 0x001f_ffc0,
+            Form::FdIndexed => 0x03ff_07c0,
+            Form::FsIndexed | Form::Prefx => 0x03ff_f800,
+            Form::FdFrFsFt => 0x03ff_ffc0,
             Form::RsRt | Form::Div => 0x03ff_0000,
             Form::Trap => 0x03ff_ffc0,
             Form::Rd => 0x0000_f800,

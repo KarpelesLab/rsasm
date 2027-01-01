@@ -151,8 +151,20 @@ impl Isa {
         }
         if self.level < 4
             && (matches!(name, "movz" | "movn")
-                || matches!(def.form, Form::RdRsCc | Form::FdFsCc)
+                || matches!(def.form, Form::RdRsCc | Form::FdFsCc | Form::FdFsRt)
                 || a.ops.iter().any(|op| op.fcc().is_some()))
+        {
+            allowed = false;
+        }
+        // COP1X arrived in MIPS IV (unaligned memory forms in MIPS V),
+        // MIPS64 and MIPS32r2, and was removed in release 6.
+        if matches!(
+            def.form,
+            Form::FdIndexed | Form::FsIndexed | Form::Prefx | Form::FdFrFsFt
+        ) && (self.level < 4
+            || (self.level == 4 && matches!(name, "luxc1" | "suxc1"))
+            || (self.level == 32 && self.rev < 2)
+            || self.rev == 6)
         {
             allowed = false;
         }
@@ -177,6 +189,7 @@ impl Isa {
                     | Form::CcFsFt
                     | Form::RdRsCc
                     | Form::FdFsCc
+                    | Form::FdFsRt
             ) || matches!(
                 name,
                 "mthi"
@@ -222,6 +235,11 @@ impl Isa {
                     | Form::CcFsFt
                     | Form::RdRsCc
                     | Form::FdFsCc
+                    | Form::FdFsRt
+                    | Form::FdFrFsFt
+                    | Form::FdIndexed
+                    | Form::FsIndexed
+                    | Form::Prefx
                     | Form::FdFsFt
                     | Form::FdFs
                     | Form::FtMem

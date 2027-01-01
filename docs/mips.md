@@ -136,6 +136,11 @@ both. Zero suppresses the GNU tag. The default o32 profile accepts
 compatibility with GNU as. n32 and n64 require 64-bit floating-point
 registers for hard float.
 
+MIPS IV, MIPS64 and MIPS32 release 2 support COP1X operations such as
+`ldxc1 $f2,$3($4)` and `madd.d $f2,$f4,$f6,$f8`. The unaligned forms
+`luxc1` and `suxc1` require MIPS V on the classic ISA. Release 6 removes
+COP1X and the `movz.s`, `movz.d`, `movn.s` and `movn.d` conditional moves.
+
 `.module crc` and `.module ginv` enable CRC and global invalidation
 instructions. Other recognized extension declarations include `dsp`,
 `dspr2`, `dspr3`, `eva`, `mcu`, `mdmx`, `mips3d`, `mt`, `smartmips`,

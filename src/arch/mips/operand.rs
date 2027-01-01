@@ -246,6 +246,11 @@ pub enum OperandKind {
     Reg(Reg),
     Imm(Imm),
     Mem(Mem),
+    /// COP1X uses an integer register in place of the displacement.
+    Indexed {
+        index: Reg,
+        base: Reg,
+    },
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -295,6 +300,7 @@ impl Operand {
             OperandKind::Reg(r) => format!("register `{}`", reg::name_of(r)),
             OperandKind::Imm(_) => "an immediate".into(),
             OperandKind::Mem(_) => "a memory operand".into(),
+            OperandKind::Indexed { .. } => "a register-indexed memory operand".into(),
         }
     }
 }
@@ -346,8 +352,21 @@ impl OperandParser<'_, '_> {
         let start = cur.peek().span;
         if Self::starts_register(self.cx, cur) {
             let r = self.register(cur)?;
+            let kind = if cur.check_punct(Punct::LParen) {
+                if !r.is_gpr() {
+                    self.cx
+                        .error(start, "a memory index must be an integer register");
+                    return None;
+                }
+                OperandKind::Indexed {
+                    index: r,
+                    base: self.base(cur)?,
+                }
+            } else {
+                OperandKind::Reg(r)
+            };
             return Some(Operand {
-                kind: OperandKind::Reg(r),
+                kind,
                 span: start.to(last_span(cur, start)),
             });
         }

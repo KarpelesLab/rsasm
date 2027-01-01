@@ -8,7 +8,7 @@
 //! in the word the field lives.
 
 use super::insn::{Def, Form};
-use super::operand::{Imm, Operand, RelocMod, RelocMods};
+use super::operand::{Imm, Operand, OperandKind, RelocMod, RelocMods};
 use super::reg::{self, Reg};
 use super::reloc;
 use crate::arch::AsmCtx;
@@ -898,6 +898,24 @@ pub fn encode(
             let m = a.mem(cx, 1)?;
             place_disp(cx, &mut w, base | rt(t.num) | rs(m.base.num), m.disp)?;
         }
+        Form::FdIndexed | Form::FsIndexed | Form::Prefx => {
+            a.arity(cx, 2)?;
+            let field = match def.form {
+                Form::Prefx => rd(a.small_const(cx, 0, 31, "prefetch hint")? as u8),
+                Form::FdIndexed => sa(u32::from(a.fpr(cx, 0, def.wide_fpr(0))?.num)),
+                _ => rd(a.fpr(cx, 0, def.wide_fpr(0))?.num),
+            };
+            let OperandKind::Indexed { index, base: addr } = a.ops[1].kind else {
+                cx.error(
+                    a.ops[1].span,
+                    "expected register index and base, as in `$2($3)`",
+                );
+                return None;
+            };
+            super::abi::mark(cx.state, index);
+            super::abi::mark(cx.state, addr);
+            w.push(base | rs(addr.num) | rt(index.num) | field);
+        }
         Form::RsRtOff => {
             a.arity(cx, 3)?;
             let (s, t) = (a.gpr(cx, 0)?, a.gpr(cx, 1)?);
@@ -985,6 +1003,21 @@ pub fn encode(
                 _ => a.small_const(cx, 0, 31, "sync type")?,
             };
             w.push(base | sa(stype));
+        }
+        Form::FdFrFsFt => {
+            a.arity(cx, 4)?;
+            let fd = a.fpr(cx, 0, def.wide_fpr(0))?;
+            let fr = a.fpr(cx, 1, def.wide_fpr(1))?;
+            let fs = a.fpr(cx, 2, def.wide_fpr(2))?;
+            let ft = a.fpr(cx, 3, def.wide_fpr(3))?;
+            w.push(base | rs(fr.num) | rt(ft.num) | rd(fs.num) | sa(u32::from(fd.num)));
+        }
+        Form::FdFsRt => {
+            a.arity(cx, 3)?;
+            let fd = a.fpr(cx, 0, def.wide_fpr(0))?;
+            let fs = a.fpr(cx, 1, def.wide_fpr(1))?;
+            let t = a.gpr(cx, 2)?;
+            w.push(base | rt(t.num) | rd(fs.num) | sa(u32::from(fd.num)));
         }
         Form::FdFsFt => {
             a.arity(cx, 3)?;

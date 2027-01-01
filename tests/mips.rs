@@ -867,6 +867,47 @@ fn malformed_input_never_panics() {
 }
 
 #[test]
+fn indexed_floating_memory_and_four_operand_arithmetic_match_gnu_as() {
+    for (source, expected) in [
+        ("lwxc1 $f2,$3($4)", "4c 83 00 80"),
+        ("ldxc1 $f2,$3($4)", "4c 83 00 81"),
+        ("swxc1 $f2,$3($4)", "4c 83 10 08"),
+        ("sdxc1 $f2,$3($4)", "4c 83 10 09"),
+        ("luxc1 $f2,$3($4)", "4c 83 00 85"),
+        ("suxc1 $f2,$3($4)", "4c 83 10 0d"),
+        ("prefx 1,$3($4)", "4c 83 08 0f"),
+        ("madd.s $f2,$f4,$f6,$f8", "4c 88 30 a0"),
+        ("msub.d $f2,$f4,$f6,$f8", "4c 88 30 a9"),
+        ("nmadd.d $f2,$f4,$f6,$f8", "4c 88 30 b1"),
+        ("nmsub.s $f2,$f4,$f6,$f8", "4c 88 30 b8"),
+    ] {
+        enc(&format!(".set mips32r2\n{source}"), expected);
+        enc64(source, expected);
+        for option in ["mips32", "mips32r6", "mips3", "softfloat"] {
+            assert!(
+                errors_for("mips", &format!(".set mips32r2\n.set {option}\n{source}"))
+                    .contains("unavailable")
+            );
+        }
+    }
+    enc("movz.d $f2,$f4,$6", "46 26 20 92");
+    enc("movn.s $f2,$f4,$6", "46 06 20 93");
+    enc(".set mips4\nldxc1 $f2,$3($4)", "4c 83 00 81");
+    assert!(errors_for("mips", ".set mips4\nluxc1 $f2,$3($4)").contains("unavailable"));
+    for invalid in [
+        "madd.d $f2,$f4,$f6",
+        "movz.d $f2,$f4,$f6",
+        "ldxc1 $f2,8($4)",
+        "swxc1 $f2,$f3($4)",
+        "lwc1 $f2,$3($4)",
+        "prefx 32,$3($4)",
+        ".set singlefloat\nmsub.d $f2,$f4,$f6,$f8",
+    ] {
+        assert!(!errors_for("mips", &format!(".set mips32r2\n{invalid}")).is_empty());
+    }
+}
+
+#[test]
 fn explicit_mips_relocations_preserve_call_symbols_and_check_the_abi() {
     let source = "
         .set noreorder
