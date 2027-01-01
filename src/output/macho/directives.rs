@@ -810,9 +810,12 @@ impl Assembler {
                 _ => {}
             }
         }
+        // Darwin interns each source reference as it is parsed. Check
+        // unresolved L names before expressions such as Lend-Lend fold
+        // away, or the writer tries to look up a nonexistent nlist entry.
+        // Numbered labels have their own diagnostic in report_undefined_locals.
         for (_, sym) in self.symbols.iter() {
-            if sym.declared && !sym.is_defined() && super::is_temporary(self.interner.get(sym.name))
-            {
+            if !sym.is_defined() && self.interner.get(sym.name).starts_with('L') {
                 let name = self.interner.get(sym.name);
                 self.diags.error(
                     sym.first_use,

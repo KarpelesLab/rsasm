@@ -20,6 +20,16 @@ impl Assembler {
         self.options.format == crate::output::Format::MachO && self.options.relocatable
     }
 
+    /// The first use was already diagnosed by `macho_bind_symbols` or
+    /// `report_undefined_locals`. Skip secondary relocation errors.
+    fn macho_missing_local(&self, value: crate::expr::Value) -> bool {
+        self.diags.has_errors()
+            && [value.plus, value.minus].into_iter().flatten().any(|id| {
+                let sym = self.symbols.get(id);
+                !sym.is_defined() && super::is_temporary(self.interner.get(sym.name))
+            })
+    }
+
     /// Darwin evaluates a symbol assignment with the section layout in
     /// hand. In particular, Clang uses `Lset = Lend - Lbegin` to describe
     /// a DWARF range spanning multiple functions and alignment fragments.
@@ -52,16 +62,11 @@ impl Assembler {
                     continue;
                 }
             };
+            if self.macho_missing_local(value) {
+                continue;
+            }
             let temporary = super::is_temporary(self.interner.get(self.symbols.get(id).name));
-            let problem = if let Some(p) = value.plus
-                && !self.symbols.get(p).is_defined()
-                && super::is_temporary(self.interner.get(self.symbols.get(p).name))
-            {
-                Some(format!(
-                    "undefined assembler-local symbol `{}`",
-                    self.display_name(p)
-                ))
-            } else if temporary {
+            let problem = if temporary {
                 // A private assignment can supply an addend or a pair of
                 // relocations directly at its use. It has no nlist entry.
                 None
@@ -135,6 +140,9 @@ impl Assembler {
                 return Vec::new();
             }
         };
+        if self.macho_missing_local(v) {
+            return Vec::new();
+        }
         let (arch, out) = (self.frag_arch(si, fi).0, self.target());
         if arch.elf_machine() != out.elf_machine() {
             let msg = format!(

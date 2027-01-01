@@ -33,7 +33,9 @@ The source is Darwin's assembly, as llvm-mc reads it for those triples:
   There is no `.rodata`.
 - **Symbols.** A label whose name starts with `L` is the assembler's own;
   every other name, `l_.str` included, reaches the symbol table, with no
-  underscore added. `.globl`, `.private_extern`, `.weak_definition`,
+  underscore added. An `L` name must be defined within the same file,
+  even in a difference such as `Lend-Lend`. A `.L` prefix is linker-visible.
+  `.globl`, `.private_extern`, `.weak_definition`,
   `.weak_reference`, `.alt_entry`, `.symbol_resolver` and `.no_dead_strip`
   declare symbols even without a reference. Clang's
   `.weak_def_can_be_hidden` sets both weak bits so the linker may hide

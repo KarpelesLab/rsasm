@@ -745,6 +745,40 @@ fn mach_o_relocations_preserve_full_width_addends_across_the_sign_bit() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn undefined_mach_o_private_symbols_are_reported_before_output() {
+    for src in [
+        ".long Lmissing\n.long Lmissing",
+        ".long Lmissing-.",
+        ".long _external-Lmissing",
+        "call Lmissing",
+        ".quad Lmissing-Lmissing",
+        ".set _alias, Lmissing",
+        ".set _alias, Lmissing+1",
+        ".set _alias, Lmissing-Lmissing",
+    ] {
+        let options = Options::new().with_format(Format::MachO);
+        let mut asm = Assembler::new(arch::lookup("x86-64").unwrap(), options);
+        asm.assemble_str("private.s", src);
+        assert!(!asm.finish(), "{src}");
+        let msg = asm.diags.render(&asm.sm, false);
+        assert_eq!(asm.diags.error_count(), 1, "{msg}");
+        assert!(
+            msg.contains("undefined assembler-local symbol `Lmissing`"),
+            "{msg}"
+        );
+        assert!(msg.contains("private.s:1:"), "{msg}");
+    }
+    // A conditional lookup does not introduce the name. Forward labels
+    // and names starting with .L are also legitimate in Mach-O.
+    macho_for(
+        "x86-64",
+        ".ifdef Lmissing\n.byte 0\n.endif\n.quad Lend, .Lext\nLend: nop",
+    )
+    .unwrap();
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn mach_o_stub_sections_require_an_unsigned_32_bit_size() {
     for size in [0, 16, u32::MAX] {
         let src = format!(".section __TEXT,__stub,symbol_stubs,none,{size}");
@@ -2182,6 +2216,7 @@ mod armv7 {
     #[test]
     fn reject_fields_without_a_linker_representation() {
         for src in [
+            ".thumb_func Lmissing",
             ".quad _ext",
             ".arm\nadr r0, _ext",
             ".arm\nldr r1, _ext",

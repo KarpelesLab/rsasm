@@ -90,3 +90,5 @@ _target: bx lr
 .desc _target, 0
 .data
 .long _target, _forward
+=== missing Thumb function label
+.thumb_func Lmissing

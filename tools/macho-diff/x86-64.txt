@@ -238,3 +238,8 @@ Lfoo: ret
 .linker_option "-lfoo";.linker_option "-lbarbazquux"
 .linker_option
 .linker_option -lfoo
+.long Lmissing;.long Lmissing
+.quad Lmissing-Lmissing
+.set _alias,Lmissing-Lmissing
+call Lmissing
+.ifdef Lmissing;.byte 0;.endif;.quad Lend, .Lext;Lend: nop
