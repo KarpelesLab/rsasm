@@ -740,6 +740,7 @@ enum PrefixKind {
     Lock,
     Rep(u8),
     Bnd,
+    Notrack,
     Segment(u8),
     /// `data16`/`data32`: the operand size override, with its size.
     Data(u8),
@@ -774,6 +775,7 @@ fn prefix_kind(mnemonic: &str) -> Option<PrefixKind> {
         "{nooptimize}" => PrefixKind::NoOptimize,
         "lock" => PrefixKind::Lock,
         "bnd" => PrefixKind::Bnd,
+        "notrack" => PrefixKind::Notrack,
         "rep" | "repe" | "repz" => PrefixKind::Rep(0xf3),
         "repne" | "repnz" => PrefixKind::Rep(0xf2),
         "es" | "cs" | "ss" | "ds" | "fs" | "gs" => {
@@ -833,7 +835,7 @@ fn assemble_inner(
             PrefixKind::Lock | PrefixKind::Rep(_) | PrefixKind::Bnd => {
                 prefixes.lock || prefixes.rep.is_some()
             }
-            PrefixKind::Segment(_) => prefixes.seg.is_some(),
+            PrefixKind::Segment(_) | PrefixKind::Notrack => prefixes.seg.is_some(),
             PrefixKind::Data(_) => prefixes.data,
             PrefixKind::Addr(_) => prefixes.addr,
             _ if req.cursor().at_end() => {
@@ -859,6 +861,17 @@ fn assemble_inner(
                 }
                 prefixes.rep = Some(0xf2);
                 prefixes.bnd = true;
+            }
+            PrefixKind::Notrack => {
+                if cx.state.cpu_features[0] != 0 {
+                    cx.error(
+                        req.mnemonic_span,
+                        "`notrack` requires CET indirect branch tracking",
+                    );
+                    return None;
+                }
+                prefixes.seg = Some(0x3e);
+                prefixes.notrack = true;
             }
             PrefixKind::Segment(s) => prefixes.seg = Some(s),
             PrefixKind::Encoding(e) => {

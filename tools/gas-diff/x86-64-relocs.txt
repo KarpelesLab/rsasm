@@ -104,6 +104,16 @@ oloc:   nop
 oglob:  nop
 oweak:  nop
 
+=== CET indirect branches
+        notrack jmp *func@GOTPCREL(%rip)
+        notrack call *ptr(%rip)
+
+=== refused: NOTRACK on a direct branch
+        notrack call func
+
+=== refused: NOTRACK with a different segment override
+        notrack jmp *%fs:(%rax)
+
 === data referring to symbols, by binding
         .data
         .globl  glob, galias, hid

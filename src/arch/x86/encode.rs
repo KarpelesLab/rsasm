@@ -23,6 +23,8 @@ pub struct Prefixes {
     pub rep: Option<u8>,
     /// MPX `bnd` occupies the F2 slot but only qualifies a near branch.
     pub(crate) bnd: bool,
+    /// CET `notrack` shares the DS override byte and has its own operand check.
+    pub(crate) notrack: bool,
     /// A segment override written as a standalone prefix, as in `fs movq ...`.
     pub seg: Option<u8>,
     /// `data16`/`data32` and `addr16`/`addr32`, which ask for the operand or
@@ -432,6 +434,12 @@ pub fn encode(
         cx.error(span, "`bnd` requires a near call, jump or return");
         return None;
     }
+    // Intel SDM Vol. 2, CALL and JMP. Only the near indirect forms
+    // (FF /2 and FF /4) use IndirectRm. Far pointers have separate rows.
+    if prefixes.notrack && !matches!(def.ops.as_slice(), [Op::IndirectRm(_)]) {
+        cx.error(span, "`notrack` requires an indirect near call or jump");
+        return None;
+    }
     if !prefixes.bnd && prefixes.rep.is_some() && def.flags & super::insn::REP_OK == 0 {
         cx.error(span, "invalid instruction after repeat prefix");
         return None;
@@ -473,10 +481,6 @@ pub fn encode(
                     .warning(m.span, "MPX ignores index scaling on BNDLDX and BNDSTX");
             }
         }
-    }
-    if prefixes.seg.is_some() && mem.as_ref().is_some_and(|m| m.seg.is_some()) {
-        cx.error(span, "same type of prefix used twice");
-        return None;
     }
     check_decorators(cx, def, &roles, rounding, mem.is_some(), span)?;
     check_vsib(cx, def, mem.as_ref(), span)?;
@@ -536,6 +540,15 @@ pub fn encode(
     }
 
     let seg_override = match mem.as_ref().and_then(|m| m.seg.map(|s| (m, s))) {
+        // GAS can keep NOTRACK when the operand names DS (the same byte)
+        // or its default segment (no override to emit).
+        Some((m, seg)) if prefixes.notrack && (seg.num == 3 || seg.num == default_segment(m)) => {
+            prefixes.seg
+        }
+        Some(_) if prefixes.seg.is_some() => {
+            cx.error(span, "same type of prefix used twice");
+            return None;
+        }
         // An override naming the segment the address uses anyway is left
         // out, as GNU as does: `ss` for a `bp` or `sp` base, `ds` otherwise.
         // llvm-mc keeps it, and so does NASM; in the NASM dialect the prefix

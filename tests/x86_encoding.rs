@@ -836,6 +836,68 @@ fn bnd_only_prefixes_near_branches() {
 }
 
 #[test]
+fn notrack_only_prefixes_indirect_near_branches() {
+    enc("notrack jmp *%rax", "3e ff e0");
+    enc("notrack jmp *%r11", "3e 41 ff e3");
+    enc("notrack jmp *%r16", "3e d5 10 ff e0");
+    enc("NOTRACK CALLQ *16(%r12,%rcx,8)", "3e 41 ff 54 cc 10");
+    enc("notrack jmp *0x20(%ebx,%ecx,8)", "3e 67 ff 64 cb 20");
+    enc(
+        "notrack call *target(%rip)\ntarget: nop",
+        "3e ff 15 00 00 00 00 90",
+    );
+    enc(".intel_syntax noprefix\nnotrack call rax", "3e ff d0");
+    enc(
+        ".intel_syntax noprefix\nnotrack jmp qword ptr [r8]",
+        "3e 41 ff 20",
+    );
+    enc32("notrack jmp *%eax", "3e ff e0");
+    enc16("notrack call *%bx", "3e ff d3");
+    enc("notrack bnd call *%r10", "3e f2 41 ff d2");
+    enc("bnd notrack call *%r8", "3e f2 41 ff d0");
+
+    for bad in [
+        "notrack jmp .",
+        "notrack call foo",
+        "notrack je .",
+        "notrack ret",
+        "notrack nop",
+        "notrack pushq (%rax)",
+        "notrack incl (%rax)",
+        "notrack lcall *(%rax)",
+        "notrack ljmp *(%rax)",
+    ] {
+        assert!(errors(bad).contains("indirect near"), "{bad}");
+    }
+    errors_for("i386", "notrack ljmp $1,$2");
+    errors_for(
+        "i386",
+        ".intel_syntax noprefix\nnotrack jmp fword ptr [eax]",
+    );
+    errors_for("i686", "notrack jmp *%eax");
+    errors("rep notrack jmp *%rax");
+    errors("lock notrack call *%rax");
+}
+
+#[test]
+fn notrack_shares_the_ds_prefix_byte() {
+    enc("notrack", "3e");
+    enc("ds mov (%rax),%eax", "3e 8b 00");
+    enc("notrack jmp *%ds:(%rax)", "3e ff 20");
+    enc("notrack jmp *%ss:(%rbp)", "3e ff 65 00");
+    enc("notrack call *%ds:(%rsp)", "3e ff 14 24");
+    for bad in [
+        "notrack notrack jmp *%rax",
+        "ds notrack jmp *%rax",
+        "notrack fs call *%rax",
+        "notrack call *%fs:(%rax)",
+        "notrack jmp *%ss:(%rax)",
+    ] {
+        assert!(errors(bad).contains("prefix used twice"), "{bad}");
+    }
+}
+
+#[test]
 fn padlock_repeat_prefix_and_hyphenated_aliases() {
     enc("xstore", "0f a7 c0");
     enc("xstore-rng", "0f a7 c0");

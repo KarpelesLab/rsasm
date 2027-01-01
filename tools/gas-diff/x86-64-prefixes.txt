@@ -15,6 +15,14 @@
 {disp32} loop .
 {disp8} {disp32} movl (%rax),%eax
 
+# CET indirect branches share the DS override byte.
+notrack jmp *%rax
+notrack jmp *%r16
+notrack call *16(%r12,%rcx,8)
+notrack jmp *0x20(%ebx,%ecx,8)
+notrack call *%ss:(%rbp)
+notrack jmp *%ds:(%rsp)
+
 # ModRM direction, including register-only forms of stores.
 {load} add %ecx,%ebx,%eax
 {store} add %ecx,%ebx,%eax
