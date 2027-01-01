@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! AT&T    seg:disp(base, index, scale)   $imm   %reg   *%reg   label(%rip)
-//! Intel   seg:[base + index*scale + disp]  imm    reg    [reg]   [rip + label]
+//! Intel   seg:disp[base + index*scale]     imm    reg    [reg]   [rip + label]
 //! ```
 
 use super::reg::{self, Reg, RegClass};
@@ -682,7 +682,46 @@ impl OperandParser<'_, '_> {
     // ---- Intel ------------------------------------------------------------
 
     fn parse_intel(&mut self, cur: &mut Cursor<'_>) -> Option<Operand> {
+        // GCC wraps a typed memory operand in another pair of brackets
+        // for TLS descriptor calls: `call [QWORD PTR [rax+x@TLSCALL]]`.
+        // Parse the qualified operand once, then require the outer close.
+        if self.cx.dialect == crate::lexer::Dialect::Gas
+            && cur.check_punct(Punct::LBracket)
+            && cur
+                .nth(1)
+                .ident()
+                .is_some_and(|n| size_keyword(&lowercase(self.cx.name(n))).is_some())
+            && cur
+                .nth(2)
+                .ident()
+                .is_some_and(|n| self.cx.name(n).eq_ignore_ascii_case("ptr"))
+        {
+            let open = cur.advance();
+            let mut op = self.intel_operand(cur)?;
+            let OperandKind::Mem(m) = &mut op.kind else {
+                self.cx
+                    .error(op.span, "expected a memory operand inside brackets");
+                return None;
+            };
+            let Some(close) = cur.eat_punct(Punct::RBracket) else {
+                self.cx
+                    .error(cur.peek().span, "expected `]` to close a memory operand");
+                return None;
+            };
+            m.bracketed = true;
+            m.span = open.span.to(close.span);
+            op.span = m.span;
+            if op.decor.is_empty() {
+                op.decor = self.decorators(cur)?;
+            }
+            return Some(op);
+        }
+        self.intel_operand(cur)
+    }
+
+    fn intel_operand(&mut self, cur: &mut Cursor<'_>) -> Option<Operand> {
         let start = cur.peek().span;
+        let gas = self.cx.dialect == crate::lexer::Dialect::Gas;
         let mut size_hint = None;
 
         if cur.check_punct(Punct::LBrace) {
@@ -773,7 +812,8 @@ impl OperandParser<'_, '_> {
             }
         }
 
-        // A bare register.
+        // A bare register or a segment qualifying the following address.
+        let mut segment = None;
         if let TokKind::Ident(n) = cur.peek().kind {
             let text = lowercase(self.cx.interner.get(n));
             // NASM spells x87 stack registers ST0 through ST7. Keep those
@@ -796,52 +836,68 @@ impl OperandParser<'_, '_> {
                 } else {
                     r
                 };
-                // `seg:[...]`
-                if r.class == RegClass::Segment && cur.check_punct(Punct::Colon) {
-                    cur.advance();
-                    let m = self.intel_memory(cur, start, Some(r))?;
-                    let span = start.to(m.span);
+                if r.class == RegClass::Segment && cur.eat_punct(Punct::Colon).is_some() {
+                    segment = Some(r);
+                    if !cur.check_punct(Punct::LBracket) {
+                        if !gas {
+                            self.cx
+                                .error(cur.peek().span, "expected `[` to start a memory operand");
+                            return None;
+                        }
+                        if let Some(n) = cur.peek().ident()
+                            && reg::lookup_in_mode(&lowercase(self.cx.name(n)), self.cx.state.bits)
+                                .is_some()
+                        {
+                            self.cx
+                                .error(cur.peek().span, "a register address requires brackets");
+                            return None;
+                        }
+                    }
+                } else {
                     let decor = self.decorators(cur)?;
                     return Some(Operand {
-                        kind: OperandKind::Mem(m),
-                        size_hint,
+                        kind: OperandKind::Reg(r),
+                        size_hint: size_hint.or(Some(r.size)),
                         decor,
-                        span,
+                        span: start,
                     });
                 }
-                let decor = self.decorators(cur)?;
-                return Some(Operand {
-                    kind: OperandKind::Reg(r),
-                    size_hint: size_hint.or(Some(r.size)),
-                    decor,
-                    span: start,
-                });
             }
         }
 
         if cur.check_punct(Punct::LBracket) {
-            let m = self.intel_memory(cur, start, None)?;
-            let span = start.to(m.span);
-            let decor = self.decorators(cur)?;
-            return Some(Operand {
-                kind: OperandKind::Mem(m),
-                size_hint,
-                decor,
-                span,
-            });
+            return self.intel_memory(cur, start, segment, None, size_hint);
         }
 
-        // `offset sym` is the address as an immediate.
-        let offset = matches!(cur.peek().kind, TokKind::Ident(n)
+        // `offset sym` and GCC's `OFFSET FLAT:sym` are immediates.
+        let offset = segment.is_none()
+            && matches!(cur.peek().kind, TokKind::Ident(n)
             if self.cx.interner.get(n).eq_ignore_ascii_case("offset"))
             && !cur.nth(1).is_punct(Punct::Comma)
             && !cur.nth(1).is_eol();
         if offset {
             cur.advance();
+            if gas
+                && cur.nth(1).is_punct(Punct::Colon)
+                && let Some(n) = cur.peek().ident()
+            {
+                let name = lowercase(self.cx.name(n));
+                if name == "flat"
+                    || reg::lookup(&name).is_some_and(|r| r.class == RegClass::Segment)
+                {
+                    cur.advance();
+                    cur.advance();
+                }
+            }
         }
 
         // Otherwise an immediate or branch target; the matcher decides which.
         let e = self.expr(cur)?;
+        // GAS accepts displacement expressions before the bracketed
+        // address and segment-relative references without any brackets.
+        if gas && !offset && (segment.is_some() || cur.check_punct(Punct::LBracket)) {
+            return self.intel_memory(cur, start, segment, Some(e), size_hint);
+        }
         // `seg:offset`, a direct far branch target.
         if !offset && cur.eat_punct(Punct::Colon).is_some() {
             if distance_keyword {
@@ -877,16 +933,7 @@ impl OperandParser<'_, '_> {
             && self.cx.dialect != crate::lexer::Dialect::Nasm
             && self.cx.constant(e).is_none()
         {
-            let span = start.to(self.cx.exprs.span(e));
-            let mut m = Mem::empty(span);
-            m.addr_size = self.addr_size;
-            m.disp = Some(e);
-            return Some(Operand {
-                kind: OperandKind::Mem(m),
-                size_hint,
-                decor: Decor::default(),
-                span,
-            });
+            return self.intel_memory(cur, start, None, Some(e), size_hint);
         }
         Some(Operand {
             kind: OperandKind::Imm(e),
@@ -899,24 +946,36 @@ impl OperandParser<'_, '_> {
         })
     }
 
-    /// `[ base + index*scale + disp ]`, in any order.
+    /// A displacement, a bracketed address, or their sum. Keeping them in
+    /// one expression preserves relocations in `sym@modifier[reg+addend]`.
     fn intel_memory(
         &mut self,
         cur: &mut Cursor<'_>,
         start: Span,
         segment: Option<Reg>,
-    ) -> Option<Mem> {
-        let open = cur.peek();
-        if cur.eat_punct(Punct::LBracket).is_none() {
-            self.cx
-                .error(open.span, "expected `[` to start a memory operand");
-            return None;
-        }
+        disp: Option<ExprRef>,
+        size_hint: Option<u8>,
+    ) -> Option<Operand> {
         let mut m = Mem::empty(start);
         m.addr_size = self.addr_size;
-        m.bracketed = true;
         m.seg = segment;
+        m.disp = disp;
+        if let Some(e) = disp {
+            m.span = start.to(self.cx.exprs.span(e));
+        }
+        if cur.eat_punct(Punct::LBracket).is_some() {
+            m.bracketed = true;
+            m = self.intel_brackets(cur, m)?;
+        }
+        Some(Operand {
+            span: m.span,
+            kind: OperandKind::Mem(m),
+            size_hint,
+            decor: self.decorators(cur)?,
+        })
+    }
 
+    fn intel_brackets(&mut self, cur: &mut Cursor<'_>, mut m: Mem) -> Option<Mem> {
         // NASM accepts address qualifiers on either side of the segment,
         // e.g. `[rel fs:x]`, `[fs:rel x]` or `[qword abs fs:x]`.
         let mut force_abs = false;
@@ -949,13 +1008,14 @@ impl OperandParser<'_, '_> {
 
         // Terms are accumulated into a displacement expression as they are
         // recognised, so `[rax + 4*8 + sym]` folds naturally.
-        let mut disp: Option<ExprRef> = None;
-        let mut negate_next = false;
+        let mut disp = m.disp;
+        let mut negate_next = cur.eat_punct(Punct::Minus).is_some();
         loop {
             if cur.check_punct(Punct::RBracket) || cur.at_end() {
-                break;
+                self.cx
+                    .error(cur.peek().span, "expected an address term inside brackets");
+                return None;
             }
-            let term_start = cur.peek().span;
             let term = self.intel_term(cur, &mut m, negate_next)?;
             if let Some(e) = term {
                 let e = if negate_next {
@@ -997,15 +1057,19 @@ impl OperandParser<'_, '_> {
                     cur.advance();
                     negate_next = true;
                 }
+                // Adjacent brackets in GAS add terms to the same address,
+                // as in `table[rax][rcx*4]`.
+                TokKind::Punct(Punct::RBracket)
+                    if self.cx.dialect == crate::lexer::Dialect::Gas
+                        && cur.nth(1).is_punct(Punct::LBracket) =>
+                {
+                    cur.advance();
+                    cur.advance();
+                    negate_next = false;
+                }
                 TokKind::Punct(Punct::RBracket) => break,
                 _ => {
                     let t = cur.peek();
-                    if t.span == term_start {
-                        // No progress: bail rather than spin.
-                        self.cx
-                            .error(t.span, "expected `+`, `-` or `]` in memory operand");
-                        return None;
-                    }
                     self.cx
                         .error(t.span, "expected `+`, `-` or `]` in memory operand");
                     return None;
@@ -1020,7 +1084,7 @@ impl OperandParser<'_, '_> {
             return None;
         }
         m.disp = disp;
-        m.span = start.to(close.span);
+        m.span = m.span.to(close.span);
         // NASM turns an index with nothing else into a base: `[esi*1]` is
         // `[esi]`, and `[esi*2]` is `[esi+esi*1]`. Both are what an
         // index-only address means, and both are four bytes shorter, since
@@ -1113,6 +1177,11 @@ impl OperandParser<'_, '_> {
                     return None;
                 }
                 if r.class == RegClass::Rip {
+                    if m.rip_relative {
+                        self.cx
+                            .error(tok.span, "an address can have only one instruction pointer");
+                        return None;
+                    }
                     m.rip_relative = true;
                     return Some(None);
                 }
@@ -1234,6 +1303,20 @@ impl OperandParser<'_, '_> {
             let text = lowercase(self.cx.interner.get(n));
             if let Some(r) = reg::lookup_in_mode(&text, self.cx.state.bits) {
                 let tok = cur.peek();
+                if negated {
+                    self.cx.error(
+                        tok.span,
+                        "a register cannot be subtracted in a memory operand",
+                    );
+                    return None;
+                }
+                if m.index.is_some() {
+                    self.cx.error(
+                        tok.span,
+                        "a memory operand may have only one index register",
+                    );
+                    return None;
+                }
                 if !matches!(v, 1 | 2 | 4 | 8) {
                     self.cx.error(tok.span, "scale must be 1, 2, 4 or 8");
                     return None;

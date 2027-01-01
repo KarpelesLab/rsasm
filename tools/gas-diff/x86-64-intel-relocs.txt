@@ -1,0 +1,46 @@
+=== GCC Intel symbolic displacements and immediate addresses
+        .globl ext
+        mov rax, QWORD PTR ext@GOTPCREL[rip]
+        mov eax, DWORD PTR state[rip]
+        mov DWORD PTR state+4[rip], eax
+        lea rdx, table[rip+8]
+        mov ecx, DWORD PTR table[0+rdi*4]
+        mov edx, DWORD PTR table[rax][rcx*4]
+        mov esi, OFFSET FLAT:table+8
+        call target@PLT
+
+=== GCC Intel TLS displacements and general dynamic model
+        .globl imported
+        mov rcx, QWORD PTR imported@gottpoff[rip]
+        mov eax, DWORD PTR fs:local@tpoff
+        mov DWORD PTR fs:local@tpoff, eax
+        mov rax, QWORD PTR fs:0
+        add rax, OFFSET FLAT:local@tpoff
+        lea rdi, local@tlsld[rip]
+        call __tls_get_addr@PLT
+        mov ebx, DWORD PTR local@dtpoff[rax]
+        data16 lea rdi, imported@tlsgd[rip]
+        .value 0x6666
+        rex64
+        call __tls_get_addr@PLT
+
+=== GCC Intel TLS descriptor calls
+        .globl tls
+        lea rax, tls@TLSDESC[rip]
+        call [QWORD PTR [rax+tls@TLSCALL]]
+        mov eax, DWORD PTR fs:[rax]
+
+=== refused: missing address in segmented operand
+        mov eax, fs:[]
+
+=== refused: unbracketed register in segmented operand
+        mov eax, fs:rax
+
+=== refused: extra scale times register
+        mov eax, table[rcx*2+4*rdx]
+
+=== refused: duplicate instruction pointer
+        mov eax, table[rip+rip]
+
+=== refused: missing address after displacement
+        mov eax, table[]

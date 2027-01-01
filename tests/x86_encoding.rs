@@ -563,6 +563,82 @@ fn relaxation_settles_when_branches_push_each_other_apart() {
 }
 
 #[test]
+fn gcc_intel_displacement_and_offset_forms() {
+    const CORPUS: &str = include_str!("../tools/gas-diff/x86-64-intel-relocs.txt");
+    let mut src = String::from(".intel_syntax noprefix\n");
+    for name in [
+        "GCC Intel symbolic displacements and immediate addresses",
+        "GCC Intel TLS displacements and general dynamic model",
+        "GCC Intel TLS descriptor calls",
+    ] {
+        src.push_str(corpus_case(CORPUS, name));
+    }
+    let asm = assemble(&src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let relocs: Vec<_> = asm
+        .relocs
+        .iter()
+        .map(|r| (r.offset, r.kind, r.addend))
+        .collect();
+    assert_eq!(
+        relocs,
+        [
+            (0x03, 42, -4), // R_X86_64_REX_GOTPCRELX
+            (0x09, 2, -4),
+            (0x0f, 2, 0),
+            (0x16, 2, 4), // PC32
+            (0x1d, 11, 0),
+            (0x24, 11, 0),  // 32S
+            (0x29, 10, 8),  // 32
+            (0x2e, 4, -4),  // PLT32
+            (0x35, 22, -4), // GOTTPOFF
+            (0x3d, 23, 0),
+            (0x45, 23, 0),
+            (0x54, 23, 0),  // TPOFF32
+            (0x5b, 20, -4), // TLSLD
+            (0x60, 4, -4),
+            (0x66, 21, 0),  // DTPOFF32
+            (0x6e, 19, -4), // TLSGD
+            (0x76, 4, -4),
+            (0x7d, 34, -4), // GOTPC32_TLSDESC
+            (0x81, 35, 0),  // TLSDESC_CALL
+        ]
+    );
+    enc(".intel_syntax noprefix\nmov eax, fs:4[rcx]", "64 8b 41 04");
+    enc(
+        ".intel_syntax noprefix\nmov rax, QWORD PTR fs:0",
+        "64 48 8b 04 25 00 00 00 00",
+    );
+    enc32(
+        ".intel_syntax noprefix\nmov ebx, DWORD PTR 12[esp]",
+        "8b 5c 24 0c",
+    );
+    enc32(
+        ".intel_syntax noprefix\nmov eax, DWORD PTR gs:0",
+        "65 a1 00 00 00 00",
+    );
+    for bad in [
+        "fs:",
+        "fs:rax",
+        "table[]",
+        "table[rax+]",
+        "table[rip+rip]",
+        "table[rcx*2+4*rdx]",
+        "table[rcx-4*rdx]",
+        "table[-rax]",
+        "fs:[gs:rax]",
+        "[DWORD PTR [rax]",
+        "OFFSET FLAT:",
+    ] {
+        errors(&format!(".intel_syntax noprefix\nmov eax, {bad}"));
+    }
+}
+
+#[test]
 fn intel_syntax() {
     enc(".intel_syntax noprefix\nmov rax, rbx", "48 89 d8");
     enc(".intel_syntax noprefix\nadd rax, 1", "48 83 c0 01");
