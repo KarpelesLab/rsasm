@@ -65,3 +65,87 @@ fn incbin_reads_a_bounded_range_without_padding() {
     assert!(errors(&source(",0,-1")).contains("nonnegative"));
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn floating_literals_round_once_in_target_precision() {
+    for directive in [".float", ".single", ".dc.s"] {
+        assert_eq!(
+            text(&format!("{directive} 1.5, -0.0, 0f-2e-1")),
+            [1.5f32, -0.0, -0.2].map(f32::to_le_bytes).concat()
+        );
+    }
+    for directive in [".double", ".dc.d"] {
+        assert_eq!(
+            text(&format!("{directive} -1.25")),
+            (-1.25f64).to_le_bytes()
+        );
+    }
+    // Exactly half way from 1 to the next normal, then just above.
+    assert_eq!(
+        hex(&text(".hfloat 1.00048828125,1.00048828125000000001")),
+        "00 3c 01 3c"
+    );
+    assert_eq!(
+        hex(&text(".bfloat16 1.00390625,1.00390625000000000001")),
+        "80 3f 81 3f"
+    );
+    assert_eq!(
+        hex(&text(".hfloat 65504,65520,5.9604644775390625e-8,-0")),
+        "ff 7b 00 7c 01 00 00 80"
+    );
+    assert_eq!(
+        hex(&text(
+            ".hfloat 0.0000610053539276123046875,0.00006100535392761230"
+        )),
+        "00 04 ff 03"
+    );
+    assert_eq!(
+        hex(&text(
+            ".dc.x 1.0000000000000000000542101086242752217003726400434970855712890625"
+        )),
+        "00 00 00 00 00 00 00 80 ff 3f"
+    );
+    assert_eq!(
+        hex(&text(".tfloat 1.0000000000000000001")),
+        "01 00 00 00 00 00 00 80 ff 3f"
+    );
+    assert_eq!(
+        hex(&text(".tfloat 3.64519953188247460253e-4951")),
+        "01 00 00 00 00 00 00 00 00 00"
+    );
+    assert_eq!(hex(&text(".tfloat -inf")), "00 00 00 00 00 00 00 80 ff ff");
+    for src in [
+        ".tfloat 1.e",
+        ".double 1.2.3",
+        ".float --2",
+        ".bfloat16 4junk",
+        ".float expr",
+    ] {
+        assert!(errors(src).contains("floating-point"), "{src}");
+    }
+    assert!(errors(".bss\n.hfloat 1").contains("cannot emit data"));
+}
+
+#[test]
+fn octa_uses_all_128_bits_and_addresses_follow_the_abi() {
+    let x = 0x123456789abcdef0fedcba9876543210u128;
+    assert_eq!(
+        text(".octa 0x123456789abcdef0fedcba9876543210, 0xffffffffffffffff,-1"),
+        [x, u128::from(u64::MAX), u128::MAX]
+            .map(u128::to_le_bytes)
+            .concat()
+    );
+    assert_eq!(text(&format!(".octa {}", u128::MAX)), [255; 16]);
+    assert!(errors(".octa 0x100000000000000000000000000000000").contains("128-bit"));
+    assert!(errors(".octa -").contains("128-bit"));
+    assert_eq!(text(".code16\n.dc.a 123"), 123u64.to_le_bytes());
+    assert_eq!(text_for("i386", ".dc.a 123"), 123u32.to_le_bytes());
+    #[cfg(feature = "powerpc")]
+    assert_eq!(
+        text_for(
+            "powerpc",
+            ".octa 0x123456789abcdef0fedcba9876543210\n.float 1"
+        ),
+        [x.to_be_bytes().as_slice(), &1f32.to_be_bytes()].concat()
+    );
+}

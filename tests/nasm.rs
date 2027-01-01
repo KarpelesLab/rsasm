@@ -49,6 +49,20 @@ mod nasm {
     }
 
     #[test]
+    fn floating_point_data_preserves_target_significands() {
+        assert_eq!(flat("db 1.0,-0.0\ndw 1.0"), "38 80 00 3c");
+        assert_eq!(flat("dd 1.000000059604644775390626"), "01 00 80 3f");
+        assert_eq!(
+            flat("dt 1.0000000000000000001"),
+            "01 00 00 00 00 00 00 80 ff 3f"
+        );
+        assert_eq!(
+            flat("do 1.0000000000000000000000000000000002"),
+            "01 00 00 00 00 00 00 00 00 00 00 00 00 00 ff 3f"
+        );
+    }
+
+    #[test]
     fn data_directives_and_numbers() {
         assert_eq!(flat("db 1,2,0xff,-1"), "01 02 ff ff");
         assert_eq!(

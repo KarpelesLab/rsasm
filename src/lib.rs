@@ -104,6 +104,7 @@ pub(crate) mod directives;
 pub(crate) mod dwarf;
 pub(crate) mod elf_symbols;
 pub(crate) mod expr;
+pub(crate) mod float;
 pub(crate) mod intern;
 pub(crate) mod layout;
 pub mod lexer;

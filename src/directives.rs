@@ -5,6 +5,9 @@
 //! handled without the core knowing about x86.
 
 pub(crate) mod elf;
+mod numbers;
+
+use crate::float::Format as Float;
 
 use crate::assembler::{Assembler, Cond};
 use crate::cursor::Cursor;
@@ -219,6 +222,20 @@ impl Assembler {
             // neither has a different meaning on any other target.
             ".quad" => self.dir_data(&mut cur, 8, span, true, &text),
             ".8byte" | ".dword" | ".xword" => self.dir_data(&mut cur, 8, span, false, &text),
+            ".octa" => self.numeric_literals(&mut cur, span, None),
+            ".float" | ".single" | ".dc.s" => {
+                self.numeric_literals(&mut cur, span, Some(Float::Single))
+            }
+            ".double" | ".dc.d" => self.numeric_literals(&mut cur, span, Some(Float::Double)),
+            ".tfloat" | ".dc.x" if matches!(self.arch.elf_machine(), 3 | 62) => {
+                self.numeric_literals(&mut cur, span, Some(Float::Extended))
+            }
+            ".hfloat" => self.numeric_literals(&mut cur, span, Some(Float::Half)),
+            ".bfloat16" => self.numeric_literals(&mut cur, span, Some(Float::BFloat16)),
+            ".dc.a" => {
+                let width = self.target().pointer_bytes(&self.target().initial_state());
+                self.dir_data(&mut cur, width, span, false, &text)
+            }
             // SPARC and SuperH share .uaword but disagree about its width.
             ".uahalf" | ".uaword" | ".uaxword"
                 if matches!(self.arch.name(), "sparc" | "sparcv9") =>
@@ -241,9 +258,7 @@ impl Assembler {
             // does and the other two align nothing. The undotted spellings
             // the Motorola dialect reads are in [`crate::dialect`], which
             // aligns them the way Devpac and GNU as `--mri` do; a dotted one
-            // in that dialect still goes there. The float suffixes
-            // (`.dc.s`, `.ds.x`) are left unknown, since no data directive
-            // here writes a float.
+            // in that dialect still goes there.
             ".dc" | ".dc.b" | ".dc.w" | ".dc.l" => {
                 let w = motorola_width(&text);
                 self.dir_data(&mut cur, w, span, w > 1, &text)

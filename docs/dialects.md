@@ -97,6 +97,13 @@ Use `.incbin "file",skip,count` for arbitrary binary data. Both numbers
 are optional. The assembler skips that many bytes and reads at most
 `count` bytes without adding alignment.
 
+Write decimal floating-point constants with `.float` (also `.single` or
+`.dc.s`), `.double` (also `.dc.d`), `.hfloat` or `.bfloat16`. On x86,
+`.tfloat` and `.dc.x` emit ten bytes in x87 extended precision. Values
+round directly to the destination precision with ties to even.
+`.octa` takes signed or unsigned 128-bit integer literals in target byte
+order. Use `.dc.a` for a pointer-sized address expression.
+
 `.balignw` and `.p2alignw` repeat a two-byte fill value. The corresponding
 `l` forms use four bytes. Choose a padding length divisible by the fill
 width for portable results. GNU as leaves partial fill units undefined.
@@ -516,6 +523,11 @@ In `times n resw m`, both counts must be nonnegative and the reservation
 occupies `2 * m * n` bytes. The `times` count is limited to 268,435,456.
 The size of a reservation must fit in a signed 64-bit integer. A sparse
 [OMF segment](omf.md) can reserve up to 4 GiB with `use32`.
+
+A decimal point distinguishes a floating-point constant from an integer.
+For example, `dw 1.0` stores the half-precision value `00 3c`.
+`db`, `dw`, `dd`, `dq`, `dt` and `do` store floating-point values in
+8, 16, 32, 64, 80 and 128 bits respectively.
 
 `db 3 dup(0)` emits three zero bytes. The [NASM data declaration
 grammar](https://www.nasm.us/doc/nasm03.html) permits nested and typed

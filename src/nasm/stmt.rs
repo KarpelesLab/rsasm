@@ -828,27 +828,33 @@ impl Assembler {
         let TokKind::BadNumber(n) = tok.kind else {
             return None;
         };
+        let format = match width {
+            1 => crate::float::Format::Mini,
+            2 => crate::float::Format::Half,
+            4 => crate::float::Format::Single,
+            8 => crate::float::Format::Double,
+            10 => crate::float::Format::Extended,
+            16 => crate::float::Format::Quad,
+            _ => {
+                self.diags.error(
+                    tok.span,
+                    format!("a floating-point constant cannot be {width} bytes wide"),
+                );
+                return Some(Vec::new());
+            }
+        };
         let text = self.interner.get(n).replace('_', "");
-        let Ok(v) = text.parse::<f64>() else {
+        let Some(mut bits) = format.parse(&text) else {
             self.diags.error(
                 tok.span,
                 format!("invalid floating-point constant `{text}`"),
             );
             return Some(Vec::new());
         };
-        let v = if neg { -v } else { v };
-        Some(match width {
-            4 => (v as f32).to_bits().to_le_bytes().to_vec(),
-            8 => v.to_bits().to_le_bytes().to_vec(),
-            10 => extended_bytes(v).to_vec(),
-            _ => {
-                self.diags.error(
-                    tok.span,
-                    format!("a floating-point constant cannot be {width} bytes wide"),
-                );
-                Vec::new()
-            }
-        })
+        if neg {
+            bits ^= 1u128 << (width * 8 - 1);
+        }
+        Some(bits.to_le_bytes()[..width as usize].to_vec())
     }
 
     fn nasm_reserve(&mut self, width: u8, toks: &[Token], span: Span, times: Option<i64>) {
@@ -1601,29 +1607,4 @@ fn elf_section_defaults(name: &str) -> (SectionKind, SectionFlags, u64) {
         ".note" => (SectionKind::Note, f(false, false, false, false), 4),
         _ => (SectionKind::Progbits, f(true, false, false, false), 1),
     }
-}
-
-/// An x87 80-bit extended-precision value from a double, which is exact for
-/// every value a double holds.
-fn extended_bytes(v: f64) -> [u8; 10] {
-    let bits = v.to_bits();
-    let sign = (bits >> 63) as u16;
-    let exp = ((bits >> 52) & 0x7ff) as i32;
-    let frac = bits & ((1 << 52) - 1);
-    let (e, mant): (u16, u64) = if exp == 0 && frac == 0 {
-        (0, 0)
-    } else if exp == 0x7ff {
-        (0x7fff, (1 << 63) | (frac << 11))
-    } else if exp == 0 {
-        // Subnormal: normalise.
-        let shift = frac.leading_zeros() - 11;
-        let m = frac << (shift + 11);
-        ((1 - 1023 + 16383 - shift as i32) as u16, m)
-    } else {
-        ((exp - 1023 + 16383) as u16, (1 << 63) | (frac << 11))
-    };
-    let mut out = [0u8; 10];
-    out[..8].copy_from_slice(&mant.to_le_bytes());
-    out[8..].copy_from_slice(&((sign << 15) | e).to_le_bytes());
-    out
 }
