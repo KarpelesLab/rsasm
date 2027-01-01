@@ -162,9 +162,8 @@ impl Assembler {
                 b.int(u64::MAX >> (64 - 8 * ptr as u32), ptr as usize);
                 b.int(0, ptr as usize);
                 for &s in &segs {
-                    let end = self.code_end(s);
                     self.address(&mut b, (s, 0), 0, ptr);
-                    self.address(&mut b, (s, 0), end, ptr);
+                    self.address(&mut b, self.code_end_pos(s), 0, ptr);
                 }
                 b.int(0, ptr as usize);
                 b.int(0, ptr as usize);
@@ -200,9 +199,14 @@ impl Assembler {
         b.u8(0);
         b.align(0, 2 * ptr as u64, 0);
         for &s in &segs {
-            let end = self.code_end(s);
             self.address(&mut b, (s, 0), 0, ptr);
-            b.int(end, ptr as usize);
+            let kind = self.abs_kind(ptr);
+            if self.target().difference_marker(&kind).is_some() {
+                let e = self.difference_expr(((s, 0), 0), (self.code_end_pos(s), 0));
+                b.fixup(ptr, e, kind);
+            } else {
+                b.int(self.code_end(s), ptr as usize);
+            }
         }
         b.int(0, ptr as usize);
         b.int(0, ptr as usize);
@@ -381,12 +385,11 @@ impl Assembler {
             match ranges_at {
                 None => {
                     let s = segs[0];
-                    let end = asm.code_end(s);
                     asm.address(&mut b, (s, 0), 0, ptr);
                     if version < 4 {
-                        asm.address(&mut b, (s, 0), end, ptr);
+                        asm.address(&mut b, asm.code_end_pos(s), 0, ptr);
                     } else {
-                        b.uleb(end);
+                        b.uleb(asm.code_end(s));
                     }
                 }
                 Some((pos, off)) => asm.section_offset(&mut b, pos, off),

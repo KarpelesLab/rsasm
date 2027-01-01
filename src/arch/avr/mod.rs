@@ -35,6 +35,9 @@
 //!   local labels that are referred to reach the symbol table.
 //! * An `.align` or `.org` in a code section is recorded in `.avr.prop`, for
 //!   the linker to keep while it deletes code; see [`prop`].
+//! * A distance between code labels stored in another section is written
+//!   with an `R_AVR_DIFF*` relocation. The linker uses it to update the
+//!   value if it shortens the code between the two labels.
 //!
 //! # Lexing
 //!
@@ -60,11 +63,6 @@
 //!   last line of a file.
 //! * `lo8(gs(1))`, of a number, is `lo8(pm(1))`; GNU as stops with "unknown
 //!   relocation type".
-//! * Differences of two labels are written as numbers. Where GNU as writes a
-//!   difference that crosses sections as an `R_AVR_DIFF*` relocation — in
-//!   practice only in the DWARF it makes, since a difference within a section
-//!   folds there too — rsasm writes the number the linker would start from
-//!   without the relocation.
 
 pub mod asm2;
 pub mod encode;
@@ -259,6 +257,18 @@ impl Architecture for Avr {
 
     fn data_reloc(&self, size: u8, pcrel: bool) -> Option<u32> {
         reloc::data(size, pcrel)
+    }
+
+    fn difference_marker(&self, kind: &crate::section::FixupKind) -> Option<u32> {
+        if !self.relax.get() || kind.pcrel {
+            return None;
+        }
+        match (kind.size, kind.reloc) {
+            (1, reloc::R_AVR_8) => Some(reloc::R_AVR_DIFF8),
+            (2, reloc::R_AVR_16) => Some(reloc::R_AVR_DIFF16),
+            (4, reloc::R_AVR_32) => Some(reloc::R_AVR_DIFF32),
+            _ => None,
+        }
     }
 
     /// GNU as for AVR aligns nothing in `.bss` by its size.

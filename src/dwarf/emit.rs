@@ -967,32 +967,35 @@ impl Assembler {
     /// `DW_LNE_set_address` operand, relocated as a difference, which reads
     /// as an address the linker then gets wrong. GNU as is followed here.
     fn fixed_advance(&mut self, b: &mut Blob, line_delta: Option<i64>, adv: &Advance, ptr: u8) {
-        // GNU as knows how far the last row is from the end of its frag, so
-        // the advance that ends a sequence is always a number, unless a
-        // relaxing linker is to work it out.
-        let Some(line_delta) = line_delta else {
+        // AVR ld reads R_AVR_DIFF16 as a signed distance. A larger
+        // positive jump needs a fresh address, even at end_sequence.
+        let marker = self.target().difference_marker(&self.abs_kind(2)).is_some();
+        let max = if marker { i16::MAX as u64 } else { 50000 };
+        // Even an advance of 0: GNU as sizes the row before it knows the
+        // delta, and always writes one.
+        if let Some(delta) = line_delta {
+            b.u8(DW_LNS_ADVANCE_LINE);
+            b.sleb(delta);
+        }
+        if adv.delta > max {
+            self.set_address(b, adv.to, ptr);
+        } else {
             b.u8(DW_LNS_FIXED_ADVANCE_PC);
-            if adv.defer {
+            // The last advance is a number unless a relaxing linker
+            // needs to adjust it.
+            if line_delta.is_some() || adv.defer || marker {
                 self.advance_field(b, adv.from, adv.to);
             } else {
                 b.int(adv.delta, 2);
             }
+        }
+        if line_delta.is_some() {
+            b.u8(DW_LNS_COPY);
+        } else {
             b.u8(0);
             b.u8(1);
             b.u8(DW_LNE_END_SEQUENCE);
-            return;
-        };
-        // Even an advance of 0: GNU as sizes the row before it knows the
-        // delta, and always writes one.
-        b.u8(DW_LNS_ADVANCE_LINE);
-        b.sleb(line_delta);
-        if adv.delta > 50000 {
-            self.set_address(b, adv.to, ptr);
-        } else {
-            b.u8(DW_LNS_FIXED_ADVANCE_PC);
-            self.advance_field(b, adv.from, adv.to);
         }
-        b.u8(DW_LNS_COPY);
     }
 
     /// The operand of a `DW_LNS_fixed_advance_pc`: the distance between two

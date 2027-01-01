@@ -439,6 +439,120 @@ fn the_location_counter_in_an_operand_is_past_the_instruction() {
 }
 
 #[test]
+fn code_differences_keep_the_value_and_a_relaxation_marker() {
+    // With GNU ld --relax these four CALLs become RCALLs, reducing
+    // last-first from 18 to 10. The second pair also moves as the
+    // first pair shrinks. Link against the earlier endpoint so the
+    // linker never adjusts both the symbol and the addend for one CALL.
+    let src = "\
+        first: call target\n\
+        call target\n\
+        mid: call target\n\
+        call target\n\
+        nop\n\
+        last: ret\n\
+        target: ret\n\
+        .word last-first\n\
+        .data\n\
+        .byte last-first, first-last\n\
+        .word last-mid, mid-last\n\
+        .long mid-first+1, first-mid-1\n";
+    let asm = object("avr5", src);
+    let bytes = "12 ee 0a 00 f6 ff 09 00 00 00 f7 ff ff ff";
+    assert_eq!(hex(&section(&asm, ".data")), bytes);
+    let markers: Vec<_> = relocs("avr5", src)
+        .into_iter()
+        .filter(|r| (30..=32).contains(&r.2))
+        .collect();
+    assert_eq!(
+        markers,
+        [
+            (".data".into(), 0, 30, "first".into(), 18),
+            (".data".into(), 1, 30, "first".into(), 0),
+            (".data".into(), 2, 31, "mid".into(), 10),
+            (".data".into(), 4, 31, "mid".into(), 0),
+            (".data".into(), 6, 32, "first".into(), 9),
+            (".data".into(), 10, 32, "first".into(), -1),
+        ]
+    );
+    // GNU ld adjusts only local references. A global source label needs
+    // a local anchor at the very same address.
+    let global = object("avr5", &format!(".globl first,mid\n{src}"));
+    let mut anchors = Vec::new();
+    for r in global.relocs.iter().filter(|r| (30..=32).contains(&r.kind)) {
+        let id = r.symbol.unwrap();
+        assert_eq!(
+            global.symbols.get(id).binding,
+            rsasm::symbol::Binding::Local
+        );
+        anchors.push(global.symbol_number(id).unwrap());
+    }
+    assert_eq!(anchors, [0, 0, 8, 8, 0, 0]);
+    for asm in [
+        with_options("avr5", &["-mno-link-relax"], src),
+        assemble_flat_for("avr5", src, 0),
+    ] {
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(hex(&section(&asm, ".data")), bytes);
+        assert!(!asm.relocs.iter().any(|r| (30..=32).contains(&r.kind)));
+    }
+    // Only allocated executable sections are candidates for relaxation.
+    assert!(relocs("avr5", ".data\na: .word 1\nb:\n.text\n.word b-a").is_empty());
+}
+
+#[test]
+fn generated_dwarf_marks_line_advances_and_frame_and_section_lengths() {
+    let src = "\
+        .file 1 \"entry.s\"\n\
+        .cfi_sections .eh_frame, .debug_frame\n\
+        .cfi_startproc\n\
+        .loc 1 1\n\
+        call target\n\
+        .loc 1 2\n\
+        nop\n\
+        .loc 1 3\n\
+        ret\n\
+        .cfi_endproc\n\
+        target:\n\
+        .loc 1 5\n\
+        ret\n";
+    let asm = object("avr5", src);
+    let mut markers = Vec::new();
+    for r in asm.relocs.iter().filter(|r| (30..=32).contains(&r.kind)) {
+        let name = asm.interner.get(asm.section(r.section).name);
+        let at = r.offset as usize;
+        let size = usize::from(r.desc.size);
+        let mut bytes = [0; 4];
+        bytes[..size].copy_from_slice(&section(&asm, name)[at..at + size]);
+        markers.push((name, r.kind, u32::from_le_bytes(bytes)));
+    }
+    assert_eq!(
+        markers,
+        [
+            (".debug_line", 31, 4),
+            (".debug_line", 31, 2),
+            (".debug_line", 31, 2),
+            (".debug_line", 31, 2),
+            (".debug_aranges", 32, 10),
+            (".eh_frame", 32, 8),
+            (".debug_frame", 32, 8),
+        ]
+    );
+    // Both a gap before the next row and a long final advance must fit
+    // signed R_AVR_DIFF16 or use DW_LNE_set_address.
+    let gap = ".file 1 \"a.c\"\n.loc 1 1\nnop\n.skip 32766\n.loc 1 2\nnop\n.skip 32766\n";
+    let kinds: Vec<_> = relocs("avr5", gap)
+        .into_iter()
+        .filter_map(|(s, _, k, _, _)| (s == ".debug_line").then_some(k))
+        .collect();
+    assert_eq!(kinds, [1, 1, 1]);
+}
+
+#[test]
 fn alignment_and_org_in_code_are_recorded_for_the_linker() {
     // `avr-elf-objdump -s -j .avr.prop` and `avr-elf-readelf -rW`.
     let asm = object(

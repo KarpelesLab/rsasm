@@ -1814,6 +1814,15 @@ pub trait Architecture: sealed::Sealed + Send {
         None
     }
 
+    /// A relocation on an already written distance between code labels.
+    /// For AVR a field in another section stores `end - start + addend`.
+    /// The linker recovers `start` from the field and a marker on `end`
+    /// plus the addend, and updates the distance when it shortens code.
+    #[doc(hidden)]
+    fn difference_marker(&self, _kind: &crate::section::FixupKind) -> Option<u32> {
+        None
+    }
+
     /// Whether the subtrahend's relocation of a
     /// [`difference_relocs`](Architecture::difference_relocs) pair comes
     /// first. GNU as for MSP430 writes `R_MSP430_SYM_DIFF` before the value's

@@ -38,8 +38,20 @@ occupy four bytes.
 
 Objects are ready for linker relaxation. Even a branch to a local label
 carries a relocation. Code alignment and origin changes go in `.avr.prop`.
-On a flat image, linker-only operations such as generating stubs are
-unavailable.
+When another section stores a distance between two code labels, the
+assembler writes the byte count and an `R_AVR_DIFF8`, `R_AVR_DIFF16` or
+`R_AVR_DIFF32` relocation. This lets the linker update the count as
+instructions shrink. GNU ld reads the distance as signed. Use a field
+wide enough for the original distance, for example `.word` for 200 bytes.
+
+GNU ld 2.47 adjusts local symbols and relocation addends during relaxation.
+To keep the distance correct across several shortened calls, rsasm
+expresses the target relative to a local label at the earlier endpoint.
+The field still contains the full distance before linking.
+
+With `-mno-link-relax` or a flat image, the assembler writes the distance
+alone. Flat images do not support linker-only operations such as generating
+stubs.
 
 ## GNU AVR options
 
@@ -50,7 +62,7 @@ unavailable.
 | `-mno-wrap` | Reject out-of-range `rjmp` and `rcall` displacements on small devices. A relocated branch is still checked by the linker. |
 | `-mno-skip-bug` | Suppress the warning for skipping a two-word instruction on affected cores. |
 | `-mno-dollar-line-separator` | Allow `$` in symbol names, including the first character. |
-| `-mno-link-relax` | Clear the ELF relaxation flag, omit `.avr.prop` and use section-relative relocations for local labels. |
+| `-mno-link-relax` | Clear the ELF relaxation flag, omit `.avr.prop` and `R_AVR_DIFF*` and use section-relative relocations for local labels. |
 | `-mlink-relax` | Restore the default relocation and alignment records. |
 | `-mgcc-isr` | Enable GCC interrupt markers. |
 

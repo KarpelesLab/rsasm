@@ -2487,6 +2487,12 @@ impl Assembler {
                                 self.diags.error(span, range_message(&kind, v));
                                 continue;
                             }
+                            if self.options.relocatable
+                                && let Some(marker) =
+                                    self.difference_marker(e, &kind, id, fi, at, v)
+                            {
+                                relocs.push(marker);
+                            }
                             let endian = self.frag_arch(si, fi).0.endian();
                             if let FragKind::Bytes { variants, chosen } =
                                 &mut self.sections[si].frags[fi].kind
@@ -2812,6 +2818,63 @@ impl Assembler {
             });
         }
         out
+    }
+
+    /// A distance the assembler writes in full, accompanied by a marker
+    /// for a relaxing linker. GNU as folds a difference written in the
+    /// section the labels themselves belong to, even for AVR.
+    fn difference_marker(
+        &mut self,
+        expr: ExprRef,
+        kind: &FixupKind,
+        section: SectionId,
+        fi: usize,
+        offset: u64,
+        value: i64,
+    ) -> Option<Relocation> {
+        let reloc = self
+            .frag_arch(section.0 as usize, fi)
+            .0
+            .difference_marker(kind)?;
+        let v = self.eval_ref(expr).ok()?;
+        let (end, start) = (v.plus?, v.minus?);
+        let code = self.symbol_section(end)?;
+        let flags = &self.section(code).flags;
+        if code == section
+            || !flags.alloc
+            || !flags.exec
+            || self.symbol_section(start) != Some(code)
+        {
+            return None;
+        }
+        // GNU ld 2.47 adjusts both a DIFF's addend and symbols after a
+        // shortened instruction. Using the later label would therefore
+        // move the reference twice and lose later adjustments. Keep the
+        // same target (end + addend) relative to the earlier endpoint.
+        let (mut anchor, mut addend) = if value >= v.addend {
+            (start, value)
+        } else {
+            (end, v.addend)
+        };
+        // elf32_avr_relax_delete_bytes only considers local symbols.
+        let sym = self.symbols.get(anchor);
+        if sym.binding != Binding::Local {
+            if let SymbolValue::Label { section, frag } = sym.value {
+                anchor = self.fragment_label(section, frag, sym.def_span);
+            } else {
+                addend = addend.wrapping_add(self.named_value(anchor));
+                anchor = self.section_symbol(code);
+            }
+        }
+        self.symbols.get_mut(anchor).used = true;
+        Some(Relocation {
+            section,
+            offset,
+            symbol: Some(anchor),
+            addend,
+            kind: reloc,
+            desc: RelocDesc::of(kind),
+        })
     }
 
     /// The relocations that leave a fixup to the linker, including pairs

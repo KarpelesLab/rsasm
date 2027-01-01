@@ -1220,9 +1220,12 @@ impl Assembler {
         let end_pos = fde.end.unwrap_or(fde.start);
         let start = self.pos_offset(fde.start);
         let end = self.pos_offset(end_pos);
-        if self.code_moves_between(fde.start.0, start, end) {
+        let kind = self.abs_kind(size);
+        if self.code_moves_between(fde.start.0, start, end)
+            || self.target().difference_marker(&kind).is_some()
+        {
             let e = self.difference_expr((fde.start, 0), (end_pos, 0));
-            b.fixup(size, e, self.abs_kind(size));
+            b.fixup(size, e, kind);
         } else {
             b.int(end - start, size as usize);
         }

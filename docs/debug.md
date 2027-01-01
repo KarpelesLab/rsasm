@@ -192,6 +192,12 @@ bits beside it set by an `R_RISCV_SET6`, `SET8`, `SET16` or `SET32`, and the
 range an FDE or `.debug_aranges` records is an `R_RISCV_ADD`/`R_RISCV_SUB`
 pair.
 
+On [AVR](avr.md), fixed line advances, frame lengths and address range
+lengths carry `R_AVR_DIFF*` relocations so GNU ld can update the byte
+counts when it shortens instructions. The assembler starts a new
+address for line advances larger than 32,767 bytes because the linker
+interprets `R_AVR_DIFF16` as a signed value.
+
 Four differences remain:
 
 - GNU as gives a `view -0` row an address of its own wherever its frag
@@ -200,9 +206,7 @@ Four differences remain:
   before, which is when the view count needs it.
 - On RL78, GNU as leaves every distance in the line table to the linker as a
   stack of relocation operations; rsasm writes the distances, which are final
-  since it lays out the section itself. On AVR GNU as writes the distances
-  too, and adds an `R_AVR_DIFF*` relocation to each, for linker relaxation;
-  rsasm writes the distances alone.
+  since it lays out the section itself.
 - For `-g` on llvm-mc's targets, llvm-mc numbers the last statement of an
   included file against the file that included it, reading past that file's
   buffer; rsasm gives its line in the included file.
