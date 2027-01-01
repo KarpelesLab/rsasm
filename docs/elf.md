@@ -8,6 +8,29 @@ table and relocations with `readelf -WSsr hello.o`. The architecture
 selected at startup determines the ELF class and machine number. Later
 mode changes such as `.code32` affect instruction encoding.
 
+## Deriving a section name
+
+With `--sectname-subst`, GNU `.section` and `.pushsection` expand each
+`%S` in an unquoted name to the name of the current section. For example,
+this macro puts a byte in `.text.tags` or `.init.tags` depending on where
+you invoke it, then resumes assembly in the original section.
+
+```asm
+.macro tag value
+    .pushsection %S.tags,"a",@progbits
+    .byte \value
+    .popsection
+.endm
+.text
+tag 1
+.section .init,"ax",@progbits
+tag 2
+```
+
+Quoted names such as `"%S.tags"` stay literal. Expansion runs once,
+even if the original section name contains `%S`. An expanded name can
+occupy up to 1 MiB.
+
 ## Choosing which symbols to keep
 
 `--keep-locals` includes named `.L` labels even when no relocation

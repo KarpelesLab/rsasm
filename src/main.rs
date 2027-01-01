@@ -39,6 +39,9 @@ options:
                      drop unneeded local absolute symbols from ELF
       --elf-stt-common=yes|no
                      emit ELF common blocks as STT_COMMON or STT_OBJECT (default)
+      --sectname-subst
+                     expand %S to the current section in GNU ELF section names
+      --alternate    start in GNU .altmacro mode
       --noexecstack, --execstack
                      ELF: mark whether the object needs an executable stack
   -f, --format <fmt> output format: elf (default), elf32, elf64, elfx32, coff,
@@ -549,6 +552,8 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                 edit(&mut a.options, |o| o.with_debug_compression(mode));
             }
             "--no-color" => a.color = false,
+            "--alternate" => edit(&mut a.options, |o| o.with_alternate(true)),
+            "--sectname-subst" => edit(&mut a.options, |o| o.with_sectname_subst(true)),
             "--link" => a.link.wanted = true,
             "-e" | "--entry" => a.link.entry = Some(next(&mut i, arg)?),
             "-l" => a.link.libraries.push(next(&mut i, "-l")?),

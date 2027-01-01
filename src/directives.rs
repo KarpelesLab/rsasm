@@ -1733,10 +1733,19 @@ impl Assembler {
 
     fn dir_section(&mut self, cur: &mut Cursor<'_>, span: Span, push: bool) -> bool {
         let tok = cur.peek();
+        let gas_elf = self.options.dialect == Dialect::Gas
+            && self.options.format == crate::output::Format::Elf;
         let name = match tok.kind {
+            TokKind::Str(i) => {
+                cur.advance();
+                let s = String::from_utf8_lossy(self.pool.get(i));
+                self.interner.intern(&s)
+            }
             // A name is everything up to a comma or a space, as GNU as reads
             // it: `.note.GNU-stack` is one name, not a subtraction.
-            TokKind::Ident(n) => {
+            _ if matches!(tok.kind, TokKind::Ident(_))
+                || (gas_elf && !tok.is_eol() && !tok.is_punct(Punct::Comma)) =>
+            {
                 let first = cur.advance();
                 let mut last = first;
                 while !cur.peek().is_eol()
@@ -1745,17 +1754,32 @@ impl Assembler {
                 {
                     last = cur.advance();
                 }
-                if last.span == first.span {
+                if last.span == first.span
+                    && let TokKind::Ident(n) = first.kind
+                    && !self.options.sectname_subst
+                {
                     n
                 } else {
-                    let text = self.sm.span_text(first.span.to(last.span)).to_string();
-                    self.interner.intern(&text)
+                    let at = first.span.to(last.span);
+                    let text = self.sm.span_text(at);
+                    if self.options.sectname_subst && text.contains("%S") {
+                        // Substitute once. A quoted section can itself contain
+                        // "%S", and successive "%S%S" directives can double
+                        // the size on every line of a tiny input.
+                        let current = self.interner.get(self.section(self.cur).name);
+                        let extra = current
+                            .len()
+                            .saturating_sub(2)
+                            .saturating_mul(text.matches("%S").count());
+                        if text.len().saturating_add(extra) > 1 << 20 {
+                            self.diags.error(at, "expanded section name exceeds 1 MiB");
+                            return true;
+                        }
+                        self.interner.intern(&text.replace("%S", current))
+                    } else {
+                        self.interner.intern(text)
+                    }
                 }
-            }
-            TokKind::Str(i) => {
-                cur.advance();
-                let s = String::from_utf8_lossy(self.pool.get(i)).into_owned();
-                self.interner.intern(&s)
             }
             _ => {
                 self.diags.error(tok.span, "expected a section name");

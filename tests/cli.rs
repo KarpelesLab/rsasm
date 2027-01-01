@@ -815,3 +815,71 @@ fn response_files_diagnose_cycles_and_incomplete_arguments() {
         );
     }
 }
+
+#[cfg(feature = "x86")]
+#[test]
+fn alternate_starts_in_gnu_altmacro_mode_until_disabled() {
+    let source = r#"
+        .macro emit prefix,n
+          prefix&_size = n
+          .byte prefix&_size
+        .endm
+        emit first, %(2+3)
+        .noaltmacro
+        .macro normal x
+          .byte \x
+        .endm
+        normal x=7
+    "#;
+    let out = x86_binary(&["--alternate"], source);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, [5, 7]);
+    assert!(!run(&["--alternate", "-d", "nasm"]).status.success());
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn section_name_substitution_is_optional_unquoted_and_single_pass() {
+    let source = br#"
+        .macro exceptions
+          .section %S.exception,"a"
+          .byte 1
+          .previous
+        .endm
+        exceptions
+        .pushsection %S.tail%S
+        .byte 2
+        .popsection
+        .section .init
+        exceptions
+        .section "literal%S"
+        .section prefix%S
+    "#;
+    let out = pipe(&["--64", "--sectname-subst", "-o", "-"], source);
+    assert!(out.status.success(), "{out:?}");
+    for name in [
+        ".text.exception",
+        ".text.tail.text",
+        ".init.exception",
+        "literal%S",
+        "prefixliteral%S",
+    ] {
+        let expected = format!("{name}\0");
+        assert!(
+            out.stdout
+                .windows(expected.len())
+                .any(|w| w == expected.as_bytes()),
+            "{name}"
+        );
+    }
+    let out = pipe(&["--64", "-o", "-"], b".section %S.exception\n");
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stdout.windows(13).any(|w| w == b"%S.exception\0"));
+    let out = pipe(
+        &["--64", "--sectname-subst", "-o", "-"],
+        &b".section %S%S\n".repeat(19),
+    );
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("expanded section name"));
+    assert!(!run(&["--sectname-subst", "-f", "coff"]).status.success());
+}

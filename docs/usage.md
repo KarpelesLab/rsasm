@@ -128,6 +128,7 @@ an initial `ORG` set that address separately for each section.
 rsasm [options] [input.s ...]
 
 options:
+  @file              read additional arguments from a response file
   -                  read standard input (also the default with no files)
   -v, -V             print the version to stderr and continue
       --version      print the version and exit
@@ -145,6 +146,14 @@ options:
                      or `arm64-apple-ios17-simulator`
       --32, --64, --x32
                      select i386, x86-64 or the x32 ABI, as requested by GCC
+  -L, --keep-locals  retain named .L locals in ELF (use the long form with --link)
+      --strip-local-absolute
+                     drop unneeded local absolute symbols from ELF
+      --elf-stt-common=yes|no
+                     emit ELF common blocks as STT_COMMON or STT_OBJECT (default)
+      --sectname-subst
+                     expand %S to the current section in GNU ELF section names
+      --alternate    start in GNU .altmacro mode
       --noexecstack, --execstack
                      ELF: mark whether the object needs an executable stack
   -f, --format <fmt> output format: elf (default), elf32, elf64, elfx32, coff,
@@ -170,6 +179,21 @@ options:
                      block of its own gets one made up for it -- never, arm
                      (default), thumb or always -- spelled as GNU as spells
                      it, `-mimplicit-it=<m>`, as well
+  -O, -O0, -O1, -O2, -Os
+                     x86: basic, off (default), basic, speed or size rewrites
+  -msyntax=att|intel x86: set operand order, requiring % on registers
+  -mnaked-reg        x86: allow registers without %
+  -mindex-reg        x86: allow the EIZ and RIZ pseudo-index registers
+  -muse-unaligned-vector-move
+                     x86: use unaligned SIMD move instructions
+  -madd-bnd-prefix   x86: prefix near branches with BND
+  -mshared           x86: keep relocations on jumps to preemptible globals
+  -momit-lock-prefix=yes|no
+                     x86: omit explicit LOCK prefixes (default no)
+  -mfence-as-lock-add=yes|no
+                     x86: use a locked stack add for memory fences (default no)
+  -mrelax-relocations=yes|no
+                     Allow the linker to relax x86 GOT references (default yes)
   -mrelax, -mno-relax
                      RISC-V: enable (default) or disable linker relaxation
   -mcsr-check, -mno-csr-check

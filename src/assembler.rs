@@ -158,6 +158,8 @@ pub struct Options {
     pub(crate) include_paths: Vec<PathBuf>,
     pub(crate) dialect: Dialect,
     pub(crate) syntax: Option<Syntax>,
+    alternate: bool,
+    pub(crate) sectname_subst: bool,
     /// The DWARF version asked for on the command line, which the line table
     /// and `.debug_frame` follow unless the source asks for version 5 with
     /// `.file 0`.
@@ -211,6 +213,8 @@ impl Default for Options {
             include_paths: Vec::new(),
             dialect: Dialect::Gas,
             syntax: None,
+            alternate: false,
+            sectname_subst: false,
             dwarf_version: None,
             dwarf_cie_version: None,
             dwarf_min_version: 0,
@@ -278,6 +282,20 @@ impl Options {
     /// [`Architecture::default_dialect`]: crate::arch::Architecture::default_dialect
     pub fn with_dialect(mut self, dialect: Dialect) -> Options {
         self.dialect = dialect;
+        self
+    }
+
+    /// Start in GNU alternate macro mode, as if the input began with
+    /// `.altmacro`. The source may still switch modes with `.noaltmacro`.
+    pub fn with_alternate(mut self, yes: bool) -> Options {
+        self.alternate = yes;
+        self
+    }
+
+    /// Substitute the current section name for `%S` in unquoted GNU ELF
+    /// `.section` and `.pushsection` names.
+    pub fn with_sectname_subst(mut self, yes: bool) -> Options {
+        self.sectname_subst = yes;
         self
     }
 
@@ -807,6 +825,15 @@ impl Assembler {
     pub fn new(arch: Box<dyn Architecture>, options: Options) -> Assembler {
         let mut interner = Interner::new();
         let mut option_errors = Vec::new();
+        let altmacro = options.alternate;
+        if altmacro && options.dialect != Dialect::Gas {
+            option_errors.push("`--alternate` requires the GNU dialect".into());
+        }
+        if options.sectname_subst
+            && (options.dialect != Dialect::Gas || options.format != crate::output::Format::Elf)
+        {
+            option_errors.push("`--sectname-subst` requires the GNU dialect and ELF output".into());
+        }
         if arch.name() == "x32" && options.format != crate::output::Format::Elf {
             option_errors.push("x32 requires ELF output".into());
         }
@@ -888,7 +915,7 @@ impl Assembler {
             include_depth: 0,
             macros: HashMap::new(),
             macro_counter: 0,
-            altmacro: false,
+            altmacro,
             gas_local_counter: 0,
             macro_depth: 0,
             exiting_macro: false,

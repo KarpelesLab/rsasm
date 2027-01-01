@@ -55,7 +55,8 @@ case-insensitive. An unknown name warns and leaves the rest of the list
 in effect.
 
 [`.altmacro`](https://sourceware.org/binutils/docs/as/Altmacro.html)
-changes the syntax of subsequent calls until `.noaltmacro`. Arguments
+changes the syntax of subsequent calls until `.noaltmacro`. Pass
+`--alternate` to start in this mode from the first line. Arguments
 are positional, so `x=3` is literal text. Bare parameter names expand in
 the body, and `&` separates a name from text to append. Within a macro,
 `LOCAL` creates fresh names on each call.
