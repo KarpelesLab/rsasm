@@ -625,6 +625,29 @@ _constant = 42
 
 #[cfg(feature = "aarch64")]
 #[test]
+fn private_mach_o_aliases_use_their_base_atom_and_keep_the_offset() {
+    let source = common::corpus_case(
+        include_str!("../tools/macho-diff/arm64-programs.txt"),
+        "private and public aliases across atoms",
+    );
+    let b = macho_for("arm64", source).unwrap();
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    let info = command64(&b, 0x19) + 72 + 80;
+    let data = word(info + 48) as usize;
+    let values: Vec<_> = (0..8).map(|i| word(data + i * 4) as i32).collect();
+    assert_eq!(values, [8, 10, 7, 0, -8, 8, -8, -8]);
+    assert_eq!(word(info + 60), 10);
+    let relocs = word(info + 56) as usize;
+    let targets: Vec<_> = (0..10)
+        .map(|i| word(relocs + i * 8 + 4) & 0xffffff)
+        .collect();
+    // _extra = 1, _after = 3, _before = 4, _visible = 5. Three pairs
+    // cross atoms. The difference within _after needs no relocation.
+    assert_eq!(targets, [3, 1, 3, 4, 4, 3, 5, 3, 3, 3]);
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
 fn mach_o_folds_assigned_ranges_after_alignment_and_keeps_direct_atom_pairs() {
     let source = common::corpus_case(
         include_str!("../tools/macho-diff/arm64-programs.txt"),

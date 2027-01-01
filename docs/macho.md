@@ -121,6 +121,12 @@ relocation against the target atom, with the offset in that atom as an
 addend. On arm64, a branch within a section resolves locally unless
 `.subsections_via_symbols` permits the linker to move the atoms separately.
 
+An assignment such as `.set Lptr, Lfield+4` keeps the atom of `Lfield`.
+In a regular section, a reference to `Lptr` carries the offset of `Lfield`
+in that atom plus four. An alias with a linker-visible name can itself be
+the relocation target. In a literal section, even a private alias can
+appear in the symbol table because the linker may merge individual items.
+
 On 64-bit targets, `.long end-start` uses a `SUBTRACTOR` pair if the labels
 belong to different atoms and the distance is still unknown when the
 assembler reads the directive. To record an assembly-time distance instead,
@@ -294,18 +300,22 @@ themselves — `%rbx`, `%r12` to `%r15` and `%rbp`, numbered 1 to 6:
 A frame with no directives at all gets no word and no entry, where arm64
 gives it a frameless one; a table that would hold no entries is not written.
 
-`tools/macho-diff/run.sh` compares 3,110 cases against llvm-mc 22: single
-statements and whole programs in Clang's style of its own, line tables, frame
-tables and compact unwind tables, and the `tools/mc-diff` corpora for all
-three machines, every instruction of which has to come out the same in a
-Mach-O object. Every header and load command, section, symbol and relocation
-matches, and each of the 3,026 objects both assemblers write is identical
-byte for byte; the other 84 cases are refused by both.
+## Compatibility checks
 
-Five differences remain, and the corpora leave them out:
+`tools/macho-diff/run.sh` compares Mach-O objects against llvm-mc 22 on
+x86-64, i386, ARMv7 (ARM and Thumb) and arm64. It runs single statements
+from the shared instruction tests, Clang-style programs, line and frame
+tables, compact unwind records and deployment triples. The summary counts
+byte-identical objects separately from cases both assemblers refuse.
+
+Known differences outside the comparison corpus include the following.
 
 - Some x86-64 instructions follow GNU as. For example, `addl $sym, %eax`
   uses the short `05` form where llvm-mc writes `81 c0`.
+- On x86-64 a private alias before the first visible label in its section
+  can require a section relocation. rsasm preserves the address and any
+  additional offset in a reference such as `.long Lalias+1`. llvm-mc 22
+  writes the absolute address of `Lalias` and drops that offset.
 - A negative addend on an arm64 branch or page reference is written as a
   24-bit two's-complement `ARM64_RELOC_ADDEND`. llvm-mc 22 writes the addend
   over the entry's type and length bits, which not even llvm-readobj can read
@@ -321,8 +331,8 @@ Five differences remain, and the corpora leave them out:
   64-bit writer refuses the same operators outright.
   `tools/macho-diff/i386-skip.txt` names the lines of the shared corpus this
   leaves out.
-- `.cfi_personality` in a 32-bit object is refused. Darwin's CIE reaches the
-  routine through the GOT, which a 32-bit object has no relocation for, and
+- `.cfi_personality` in an i386 object is refused. Darwin's CIE reaches the
+  routine through the GOT, which an i386 object has no relocation for, and
   llvm-mc writes the distance to the routine itself -- as a difference of the
   routine and a label at the field, which it then refuses for any routine the
   object does not define, so a compiler's `___gxx_personality_v0` is refused

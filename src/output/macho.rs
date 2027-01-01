@@ -448,8 +448,10 @@ impl Atoms {
         (i > 0).then(|| list[i - 1].2)
     }
 
-    /// The atom a symbol belongs to: itself when it is linker-visible.
+    /// An assignment belongs to the atom of its base label. Even a
+    /// visible alias does not start a new atom.
     pub(crate) fn of(&self, asm: &Assembler, id: SymbolId) -> Option<SymbolId> {
+        let id = alias_base(asm, id);
         let sym = asm.symbols.get(id);
         if !is_temporary(asm.interner.get(sym.name)) {
             return sym.is_defined().then_some(id);
@@ -461,6 +463,18 @@ impl Atoms {
         // so a label in one names no atom.
         atomizable(asm, section).then(|| self.before(section, frag, sym.def_order))?
     }
+}
+
+/// Follow assignments to the label they name, leaving any offset in
+/// the original symbol's address for the relocation field.
+fn alias_base(asm: &Assembler, id: SymbolId) -> SymbolId {
+    if let SymbolValue::Expr(_) = asm.symbols.get(id).value
+        && let Ok(v) = asm.eval_ref_symbol(id)
+        && let (Some(base), None) = (v.plus, v.minus)
+    {
+        return base;
+    }
+    id
 }
 
 /// Collects the atom starts of every section. Called once the source has been
@@ -1627,7 +1641,6 @@ fn name_target(
     let Some(target) = target else {
         return Named::Section(r.section);
     };
-    let sym = asm.symbols.get(target);
     // A generic relocation names the section wherever the field can be
     // worked out here, which leaves only an undefined symbol and a weak
     // definition to be named; see [`requires_extern`]. An atom means nothing
@@ -1647,14 +1660,18 @@ fn name_target(
     }
     if r.desc.subtrahend.is_none()
         && debugging(asm, r.section)
-        && let SymbolValue::Label { section, .. } = sym.value
+        && let Some(section) = section_of(asm, target)
     {
         return Named::Section(section);
     }
+    let sym = asm.symbols.get(target);
     if !is_temporary(asm.interner.get(sym.name)) || !sym.is_defined() || visible.contains(&target) {
         return Named::Symbol(target);
     }
-    let SymbolValue::Label { section, .. } = sym.value else {
+    // A private assignment uses the atom of its base label. Keep the
+    // original name here since a literal section may need to expose the
+    // assignment itself, with its offset, in the symbol table.
+    let Some(section) = section_of(asm, target) else {
         return Named::Symbol(target);
     };
     if let Some(atom) = asm.macho.atoms.of(asm, target) {

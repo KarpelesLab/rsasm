@@ -86,11 +86,15 @@ impl Assembler {
     /// difference it could not fold then spans two atoms and needs a pair of
     /// relocations. So `.long _b - _a` is a number after both labels, with
     /// only fixed-size code between them, and a relocation pair before them.
-    pub(crate) fn macho_fixed_difference(&self, e: crate::expr::ExprRef) -> Option<i64> {
+    pub(crate) fn macho_fixed_difference(&mut self, e: crate::expr::ExprRef) -> Option<i64> {
         if self.options.format != crate::output::Format::MachO || !self.options.relocatable {
             return None;
         }
-        let v = self.eval_ref(e).ok()?;
+        // Leave forward references untouched. For a known difference use
+        // the evaluator that preserves aliases: only direct label operands
+        // can be folded here. Aliases wait for the atom check at layout.
+        self.eval_ref(e).ok()?.minus?;
+        let v = self.eval(e).ok()?;
         let (Some(plus), Some(minus)) = (v.plus, v.minus) else {
             return None;
         };
@@ -105,7 +109,7 @@ impl Assembler {
             position(minus)?,
             position(plus)?,
         )?;
-        Some(d + v.addend)
+        Some(d.wrapping_add(v.addend))
     }
 
     /// Runs a directive that means something different, or only something, in

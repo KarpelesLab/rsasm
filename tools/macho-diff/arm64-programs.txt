@@ -418,3 +418,28 @@ Lrange = Lafter-Lbefore
 .long Lafter-Lbefore
 .quad Lbefore
 .subsections_via_symbols
+=== private and public aliases across atoms
+.text
+.globl _before, _after, _visible
+_before:
+Lbefore: nop
+.p2align 4, 0x90
+_after: nop
+Lafter: nop
+_extra: nop
+.data
+.set Lalias, Lafter+4
+.set Lchain, Lalias+2
+.set _visible, Lafter+1
+Lalt = _visible+2
+.long Lalias, Lchain, Lalt, _visible
+.long _after-Lalias, Lalias-Lbefore, Lbefore-Lalias
+.long _extra-Lalias
+.subsections_via_symbols
+=== private alias in a literal section
+.section __TEXT,__cstring,cstring_literals
+Lstr:
+.asciz "hello"
+.data
+Ltemp = Lstr+2
+.long Ltemp, Ltemp+1, Lstr

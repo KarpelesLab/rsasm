@@ -426,3 +426,16 @@ nop
 .p2align 4
 nop
 .p2align 4, 0x90
+=== immediate distances and aliases between adjacent atoms
+.text
+_a:
+La: nop
+_b:
+Lb: nop
+_aa = _a
+.set _ab, _b
+Lca = La
+Lcb = Lb+4
+.data
+.long _a-_b, _aa-_b, _a-_ab, _aa-_ab
+.long Lca-_b, Lcb-_b, Lca-Lcb, _a-_aa, _aa-La
