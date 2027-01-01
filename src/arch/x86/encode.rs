@@ -301,6 +301,8 @@ fn len_bits(vlen: u16) -> u8 {
 pub struct Target {
     pub bits: u8,
     pub abi: reloc::Abi,
+    /// An unsuffixed stack instruction widened by `.code16gcc`.
+    pub gcc16_default: bool,
 }
 
 pub fn encode(
@@ -312,7 +314,7 @@ pub fn encode(
     rounding: Option<(RoundCtl, Span)>,
     span: Span,
 ) -> Option<Variant> {
-    let Target { bits, abi } = target;
+    let Target { bits, abi, .. } = target;
     if bits == 64 && def.flags & NO64 != 0 {
         cx.error(span, "this instruction is not encodable in 64-bit mode");
         return None;
@@ -1199,7 +1201,7 @@ pub fn encode(
             .filter(|_| modifier(cx, e).as_deref() != Some("size"));
         match folded {
             Some(v) => {
-                check_immediate(cx, abi, def, e, op, v)?;
+                check_immediate(cx, target, def, e, op, v)?;
                 bytes.extend_from_slice(&v.to_le_bytes()[..width as usize]);
             }
             None => {
@@ -1393,7 +1395,7 @@ pub fn encode(
 /// still go through the ordinary fixup range checks.
 fn check_immediate(
     cx: &mut AsmCtx<'_>,
-    abi: reloc::Abi,
+    target: Target,
     def: &Def,
     expr: ExprRef,
     op: Op,
@@ -1430,7 +1432,7 @@ fn check_immediate(
     if width == 8 || i8::try_from(value).is_ok() {
         return Some(());
     }
-    if width * 8 != def.opsize {
+    if width * 8 != def.opsize && op != Op::Imm(2) {
         // NASM's explicit byte qualifier can request an imm8s whose
         // sign extension changes the intended value. Automatic shortening
         // of e.g. 0xffff in a word operation preserves all operand bits.
@@ -1451,7 +1453,7 @@ fn check_immediate(
     // arithmetic is itself 32-bit, even under .code16.
     let mut n = value;
     if cx.dialect == Dialect::Gas {
-        if abi == reloc::Abi::I386 && n.unsigned_abs() <= u64::from(u32::MAX) {
+        if target.abi == reloc::Abi::I386 && n.unsigned_abs() <= u64::from(u32::MAX) {
             n = i64::from(n as i32);
         }
         n = match n {
@@ -1459,16 +1461,26 @@ fn check_immediate(
             0x10000..=0xffff_ffff => i64::from(n as i32),
             _ => n,
         };
+        // RET's byte count and ENTER's frame size are always words.
+        // A wider operation needs a representable value, including a
+        // sign-extended dword spelling. An unsuffixed .code16gcc stack
+        // operation still uses the 16-bit constant truncation rule.
+        if op == Op::Imm(2)
+            && def.opsize != 16
+            && !target.gcc16_default
+            && !(-32768..=65535).contains(&n)
+        {
+            cx.error(cx.exprs.span(expr), "immediate does not fit in 16 bits");
+            return None;
+        }
     }
-    let mask = (1u64 << def.opsize) - 1;
+    let field_bits = width * 8;
+    let mask = (1u64 << field_bits) - 1;
     if n.unsigned_abs() > mask {
         let low = value as u64 & mask;
         cx.diags.warning(
             cx.exprs.span(expr),
-            format!(
-                "immediate {value} truncated to {low:#x} in {} bits",
-                def.opsize
-            ),
+            format!("immediate {value} truncated to {low:#x} in {field_bits} bits"),
         );
     }
     Some(())
@@ -1531,7 +1543,7 @@ fn check_tls(
     roles: &Roles<'_>,
     mem: &mut Option<Mem>,
 ) -> Option<TlsEncoding> {
-    let Target { bits, abi } = target;
+    let Target { bits, abi, .. } = target;
     let tls = |cx: &AsmCtx<'_>, e: ExprRef| modifier(cx, e).filter(|n| is_tls_modifier(n));
     let on_disp = mem
         .as_ref()

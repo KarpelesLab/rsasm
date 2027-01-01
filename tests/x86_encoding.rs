@@ -377,6 +377,38 @@ fn unsigned_byte_controls_use_the_selected_operation_size() {
 }
 
 #[test]
+fn stack_adjustments_keep_their_word_field() {
+    enc(
+        "ret $0xffffffff\nenter $0xffff8000,$1",
+        "c2 ff ff c8 00 80 01",
+    );
+    enc32("ret $-0xfffffffe", "c2 02 00");
+    errors("ret $-0xfffffffe");
+    errors("ret $0xffff7fff");
+    errors("enter $65536,$1");
+    errors(".code16gcc\nretl $65536");
+
+    // GNU as widens the stack operation in .code16gcc while still
+    // truncating an unsuffixed constant as it would in .code16.
+    let asm = assemble_for("i386", ".code16gcc\nret $65536\nenter $65537,$1");
+    assert!(!asm.diags.has_errors());
+    assert_eq!(asm.diags.iter().count(), 2);
+    assert_eq!(hex(&section(&asm, ".text")), "66 c2 00 00 66 c8 01 00 01");
+
+    let asm = assemble_dialect(
+        "x86-64",
+        rsasm::lexer::Dialect::Nasm,
+        "ret -65535\nret 65536\nenter 65537,1",
+    );
+    assert!(!asm.diags.has_errors());
+    assert_eq!(asm.diags.iter().count(), 2);
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        "c2 01 00 c2 00 00 c8 01 00 01"
+    );
+}
+
+#[test]
 fn explicit_no_index_sib_and_instruction_pointer_widths() {
     enc(".allow_index_reg\nmov (%rax,%riz,2),%eax", "8b 04 60");
     enc(".allow_index_reg\nmov (%r8,%riz,8),%eax", "41 8b 04 e0");

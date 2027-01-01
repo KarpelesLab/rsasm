@@ -1679,6 +1679,11 @@ fn assemble_inner(
                 | "leave"
         );
     let matches = prefer_default_size(bits, gcc16, stack, matches, &resolved);
+    let target = encode::Target {
+        bits,
+        abi,
+        gcc16_default: gcc16 && resolved.opsize.is_none(),
+    };
     // An instruction with only immediates is the mode's size when it has a
     // form of that size, and an immediate that does not fit that is not a
     // reason to pick another one: `push $0xffffffff` in 64-bit code is an
@@ -1720,7 +1725,6 @@ fn assemble_inner(
         let signed = matches.iter().find(|d| d.ops == [Op::Rm(8), Op::Imm(4)]);
         let full = matches.iter().find(|d| d.flags & insn::IMM64 != 0);
         if let (Some(zero), Some(signed), Some(full)) = (zero, signed, full) {
-            let target = encode::Target { bits, abi };
             let encode = |cx: &mut AsmCtx<'_>, def, ops: &[Operand]| {
                 encode::encode(cx, target, def, ops, prefixes, rounding, req.span)
             };
@@ -1757,7 +1761,6 @@ fn assemble_inner(
         // PUSH, IMUL and integer arithmetic have a sign-extending imm8
         // alternative. Only shorten a placement-independent immediate.
         // A memory operand can have a separate displacement fixup.
-        let target = encode::Target { bits, abi };
         let mut short = encode::encode(cx, target, matches[0], &ops, prefixes, rounding, req.span)?;
         let wide = encode::encode(cx, target, wide, &ops, prefixes, rounding, req.span)?;
         for fix in &mut short.fixups {
@@ -1829,25 +1832,12 @@ fn assemble_inner(
     let mut variants = Vec::with_capacity(chosen.len());
     for def in chosen {
         variants.push(encode::encode(
-            cx,
-            encode::Target { bits, abi },
-            def,
-            &ops,
-            prefixes,
-            rounding,
-            req.span,
+            cx, target, def, &ops, prefixes, rounding, req.span,
         )?);
     }
 
     if !is_rel && chosen[0].enc == Enc::Vex && prefixes.direction.is_none() {
-        prefer_shorter_vex(
-            cx,
-            encode::Target { bits, abi },
-            &matches,
-            &ops,
-            prefixes,
-            &mut variants[0],
-        );
+        prefer_shorter_vex(cx, target, &matches, &ops, prefixes, &mut variants[0]);
     }
     // Validate the exact requested form first. An alternative must never
     // turn an invalid source instruction into an accepted one.
@@ -1867,7 +1857,7 @@ fn assemble_inner(
         if required == Prefixes::default() {
             optimize::improve(
                 cx,
-                encode::Target { bits, abi },
+                target,
                 if promoted_test { "ctestt" } else { lookup },
                 &ops,
                 &mut variants[0],
@@ -2477,12 +2467,12 @@ fn op_matches(cx: &mut AsmCtx<'_>, bits: u8, def: &Def, pat: &Op, o: &Operand) -
                         // A 32-bit immediate in a 64-bit operation is
                         // sign-extended to 64 bits, so it must fit as signed.
                         (-(1i64 << 31)..(1i64 << 31)).contains(&v)
-                    } else if w * 8 == def.opsize {
+                    } else if w * 8 == def.opsize || w == 2 {
                         // An immediate as wide as the operation is truncated
                         // to it: GNU as warns and llvm-mc agrees on the
-                        // bytes, so `movb $0x100, %al` stores zero. A narrower
-                        // field, like the frame size of a 32-bit `enter`,
-                        // has to hold the value.
+                        // bytes, so `movb $0x100, %al` stores zero. RET and
+                        // ENTER keep a word across all operation sizes.
+                        // Check it after selecting the stack operation.
                         true
                     } else {
                         fits_unsigned_or_signed(v, w)
