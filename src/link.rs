@@ -199,7 +199,8 @@ pub fn link(
     request.entry = options.entry.clone();
     request.dynamic_linker = options.dynamic_linker.clone();
     request.search_paths = options.search_paths.clone();
-    for (name, bytes) in objects {
+    for (name, mut bytes) in objects {
+        prepare_large_common(&name, &mut bytes);
         request.push_input(
             qld::InputKind::bytes(name, bytes),
             qld::InputAttrs::default(),
@@ -226,6 +227,39 @@ pub fn link(
     image.map_err(|error| Error {
         message: error.to_string(),
     })
+}
+
+/// qld 0.1.1 does not recognize SHN_X86_64_LCOMMON. Give the in-memory
+/// linker input ordinary common indices so the linker still coalesces
+/// tentative definitions and respects their sizes and alignments. External
+/// ELF objects retain the processor-specific index and placement hint.
+fn prepare_large_common(name: &str, bytes: &mut [u8]) {
+    use crate::output::elf::SHN_X86_64_LCOMMON;
+    use qld::elf::read::{Elf64Le, ObjectFile, Source, consts::SHN_COMMON};
+
+    if !bytes.starts_with(b"\x7fELF\x02\x01") || bytes.get(18..20) != Some(&EM_X86_64.to_le_bytes())
+    {
+        return;
+    }
+    let Ok(object) = ObjectFile::<Elf64Le>::parse(bytes, Source::new(name.as_ref())) else {
+        return; // qld reports malformed inputs in its usual pass
+    };
+    if object.symbol_count() == 0 {
+        return;
+    }
+    let Ok(table) = object
+        .elf()
+        .section_header(object.symbols().section_index())
+    else {
+        return;
+    };
+    // ObjectFile validated the offset, length and ELF64 record width.
+    let start = table.sh_offset as usize;
+    for sym in bytes[start..][..table.sh_size as usize].chunks_exact_mut(24) {
+        if sym[6..8] == SHN_X86_64_LCOMMON.to_le_bytes() {
+            sym[6..8].copy_from_slice(&SHN_COMMON.to_le_bytes());
+        }
+    }
 }
 
 /// The target to hand qld, which is `None` — infer it from the first

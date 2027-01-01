@@ -496,3 +496,23 @@ main:   subq $8, %rsp\n\
         "Hello from rsasm and libc!\n"
     );
 }
+
+#[test]
+fn large_common_resolves_and_coalesces_in_the_builtin_linker() {
+    let first = object(".largecomm buffer,8,16\n.globl _start\n_start: .quad buffer\n.quad other");
+    let second = object(".largecomm buffer,1024,256\n.globl other\nother: .quad buffer");
+    let mut diags = DiagBag::new();
+    let image = link::link(
+        vec![("a.o".into(), first), ("b.o".into(), second)],
+        &Options::new(),
+        &mut diags,
+    )
+    .unwrap();
+    assert!(!diags.has_errors());
+    let entry = mapped_offset(&image, executable_header(&image, 2));
+    let buffer = u64at(&image, entry);
+    let other = mapped_offset(&image, u64at(&image, entry + 8));
+    assert_ne!(buffer, 0);
+    assert_eq!(buffer % 256, 0);
+    assert_eq!(buffer, u64at(&image, other));
+}

@@ -17,6 +17,8 @@ pub(crate) struct State {
     /// GNU as uses the ordinary binding to choose relocations. A defined
     /// unique object receives STB_GNU_UNIQUE when writing the symbol table.
     pub unique: HashSet<SymbolId>,
+    /// Tentative definitions using the x86-64 large code model.
+    pub large_common: HashSet<SymbolId>,
     versions: BTreeMap<SymbolId, Versions>,
     weakrefs: HashMap<SymbolId, SymbolId>,
     /// A renamed symbol keeps its original ID for expressions and relocations.

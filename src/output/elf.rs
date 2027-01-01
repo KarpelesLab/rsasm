@@ -60,6 +60,7 @@ pub(crate) const SHF_EXCLUDE: u64 = 0x8000_0000;
 
 const SHN_UNDEF: u32 = 0;
 const SHN_LORESERVE: u32 = 0xff00;
+pub(crate) const SHN_X86_64_LCOMMON: u16 = 0xff02;
 const SHN_ABS: u16 = 0xfff1;
 const SHN_COMMON: u16 = 0xfff2;
 const SHN_XINDEX: u16 = 0xffff;
@@ -386,6 +387,7 @@ enum SymbolSection {
     Index(u32),
     Absolute,
     Common,
+    LargeCommon,
 }
 
 impl SymbolSection {
@@ -396,6 +398,7 @@ impl SymbolSection {
             Self::Index(i) => (i as u16, 0),
             Self::Absolute => (SHN_ABS, 0),
             Self::Common => (SHN_COMMON, 0),
+            Self::LargeCommon => (SHN_X86_64_LCOMMON, 0),
         }
     }
 }
@@ -1036,6 +1039,9 @@ fn collect_symbols<'a>(
                     asm.symbol_addr(id).unwrap_or(0) as u64,
                 )
             }
+            SymbolValue::Common { align, .. } if asm.elf_symbols.large_common.contains(&id) => {
+                (SymbolSection::LargeCommon, *align)
+            }
             SymbolValue::Common { align, .. } => (SymbolSection::Common, *align),
             // An alias of a label belongs to its section. An alias of an
             // undefined symbol has no value ELF can represent. GNU as
@@ -1103,7 +1109,8 @@ fn collect_symbols<'a>(
         let ty = match sym_ty {
             SymType::NoType => STT_NOTYPE,
             SymType::Object
-                if asm.options.elf_stt_common && matches!(shndx, SymbolSection::Common) =>
+                if asm.options.elf_stt_common
+                    && matches!(shndx, SymbolSection::Common | SymbolSection::LargeCommon) =>
             {
                 STT_COMMON
             }

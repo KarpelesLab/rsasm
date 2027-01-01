@@ -65,6 +65,16 @@ before `.comm buffer,64,16`. The Sun syntax with a quoted segment name
 such as `.comm buffer,64,"bss"` always requests a global common block.
 Use `.tls_common buffer,64,16` for thread-local storage.
 
+For the x86-64 large code model, `.largecomm buffer,1073741824,32`
+declares a 1 GiB block with 32-byte alignment. A global common uses
+`SHN_X86_64_LCOMMON`. A preceding `.local buffer` reserves space in
+`.lbss` with `SHF_X86_64_LARGE` and adds no data bytes to the file.
+This works with both the LP64 and x32 ABIs. In 16-bit or 32-bit code
+rsasm warns and falls back to `.comm`. For a final `--link` with the
+bundled qld, large tentative definitions use ordinary common placement.
+They retain the requested size and alignment. Use GNU ld for a link
+that requires separate placement of global large commons.
+
 ## Source and compiler metadata
 
 An unnumbered `.file "src/main.c"` emits a local `STT_FILE` symbol.

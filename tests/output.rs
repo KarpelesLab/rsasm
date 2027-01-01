@@ -1926,3 +1926,39 @@ fn local_symbol_options_keep_labels_and_strip_only_local_constants() {
     }
     assert!(!syms.iter().any(|s| s.0.contains(".Ltmp")));
 }
+
+#[test]
+fn x86_large_common_keeps_tentative_definitions_distinct_from_local_storage() {
+    let b = elf(concat!(
+        ".largecomm world,4294967297,32\n",
+        ".local a, scratch\n.section .lbss,\"aw\"\n",
+        ".largecomm a,1\n.largecomm scratch,1073741823,32\n",
+        ".text\n.quad scratch,world\n",
+    ));
+    let sections = sections_of(&b);
+    let i = sections.iter().position(|s| s.0 == ".lbss").unwrap();
+    assert_eq!(
+        sections[i],
+        (".lbss".into(), 8, 0x1000_0003, 32 + 1073741823)
+    );
+    assert!(b.len() < 4096);
+    let syms = symbols_of(&b);
+    assert!(syms.contains(&("world".into(), 0x11, 0xff02, 32, 4294967297)));
+    assert!(syms.contains(&("a".into(), 1, i as u16, 0, 1)));
+    assert!(syms.contains(&("scratch".into(), 1, i as u16, 32, 1073741823)));
+}
+
+#[test]
+fn large_common_redeclarations_and_32_bit_fallback() {
+    let b = elf(concat!(
+        ".comm a,8\n.largecomm a,8,16\n",
+        ".largecomm b,8\n.comm b,8,4\n",
+        ".code32\n.largecomm c,8\n",
+    ));
+    let syms = symbols_of(&b);
+    assert!(syms.contains(&("a".into(), 0x11, 0xff02, 16, 8)));
+    assert!(syms.contains(&("b".into(), 0x11, 0xfff2, 4, 8)));
+    assert!(syms.contains(&("c".into(), 0x11, 0xfff2, 8, 8)));
+    assert!(errors(".weak a\n.largecomm a,4").contains("both weak and common"));
+    assert!(errors(".local a\n.largecomm a,4,3").contains("power of two"));
+}

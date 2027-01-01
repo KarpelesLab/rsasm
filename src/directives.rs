@@ -449,15 +449,21 @@ impl Assembler {
             ".set" | ".equ" | ".equiv" => self.dir_set(&mut cur, span, text == ".equiv", 0),
             ".size" => self.dir_size(&mut cur, span),
             ".type" => self.dir_type(&mut cur, span),
-            ".comm" => self.dir_comm(&mut cur, span, false, SymType::Object),
-            ".common" if self.options.format == crate::output::Format::Elf => {
-                self.dir_comm(&mut cur, span, false, SymType::Object)
+            ".comm" | ".lcomm" => self.dir_comm(&mut cur, span, &text),
+            ".common" | ".tls_common" if self.options.format == crate::output::Format::Elf => {
+                self.dir_comm(&mut cur, span, &text)
             }
-            ".lcomm" => self.dir_comm(&mut cur, span, true, SymType::Object),
-            // A thread-local common block is an ELF idea; neither the PE nor
-            // the Mach-O reference knows the directive, so neither does this.
-            ".tls_common" if self.options.format == crate::output::Format::Elf => {
-                self.dir_comm(&mut cur, span, false, SymType::Tls)
+            ".largecomm"
+                if self.options.format == crate::output::Format::Elf
+                    && matches!(self.target().elf_machine(), 3 | 62) =>
+            {
+                if self.target().elf_machine() == 62 && self.arch_state.bits == 64 {
+                    self.dir_comm(&mut cur, span, &text)
+                } else {
+                    self.diags
+                        .warning(span, "`.largecomm` requires 64-bit x86 code, using `.comm`");
+                    self.dir_comm(&mut cur, span, ".comm")
+                }
             }
 
             // ---- conditionals ---------------------------------------------
@@ -2141,11 +2147,11 @@ impl Assembler {
         true
     }
 
-    /// `.comm`, `.lcomm` and `.tls_common`, which differ only in the binding
-    /// and the type the block gets: a thread-local common block is
-    /// `STT_TLS`, and the linker gathers it into the thread-local image
-    /// rather than into `.bss`.
-    fn dir_comm(&mut self, cur: &mut Cursor<'_>, span: Span, lcomm: bool, ty: SymType) -> bool {
+    /// Common blocks share size and alignment rules. The directive selects
+    /// the binding, type and, for the x86-64 large model, the storage class.
+    fn dir_comm(&mut self, cur: &mut Cursor<'_>, span: Span, directive: &str) -> bool {
+        let lcomm = directive == ".lcomm";
+        let large = directive == ".largecomm";
         let Some((name, nspan)) = self.expect_name(cur) else {
             return true;
         };
@@ -2207,10 +2213,10 @@ impl Assembler {
             );
             size = old;
         }
-        let ty = if elf && sym.ty == SymType::Tls {
+        let ty = if directive == ".tls_common" || (elf && sym.ty == SymType::Tls) {
             SymType::Tls
         } else {
-            ty
+            SymType::Object
         };
         // Neither format has a local common block. `.lcomm` reserves the
         // object in `.bss` instead, and on ELF so does a `.comm` of a symbol
@@ -2247,7 +2253,7 @@ impl Assembler {
             } else {
                 Some(sym_ty)
             };
-            self.reserve_bss(name, nspan, size, align, ty, span);
+            self.reserve_bss((name, nspan), size, align, ty, span, large);
             if !lcomm {
                 let sym = self.symbols.get_mut(id);
                 if sym.binding != Binding::Weak {
@@ -2294,6 +2300,13 @@ impl Assembler {
                 _ => size.max(1).next_power_of_two().min(16),
             }
         };
+        // A repeated declaration retains its original nonzero size but the
+        // most recent declaration determines the common section index.
+        if large {
+            self.elf_symbols.large_common.insert(id);
+        } else {
+            self.elf_symbols.large_common.remove(&id);
+        }
         let sym = self.symbols.get_mut(id);
         sym.value = SymbolValue::Common { size, align };
         sym.redefinable = false;
@@ -2313,14 +2326,21 @@ impl Assembler {
     /// ELF a `.comm` of a symbol declared `.local`.
     fn reserve_bss(
         &mut self,
-        name: crate::intern::Name,
-        nspan: Span,
+        (name, nspan): (Name, Span),
         size: u64,
         align: u64,
         ty: Option<SymType>,
         span: Span,
+        large: bool,
     ) {
-        let bss = self.standard_section(".bss");
+        let bss = if large {
+            let name = self.interner.intern(".lbss");
+            let id = self.get_or_create_section(name, SectionKind::Nobits, SectionFlags::bss(), 1);
+            self.section_mut(id).elf_processor_flags |= crate::output::elf::SHF_X86_64_LARGE;
+            id
+        } else {
+            self.standard_section(".bss")
+        };
         let saved = self.current_location();
         self.change_subsection((bss, 0));
         // GNU as pads to the alignment with a fragment of zeros, which on ARM
