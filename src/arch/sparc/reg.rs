@@ -28,6 +28,10 @@ pub enum RegClass {
     Fcc,
     /// Ancillary state registers, reached through `rd`/`wr`. `%y` is ASR 0.
     Asr,
+    /// V9 names for the state registers at selectors 2 through 6.
+    State,
+    /// V9 RDPR and WRPR register selectors.
+    Privileged,
     /// `%fsr` (0) and `%fq` (1), the floating-point status register and the
     /// exception queue. Neither is a slot in any instruction's register
     /// fields: naming one picks a different opcode instead.
@@ -143,6 +147,29 @@ fn indexed(name: &str, prefix: &str, max: u8) -> Option<u8> {
     (n <= max as u16).then_some(n as u8)
 }
 
+// SPARC V9 manual A.43–44 and A.62–63. TICK also has an RD
+// encoding and FQ can be stored by STDFQ, so lookup gives these
+// two names their other class. The encoder handles both spellings.
+const STATE: [&str; 5] = ["ccr", "asi", "tick", "pc", "fprs"];
+const PRIVILEGED: [&str; 16] = [
+    "tpc",
+    "tnpc",
+    "tstate",
+    "tt",
+    "tick",
+    "tba",
+    "pstate",
+    "tl",
+    "pil",
+    "cwp",
+    "cansave",
+    "canrestore",
+    "cleanwin",
+    "otherwin",
+    "wstate",
+    "fq",
+];
+
 /// Looks up a register by its name without the `%` sigil, lowercased.
 pub fn lookup(name: &str) -> Option<Reg> {
     let int = |num: u8| {
@@ -226,6 +253,24 @@ pub fn lookup(name: &str) -> Option<Reg> {
             num: n,
         });
     }
+    if let Some(n) = STATE.iter().position(|&v| v == name) {
+        return Some(Reg {
+            class: RegClass::State,
+            num: n as u8 + 2,
+        });
+    }
+    if name == "ver" {
+        return Some(Reg {
+            class: RegClass::Privileged,
+            num: 31,
+        });
+    }
+    if let Some(n) = PRIVILEGED.iter().position(|&v| v == name) {
+        return Some(Reg {
+            class: RegClass::Privileged,
+            num: n as u8,
+        });
+    }
     None
 }
 
@@ -251,6 +296,9 @@ pub fn name_of(r: Reg) -> String {
                 format!("%asr{}", r.num)
             }
         }
+        RegClass::State => format!("%{}", STATE[r.num as usize - 2]),
+        RegClass::Privileged if r.num == 31 => "%ver".into(),
+        RegClass::Privileged => format!("%{}", PRIVILEGED[r.num as usize]),
         RegClass::FpState => if r.num == 0 { "%fsr" } else { "%fq" }.to_string(),
     }
 }

@@ -128,6 +128,10 @@ pub enum Form {
     ReadAsr,
     /// `wr rs1, reg_or_imm, %asr`.
     WriteAsr,
+    ReadPr,
+    WritePr,
+    Popc,
+    Fixed(u32),
     Flush,
     Unimp,
 }
@@ -322,6 +326,15 @@ fn alu(name: &str) -> Option<Def> {
 
         "rd" => v8(ReadAsr),
         "wr" => v8(WriteAsr),
+        "rdpr" => v9(ReadPr),
+        "wrpr" => v9(WritePr),
+        "popc" => v9(Popc),
+        "stbar" => v8(Fixed(0x8143_c000)),
+        "flushw" => v9(Fixed(0x8158_0000)),
+        "saved" => v9(Fixed(0x8188_0000)),
+        "restored" => v9(Fixed(0x8388_0000)),
+        "done" => v9(Fixed(0x81f0_0000)),
+        "retry" => v9(Fixed(0x83f0_0000)),
         _ => return None,
     })
 }

@@ -673,6 +673,30 @@ fn fp_move_opf(width: FpWidth) -> u32 {
     }
 }
 
+/// A named register must have the requested access. For example,
+/// RD reads TICK through selector 4 but only WRPR can write it.
+fn state_register(cx: &mut AsmCtx<'_>, op: &Operand, privileged: bool, write: bool) -> Option<u32> {
+    let selector = op.reg().and_then(|r| match (privileged, r.class, r.num) {
+        (false, RegClass::State, 4 | 5) if write => None,
+        (false, RegClass::State | RegClass::Asr, n) => Some(n),
+        (true, RegClass::State, 4) => Some(4),
+        (true, RegClass::FpState, 1) if !write => Some(15),
+        (true, RegClass::Privileged, n) if n <= 14 || !write => Some(n),
+        _ => None,
+    });
+    if let Some(n) = selector {
+        return Some(u32::from(n));
+    }
+    let kind = if privileged {
+        "privileged register"
+    } else {
+        "state register such as `%y`"
+    };
+    let access = if write { "writable" } else { "readable" };
+    cx.error(op.span, format!("expected a {access} {kind}"));
+    None
+}
+
 /// Assembles everything except the branches, which need their `,a` suffix
 /// stripped before the operand list can be split on commas.
 pub fn encode(
@@ -934,33 +958,41 @@ pub fn encode(
             Some(one(pack(word, fixup)))
         }
 
-        Form::ReadAsr => {
+        Form::Fixed(bits) => arity(cx, m, span, ops, &[0]).then(|| one(Word::plain(bits))),
+        Form::Popc => {
             if !arity(cx, m, span, ops, &[2]) {
                 return None;
             }
-            let Some(asr) = ops[0].reg().filter(|r| r.class == RegClass::Asr) else {
-                cx.error(ops[0].span, "`rd` reads a state register such as `%y`");
+            let rd = int_reg(cx, &ops[1], "destination")?;
+            let (low, fixup) = source(cx, &ops[0])?;
+            Some(one(pack(
+                format3(OP_ALU, u32::from(rd.num), 0x2e, 0, low),
+                fixup,
+            )))
+        }
+        Form::ReadAsr | Form::ReadPr => {
+            if !arity(cx, m, span, ops, &[2]) {
                 return None;
-            };
+            }
+            let privileged = matches!(form, Form::ReadPr);
+            let selector = state_register(cx, &ops[0], privileged, false)?;
             let rd = int_reg(cx, &ops[1], "destination")?;
             Some(one(Word::plain(format3(
                 OP_ALU,
                 u32::from(rd.num),
-                0x28,
-                u32::from(asr.num),
+                if privileged { 0x2a } else { 0x28 },
+                selector,
                 0,
             ))))
         }
 
-        Form::WriteAsr => {
+        Form::WriteAsr | Form::WritePr => {
             if !arity(cx, m, span, ops, &[2, 3]) {
                 return None;
             }
             let last = ops.len() - 1;
-            let Some(asr) = ops[last].reg().filter(|r| r.class == RegClass::Asr) else {
-                cx.error(ops[last].span, "`wr` writes a state register such as `%y`");
-                return None;
-            };
+            let privileged = matches!(form, Form::WritePr);
+            let selector = state_register(cx, &ops[last], privileged, true)?;
             // The two-operand form writes `%g0 ^ src`, i.e. just `src`.
             let (rs1, src) = if ops.len() == 3 {
                 (int_reg(cx, &ops[0], "first source")?.num, &ops[1])
@@ -968,7 +1000,13 @@ pub fn encode(
                 (reg::G0.num, &ops[0])
             };
             let (low, fixup) = source(cx, src)?;
-            let word = format3(OP_ALU, u32::from(asr.num), 0x30, u32::from(rs1), low);
+            let word = format3(
+                OP_ALU,
+                selector,
+                if privileged { 0x32 } else { 0x30 },
+                u32::from(rs1),
+                low,
+            );
             Some(one(pack(word, fixup)))
         }
 

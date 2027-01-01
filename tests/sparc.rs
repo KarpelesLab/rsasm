@@ -1296,3 +1296,43 @@ fn v9_memory_model_is_a_choice_in_the_low_two_elf_flag_bits() {
         assert!(!asm.finish());
     }
 }
+
+#[test]
+fn v9_state_registers_and_register_windows() {
+    // SPARC V9 A.43, A.44, A.62 and A.63. Some selectors depend on
+    // both the register class and the direction of the access.
+    for (input, bytes) in [
+        ("rd %pc,%o7", "9f 41 40 00"),
+        ("mov %pc,%o7", "9f 41 40 00"),
+        ("rd %tick,%o7", "9f 41 00 00"),
+        ("rd %asi,%o7", "9f 40 c0 00"),
+        ("wr %l1,%l2,%asi", "87 84 40 12"),
+        ("rd %ccr,%g2", "85 40 80 00"),
+        ("rd %fprs,%g7", "8f 41 80 00"),
+        ("rdpr %tpc,%g5", "8b 50 00 00"),
+        ("rdpr %ver,%l0", "a1 57 c0 00"),
+        ("wrpr %g1,%g2,%tick", "89 90 40 02"),
+        ("wrpr %i1,-1,%tba", "8b 96 7f ff"),
+        ("flushw", "81 58 00 00"),
+        ("saved", "81 88 00 00"),
+        ("restored", "83 88 00 00"),
+        ("done", "81 f0 00 00"),
+        ("retry", "83 f0 00 00"),
+        ("popc %i5,%o4", "99 70 00 1d"),
+    ] {
+        enc9(input, bytes);
+        assert!(!errors_for("sparc", input).is_empty(), "{input}");
+    }
+    enc("stbar", "81 43 c0 00");
+    for bad in [
+        "wr %i1,%pc",
+        "wr %l0,%tick",
+        "mov %l0,%pc",
+        "wrpr %g1,0,%ver",
+        "rdpr %ccr,%g1",
+        "wrpr %l1,%fq",
+        "rd %tpc,%g1",
+    ] {
+        assert!(!errors_for("sparcv9", bad).is_empty(), "{bad}");
+    }
+}

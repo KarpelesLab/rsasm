@@ -280,23 +280,15 @@ fn alu(cx: &mut AsmCtx<'_>, op3: u8, rs1: u8, src: &Operand, rd: u8) -> Option<V
 /// `mov`, which is `or %g0, src, rd` — except when either side is a state
 /// register, where it becomes `rd %y` or `wr %g0, src, %y` instead.
 fn mov(cx: &mut AsmCtx<'_>, ops: &[Operand]) -> Option<Vec<Variant>> {
-    use super::reg::RegClass::Asr;
-    if let Some(asr) = ops[0].reg().filter(|r| r.class == Asr) {
-        let rd = encode::int_reg(cx, &ops[1], "destination")?;
-        return Some(encode::one(Word::plain(encode::format3(
-            encode::OP_ALU,
-            u32::from(rd.num),
-            0x28,
-            u32::from(asr.num),
-            0,
-        ))));
+    use super::insn::Form;
+    use super::reg::RegClass::{Asr, State};
+    let state = |r: super::reg::Reg| matches!(r.class, Asr | State);
+    let span = ops[0].span.to(ops[1].span);
+    if ops[0].reg().is_some_and(state) {
+        return encode::encode(cx, "rd", span, Form::ReadAsr, ops);
     }
-    if let Some(asr) = ops[1].reg().filter(|r| r.class == Asr) {
-        let (low, fixup) = encode::source(cx, &ops[0])?;
-        return Some(encode::one(word(
-            encode::format3(encode::OP_ALU, u32::from(asr.num), 0x30, 0, low),
-            fixup,
-        )));
+    if ops[1].reg().is_some_and(state) {
+        return encode::encode(cx, "wr", span, Form::WriteAsr, ops);
     }
     let rd = encode::int_reg(cx, &ops[1], "destination")?;
     alu(cx, OR, 0, &ops[0], rd.num)

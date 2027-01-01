@@ -294,9 +294,8 @@ impl OperandParser<'_, '_> {
         if cur.at_end() {
             return Some(Vec::new());
         }
-        let pieces = cur.split_commas();
-        let mut out = Vec::with_capacity(pieces.len());
-        for piece in pieces {
+        let mut out = Vec::with_capacity(cur.rest().len().min(3));
+        for piece in cur.comma_slices() {
             let mut pc = Cursor::new(piece);
             if pc.at_end() {
                 self.cx.error(cur.remaining_span(), "empty operand");
@@ -559,6 +558,15 @@ impl OperandParser<'_, '_> {
         cur.advance();
         let text = self.cx.interner.get(n).to_ascii_lowercase();
         if let Some(r) = reg::lookup(&text) {
+            if self.cx.state.bits < 64
+                && matches!(r.class, reg::RegClass::State | reg::RegClass::Privileged)
+            {
+                self.cx.error(
+                    pct.span.to(tok.span),
+                    format!("`%{text}` requires SPARC V9"),
+                );
+                return None;
+            }
             return Some(r);
         }
         // `%hi` and the thread-local operators are only operators when a `(`
