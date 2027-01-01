@@ -22,6 +22,7 @@
 //!   frame sections.
 
 mod compact;
+mod escape;
 
 use super::emit::Blob;
 use super::{Flavor, Pos};
@@ -34,6 +35,7 @@ use crate::reloc::RelocClass;
 use crate::section::{SectionFlags, SectionId};
 use crate::source::Span;
 use crate::symbol::{SymbolId, SymbolValue};
+use escape::Escape;
 use std::collections::HashMap;
 
 const DW_CFA_ADVANCE_LOC: u8 = 0x40;
@@ -90,7 +92,7 @@ pub enum Insn {
     SameValue(u32),
     RememberState,
     RestoreState,
-    Escape(Vec<u8>),
+    Escape(Vec<Escape>),
     /// `DW_CFA_GNU_window_save`, which AArch64 reads as
     /// `DW_CFA_AARCH64_negate_ra_state`.
     WindowSave,
@@ -459,22 +461,7 @@ impl Assembler {
                 }
                 None
             }
-            ".cfi_escape" => {
-                let mut bytes = Vec::new();
-                loop {
-                    let v = self.cfi_const(cur)?;
-                    if !(-128..=255).contains(&v) {
-                        self.diags
-                            .error(span, format!("value {v} does not fit in 1 byte(s)"));
-                        return None;
-                    }
-                    bytes.push(v as u8);
-                    if cur.eat_punct(Punct::Comma).is_none() {
-                        break;
-                    }
-                }
-                Some(Insn::Escape(bytes))
-            }
+            ".cfi_escape" => self.cfi_escape(cur),
             ".cfi_signal_frame" => {
                 self.dwarf.cfi.fdes[fde].signal = true;
                 Some(Insn::Mark)
@@ -1070,7 +1057,7 @@ impl Assembler {
             Insn::RestoreState => b.u8(DW_CFA_RESTORE_STATE),
             Insn::WindowSave => b.u8(DW_CFA_GNU_WINDOW_SAVE),
             Insn::NegateRaStateWithPc => b.u8(DW_CFA_AARCH64_NEGATE_RA_STATE_WITH_PC),
-            Insn::Escape(ref bytes) => b.bytes.extend_from_slice(bytes),
+            Insn::Escape(ref fields) => self.write_escape(b, fields),
             Insn::AdjustCfaOffset(_) | Insn::RelOffset(..) | Insn::Mark => {}
         }
     }

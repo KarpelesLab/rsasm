@@ -294,6 +294,57 @@ fn corpus_headers_accept_both_checkout_line_endings() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn cfi_escape_emits_fixed_fields_and_relocations_in_both_frame_sections() {
+    let source = corpus_case(
+        include_str!("../tools/dwarf-diff/x86-64.txt"),
+        "escape widths and relocations after branch relaxation",
+    );
+    let asm = assemble_with("x86-64", source, false);
+    // The jump grew from two to five bytes, making 2f-1b equal to 206.
+    let expected = unhex("2ece003412785634128877665544332211ce00");
+    for (name, offset) in [(".eh_frame", 42), (".debug_frame", 49)] {
+        assert!(section(&asm, name)[offset..].starts_with(&expected));
+        let fields: Vec<_> = asm
+            .relocs
+            .iter()
+            .filter(|r| {
+                asm.interner.get(asm.section(r.section).name) == name && r.offset >= offset as u64
+            })
+            .map(|r| (r.offset - offset as u64, r.kind, r.addend))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                (19, 14, 0),
+                (20, 12, 2),
+                (22, 10, 0),
+                (26, 1, 0),
+                (34, 9, 0)
+            ]
+        );
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn cfi_escape_address_uses_abi_size_and_rejects_oversized_fields() {
+    let src = ".cfi_startproc\nnop\n.cfi_escape 0x2e,1,addr(address),data4(value),data2(0x7654)\n.cfi_endproc\n";
+    for (arch, reloc) in [("i386", 1), ("x32", 10)] {
+        let asm = assemble_with(arch, src, false);
+        assert_eq!(
+            relocs_in(&asm, ".eh_frame"),
+            [(32, 2), (44, reloc), (48, reloc)]
+        );
+        assert_eq!(&section(&asm, ".eh_frame")[52..54], &[0x54, 0x76]);
+        assert!(
+            errors_for(arch, &src.replace("addr(address)", "data8(address)"))
+                .contains("address size")
+        );
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn cfi_register_expressions_and_position_dependent_addresses() {
     let corpus = include_str!("../tools/dwarf-diff/x86-64.txt");
     let source = corpus_case(corpus, "register expressions and local encoded addresses");
@@ -461,6 +512,9 @@ fn a_frame_cannot_finish_in_a_different_subsection() {
 fn cfi_rejects_bad_encodings_labels_offsets_and_sections() {
     for (directive, reason) in [
         (".cfi_label same\n.cfi_label same", "already defined"),
+        (".cfi_escape 256", "does not fit"),
+        (".cfi_escape data2(65536)", "does not fit"),
+        (".cfi_escape data1(1)", "unknown .cfi_escape field"),
         (".cfi_b_key_frame", "requires AArch64"),
         (".cfi_val_encoded_addr 1, 0xff, sym", "encoding"),
         (".cfi_val_encoded_addr 1, 1, sym", "encoding"),

@@ -255,6 +255,11 @@ address (CFA). A few describe the frame table itself.
 - `.cfi_label name` defines a symbol at the current frame instruction,
   immediately after any advance to the current code location. Use this
   with one frame section, since writing both would define the name twice.
+- `.cfi_escape` writes a list of byte expressions, including label
+  differences and relocatable symbols. Use `data2(expr)`, `data4(expr)`
+  or `data8(expr)` for wider fields in target byte order. The four- and
+  eight-byte forms require an address size at least as wide as the field.
+  Use `addr(expr)` to follow the ABI, including four-byte x32 pointers.
 - `.cfi_val_encoded_addr register, encoding, address` emits a
   `DW_CFA_val_expression`. An encoding of zero uses `DW_OP_addr`.
   Other fixed-width absolute and PC-relative encodings use

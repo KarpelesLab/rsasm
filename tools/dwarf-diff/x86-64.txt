@@ -224,3 +224,17 @@ end:
         nop
         .cfi_val_encoded_addr 3, 0, .
         .cfi_endproc
+=== escape widths and relocations after branch relaxation
+        .cfi_sections .eh_frame, .debug_frame
+        .text
+1:
+        .cfi_startproc
+        nop
+        .cfi_escape 0x2e, 2f-1b, 0, data2(0x1234), data4(0x12345678), data8(0x1122334455667788)
+        .cfi_escape data2(2f-1b), ext8, data2(ext16+2), data4(ext32), addr(addr_sym)
+        .cfi_escape data4(got@GOTPCREL)
+        jmp 2f
+        .space 200
+2:
+        ret
+        .cfi_endproc
