@@ -125,7 +125,8 @@ impl Assembler {
             {
                 if let Some((name, span)) = self.expect_name(cur) {
                     let id = self.symbols.intern(name, span);
-                    *self.macho.symbol_desc.entry(id).or_default() |= super::arm::N_ARM_THUMB_DEF;
+                    self.macho.symbol_desc.entry(id).or_default().bits |=
+                        super::arm::N_ARM_THUMB_DEF;
                 }
                 true
             }
@@ -150,6 +151,7 @@ impl Assembler {
                 true
             }
             ".globl" | ".global" => self.macho_symbols(cur, SymbolAttr::Global),
+            ".desc" => self.macho_dir_desc(cur, span),
             ".private_extern" => self.macho_symbols(cur, SymbolAttr::PrivateExtern),
             ".weak_definition" => self.macho_symbols(cur, SymbolAttr::Flags(N_WEAK_DEF)),
             ".weak_reference" => self.macho_symbols(cur, SymbolAttr::Flags(N_WEAK_REF)),
@@ -197,12 +199,48 @@ impl Assembler {
             ".set" | ".equ" | ".equiv" => {
                 if let Some(n) = cur.peek().ident() {
                     let id = self.symbols.intern(n, span);
-                    self.macho.set_constants.insert(id);
+                    self.macho.symbol_desc.entry(id).or_default().bits |= N_NO_DEAD_STRIP;
                 }
                 self.dir_set(cur, span, text == ".equiv", 0)
             }
             _ => false,
         }
+    }
+
+    /// `.desc symbol, value` replaces the 16 bits of Mach-O's n_desc.
+    fn macho_dir_desc(&mut self, cur: &mut Cursor<'_>, span: Span) -> bool {
+        let Some((name, nspan)) = self.expect_name(cur) else {
+            return true;
+        };
+        if cur.eat_punct(Punct::Comma).is_none() {
+            self.diags
+                .error(span, "expected `,` and a symbol descriptor");
+            return true;
+        }
+        let Some(e) = self.parse_expr(cur) else {
+            return true;
+        };
+        let Some(value) = self.eval_absolute(e, "symbol descriptor") else {
+            return true;
+        };
+        if !(i64::from(i16::MIN)..=i64::from(u16::MAX)).contains(&value) {
+            self.diags.error(
+                self.exprs.span(e),
+                "a Mach-O symbol descriptor must fit in 16 bits",
+            );
+            return true;
+        }
+        let id = self.symbols.intern(name, nspan);
+        let sym = self.symbols.get_mut(id);
+        sym.declared = true;
+        self.macho.symbol_desc.insert(
+            id,
+            super::Descriptor {
+                bits: value as u16,
+                explicit_after: sym.is_defined().then_some(sym.def_order),
+            },
+        );
+        true
     }
 
     /// Darwin attributes declare the symbols even without a use or definition.
@@ -228,14 +266,21 @@ impl Assembler {
                 SymbolAttr::Global => {
                     sym.binding = Binding::Global;
                     if let Some(desc) = self.macho.symbol_desc.get_mut(&id) {
-                        *desc &= !REFERENCE_FLAG_UNDEFINED_LAZY;
+                        desc.bits &= !REFERENCE_FLAG_UNDEFINED_LAZY;
                     }
                 }
                 SymbolAttr::PrivateExtern => {
                     sym.binding = Binding::Global;
                     sym.visibility = Visibility::Hidden;
                 }
-                SymbolAttr::Flags(bits) => *self.macho.symbol_desc.entry(id).or_default() |= bits,
+                SymbolAttr::Flags(bits) => {
+                    let bits = if sym.is_defined() {
+                        bits & !REFERENCE_FLAG_UNDEFINED_LAZY
+                    } else {
+                        bits
+                    };
+                    self.macho.symbol_desc.entry(id).or_default().bits |= bits;
+                }
             }
             if cur.eat_punct(Punct::Comma).is_none() {
                 return true;
@@ -744,13 +789,20 @@ impl Assembler {
                 SymbolValue::Label { .. } => {
                     // Darwin retains the declaration's alignment bits in
                     // n_desc when a later label supplies the storage.
-                    *self.macho.symbol_desc.entry(id).or_default() |=
+                    self.macho.symbol_desc.entry(id).or_default().bits |=
                         (align.trailing_zeros() as u16) << 8;
                 }
-                _ => continue,
+                _ => {}
             }
-            if self.macho.set_constants.contains(&id) {
-                *self.macho.symbol_desc.entry(id).or_default() |= N_NO_DEAD_STRIP;
+        }
+        for (_, sym) in self.symbols.iter() {
+            if sym.declared && !sym.is_defined() && super::is_temporary(self.interner.get(sym.name))
+            {
+                let name = self.interner.get(sym.name);
+                self.diags.error(
+                    sym.first_use,
+                    format!("undefined assembler-local symbol `{name}`"),
+                );
             }
         }
         if self.macho.indirect_symbols.is_empty() {

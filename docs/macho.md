@@ -40,6 +40,11 @@ The source is Darwin's assembly, as llvm-mc reads it for those triples:
   the definition. `.reference` and `.lazy_reference` prevent dead stripping.
   The latter requests lazy binding while the symbol is undefined.
   `.subsections_via_symbols` lets the linker move individual atoms.
+- **Raw symbol descriptors.** `.desc _name, expression` replaces the
+  current `n_desc` bits. The expression must be an absolute 16-bit value
+  from −32,768 to 65,535. A subsequent label definition clears the three
+  low reference-type bits. Put `.desc` after the label to set those bits
+  explicitly. A direct alias of a label inherits its descriptor.
 - **Indirect symbols.** Each pointer or stub section owns a contiguous
   slice of the indirect symbol table. Its `reserved1` is the first index.
   Returning to a section appends entries to that section's slice, preserving

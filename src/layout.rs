@@ -3485,7 +3485,7 @@ impl Assembler {
 
     /// The symbol an expression names outright, rather than the one it works
     /// out to.
-    fn named_symbol(&self, e: ExprRef) -> Option<SymbolId> {
+    pub(crate) fn named_symbol(&self, e: ExprRef) -> Option<SymbolId> {
         match &self.exprs.get(e).kind {
             ExprKind::Sym(n) => self.symbols.lookup(*n),
             ExprKind::SymId(id) => Some(*id),

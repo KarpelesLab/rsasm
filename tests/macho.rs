@@ -498,6 +498,39 @@ fn darwin_and_coff_padding_use_the_active_x86_code_mode() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn darwin_desc_replaces_the_current_symbol_attributes() {
+    let src = common::corpus_case(
+        include_str!("../tools/macho-diff/x86-64-programs.txt"),
+        "explicit descriptors before and after definitions",
+    );
+    let b = macho_for("x86-64", src).unwrap();
+    let symtab = command64(&b, 2);
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let descriptors: Vec<_> = (0..word(symtab + 12))
+        .map(|i| {
+            let offset = word(symtab + 8) + 16 * i + 6;
+            u16::from_le_bytes(b[offset..offset + 2].try_into().unwrap())
+        })
+        .collect();
+    // _constant, _entry, _a, _after, _alias, _alt, _before, _outside, _weak
+    assert_eq!(
+        descriptors,
+        [1, 0x20, 0x20, 0x47, 0x40, 0x220, 0x40, 0x50, 0xffff]
+    );
+    for (src, msg) in [
+        (".desc _x, 65536", "16 bits"),
+        (".desc _x, -32769", "16 bits"),
+        (".desc _x, _outside", "absolute"),
+        (".desc _x", "expected `,`"),
+        (".desc Lmissing, 1", "undefined assembler-local symbol"),
+    ] {
+        let err = macho_for("x86-64", src).unwrap_err();
+        assert!(err.contains(msg), "{src}: {err}");
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn darwin_symbol_declarations_keep_their_flags_without_references() {
     let source = common::corpus_case(
         include_str!("../tools/macho-diff/x86-64-programs.txt"),

@@ -157,9 +157,10 @@ const N_TYPE: u8 = 0xe;
 const N_PEXT: u8 = 0x10;
 
 // `n_desc` bits.
-/// The low four bits of `n_desc` on an undefined symbol: the linker is to
-/// bind it the first time it is used, which `.indirect_symbol` in a lazy
-/// pointer or stub section asks for.
+/// The low three bits of `n_desc` encode the reference type. Defining a
+/// label clears them unless a subsequent `.desc` supplies a new value.
+const REFERENCE_TYPE: u16 = 0x0007;
+/// A lazy pointer or stub asks the linker to bind this symbol on first use.
 pub(crate) const REFERENCE_FLAG_UNDEFINED_LAZY: u16 = 0x0001;
 pub(crate) const N_NO_DEAD_STRIP: u16 = 0x0020;
 pub(crate) const N_WEAK_REF: u16 = 0x0040;
@@ -374,6 +375,14 @@ struct LinkerHint {
     labels: Vec<SymbolId>,
 }
 
+/// Darwin's symbol attributes are cumulative. A `.desc` replaces them,
+/// including any bits inferred from a definition that preceded it.
+#[derive(Clone, Copy, Default)]
+struct Descriptor {
+    bits: u16,
+    explicit_after: Option<u32>,
+}
+
 /// Everything the source told the assembler that only Mach-O output cares
 /// about.
 #[derive(Default)]
@@ -385,9 +394,7 @@ pub(crate) struct State {
     pub(crate) build_version: Option<BuildVersion>,
     pub(crate) sections: HashMap<SectionId, SectionInfo>,
     /// `n_desc` bits set by Darwin's symbol directives.
-    pub(crate) symbol_desc: HashMap<SymbolId, u16>,
-    /// The symbols `.set` or `.equ` defined, as opposed to `=`.
-    pub(crate) set_constants: HashSet<SymbolId>,
+    symbol_desc: HashMap<SymbolId, Descriptor>,
     /// Tentative declarations stay undefined during parsing. A later
     /// definition takes precedence over the recorded size and alignment.
     commons: std::collections::BTreeMap<SymbolId, (u64, u64)>,
@@ -417,7 +424,7 @@ pub(crate) struct State {
 
 impl State {
     pub(crate) fn desc(&self, id: SymbolId) -> u16 {
-        self.symbol_desc.get(&id).copied().unwrap_or(0)
+        self.symbol_desc.get(&id).map_or(0, |d| d.bits)
     }
 }
 
@@ -584,7 +591,7 @@ fn section_of(asm: &Assembler, id: SymbolId) -> Option<SectionId> {
 /// be worked out here either.
 fn requires_extern(asm: &Assembler, id: SymbolId) -> bool {
     let sym = asm.symbols.get(id);
-    !sym.is_defined() || (asm.macho.desc(id) | weak_bits(sym.binding, true)) & N_WEAK_DEF != 0
+    !sym.is_defined() || definition_desc(asm, id) & N_WEAK_DEF != 0
 }
 
 /// The address a 32-bit object's relocation has to be worked out against,
@@ -1746,6 +1753,54 @@ fn name_target(
     }
 }
 
+/// A direct assignment copies the target's descriptor, including weak
+/// definition and Thumb bits. An expression such as `base+4` has its own
+/// descriptor and marks an alternate entry into the base's atom.
+fn definition_desc(asm: &Assembler, id: SymbolId) -> u16 {
+    let mut source = id;
+    // The evaluator has already diagnosed cycles and overlong chains.
+    for _ in 0..64 {
+        let SymbolValue::Expr(e) = asm.symbols.get(source).value else {
+            break;
+        };
+        let Some(next) = asm.named_symbol(e) else {
+            break;
+        };
+        source = next;
+    }
+    let sym = asm.symbols.get(source);
+    let descriptor = asm
+        .macho
+        .symbol_desc
+        .get(&source)
+        .copied()
+        .unwrap_or_default();
+    let mut bits = descriptor.bits;
+    if descriptor.explicit_after != Some(sym.def_order) {
+        match sym.value {
+            SymbolValue::Label { .. } => bits &= !REFERENCE_TYPE,
+            SymbolValue::Expr(e)
+                if asm
+                    .eval_ref(e)
+                    .is_ok_and(|v| v.plus.is_some() && v.addend != 0) =>
+            {
+                bits |= N_ALT_ENTRY;
+            }
+            _ => {}
+        }
+        #[cfg(feature = "arm")]
+        if Cpu::for_arch(asm.target()) == Some(Cpu::Arm)
+            && crate::arch::arm::thumb_is_func(sym.target_flags, sym.ty)
+        {
+            bits |= arm::N_ARM_THUMB_DEF;
+        }
+    }
+    if id != source {
+        bits |= asm.macho.desc(id) & N_ALT_ENTRY;
+    }
+    bits | weak_bits(sym.binding, true)
+}
+
 /// The symbol table: locals first, then defined externals, then undefined
 /// symbols, each of the last two sorted by name as Mach-O requires.
 fn collect_symbols<'a>(
@@ -1819,14 +1874,7 @@ fn collect_symbols<'a>(
         if !sym.is_defined() && !sym.used && !sym.declared && !indirect.contains_key(&id) {
             continue;
         }
-        let desc = asm.macho.desc(id);
-        #[cfg(feature = "arm")]
-        let desc = if cpu == Cpu::Arm && crate::arch::arm::thumb_is_func(sym.target_flags, sym.ty) {
-            desc | arm::N_ARM_THUMB_DEF
-        } else {
-            desc
-        };
-        let desc = desc
+        let desc = asm.macho.desc(id)
             | if indirect.get(&id) == Some(&true) {
                 REFERENCE_FLAG_UNDEFINED_LAZY
             } else {
@@ -1857,35 +1905,18 @@ fn collect_symbols<'a>(
                     name,
                     n_type: N_SECT | ext_bits(global, sym.visibility),
                     n_sect,
-                    // A label definition clears a previous .lazy_reference.
-                    n_desc: (desc & !REFERENCE_FLAG_UNDEFINED_LAZY) | weak_bits(sym.binding, true),
+                    n_desc: definition_desc(asm, id),
                     n_value: SymbolValueField::Number(places.symbol(asm, id) as u64),
                 }
             }
             SymbolValue::Expr(e) => match asm.symbol_target_section(id) {
                 Some((section, _)) => {
                     let n_sect = section_of(section);
-                    // An alias of a position inside a label's code, rather
-                    // than of the label, is an alternate entry into it. An
-                    // alias of the label itself is the label as far as the
-                    // symbol table is concerned, and carries none of the
-                    // bits the directive would otherwise have given it.
-                    let inside = asm.eval_ref(*e).is_ok_and(|v| v.addend != 0);
-                    let alt = if inside {
-                        N_ALT_ENTRY
-                            | if asm.macho.set_constants.contains(&id) {
-                                N_NO_DEAD_STRIP
-                            } else {
-                                0
-                            }
-                    } else {
-                        0
-                    };
                     OutSym {
                         name,
                         n_type: N_SECT | ext_bits(global, sym.visibility),
                         n_sect,
-                        n_desc: desc | weak_bits(sym.binding, true) | alt,
+                        n_desc: definition_desc(asm, id),
                         n_value: SymbolValueField::Number(places.symbol(asm, id) as u64),
                     }
                 }
@@ -1907,14 +1938,7 @@ fn collect_symbols<'a>(
                             name,
                             n_type: N_ABS | ext_bits(global, sym.visibility),
                             n_sect: 0,
-                            // A constant given by `.set` or `.equ` is kept
-                            // even if it would otherwise be dead-stripped.
-                            n_desc: desc
-                                | if asm.macho.set_constants.contains(&id) {
-                                    N_NO_DEAD_STRIP
-                                } else {
-                                    0
-                                },
+                            n_desc: definition_desc(asm, id),
                             n_value: SymbolValueField::Number(
                                 asm.symbol_number(id).unwrap_or(0) as u64
                             ),

@@ -481,3 +481,23 @@ nop
 .zerofill __DATA,__scratch,_extra,16,20
 .tbss _tls,8,21
 .comm _common, 1024, 15
+=== explicit descriptors before and after definitions
+.globl _a, _before, _after, _alias, _alt
+.weak_definition _a
+.desc _a, 0x20
+_a: nop
+.desc _before, 0x47
+_before: nop
+_after: nop
+.desc _after, 0x40|7
+.set _alias, _before
+.set _alt, _after+1
+.weak_definition _weak
+.desc _weak, -1
+.desc _outside, 0x10
+.weak_reference _outside
+.set _constant, 9
+.desc _constant, 1
+.desc _entry, 0x20
+.lazy_reference _entry
+_entry: nop
