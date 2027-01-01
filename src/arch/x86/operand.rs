@@ -549,7 +549,7 @@ impl OperandParser<'_, '_> {
         };
         cur.advance();
         let text = lowercase(self.cx.interner.get(n));
-        match reg::lookup(&text) {
+        match reg::lookup(&text).or_else(|| reg::no_index(&text, self.cx.state)) {
             Some(r) if r.class == RegClass::St => self.st_index(cur, r),
             Some(r) if self.cx.state.bits != 64 && r.only_64() => {
                 self.cx.error(
@@ -622,6 +622,7 @@ impl OperandParser<'_, '_> {
             let r = self.att_register(cur)?;
             if r.class == RegClass::Rip {
                 m.rip_relative = true;
+                m.addr_size = r.size;
             } else if r.class == RegClass::Gpr {
                 m.base = Some(r);
                 m.addr_size = r.size;
@@ -680,6 +681,10 @@ impl OperandParser<'_, '_> {
     }
 
     // ---- Intel ------------------------------------------------------------
+
+    fn intel_register(&self, name: &str) -> Option<Reg> {
+        reg::lookup_in_mode(name, self.cx.state.bits).or_else(|| reg::no_index(name, self.cx.state))
+    }
 
     fn parse_intel(&mut self, cur: &mut Cursor<'_>) -> Option<Operand> {
         // GCC wraps a typed memory operand in another pair of brackets
@@ -829,7 +834,7 @@ impl OperandParser<'_, '_> {
                     span: start,
                 });
             }
-            if let Some(r) = reg::lookup_in_mode(&text, self.cx.state.bits) {
+            if let Some(r) = self.intel_register(&text) {
                 cur.advance();
                 let r = if r.class == RegClass::St {
                     self.st_index(cur, r)?
@@ -845,8 +850,7 @@ impl OperandParser<'_, '_> {
                             return None;
                         }
                         if let Some(n) = cur.peek().ident()
-                            && reg::lookup_in_mode(&lowercase(self.cx.name(n)), self.cx.state.bits)
-                                .is_some()
+                            && self.intel_register(&lowercase(self.cx.name(n))).is_some()
                         {
                             self.cx
                                 .error(cur.peek().span, "a register address requires brackets");
@@ -1167,7 +1171,7 @@ impl OperandParser<'_, '_> {
         // `reg` or `reg*scale`
         if let TokKind::Ident(n) = cur.peek().kind {
             let text = lowercase(self.cx.interner.get(n));
-            if let Some(r) = reg::lookup_in_mode(&text, self.cx.state.bits) {
+            if let Some(r) = self.intel_register(&text) {
                 let tok = cur.advance();
                 if negated {
                     self.cx.error(
@@ -1183,26 +1187,29 @@ impl OperandParser<'_, '_> {
                         return None;
                     }
                     m.rip_relative = true;
+                    m.addr_size = r.size;
                     return Some(None);
                 }
                 // A vector register here is a VSIB index, as gather and
-                // scatter use; anything else cannot address memory at all.
-                if r.class != RegClass::Gpr && !r.is_vector() {
+                // scatter use. EIZ and RIZ also occupy the index field.
+                let index_only = r.is_vector() || r.class == RegClass::NoIndex;
+                if r.class != RegClass::Gpr && !index_only {
                     self.cx.error(
                         tok.span,
                         "only general-purpose registers may address memory",
                     );
                     return None;
                 }
-                if r.is_vector() && m.index.is_some() {
+                if index_only && m.index.is_some() {
                     self.cx
                         .error(tok.span, "a memory operand may have only one index");
                     return None;
                 }
                 // A vector register is always the index, never the base, so
                 // `[zmm1]` does not silently become base-relative addressing.
-                if r.is_vector() && !cur.check_punct(Punct::Star) {
+                if index_only && !cur.check_punct(Punct::Star) {
                     m.index = Some(r);
+                    note_addr_size(m, r);
                     return Some(None);
                 }
                 // `reg * scale` makes it the index.
@@ -1301,7 +1308,7 @@ impl OperandParser<'_, '_> {
             && let TokKind::Ident(n) = cur.nth(2).kind
         {
             let text = lowercase(self.cx.interner.get(n));
-            if let Some(r) = reg::lookup_in_mode(&text, self.cx.state.bits) {
+            if let Some(r) = self.intel_register(&text) {
                 let tok = cur.peek();
                 if negated {
                     self.cx.error(
@@ -1367,7 +1374,7 @@ impl OperandParser<'_, '_> {
 /// A VSIB index is a vector register, which says nothing about how wide the
 /// address is: that still comes from the base, or from the mode.
 fn note_addr_size(m: &mut Mem, r: Reg) {
-    if r.class == RegClass::Gpr {
+    if matches!(r.class, RegClass::Gpr | RegClass::NoIndex) {
         m.addr_size = r.size;
     }
 }

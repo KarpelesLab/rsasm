@@ -151,6 +151,21 @@ hid:    .long   0
         .section custom,"a"
         .byte   7
 
+=== explicit no-index SIB and EIP-relative addressing
+        .allow_index_reg
+        mov (%rax,%riz,2), %eax
+        mov (,%eiz,4), %eax
+        mov x(%eip), %eax
+        .intel_syntax noprefix
+        mov eax, [riz+rax]
+        mov eax, [2*riz+rax]
+        mov eax, y[eip+4]
+
+=== refused: pseudo-index disabled again
+        .allow_index_reg
+        .disallow_index_reg
+        mov (%rax,%riz,2), %eax
+
 === large model GOT and PLT offsets
         .text
 .Lbase:

@@ -639,7 +639,7 @@ pub fn encode(
     }
     if let Some(m) = &mem {
         if let (Some(base), Some(index)) = (m.base, m.index)
-            && index.is_gpr()
+            && !index.is_vector()
             && base.size != index.size
         {
             cx.error(
@@ -648,7 +648,7 @@ pub fn encode(
             );
             return None;
         }
-        let uses_regs = m.base.is_some() || m.index.is_some();
+        let uses_regs = m.base.is_some() || m.index.is_some() || m.rip_relative;
         let native = bits / 8;
         if uses_regs && prefixes.addr && m.addr_size == native {
             cx.error(

@@ -686,6 +686,14 @@ impl Architecture for X86 {
                 cx.state.features |= CODE16GCC;
                 true
             }
+            ".allow_index_reg" | ".disallow_index_reg" => {
+                if name == ".allow_index_reg" {
+                    cx.state.features |= ALLOW_INDEX_REG;
+                } else {
+                    cx.state.features &= !ALLOW_INDEX_REG;
+                }
+                true
+            }
             ".intel_syntax" => {
                 cx.state.syntax = Syntax::Intel;
                 // `noprefix` (the usual spelling) means registers are written
@@ -745,6 +753,8 @@ fn compact_unwind_permutation(numbers: &[u32]) -> u32 {
 /// stack instructions and calls default to 32 bits, as GCC's 32-bit output
 /// assumes when it is assembled to run in real mode.
 pub const CODE16GCC: u64 = 1 << 0;
+/// GAS pseudo-registers EIZ and RIZ explicitly request the no-index SIB code.
+const ALLOW_INDEX_REG: u64 = 1 << 1;
 
 /// A prefix mnemonic, which attaches to the instruction written after it.
 enum PrefixKind {

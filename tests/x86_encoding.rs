@@ -227,6 +227,42 @@ fn immediate_width_selection() {
 }
 
 #[test]
+fn explicit_no_index_sib_and_instruction_pointer_widths() {
+    enc(".allow_index_reg\nmov (%rax,%riz,2),%eax", "8b 04 60");
+    enc(".allow_index_reg\nmov (%r8,%riz,8),%eax", "41 8b 04 e0");
+    enc(
+        ".allow_index_reg\nmov (,%eiz,4),%eax",
+        "67 8b 04 a5 00 00 00 00",
+    );
+    enc32(".allow_index_reg\nmov (%eax,%eiz,4),%eax", "8b 04 a0");
+    enc16(".allow_index_reg\nmov (%eax,%eiz,4),%eax", "67 66 8b 04 a0");
+    enc(
+        ".intel_syntax noprefix\n.allow_index_reg\nmov eax,[riz+rax]\nmov eax,[2*riz+rax]",
+        "8b 04 20 8b 04 60",
+    );
+    enc("mov 4(%eip),%eax", "67 8b 05 04 00 00 00");
+    enc("addr32 mov 4(%eip),%eax", "67 8b 05 04 00 00 00");
+    enc(
+        ".intel_syntax noprefix\nmov eax,[eip+4]",
+        "67 8b 05 04 00 00 00",
+    );
+    errors("addr32 mov (%rip),%eax");
+    errors("mov (%rax,%riz),%eax");
+    errors_for("i386", ".allow_index_reg\nmov (%eax,%riz),%eax");
+    for bad in [
+        ".disallow_index_reg\nmov (%rax,%riz),%eax",
+        "mov (%rax,%eiz),%eax",
+        "mov (%riz),%eax",
+        "mov %riz,%rax",
+        "mov (%rax,%rsp,2),%eax",
+        "vgatherdps (%rax,%riz,4),%zmm2{%k1}",
+        ".intel_syntax noprefix\nmov eax,[rax+eiz*2]",
+    ] {
+        errors(&format!(".allow_index_reg\n{bad}"));
+    }
+}
+
+#[test]
 fn memory_addressing_forms() {
     enc("movq 8(%rbx), %rax", "48 8b 43 08");
     enc("movq -8(%rbx), %rax", "48 8b 43 f8");

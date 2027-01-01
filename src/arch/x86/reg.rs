@@ -12,6 +12,8 @@ pub enum RegClass {
     Segment,
     /// The `rip` pseudo-register, only valid as a memory base.
     Rip,
+    /// GAS `eiz` and `riz` request SIB index 100 without an extension bit.
+    NoIndex,
     Xmm,
     /// AVX 256-bit vector registers.
     Ymm,
@@ -83,7 +85,7 @@ impl Reg {
     pub fn valid_index(&self) -> bool {
         match self.class {
             RegClass::Gpr => !(self.num == 4 && self.size >= 4),
-            RegClass::Xmm | RegClass::Ymm | RegClass::Zmm => true,
+            RegClass::NoIndex | RegClass::Xmm | RegClass::Ymm | RegClass::Zmm => true,
             _ => false,
         }
     }
@@ -293,6 +295,25 @@ pub fn lookup(name: &str) -> Option<Reg> {
     tables().by_name.get(name).copied()
 }
 
+/// Outside `.allow_index_reg`, these are ordinary symbol names in Intel
+/// syntax. Keep them out of the unconditional register table.
+pub(super) fn no_index(name: &str, state: &crate::arch::ArchState) -> Option<Reg> {
+    if state.features & super::ALLOW_INDEX_REG == 0 {
+        return None;
+    }
+    let size = match name {
+        "eiz" => 4,
+        "riz" if state.bits == 64 => 8,
+        _ => return None,
+    };
+    Some(Reg {
+        class: RegClass::NoIndex,
+        num: 4,
+        size,
+        rex_required: false,
+    })
+}
+
 /// Looks up a register that exists in `bits`-bit mode. Outside 64-bit mode
 /// the registers only REX, EVEX or long mode can reach are not registers at
 /// all to GNU as: an unknown name in AT&T syntax, and an ordinary symbol in
@@ -333,6 +354,9 @@ pub fn st(n: u8) -> Option<Reg> {
 
 /// The canonical name of a register, for diagnostics.
 pub fn name_of(r: Reg) -> &'static str {
+    if r.class == RegClass::NoIndex {
+        return if r.size == 8 { "riz" } else { "eiz" };
+    }
     if r.class == RegClass::St && r.num > 0 {
         const ST: [&str; 8] = [
             "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)", "st(6)", "st(7)",
