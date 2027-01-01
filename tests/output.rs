@@ -1384,6 +1384,10 @@ fn elf_common_rejects_weak_binding_invalid_segments_and_conflicting_definitions(
     for src in [
         ".common x,3,\"text\"",
         ".comm x,8\nx: ret",
+        ".comm x,8\n.data\n.struct 4\nx:",
+        ".comm x,8\n.bss\n.struct 4\nx:",
+        ".comm x,8\n.section .data,\"aw\",@progbits,unique,7\nx:",
+        ".comm x,8\n.section .bss,\"awG\",@nobits,g,comdat\nx:",
         "x: ret\n.type x,@common",
         ".comm x,8\n.type x,@gnu_unique_object",
     ] {

@@ -1288,14 +1288,22 @@ impl Assembler {
         let replaces_common = if self.options.format == crate::output::Format::Elf
             && let SymbolValue::Common { size, .. } = sym.value
         {
-            match (
-                size,
-                sym.binding,
-                self.interner.get(self.section(self.cur).name),
-            ) {
-                (0, ..) | (_, Binding::Global, ".data") => true,
-                (_, Binding::Global, ".bss") => return Some(id),
-                _ => false,
+            // Only the ordinary sections have these rules. A grouped or
+            // unique section may reuse the name, and .struct retains the
+            // previous real section solely for architecture state.
+            let name = self.section(self.cur).name;
+            let ordinary = !self.in_absolute
+                && self.section_ids.get(&(name, SectionKey::default())) == Some(&self.cur);
+            if size == 0 {
+                true
+            } else if ordinary && sym.binding == Binding::Global {
+                match self.interner.get(name) {
+                    ".data" => true,
+                    ".bss" => return Some(id),
+                    _ => false,
+                }
+            } else {
+                false
             }
         } else {
             false
