@@ -202,8 +202,17 @@ fn pipe(args: &[&str], source: &[u8]) -> std::process::Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(source).unwrap();
-    child.wait_with_output().unwrap()
+    let write = child.stdin.take().unwrap().write_all(source);
+    let output = child.wait_with_output().unwrap();
+    // An invalid option can make rsasm exit before it reads any source.
+    if let Err(err) = write {
+        assert!(
+            err.kind() == std::io::ErrorKind::BrokenPipe
+                && output.status.code().is_some_and(|code| code != 0),
+            "writing rsasm stdin failed: {err}, {output:?}"
+        );
+    }
+    output
 }
 
 #[cfg(feature = "x86")]
