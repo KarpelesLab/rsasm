@@ -246,8 +246,8 @@ impl Assembler {
             let sec = self.compact_section(fde.start.0, true, 4);
             self.push_blob(sec, b, fde.span);
         }
-        if self.dwarf.cfi.debug_frame {
-            self.gnu_frames(&target, &cfi, false, ptr, fdes.iter());
+        if let Some(start) = self.dwarf.cfi.gnu_debug_from {
+            self.gnu_frames(&target, &cfi, false, ptr, fdes[start..].iter());
         }
         self.dwarf.cfi.fdes = fdes;
     }

@@ -342,6 +342,51 @@ fn cfi_address_spaces_and_aarch64_cie_augmentations_match_llvm() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn gnu_frame_sections_accumulate_at_each_procedure_start() {
+    let asm = assemble_with(
+        "x86-64",
+        ".cfi_startproc\nnop\n.cfi_sections .debug_frame\n.cfi_endproc\n\
+         .cfi_startproc\nnop\nnop\n.cfi_endproc\n\
+         .cfi_sections\n.cfi_startproc\nnop\n.cfi_endproc\n",
+        false,
+    );
+    // All three continue to have unwind data. The debugger gets only the
+    // two procedures started after .debug_frame was requested.
+    assert_eq!(relocs_in(&asm, ".eh_frame"), [(32, 2), (52, 2), (72, 2)]);
+    assert_eq!(
+        relocs_in(&asm, ".debug_frame"),
+        [(28, 10), (32, 1), (52, 10), (56, 1)]
+    );
+    let starts: Vec<_> = asm
+        .relocs
+        .iter()
+        .filter(|r| r.kind == 1)
+        .map(|r| r.addend)
+        .collect();
+    assert_eq!(starts, [1, 3]);
+    for first in [".debug_frame", ""] {
+        let src = format!(
+            ".cfi_sections {first}\n.cfi_startproc\nnop\n.cfi_endproc\n.cfi_sections .eh_frame\n"
+        );
+        assert!(errors(&src).contains("inconsistent uses of .cfi_sections"));
+    }
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
+fn llvm_frame_sections_use_the_last_selection_for_every_procedure() {
+    let asm = assemble_with(
+        "aarch64",
+        ".cfi_startproc\nnop\n.cfi_endproc\n\
+         .cfi_sections .debug_frame\n.cfi_startproc\nnop\n.cfi_endproc\n",
+        false,
+    );
+    assert!(relocs_in(&asm, ".eh_frame").is_empty());
+    assert_eq!(relocs_in(&asm, ".debug_frame").len(), 4);
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn interleaved_cfi_frames_resume_in_their_original_subsection() {
     let asm = assemble_with(
         "x86-64",
@@ -499,6 +544,20 @@ fn mips_compact_entries_distinguish_inline_extended_and_dwarf_forms() {
         assert_eq!(section(&asm, ".gnu_extab"), [3, 1, 2, 3, 4, 5, 0x5f, 0x5c]);
         assert_eq!(relocs_in(&asm, ".eh_frame"), [(28, 248)]);
     }
+}
+
+#[cfg(feature = "mips")]
+#[test]
+fn mips_compact_entries_continue_when_debug_frames_start() {
+    let asm = compact_example("mips", "start debug frames");
+    assert_eq!(
+        relocs_in(&asm, ".eh_frame_entry"),
+        [(0, 248), (8, 248), (16, 248)]
+    );
+    assert_eq!(
+        relocs_in(&asm, ".debug_frame"),
+        [(20, 2), (24, 2), (36, 2), (40, 2)]
+    );
 }
 
 #[cfg(feature = "mips")]

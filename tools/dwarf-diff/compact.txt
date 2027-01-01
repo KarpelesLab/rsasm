@@ -51,6 +51,23 @@ f:
         .cfi_offset 31,-8
         nop
         .cfi_endproc
+=== start debug frames after the first compact entry
+        .cfi_sections .eh_frame_entry
+        .cfi_startproc
+        .cfi_fde_data 11
+        nop
+        .cfi_endproc
+        .cfi_sections .debug_frame
+        .cfi_startproc
+        .cfi_fde_data 21
+        nop
+        nop
+        .cfi_endproc
+        .cfi_sections
+        .cfi_startproc
+        .cfi_fde_data 31
+        nop
+        .cfi_endproc
 === unwind sections follow function sections
         .cfi_sections .eh_frame_entry
         .section .text.foo,"ax"

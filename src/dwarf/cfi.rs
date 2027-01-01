@@ -128,6 +128,14 @@ pub struct CfiState {
     last_frame: HashMap<Subsection, usize>,
     pub eh_frame: bool,
     pub debug_frame: bool,
+    /// GNU as accumulates the requested sections at each .cfi_startproc.
+    /// Unwind output must start with the first procedure, while debug
+    /// output can start at any procedure. LLVM uses the final selection.
+    gnu_eh_frame: bool,
+    gnu_debug_from: Option<usize>,
+    /// The last directive can omit compact output without disabling
+    /// the format already selected by a MIPS .cfi_startproc.
+    compact_requested: bool,
     compact: bool,
 }
 
@@ -155,6 +163,9 @@ impl Default for CfiState {
             last_frame: HashMap::new(),
             eh_frame: true,
             debug_frame: false,
+            gnu_eh_frame: false,
+            gnu_debug_from: None,
+            compact_requested: false,
             compact: false,
         }
     }
@@ -198,7 +209,8 @@ impl Assembler {
         if !name.starts_with(".cfi_") {
             return false;
         }
-        if self.dwarf_target().cfi.is_none() {
+        let target = self.dwarf_target();
+        if target.cfi.is_none() {
             self.diags
                 .error(span, "CFI is not supported for this target");
             cur.set_pos(cur.all().len());
@@ -211,7 +223,7 @@ impl Assembler {
             return true;
         }
         match name {
-            ".cfi_sections" => self.cfi_sections(cur, span),
+            ".cfi_sections" => self.cfi_sections(cur, span, target.flavor),
             ".cfi_inline_lsda" | ".cfi_fde_data" | ".cfi_personality_id" => {
                 self.compact_directive(name, cur, span);
             }
@@ -245,7 +257,7 @@ impl Assembler {
     }
 
     /// `.cfi_sections .eh_frame, .debug_frame`.
-    fn cfi_sections(&mut self, cur: &mut Cursor<'_>, span: Span) {
+    fn cfi_sections(&mut self, cur: &mut Cursor<'_>, span: Span, flavor: Flavor) {
         let mut compact = false;
         let (mut eh, mut debug) = (false, false);
         while !cur.at_end() {
@@ -286,16 +298,24 @@ impl Assembler {
                 return;
             }
         }
-        if !self.dwarf.cfi.fdes.is_empty() && compact != self.dwarf.cfi.compact {
-            self.diags.error(
-                span,
-                "cannot change compact unwind mode after .cfi_startproc",
-            );
+        let state = &mut self.dwarf.cfi;
+        if state.fdes.is_empty() {
+            state.compact = compact;
+        } else if (flavor == Flavor::Gnu || compact || state.compact)
+            && (eh || compact)
+            && (eh != state.eh_frame || compact != state.compact_requested)
+        {
+            let message = if compact || state.compact {
+                "cannot change compact unwind mode after .cfi_startproc"
+            } else {
+                "inconsistent uses of .cfi_sections: cannot add .eh_frame after .cfi_startproc"
+            };
+            self.diags.error(span, message);
             return;
         }
-        self.dwarf.cfi.compact = compact;
-        self.dwarf.cfi.eh_frame = eh;
-        self.dwarf.cfi.debug_frame = debug;
+        state.compact_requested = compact;
+        state.eh_frame = eh;
+        state.debug_frame = debug;
     }
 
     fn cfi_startproc(&mut self, cur: &mut Cursor<'_>, span: Span) {
@@ -317,7 +337,12 @@ impl Assembler {
             return;
         }
         let start = self.dwarf_pos();
-        self.dwarf.cfi.fdes.push(Fde {
+        let state = &mut self.dwarf.cfi;
+        state.gnu_eh_frame |= state.eh_frame;
+        if state.debug_frame {
+            state.gnu_debug_from.get_or_insert(state.fdes.len());
+        }
+        state.fdes.push(Fde {
             start,
             end: None,
             span,
@@ -330,7 +355,7 @@ impl Assembler {
             lsda: None,
             insns: Vec::new(),
             remember_depth: 0,
-            compact: self.dwarf.cfi.compact.then(Box::default),
+            compact: state.compact.then(Box::default),
         });
         self.dwarf
             .cfi
@@ -633,7 +658,6 @@ impl Assembler {
         let Some(cfi) = target.cfi.clone() else {
             return;
         };
-        let (eh, debug) = (self.dwarf.cfi.eh_frame, self.dwarf.cfi.debug_frame);
         let ptr = self.target().pointer_bytes(&self.target().initial_state());
         if self.dwarf.cfi.compact {
             self.emit_mips_compact(&target, &cfi, ptr);
@@ -641,11 +665,11 @@ impl Assembler {
         }
         if target.flavor == Flavor::Gnu {
             let frames = std::mem::take(&mut self.dwarf.cfi.fdes);
-            if eh {
+            if self.dwarf.cfi.gnu_eh_frame {
                 self.gnu_frames(&target, &cfi, true, ptr, frames.iter());
             }
-            if debug {
-                self.gnu_frames(&target, &cfi, false, ptr, frames.iter());
+            if let Some(start) = self.dwarf.cfi.gnu_debug_from {
+                self.gnu_frames(&target, &cfi, false, ptr, frames[start..].iter());
             }
             self.dwarf.cfi.fdes = frames;
             return;
@@ -654,6 +678,7 @@ impl Assembler {
         // would and comes before it in the object. Only `.eh_frame` has one:
         // it is the linker that reads it, and `.debug_frame` is for a
         // debugger.
+        let (eh, debug) = (self.dwarf.cfi.eh_frame, self.dwarf.cfi.debug_frame);
         let mut in_eh_frame = vec![true; self.dwarf.cfi.fdes.len()];
         if eh && let Some((table, words)) = self.compact_unwind_words() {
             // A word of zero is the machine saying the frame is of a shape

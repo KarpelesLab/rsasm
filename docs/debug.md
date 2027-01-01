@@ -230,9 +230,18 @@ The same check applies to negative CFA offsets in GNU-style frame tables.
 These checks prevent rounding a stack location during encoding.
 
 Use `.cfi_sections .eh_frame` for runtime unwind information or
-`.cfi_sections .debug_frame` for a debugger. Most directives describe a
-register rule or change the canonical frame address (CFA). A few describe
-the frame table itself.
+`.cfi_sections .debug_frame` for a debugger. To write both for every
+procedure, put `.cfi_sections .eh_frame, .debug_frame` before the first
+`.cfi_startproc`.
+
+On GNU-style targets each procedure starts with the sections selected by
+the current directive and every earlier procedure. You can add debugger
+information starting with a later procedure. Choose the runtime unwind
+format before the first procedure. The GNU MIPS compact format follows
+these rules too. LLVM-style targets use the last selection for all frames.
+
+Most directives describe a register rule or change the canonical frame
+address (CFA). A few describe the frame table itself.
 
 - `.cfi_label name` defines a symbol at the current frame instruction,
   immediately after any advance to the current code location. Use this
