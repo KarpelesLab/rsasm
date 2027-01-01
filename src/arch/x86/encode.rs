@@ -21,6 +21,9 @@ pub struct Prefixes {
     pub lock: bool,
     /// 0xF3 (`rep`/`repe`) or 0xF2 (`repne`), whichever was written.
     pub rep: Option<u8>,
+    /// HLE's XACQUIRE and XRELEASE occupy the repeat slot and can
+    /// coexist with LOCK. Ordinary REP and REPNE cannot.
+    pub(crate) hle: bool,
     /// MPX `bnd` occupies the F2 slot but only qualifies a near branch.
     pub(crate) bnd: bool,
     /// CET `notrack` shares the DS override byte and has its own operand check.
@@ -425,6 +428,18 @@ pub fn encode(
         );
         return None;
     }
+    if prefixes.hle {
+        // Intel SDM Vol. 2D, XACQUIRE/XRELEASE. CMPXCHG16B supports
+        // LOCK, but only CMPXCHG8B in that opcode group supports HLE.
+        let locked = prefixes.lock && !(def.opcode == [0x0f, 0xc7] && def.opsize == 64);
+        let implicit_lock = matches!(def.opcode.as_slice(), [0x86 | 0x87]);
+        let release_store = prefixes.rep == Some(0xf3)
+            && matches!(def.opcode.as_slice(), [0x88 | 0x89 | 0xc6 | 0xc7]);
+        if def.enc != Enc::Legacy || mem.is_none() || !(locked || implicit_lock || release_store) {
+            cx.error(span, "HLE requires a supported locked memory operation, a memory XCHG or an XRELEASE MOV store");
+            return None;
+        }
+    }
     if prefixes.bnd
         && !(def.enc == Enc::Legacy
             && match def.opcode.as_slice() {
@@ -461,7 +476,11 @@ pub fn encode(
         cx.error(span, "`jmpabs` does not accept a size override");
         return None;
     }
-    if !prefixes.bnd && prefixes.rep.is_some() && def.flags & super::insn::REP_OK == 0 {
+    if !prefixes.bnd
+        && !prefixes.hle
+        && prefixes.rep.is_some()
+        && def.flags & super::insn::REP_OK == 0
+    {
         cx.error(span, "invalid instruction after repeat prefix");
         return None;
     }

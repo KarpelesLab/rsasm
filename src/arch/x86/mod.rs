@@ -97,10 +97,14 @@ impl Architecture for X86 {
     }
 
     fn initial_state(&self) -> ArchState {
+        let mut features = if self.x32 { X32 } else { 0 };
+        if self.cpu == 0 {
+            features |= HLE;
+        }
         ArchState {
             bits: self.bits,
             syntax: Syntax::Att,
-            features: if self.x32 { X32 } else { 0 },
+            features,
             cpu_features: [self.cpu, 0, 0],
             intel_register_prefix: false,
             used: 0,
@@ -110,7 +114,7 @@ impl Architecture for X86 {
 
     fn selects_cpu(&self, state: &mut ArchState, name: &str, cpu: bool) -> Result<bool, String> {
         // The GNU generic profiles set the ISA without changing the code
-        // mode or object format. A new profile also resets .arch .(no)nop.
+        // mode or object format. A new profile resets extension overrides.
         if matches!(name, "generic32" | "generic64") {
             let level = match name {
                 "generic32" if state.bits == 64 => {
@@ -120,11 +124,20 @@ impl Architecture for X86 {
                 _ => classic::GENERIC64,
             };
             state.cpu_features = [level, 0, 0];
+            state.features &= !HLE;
             return Ok(true);
         }
         // .arch i386 etc. already changes both object target and mode.
         // .cpu and the options constrain instruction selection in this target.
         if !cpu {
+            if matches!(name, ".hle" | ".nohle") {
+                if name == ".hle" {
+                    state.features |= HLE;
+                } else {
+                    state.features &= !HLE;
+                }
+                return Ok(true);
+            }
             if matches!(name, ".nop" | ".nonop") {
                 state.cpu_features[1] = if name == ".nop" {
                     classic::NOP_ON
@@ -177,6 +190,7 @@ impl Architecture for X86 {
             return Ok(false);
         };
         state.cpu_features = [level, 0, 0];
+        state.features &= !HLE;
         if level < classic::I386 {
             state.bits = 16;
         } else if state.bits == 64 {
@@ -809,11 +823,13 @@ pub const CODE16GCC: u64 = 1 << 0;
 const ALLOW_INDEX_REG: u64 = 1 << 1;
 const NO_RELAX_RELOCATIONS: u64 = 1 << 2;
 const X32: u64 = 1 << 3;
+const HLE: u64 = 1 << 4;
 
 /// A prefix mnemonic, which attaches to the instruction written after it.
 enum PrefixKind {
     Lock,
     Rep(u8),
+    Hle(u8),
     Bnd,
     Notrack,
     Segment(u8),
@@ -851,6 +867,8 @@ fn prefix_kind(mnemonic: &str) -> Option<PrefixKind> {
         "{noimm8s}" => PrefixKind::NoImm8s,
         "{nooptimize}" => PrefixKind::NoOptimize,
         "lock" => PrefixKind::Lock,
+        "xacquire" => PrefixKind::Hle(0xf2),
+        "xrelease" => PrefixKind::Hle(0xf3),
         "bnd" => PrefixKind::Bnd,
         "notrack" => PrefixKind::Notrack,
         "rep" | "repe" | "repz" => PrefixKind::Rep(0xf3),
@@ -933,9 +951,9 @@ fn assemble_inner(
         let bits = cx.state.bits;
         let mut cur = req.cursor();
         let repeated = match kind {
-            PrefixKind::Lock | PrefixKind::Rep(_) | PrefixKind::Bnd => {
-                prefixes.lock || prefixes.rep.is_some()
-            }
+            PrefixKind::Lock => prefixes.lock || prefixes.rep.is_some() && !prefixes.hle,
+            PrefixKind::Hle(_) => prefixes.rep.is_some(),
+            PrefixKind::Rep(_) | PrefixKind::Bnd => prefixes.lock || prefixes.rep.is_some(),
             PrefixKind::Segment(_) | PrefixKind::Notrack => prefixes.seg.is_some(),
             PrefixKind::Rex(byte) => !cur.at_end() && prefixes.rex & byte & 0xf != 0,
             PrefixKind::Data(_) => prefixes.data,
@@ -956,6 +974,14 @@ fn assemble_inner(
         match kind {
             PrefixKind::Lock => prefixes.lock = true,
             PrefixKind::Rep(r) => prefixes.rep = Some(r),
+            PrefixKind::Hle(byte) => {
+                if cx.state.features & HLE == 0 {
+                    cx.error(req.mnemonic_span, format!("`{mnemonic}` requires HLE"));
+                    return None;
+                }
+                prefixes.rep = Some(byte);
+                prefixes.hle = true;
+            }
             PrefixKind::Bnd => {
                 if cx.state.cpu_features[0] != 0 {
                     cx.error(req.mnemonic_span, "`bnd` requires MPX");
@@ -1042,6 +1068,10 @@ fn assemble_inner(
         }
         if cur.at_end() {
             // A bare prefix on its own line emits just the prefix byte.
+            if prefixes.hle && (prefixes.lock || !matches!(kind, PrefixKind::Hle(_))) {
+                cx.error(req.span, "expected an instruction after the HLE prefix");
+                return None;
+            }
             let mut bytes = Vec::new();
             if let Some(s) = prefixes.seg {
                 bytes.push(s);
@@ -1985,6 +2015,12 @@ fn suffix_width(c: u8) -> Option<u8> {
 }
 
 fn resolve_mnemonic(mnemonic: &str, syntax: Syntax) -> Option<Resolved> {
+    // GNU as accepts a redundant q on CMPXCHG8B even in 32-bit code.
+    // It describes the memory operand and must not set REX.W (CMPXCHG16B).
+    let mnemonic = match (syntax, mnemonic) {
+        (Syntax::Att, "cmpxchg8bq") => "cmpxchg8b",
+        _ => mnemonic,
+    };
     // `movq` names two instructions in AT&T syntax: `mov` with a `q` suffix,
     // and the MMX/SSE quadword move. The GPR reading is tried first, as GNU as
     // does, and the vector rows only if it matched nothing. Intel syntax has no
@@ -2139,6 +2175,11 @@ fn select<'d>(
             if rm != Some(want) {
                 continue;
             }
+        }
+        // XRELEASE on MOV requires a ModRM store, even for an accumulator
+        // and an absolute address in 16- or 32-bit mode.
+        if prefixes.hle && def.flags & insn::AUTO_MOFFS != 0 {
+            continue;
         }
         // In long mode a short absolute address normally uses ModRM.
         // GNU as suppresses this shortening for `{disp32}` as well.

@@ -643,6 +643,67 @@ fn lock_accepts_only_lockable_memory_destinations() {
 }
 
 #[test]
+fn hle_prefixes_accept_memory_operations_in_either_lock_order() {
+    enc("xacquire", "f2");
+    enc("xrelease", "f3");
+    enc("xacquire lock addl %eax,(%rdi)", "f2 f0 01 07");
+    enc("lock xacquire addl %eax,(%rdi)", "f2 f0 01 07");
+    enc("lock xrelease xaddl %eax,(%rdi)", "f3 f0 0f c1 07");
+    enc("xrelease lock xaddw %r8w,(%r12)", "66 f3 f0 45 0f c1 04 24");
+    enc("xrelease lock btsq $9,(%r10)", "f3 f0 49 0f ba 2a 09");
+    enc("xacquire lock cmpxchg8bq (%rcx)", "f2 f0 0f c7 09");
+    enc(
+        "xrelease addr32 lock addw %ax,%fs:(%edi)",
+        "64 67 66 f3 f0 01 07",
+    );
+    enc("xrelease lock addl %r20d,(%r31)", "f3 f0 d5 51 01 27");
+    enc("xacquire xchgl (%rdi),%eax", "f2 87 07");
+    enc("xacquire xchgl %eax,(%rdi)", "f2 87 07");
+    enc("xrelease movb $0,(%rdi)", "f3 c6 07 00");
+    enc("xrelease mov %rax,(%rdi)", "f3 48 89 07");
+    enc(
+        ".intel_syntax noprefix\nlock xacquire add dword ptr [rdi],esi",
+        "f2 f0 01 37",
+    );
+    enc(
+        ".intel_syntax noprefix\nxrelease mov byte ptr [rdi],0",
+        "f3 c6 07 00",
+    );
+    enc(
+        ".arch generic64\n.arch .hle\nxrelease lock incq (%rax)",
+        "f3 f0 48 ff 00",
+    );
+    enc32("lock cmpxchg8bq (%edx)", "f0 0f c7 0a");
+    enc32("xrelease mov %eax,0x1234", "f3 89 05 34 12 00 00");
+    enc16("xrelease mov %ax,0x1234", "f3 89 06 34 12");
+}
+
+#[test]
+fn hle_rejects_missing_locks_and_non_elidable_operations() {
+    for src in [
+        "xacquire addl %eax,(%rdi)",
+        "xrelease lock cmpxchg16b (%rdi)",
+        "xrelease lock btl $5,(%r10)",
+        "xacquire mov %eax,(%rdi)",
+        "xrelease mov (%rdi),%eax",
+        "xrelease lock mov %eax,(%rdi)",
+        "xrelease mov %ds,(%rdi)",
+        "xrelease movabs %rax,0x1234567812345678",
+        "xrelease xchgl %eax,%ebx",
+        "xacquire lock",
+        "lock xrelease",
+        "xacquire rep movsb",
+        "xacquire xrelease lock addl %eax,(%rdi)",
+        ".arch generic64\nlock xacquire addl %eax,(%rdi)",
+        ".arch .nohle\nlock xacquire addl %eax,(%rdi)",
+        "cmpxchg8bl (%rdi)",
+        "cmpxchg16bq (%rdi)",
+    ] {
+        errors(src);
+    }
+}
+
+#[test]
 fn repeated_or_misplaced_prefixes_are_diagnosed() {
     for src in [
         "lock lock incq (%rax)",

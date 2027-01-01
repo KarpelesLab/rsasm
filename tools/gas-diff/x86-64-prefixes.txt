@@ -54,3 +54,14 @@ rex64 add %eax,%edx,%ecx
 {noimm8s} pushq $1
 {nooptimize} vmovaps %xmm9,%xmm1
 {nooptimize} movq $1,%rax
+
+# HLE hints use F2/F3 before LOCK in either source order.
+lock xacquire addl %eax,(%rdi)
+xrelease lock xaddw %r8w,(%r12)
+xrelease lock btsq $9,(%r10)
+xacquire lock cmpxchg8bq (%rcx)
+xrelease addr32 lock addw %ax,%fs:(%edi)
+xrelease lock addl %r20d,(%r31)
+xacquire xchgl (%rdi),%eax
+xrelease movb $0,(%rdi)
+xrelease mov %rax,(%rdi)
