@@ -738,6 +738,9 @@ impl EvalCtx for SymbolEnv<'_> {
             return Ok(Value::sym(id, 0));
         }
         match self.symbols.get(id).value {
+            SymbolValue::Register(_) => {
+                Err(EvalError::new(span, "a register alias is not an address"))
+            }
             SymbolValue::Expr(e) => {
                 if self.depth > 64 {
                     return Err(EvalError::new(span, "symbol definition is circular"));

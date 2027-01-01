@@ -340,6 +340,11 @@ impl Assembler {
             let span = versions.span;
             let name = self.interner.get(source.name);
             let defined = match source.value {
+                SymbolValue::Register(_) => {
+                    self.diags
+                        .error(span, "a register alias cannot be versioned");
+                    continue;
+                }
                 SymbolValue::Common { .. } => {
                     self.diags
                         .error(span, format!("common symbol `{name}` cannot be versioned"));

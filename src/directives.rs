@@ -1779,6 +1779,10 @@ impl Assembler {
             let id = self.symbols.intern(name, span);
             let elf = self.options.format == crate::output::Format::Elf;
             let sym = self.symbols.get_mut(id);
+            if matches!(sym.value, SymbolValue::Register(_)) && binding != Binding::Local {
+                self.diags.error(span, "a register alias must remain local");
+                return true;
+            }
             // GNU as keeps a symbol weak once `.weak` has named it, whatever
             // `.globl` says after, where llvm-mc refuses the pair.
             let keep = elf && sym.binding == Binding::Weak;
@@ -1870,6 +1874,11 @@ impl Assembler {
         };
         if cur.eat_punct(Punct::Comma).is_none() {
             self.diags.error(span, "expected `,` after the symbol name");
+            return true;
+        }
+        #[cfg(feature = "x86")]
+        if self.x86_register_assignment(name, nspan, cur.rest(), once_only) {
+            cur.set_pos(cur.all().len());
             return true;
         }
         let mark = self.exprs.len();

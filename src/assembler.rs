@@ -556,6 +556,8 @@ pub struct Assembler {
     pub relocs: Vec<Relocation>,
     section_ids: HashMap<(Name, SectionKey), SectionId>,
     pub(crate) pending_link_order: Vec<(SectionId, Name, Span)>,
+    #[cfg(feature = "x86")]
+    pub(crate) has_x86_aliases: bool,
     pub(crate) explicit_relocs: Vec<crate::directives::reloc::Explicit>,
     /// The last output section remains selected while `.struct` measures
     /// absolute offsets. Its instruction state belongs to that stream.
@@ -767,6 +769,8 @@ impl Assembler {
             relocs: Vec::new(),
             section_ids: HashMap::new(),
             pending_link_order: Vec::new(),
+            #[cfg(feature = "x86")]
+            has_x86_aliases: false,
             explicit_relocs: Vec::new(),
             cur: SectionId(0),
             in_absolute: false,
@@ -2565,6 +2569,9 @@ impl Assembler {
                 self.define_eqv(*name, *span, &mut cur);
                 self.expect_end(&mut cur);
             }
+            #[cfg(feature = "x86")]
+            Some(Body::Assign { name, span })
+                if self.x86_register_assignment(*name, *span, stmt.arg_cursor().rest(), false) => {}
             Some(Body::Assign { name, span }) => {
                 let mut cur = stmt.arg_cursor();
                 if let Some(mut e) = self.parse_expr(&mut cur) {
@@ -3211,6 +3218,10 @@ impl Assembler {
         mnemonic_span: Span,
         span: Span,
     ) {
+        #[cfg(feature = "x86")]
+        let aliases = self.expand_x86_registers(operands);
+        #[cfg(feature = "x86")]
+        let operands = aliases.as_deref().unwrap_or(operands);
         let Some((variants, relaxable, requests)) =
             self.assemble_instruction(operands, mnemonic, mnemonic_span, span)
         else {
@@ -3407,6 +3418,9 @@ impl EvalCtx for Env<'_> {
     fn symbol_value(&mut self, id: SymbolId, span: Span) -> Result<Value, EvalError> {
         self.symbols.get_mut(id).used = true;
         match self.symbols.get(id).value.clone() {
+            SymbolValue::Register(_) => {
+                Err(EvalError::new(span, "a register alias is not an address"))
+            }
             // An `.equ` chain is followed through, unless it ends at a label:
             // then the name stands for that address itself, as a label's
             // does. Both references go by that name to decide whether a

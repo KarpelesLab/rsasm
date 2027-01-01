@@ -1695,6 +1695,7 @@ fn collect_symbols<'a>(
         let global = sym.binding != Binding::Local;
         let section_of = |section: SectionId| section.0 as u8 + 1;
         let out = match &sym.value {
+            SymbolValue::Register(_) => continue,
             SymbolValue::Undefined => OutSym {
                 name,
                 n_type: N_UNDF | N_EXT,

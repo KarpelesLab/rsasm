@@ -1020,6 +1020,7 @@ fn collect_symbols<'a>(
         }
 
         let (shndx, value) = match &sym.value {
+            SymbolValue::Register(_) => continue,
             SymbolValue::Label { section, .. } => {
                 let idx = sec_index[section.0 as usize];
                 if idx == SHN_UNDEF {

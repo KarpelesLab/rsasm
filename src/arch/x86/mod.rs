@@ -1,5 +1,6 @@
 //! The x86 / x86-64 backend.
 
+mod aliases;
 mod classic;
 pub mod encode;
 pub mod insn;

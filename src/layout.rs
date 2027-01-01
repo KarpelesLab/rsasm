@@ -3562,7 +3562,7 @@ impl Assembler {
             SymbolValue::Expr(x) => {
                 self.eval_ref(x).ok()?.plus?;
             }
-            SymbolValue::Undefined => return None,
+            SymbolValue::Undefined | SymbolValue::Register(_) => return None,
         }
         if self.symbols.get(target).binding == Binding::Global {
             return None;

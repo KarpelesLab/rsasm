@@ -1777,3 +1777,47 @@ fn att_dollar_prefixes_distinguish_symbols_and_immediates() {
     assert_eq!(names, ["$a", "$quux", "$001", "$1"]);
     assert_eq!(&section(&asm, ".text")[..5], &[0xb8, 1, 0, 0, 0]);
 }
+
+#[test]
+fn register_assignments_are_local_and_resolved_at_each_use() {
+    let source = r#"
+        mem = (%rdi)
+        .set destination, %edx
+        .equ other, destination
+        .set destination, %ecx
+        mov mem,%rsi
+        mov 8(mem),other
+        .ifdef other
+        mov destination,%eax
+        .endif
+        .intel_syntax noprefix
+        indexreg = r8
+        mov other, DWORD PTR [mem+indexreg*4]
+        .att_syntax
+        mov (mem,indexreg,4),destination
+    "#;
+    let asm = assemble(source);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(
+        section(&asm, ".text"),
+        text(
+            "mov %rdi,%rsi\nmov 8(%rdi),%edx\nmov %ecx,%eax\nmov (%rdi,%r8,4),%edx\nmov (%rdi,%r8,4),%ecx"
+        )
+    );
+    let syms = symbols_of(&output::elf::build(&asm).unwrap());
+    for name in ["mem", "other", "destination", "indexreg"] {
+        assert!(!syms.iter().any(|s| s.0 == name));
+    }
+    assert_eq!(
+        text("a = 7\n.byte a\na = %eax\nmov a,%edx\na=5\n.byte a"),
+        [7, 0x89, 0xc2, 5]
+    );
+    assert!(errors(".globl a\na = %rax").contains("remain local"));
+    assert!(errors("a = %rax\n.weak a").contains("remain local"));
+    assert!(errors(".equiv a,%rax\na = %ecx").contains("already defined"));
+    assert!(errors("a = %rax\n.long a").contains("register alias"));
+}

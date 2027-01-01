@@ -1043,6 +1043,7 @@ fn out_symbol<'a>(
     let sym = asm.symbols.get(id);
     let name = Cow::Borrowed(asm.interner.get(sym.name));
     let (section, value) = match &sym.value {
+        SymbolValue::Register(_) => return None,
         SymbolValue::Label { section, .. } => (
             sec_number[section.0 as usize]? as i16,
             asm.symbol_addr(id).unwrap_or(0),

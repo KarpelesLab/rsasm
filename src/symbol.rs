@@ -56,6 +56,8 @@ pub enum SymbolValue {
     /// A label: the address of fragment `frag` in `section`.
     #[non_exhaustive]
     Label { section: SectionId, frag: u32 },
+    /// A GNU register alias. It has no address or object-file entry.
+    Register(Name),
     /// Defined by `.set` / `.equ` / `=`, or a label in the absolute section.
     Expr(ExprRef),
     /// A `.comm` / `.lcomm` tentative definition.
