@@ -83,6 +83,12 @@ fn split_ifc(args: &str) -> Option<(&str, &str)> {
 
 impl Assembler {
     pub(crate) fn directive(&mut self, stmt: &Statement, name: Name) {
+        // GNU names are already in the built-in table. Vendor aliases
+        // are the only reason to inspect the spelling here too.
+        if self.options.dialect == Dialect::Gas {
+            self.builtin_directive(stmt, name);
+            return;
+        }
         let text = self.interner.get(name).to_string();
 
         #[cfg(feature = "retro")]
@@ -827,7 +833,10 @@ impl Assembler {
             && self.section(self.cur).kind != SectionKind::Nobits;
         loop {
             if plain
-                && matches!(cur.peek().kind, TokKind::Int(_))
+                && matches!(
+                    cur.peek().kind,
+                    TokKind::Int(_) | TokKind::Punct(Punct::Plus | Punct::Minus)
+                )
                 && self.data_literals(cur, size, span)
             {
                 return true;
@@ -854,24 +863,42 @@ impl Assembler {
         true
     }
 
-    /// Consume a run of single-token integers. On any other expression
+    /// Consume a run of integer literals. On any other expression
     /// or a range error, let the usual parser resume at that item. A final
     /// comma needs another value, even if the cursor is now at end of line.
     fn data_literals(&mut self, cur: &mut Cursor<'_>, size: u8, span: Span) -> bool {
         let kind = self.data_field(size);
         let endian = self.arch.endian();
         let width = usize::from(size);
+        let gas = self.options.dialect == Dialect::Gas;
         let take = |cur: &mut Cursor<'_>| {
             let [t, rest @ ..] = cur.rest() else {
                 return None;
             };
-            let TokKind::Int(v) = t.kind else { return None };
+            let (v, rest, consumed) = match t.kind {
+                TokKind::Int(v) => (v, rest, 1),
+                // A sign is a separate token. Fold it exactly as the
+                // expression evaluator would, including i64::MIN.
+                TokKind::Punct(sign @ (Punct::Plus | Punct::Minus)) if gas => {
+                    let (number, rest) = rest.split_first()?;
+                    let TokKind::Int(v) = number.kind else {
+                        return None;
+                    };
+                    let v = if sign == Punct::Minus {
+                        v.wrapping_neg()
+                    } else {
+                        v
+                    };
+                    (v, rest, 2)
+                }
+                _ => return None,
+            };
             if rest.first().is_some_and(|t| !t.is_punct(Punct::Comma))
                 || !kind.fits(i128::from(v as i64))
             {
                 return None;
             }
-            cur.advance();
+            cur.set_pos(cur.pos() + consumed);
             Some(v)
         };
         let Some(mut value) = take(cur) else {

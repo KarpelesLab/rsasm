@@ -616,6 +616,7 @@ impl FixupKind {
         }
     }
 
+    #[inline]
     pub fn fits(&self, v: i128) -> bool {
         if self.value_align > 1 && v % self.value_align as i128 != 0 {
             return false;

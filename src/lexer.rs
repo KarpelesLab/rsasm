@@ -624,14 +624,17 @@ pub struct Token {
 }
 
 impl Token {
+    #[inline]
     pub fn is_eol(&self) -> bool {
         matches!(self.kind, TokKind::Eol | TokKind::Eof)
     }
 
+    #[inline]
     pub fn is_punct(&self, p: Punct) -> bool {
-        self.kind == TokKind::Punct(p)
+        matches!(self.kind, TokKind::Punct(q) if q == p)
     }
 
+    #[inline]
     pub fn ident(&self) -> Option<Name> {
         match self.kind {
             TokKind::Ident(n) => Some(n),

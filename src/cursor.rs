@@ -76,16 +76,16 @@ impl<'a> Cursor<'a> {
     }
 
     /// Consumes and returns the next token if it is `p`.
+    #[inline]
     pub fn eat_punct(&mut self, p: Punct) -> Option<Token> {
-        if self.peek().is_punct(p) {
-            Some(self.advance())
-        } else {
-            None
-        }
+        let token = *self.toks.get(self.pos).filter(|t| t.is_punct(p))?;
+        self.pos += 1;
+        Some(token)
     }
 
+    #[inline]
     pub fn check_punct(&self, p: Punct) -> bool {
-        self.peek().is_punct(p)
+        self.toks.get(self.pos).is_some_and(|t| t.is_punct(p))
     }
 
     /// Span covering everything from the cursor to the end of the statement.

@@ -48,6 +48,7 @@ def cases(n):
     yield "6502", "-a 6502 -f bin", " lda #$23\n adc $40,x\n sta $1234\n" * n
     yield "z80", "-a z80 -f bin", " ld a,(ix+5)\n ld hl,1234h\n add a,b\n" * n
     yield "data", "-a x86-64 -f bin", ".long 1,2,3,4,5,6,7,8\n" * n
+    yield "signed", "-a x86-64 -f elf", ".data\n" + ".long -1,-2,-3,-4,-5,-6,-7,-8\n" * n
     yield "repeat", "-a i386 -d nasm -f bin", f"times {n * 256} db 1,2,3,4\n"
     yield "times", "-a i386 -d nasm -f bin", f"times {n} mov eax, addr1\naddr1: ret\n"
     yield "pattern", "-a x86-64 -f bin", f".byte 0xff\n.fill {n * 341},3,0x123456\n"

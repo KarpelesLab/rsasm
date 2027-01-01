@@ -772,6 +772,11 @@ fn literal_runs_keep_expression_boundaries_and_fixup_offsets() {
         [0, 255, 3, 4, 5, 255, 6, 7, 16, 9]
     );
     assert_eq!(text(".byte 1,0xffffffffffffffff,3"), [1, 255, 3]);
+    assert_eq!(
+        text(".byte +1,-2,-128,-(1+2),-1+4, --2, -0xffffffffffffffff"),
+        [1, 254, 128, 253, 3, 2, 1]
+    );
+    assert_eq!(text(".quad -0x8000000000000000"), i64::MIN.to_le_bytes());
     assert_eq!(text("start: .byte 1,2,.-start,4,.-start"), [1, 2, 2, 4, 4]);
     assert_eq!(
         text(".3byte 0x112233,0xabcdef"),
@@ -782,7 +787,7 @@ fn literal_runs_keep_expression_boundaries_and_fixup_offsets() {
         text_for("powerpc", ".3byte 0x112233,0xabcdef"),
         [0x11, 0x22, 0x33, 0xab, 0xcd, 0xef]
     );
-    let a = assemble(".long 1,2,external+8,3,4,other");
+    let a = assemble(".long -1,+2,external+8,3,-4,other");
     assert_eq!(
         a.relocs.iter().map(|r| r.offset).collect::<Vec<_>>(),
         [8, 20]
@@ -792,6 +797,10 @@ fn literal_runs_keep_expression_boundaries_and_fixup_offsets() {
         ".long 1,,3",
         ".short 0,1,65536",
         ".byte 256,0,2",
+        ".byte +256,0,-2",
+        ".byte 1,-129",
+        ".byte 1,-2,",
+        ".byte 1,+",
         ".bss\n.byte 0,0,2",
     ] {
         errors(src);
