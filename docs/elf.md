@@ -241,6 +241,31 @@ identifies the four bytes preceding the displacement. The linker can
 then preserve the REX2 register extension bits when it relaxes the
 instruction. See [linking](linking.md#apx-references) for qld support.
 
+### Explicit relocations
+
+Use [`.reloc offset,type[,expression]`](https://sourceware.org/binutils/docs/as/Reloc.html)
+to attach a relocation without changing the section bytes. A numeric
+offset counts bytes from the start of the current section. A label plus
+an offset selects the label's section. Positions resolve after branch
+relaxation. An omitted expression uses symbol zero with addend zero.
+
+For example, this x86-64 call has a four-byte displacement. The linker
+measures the PC-relative relocation from the start of the displacement,
+so the addend accounts for the four bytes to the next instruction.
+
+```asm
+.byte 0xe8
+.reloc ., R_X86_64_PC32, answer-4
+.long 0
+```
+
+rsasm recognizes x86-64 and i386 relocation names, common AArch64 and
+RISC-V static relocations, and the target's available `BFD_RELOC_8`,
+`BFD_RELOC_16`, `BFD_RELOC_32`, `BFD_RELOC_64` and `BFD_RELOC_NONE`
+aliases. The field must fit in the section. On ELF REL targets such as
+i386, place the addend directly in the field and give `.reloc` just the
+symbol. A separate nonzero addend would be lost and is diagnosed.
+
 ## Arm exception handling
 
 The ARM and Thumb ELF backends use `.fnstart` and `.fnend` to delimit

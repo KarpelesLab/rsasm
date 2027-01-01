@@ -548,6 +548,7 @@ pub struct Assembler {
     pub relocs: Vec<Relocation>,
     section_ids: HashMap<(Name, SectionKey), SectionId>,
     pub(crate) pending_link_order: Vec<(SectionId, Name, Span)>,
+    pub(crate) explicit_relocs: Vec<crate::directives::reloc::Explicit>,
     pub(crate) cur: SectionId,
     /// Where `.previous` goes back to.
     previous: Option<Subsection>,
@@ -754,6 +755,7 @@ impl Assembler {
             relocs: Vec::new(),
             section_ids: HashMap::new(),
             pending_link_order: Vec::new(),
+            explicit_relocs: Vec::new(),
             cur: SectionId(0),
             previous: None,
             section_stack: Vec::new(),

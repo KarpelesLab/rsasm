@@ -6,6 +6,7 @@
 
 pub(crate) mod elf;
 mod numbers;
+pub(crate) mod reloc;
 
 use crate::float::Format as Float;
 
@@ -188,6 +189,10 @@ impl Assembler {
             }
             ".section" => self.dir_section(&mut cur, span, false),
             ".pushsection" => self.dir_section(&mut cur, span, true),
+            ".reloc" if self.options.dialect == Dialect::Gas => {
+                self.dir_reloc(&mut cur, span);
+                true
+            }
             ".attach_to_group" if self.options.format == crate::output::Format::Elf => {
                 self.attach_to_group(&mut cur, span)
             }

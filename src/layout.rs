@@ -174,6 +174,7 @@ impl Assembler {
             self.check_elf_symbols();
         }
         self.apply_fixups();
+        self.apply_explicit_relocs();
         self.bind_elf_versions();
         // After the fixups, which intern the symbols they name, so that these
         // follow them in the symbol table as they do in GNU as's.
