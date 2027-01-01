@@ -216,22 +216,21 @@ impl Assembler {
     /// it is written. Clang's DWARF refers to its sections this way. A name
     /// declared global or weak stays the linker's to find.
     fn bind_section_names(&mut self) {
-        let sections: HashMap<Name, SectionId> =
+        let mut sections: HashMap<Name, SectionId> =
             self.sections.iter().map(|s| (s.name, s.id)).collect();
         // A name only reaches the symbol table once something evaluates it,
         // which for most references is after this; so the expressions are
         // what say which section names are used.
-        let mut used: Vec<(Name, SectionId, Span)> = Vec::new();
+        // Remove each name on first use. Repeated references are cheap and
+        // the symbol order still follows the first reference in the input.
         for node in &self.exprs.nodes {
-            if let ExprKind::Sym(n) = node.kind
-                && let Some(&section) = sections.get(&n)
-                && !used.iter().any(|(m, ..)| *m == n)
-            {
-                used.push((n, section, node.span));
-            }
-        }
-        for (name, section, span) in used {
-            let id = self.symbols.intern(name, span);
+            let ExprKind::Sym(name) = node.kind else {
+                continue;
+            };
+            let Some(section) = sections.remove(&name) else {
+                continue;
+            };
+            let id = self.symbols.intern(name, node.span);
             let sym = self.symbols.get(id);
             if sym.is_defined() || sym.binding != Binding::Local {
                 continue;
@@ -239,8 +238,9 @@ impl Assembler {
             let sym = self.symbols.get_mut(id);
             sym.value = SymbolValue::Label { section, frag: 0 };
             sym.ty = crate::symbol::SymType::Section;
-            if self.section(section).sym.is_none() {
-                self.section_mut(section).sym = Some(id);
+            self.sections[section.0 as usize].sym.get_or_insert(id);
+            if sections.is_empty() {
+                break;
             }
         }
     }

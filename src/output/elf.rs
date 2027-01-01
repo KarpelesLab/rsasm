@@ -13,6 +13,7 @@ use super::OutputError;
 use crate::assembler::Assembler;
 use crate::section::{SectionId, SectionKind};
 use crate::symbol::{Binding, SymType, SymbolId, SymbolValue, Visibility};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 const EI_NIDENT: usize = 16;
@@ -180,31 +181,36 @@ pub fn is_elf64(arch: &dyn crate::arch::Architecture) -> bool {
 
 /// A growable string table with deduplication of whole strings.
 #[derive(Default)]
-struct StrTab {
+struct StrTab<'a> {
     bytes: Vec<u8>,
-    seen: HashMap<String, u32>,
+    seen: HashMap<Cow<'a, str>, u32>,
 }
 
-impl StrTab {
-    fn new() -> StrTab {
+impl<'a> StrTab<'a> {
+    fn new() -> Self {
         StrTab {
             bytes: vec![0],
             seen: HashMap::new(),
         }
     }
 
-    fn add(&mut self, s: &str) -> u32 {
+    // The interner owns almost all names for the duration of the write.
+    // Only synthetic names, such as relocation sections, need storage.
+    fn add(&mut self, s: impl Into<Cow<'a, str>>) -> u32 {
+        let s = s.into();
         if s.is_empty() {
             return 0;
         }
-        if let Some(&o) = self.seen.get(s) {
-            return o;
+        match self.seen.entry(s) {
+            std::collections::hash_map::Entry::Occupied(o) => *o.get(),
+            std::collections::hash_map::Entry::Vacant(v) => {
+                let off = self.bytes.len() as u32;
+                self.bytes.extend_from_slice(v.key().as_bytes());
+                self.bytes.push(0);
+                v.insert(off);
+                off
+            }
         }
-        let off = self.bytes.len() as u32;
-        self.bytes.extend_from_slice(s.as_bytes());
-        self.bytes.push(0);
-        self.seen.insert(s.to_string(), off);
-        off
     }
 }
 
@@ -394,7 +400,8 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         ty: SHT_NULL,
         ..Shdr::default()
     }];
-    let mut sec_index: HashMap<SectionId, u16> = HashMap::new();
+    // Section ids are dense. No emitted section can have index SHN_UNDEF.
+    let mut sec_index = vec![SHN_UNDEF; asm.sections.len()];
     let mut emitted: Vec<SectionId> = Vec::new();
     let mut compressed: HashMap<SectionId, (String, Vec<u8>)> = HashMap::new();
     let mut groups: Vec<Group> = Vec::new();
@@ -410,16 +417,14 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     // A section with nothing in it but a label is written too, as both
     // references write it: the label needs a section to be in, and a
     // relocation against it one to name.
-    let labelled: std::collections::HashSet<SectionId> = asm
-        .symbols
-        .iter()
-        .filter_map(|(_, sym)| match sym.value {
-            SymbolValue::Label { section, .. } => Some(section),
-            _ => None,
-        })
-        .collect();
+    let mut labelled = vec![false; asm.sections.len()];
+    for (_, sym) in asm.symbols.iter() {
+        if let SymbolValue::Label { section, .. } = sym.value {
+            labelled[section.0 as usize] = true;
+        }
+    }
     for s in &asm.sections {
-        let keep_empty = s.explicit || labelled.contains(&s.id);
+        let keep_empty = s.explicit || labelled[s.id.0 as usize];
         if s.size == 0 && s.frags.is_empty() && !keep_empty {
             continue;
         }
@@ -455,7 +460,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             group.members.push(shdrs.len() as u32);
         }
         let idx = shdrs.len() as u16;
-        sec_index.insert(s.id, idx);
+        sec_index[s.id.0 as usize] = idx;
         emitted.push(s.id);
         let name = asm.interner.get(s.name);
         let mut header = Shdr {
@@ -493,18 +498,24 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         if let Some(payload) = compress_debug_section(asm, s.id, name, &mut header, class) {
             compressed.insert(s.id, payload);
         }
-        header.name = shstrtab.add(compressed.get(&s.id).map_or(name, |p| &p.0));
+        header.name = match compressed.get(&s.id) {
+            Some((compressed_name, _)) => shstrtab.add(compressed_name.clone()),
+            None => shstrtab.add(name),
+        };
         shdrs.push(header);
     }
 
     for &id in &emitted {
         if let Some(target) = asm.section(id).link_order {
-            let header = &mut shdrs[sec_index[&id] as usize];
+            let header = &mut shdrs[sec_index[id.0 as usize] as usize];
             header.flags |= SHF_LINK_ORDER;
-            header.link =
-                u32::from(*sec_index.get(&target).ok_or_else(|| {
-                    OutputError::Unsupported("missing linked ELF section".into())
-                })?);
+            let link = sec_index[target.0 as usize];
+            if link == SHN_UNDEF {
+                return Err(OutputError::Unsupported(
+                    "missing linked ELF section".into(),
+                ));
+            }
+            header.link = u32::from(link);
         }
     }
 
@@ -520,20 +531,17 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     }
 
     // Relocation sections, one per section that needs them.
-    let mut relocs_by_section: HashMap<SectionId, Vec<&crate::assembler::Relocation>> =
-        HashMap::new();
+    let mut relocs_by_section = vec![Vec::new(); asm.sections.len()];
     for r in &asm.relocs {
-        relocs_by_section.entry(r.section).or_default().push(r);
+        relocs_by_section[r.section.0 as usize].push(r);
     }
     let mut rela_for: Vec<(SectionId, u16)> = Vec::new();
     for &sid in &emitted {
-        let Some(list) = relocs_by_section.get(&sid) else {
-            continue;
-        };
+        let list = &relocs_by_section[sid.0 as usize];
         if list.is_empty() {
             continue;
         }
-        let target = sec_index[&sid];
+        let target = sec_index[sid.0 as usize];
         let name = format!(
             "{}{}",
             if rela { ".rela" } else { ".rel" },
@@ -549,7 +557,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
             flags |= SHF_GROUP;
         }
         shdrs.push(Shdr {
-            name: shstrtab.add(&name),
+            name: shstrtab.add(name),
             ty: if rela { SHT_RELA } else { SHT_REL },
             flags,
             addr: 0,
@@ -646,7 +654,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     }
 
     for &sid in &emitted {
-        let i = sec_index[&sid] as usize;
+        let i = sec_index[sid.0 as usize] as usize;
         let s = asm.section(sid);
         if s.kind == SectionKind::Nobits {
             // No file space, but the offset still has to look plausible.
@@ -673,7 +681,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
     for (sid, idx) in &rela_for {
         buf.pad_to(class.table_align());
         shdrs[*idx as usize].offset = buf.len();
-        for r in &relocs_by_section[sid] {
+        for r in &relocs_by_section[sid.0 as usize] {
             let sym = r.symbol.map_or(0, |id| sym_index[id.0 as usize]);
             buf.addr(r.offset);
             match class {
@@ -852,10 +860,10 @@ pub(crate) fn elf_flags(f: &crate::section::SectionFlags) -> u64 {
 ///
 /// Returns the symbols and the index of the last local, which becomes the
 /// symbol table's `sh_info`.
-fn collect_symbols(
-    asm: &Assembler,
-    sec_index: &HashMap<SectionId, u16>,
-    strtab: &mut StrTab,
+fn collect_symbols<'a>(
+    asm: &'a Assembler,
+    sec_index: &[u16],
+    strtab: &mut StrTab<'a>,
     groups: &[Group],
 ) -> (Vec<OutSym>, u32) {
     let mut locals = Vec::new();
@@ -869,7 +877,7 @@ fn collect_symbols(
     }
     let mut temps = 0;
     let mut files = asm.elf_symbols.files.iter().peekable();
-    let file = |strtab: &mut StrTab, name: &str| OutSym {
+    let file = |strtab: &mut StrTab<'a>, name: &'a str| OutSym {
         id: None,
         name: strtab.add(name),
         info: (STB_LOCAL << 4) | STT_FILE,
@@ -894,16 +902,15 @@ fn collect_symbols(
         // the ones behind a RISC-V `la` are assembler bookkeeping; they reach
         // the object file only when a relocation names them, under a name in
         // llvm-mc's style.
-        let temp_name;
         let raw = if sym.local_number.is_some() || is_synthetic {
             if !named[id.0 as usize] {
                 continue;
             }
-            temp_name = format!(".Ltmp{temps}");
+            let temp_name = format!(".Ltmp{temps}");
             temps += 1;
-            temp_name.as_str()
+            Cow::Owned(temp_name)
         } else {
-            raw
+            Cow::Borrowed(raw)
         };
         // A symbol declared global and never defined is written even if
         // nothing refers to it, as both references write it: it makes the
@@ -936,9 +943,10 @@ fn collect_symbols(
 
         let (shndx, value) = match &sym.value {
             SymbolValue::Label { section, .. } => {
-                let Some(&idx) = sec_index.get(section) else {
+                let idx = sec_index[section.0 as usize];
+                if idx == SHN_UNDEF {
                     continue;
-                };
+                }
                 (idx, asm.symbol_addr(id).unwrap_or(0) as u64)
             }
             SymbolValue::Common { align, .. } => (SHN_COMMON, *align),
@@ -946,9 +954,9 @@ fn collect_symbols(
             // undefined symbol has no value ELF can represent. GNU as
             // writes its target as undefined and omits the alias itself.
             SymbolValue::Expr(e) => match asm.symbol_target_section(id) {
-                Some((section, off)) => match sec_index.get(&section) {
-                    Some(&idx) => (idx, off),
-                    None => continue,
+                Some((section, off)) => match sec_index[section.0 as usize] {
+                    SHN_UNDEF => continue,
+                    idx => (idx, off),
                 },
                 None => {
                     let Some(n) = asm
@@ -1063,9 +1071,10 @@ fn collect_symbols(
     // thread-local as well, since GNU as decides that from the section
     // whatever the symbol stands for.
     for m in &asm.mapping_symbols {
-        let Some(&shndx) = sec_index.get(&m.section) else {
+        let shndx = sec_index[m.section.0 as usize];
+        if shndx == SHN_UNDEF {
             continue;
-        };
+        }
         let ty = if asm.section(m.section).flags.tls {
             STT_TLS
         } else {

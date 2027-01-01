@@ -19,6 +19,11 @@ def cases(n):
     yield "labels", "-a x86-64 -f elf", "".join(
         f"lbl{i}: leaq lbl{i}(%rip),%rdi\ncall ext{i}\n.quad lbl{i}\n" for i in range(n)
     )
+    # Each reference names a distinct section. Keep the number of section
+    # and relocation headers within the range of older ELF writers.
+    yield "sections", "-a x86-64 -f elf", "".join(
+        f'.section .data.item{i},"aw"\n.quad .data.item{i}\n' for i in range(min(n, 32000))
+    )
     for fmt in ("coff", "macho"):
         yield fmt, f"-a x86-64 -f {fmt}", "".join(
             f"_function_{i}: .quad _external_{i}\n.quad _function_{i}\n" for i in range(n)
