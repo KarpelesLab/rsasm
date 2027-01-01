@@ -7,8 +7,8 @@ f:
 	.cfi_window_save
 	.cfi_register %o7, %i7
 	.cfi_offset %l0, -8
-	.cfi_offset %g1, -12
-	.cfi_offset %f2, -16
+	.cfi_offset %g1, -16
+	.cfi_offset %f2, -24
 	.cfi_same_value %o0
 	ret
 	restore

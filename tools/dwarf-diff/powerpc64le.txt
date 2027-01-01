@@ -3,24 +3,24 @@
 f:
 	.cfi_startproc
 	mflr 0
-	stwu 1, -32(1)
-	.cfi_def_cfa_offset 32
+	stdu 1, -128(1)
+	.cfi_def_cfa_offset 128
 	.cfi_register lr, r0
-	stw 31, 28(1)
-	stw 0, 36(1)
-	.cfi_offset lr, 4
-	.cfi_offset r31, -4
-	.cfi_offset %r30, -8
-	.cfi_offset f14, -16
-	.cfi_offset v20, -24
-	.cfi_offset cr2, -28
+	std 31, 120(1)
+	std 0, 144(1)
+	.cfi_offset lr, 16
+	.cfi_offset r31, -8
+	.cfi_offset %r30, -16
+	.cfi_offset f14, -24
+	.cfi_offset v20, -48
+	.cfi_offset cr2, 8
 	.cfi_same_value ctr
 	mr 31, 1
 	.cfi_def_cfa_register r31
-	lwz 0, 36(1)
-	lwz 31, 28(1)
+	ld 0, 144(1)
+	ld 31, 120(1)
 	mtlr 0
-	addi 1, 1, 32
+	addi 1, 1, 128
 	.cfi_def_cfa r1, 0
 	.cfi_restore lr
 	.cfi_restore r31

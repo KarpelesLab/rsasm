@@ -336,6 +336,26 @@ fn removing_a_debug_directory_keeps_the_file_table_and_relative_unit_name() {
     }
 }
 
+#[cfg(feature = "sparc")]
+#[test]
+fn sparc_register_saves_must_be_exact_in_units_of_the_cie_data_alignment() {
+    // DW_CFA_offset stores an integer factor. Rounding -12 to -8 on V9
+    // would tell an unwinder to read a different register's save slot.
+    let src = ".cfi_startproc\n.cfi_offset %g1, -12\nnop\n.cfi_endproc";
+    assemble_with("sparc", src, false);
+    assert!(errors_for("sparcv9", src).contains("multiple of 8"));
+}
+
+#[cfg(feature = "powerpc")]
+#[test]
+fn powerpc64_does_not_round_word_saves_to_doublewords() {
+    let src = ".cfi_startproc\n.cfi_offset lr, 4\n.cfi_offset r31, -4\nnop\n.cfi_endproc";
+    assemble_with("powerpc", src, false);
+    for arch in ["powerpc64", "powerpc64le"] {
+        assert_eq!(errors_for(arch, src).matches("multiple of 8").count(), 2);
+    }
+}
+
 /// llvm-mc picks SPARC's unaligned data relocation by the offset of the field
 /// in its fragment, and each sequence of a line table starts a fragment.
 #[cfg(feature = "sparc")]

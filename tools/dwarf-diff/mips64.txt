@@ -7,13 +7,13 @@ f:
 	.cfi_def_cfa_offset 32
 	sd $ra, 24($sp)
 	sd $fp, 16($sp)
-	.cfi_offset $ra, -4
-	.cfi_offset $fp, -8
+	.cfi_offset $ra, -8
+	.cfi_offset $fp, -16
 	move $fp, $sp
 	.cfi_def_cfa_register $30
-	.cfi_offset $s0, -12
-	.cfi_offset $16, -16
-	.cfi_offset $s8, -20
+	.cfi_offset $s0, -24
+	.cfi_offset $16, -24
+	.cfi_offset $s8, -16
 	.cfi_register $31, $at
 	.cfi_same_value $zero
 	.cfi_undefined $gp
