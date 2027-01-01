@@ -1217,6 +1217,28 @@ fn collect_symbols<'a>(
     let first = usize::from(!asm.elf_symbols.files.is_empty());
     locals[first..].sort_by_key(|s| (s.info & 0xf) != STT_SECTION);
 
+    // SPARC ELF register symbols (Linker and Libraries Guide,
+    // table 12-22). A declaration reserves the register without
+    // initializing it. No string-table entry is used for #scratch.
+    #[cfg(feature = "sparc")]
+    for (&reg, &declaration) in &asm.elf_symbols.sparc_registers {
+        use crate::elf_symbols::SparcRegister;
+        const STT_SPARC_REGISTER: u8 = 13;
+        let name = match declaration {
+            SparcRegister::Ignore => continue,
+            SparcRegister::Scratch => 0,
+            SparcRegister::Named(n) => strtab.add(asm.interner.get(n)),
+        };
+        globals.push(OutSym {
+            id: None,
+            name,
+            info: (STB_GLOBAL << 4) | STT_SPARC_REGISTER,
+            other: 0,
+            shndx: SymbolSection::Index(SHN_UNDEF),
+            value: u64::from(reg),
+            size: 0,
+        });
+    }
     let first_global = locals.len() as u32;
     locals.extend(globals);
     (locals, first_global)

@@ -10,10 +10,22 @@ use crate::source::Span;
 use crate::symbol::{Binding, SymType, Symbol, SymbolId, SymbolValue, Visibility};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// V9 ELF register declarations are distinct from ordinary symbols.
+/// Two scratch registers can both have the empty string as their name.
+#[cfg(feature = "sparc")]
+#[derive(Copy, Clone, Eq, PartialEq)]
+pub(crate) enum SparcRegister {
+    Ignore,
+    Scratch,
+    Named(Name),
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     /// GNU extensions select ELFOSABI_GNU even for an omitted symbol.
     pub gnu_osabi: bool,
+    #[cfg(feature = "sparc")]
+    pub sparc_registers: BTreeMap<u8, SparcRegister>,
     #[cfg(feature = "powerpc")]
     pub ppc_abi: Option<u32>,
     #[cfg(feature = "powerpc")]
@@ -85,6 +97,71 @@ impl SymType {
 }
 
 impl Assembler {
+    #[cfg(feature = "sparc")]
+    pub(crate) fn dir_sparc_register(&mut self, cur: &mut Cursor<'_>, span: Span) {
+        if self.target().elf_machine() != 43 || self.options.format != crate::output::Format::Elf {
+            self.diags.error(span, "`.register` requires SPARC V9 ELF");
+            return;
+        }
+        let reg = if cur.eat_punct(Punct::Percent).is_some() {
+            cur.peek().ident().and_then(|n| {
+                match self.interner.get(n).to_ascii_lowercase().as_str() {
+                    "g2" => Some(2),
+                    "g3" => Some(3),
+                    "g6" => Some(6),
+                    "g7" => Some(7),
+                    _ => None,
+                }
+            })
+        } else {
+            None
+        };
+        let Some(reg) = reg else {
+            self.diags
+                .error(cur.peek().span, "expected %g2, %g3, %g6 or %g7");
+            return;
+        };
+        cur.advance();
+        if cur.eat_punct(Punct::Comma).is_none() {
+            self.diags.error(
+                cur.peek().span,
+                "expected a comma after the global register",
+            );
+            return;
+        }
+        let special = cur.eat_punct(Punct::Hash).is_some();
+        let Some((name, at)) = self.expect_name(cur) else {
+            return;
+        };
+        let declaration = if special {
+            match self.interner.get(name) {
+                "scratch" => SparcRegister::Scratch,
+                "ignore" => SparcRegister::Ignore,
+                _ => {
+                    self.diags
+                        .error(at, "expected `#scratch`, `#ignore` or a register symbol");
+                    return;
+                }
+            }
+        } else {
+            SparcRegister::Named(name)
+        };
+        let uses = &mut self.elf_symbols.sparc_registers;
+        if uses.get(&reg).is_some_and(|old| *old != declaration) {
+            self.diags
+                .error(at, format!("conflicting declarations for %g{reg}"));
+        } else if matches!(declaration, SparcRegister::Named(_))
+            && uses
+                .iter()
+                .any(|(&number, &other)| number != reg && other == declaration)
+        {
+            self.diags
+                .error(at, "this name already denotes another register");
+        } else {
+            uses.insert(reg, declaration);
+        }
+    }
+
     pub(crate) fn dir_elf_file(&mut self, cur: &mut Cursor<'_>) {
         let Some(bytes) = self.expect_string(cur, "file name") else {
             return;

@@ -1384,3 +1384,55 @@ fn v9_memory_barrier_masks_combine_order_and_completion_bits() {
     }
     assert!(errors_for("sparc", "membar 0").contains("V9"));
 }
+
+#[test]
+fn v9_global_register_declarations_are_elf_symbols() {
+    let src = ".register %g2, #scratch
+        .register %g3, #scratch
+        .register %g2, #scratch
+        .register %g6, #ignore
+        .register %g7, app_context
+        call external
+        nop\n";
+    let asm = assemble_for("sparcv9", src);
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let elf = rsasm::output::elf::build(&asm).unwrap();
+    let u32be = |i: usize| u32::from_be_bytes(elf[i..i + 4].try_into().unwrap()) as usize;
+    let u64be = |i: usize| u64::from_be_bytes(elf[i..i + 8].try_into().unwrap()) as usize;
+    let shoff = u64be(40);
+    let tab = (shoff..elf.len())
+        .step_by(64)
+        .find(|&i| u32be(i + 4) == 2)
+        .unwrap();
+    let strings = u64be(shoff + u32be(tab + 40) * 64 + 24);
+    let start = u64be(tab + 24);
+    let symbols: Vec<_> = (start..start + u64be(tab + 32))
+        .step_by(24)
+        .filter(|&i| elf[i + 4] == 0x1d)
+        .collect();
+    assert_eq!(symbols.len(), 3);
+    for (&i, reg) in symbols.iter().zip([2, 3, 7]) {
+        assert_eq!(u64be(i + 8), reg);
+        assert_eq!(&elf[i + 5..i + 8], &[0; 3]);
+        assert_eq!(u64be(i + 16), 0);
+        if reg == 7 {
+            assert!(elf[strings + u32be(i)..].starts_with(b"app_context\0"));
+        } else {
+            assert_eq!(u32be(i), 0);
+        }
+    }
+    for bad in [
+        ".register %g1, #scratch",
+        ".register %o2, name",
+        ".register %g3, #foo",
+        ".register %g2,#scratch\n.register %g2,other",
+        ".register %g2,a\n.register %g6,a",
+    ] {
+        assert!(!errors_for("sparcv9", bad).is_empty(), "{bad}");
+    }
+    assert!(errors_for("sparc", ".register %g3, #scratch").contains("V9 ELF"));
+}

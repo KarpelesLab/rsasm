@@ -235,6 +235,11 @@ impl Assembler {
                 true
             }
 
+            #[cfg(feature = "sparc")]
+            ".register" if matches!(self.arch.elf_machine(), 2 | 43) => {
+                self.dir_sparc_register(&mut cur, span);
+                true
+            }
             #[cfg(feature = "powerpc")]
             ".abiversion" | ".localentry" if self.ppc_byte_string() => {
                 self.ppc_abi(&mut cur, span, text == ".localentry")

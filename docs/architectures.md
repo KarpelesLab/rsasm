@@ -644,3 +644,30 @@ Explicit displacement relocations survive in an ELF object even for
 local labels in the same section. In flat output, displacements are
 signed, PLT references resolve to the function itself and TLS offsets
 require a linker. See the [SPARC ELF relocation tables](https://docs.oracle.com/cd/E26505_01/html/E26506/chapter6-54839.html).
+
+### SPARC V9 registers and synchronization
+
+V9 supports named state registers such as `rd %pc, %o7`, and privileged
+access through `rdpr` and `wrpr`. For example, `rd` reads `%tick` and
+`wrpr` writes it. The output can still trap at runtime if the caller
+lacks permission. See [SPARC V9](https://sparc.org/technical-documents/)
+Appendix A for instruction fields and access rules.
+
+Use `membar #LoadLoad | #LoadStore` or an integer mask from 0 to 127.
+`cas` and `casx` select the primary address space. The `casl` and
+`casxl` aliases select its little-endian counterpart. For an explicit
+address space, use `casa [%g1] #ASI_P, %g2, %g3` or
+`casxa [%o0] %asi, %o1, %o2`. The address must be one register.
+
+In V9 ELF, declare global register usage for `%g2`, `%g3`, `%g6` or `%g7`.
+
+```asm
+.register %g2, #scratch
+.register %g3, #ignore
+.register %g6, app_context
+```
+
+The [ELF register symbol](https://docs.oracle.com/cd/E26505_01/html/E26506/chapter6-79797.html#chapter7-25)
+holds the register number in `st_value`. Scratch registers have a zero
+string index. An ignored register emits no symbol. You can repeat a
+declaration with the same meaning.
