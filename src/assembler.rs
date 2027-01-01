@@ -14,7 +14,7 @@ use crate::parser::{Body, LabelDef, Parser, Statement};
 use crate::reloc::RelocDesc;
 use crate::section::{FragKind, Fragment, Section, SectionFlags, SectionId, SectionKind};
 use crate::source::{FileId, SourceMap, Span};
-use crate::symbol::{SymbolId, SymbolTable, SymbolValue};
+use crate::symbol::{Binding, SymbolId, SymbolTable, SymbolValue};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -1226,7 +1226,26 @@ impl Assembler {
                 (id, span)
             }
         };
-        if self.symbols.get(id).is_defined() && !self.predefined(id) {
+        let sym = self.symbols.get(id);
+        // GNU as accepts a label for a zero-size tentative definition.
+        // A global common block can also acquire initialized data in .data,
+        // while a label in .bss leaves its tentative definition in place.
+        let replaces_common = if self.options.format == crate::output::Format::Elf
+            && let SymbolValue::Common { size, .. } = sym.value
+        {
+            match (
+                size,
+                sym.binding,
+                self.interner.get(self.section(self.cur).name),
+            ) {
+                (0, ..) | (_, Binding::Global, ".data") => true,
+                (_, Binding::Global, ".bss") => return Some(id),
+                _ => false,
+            }
+        } else {
+            false
+        };
+        if sym.is_defined() && !self.predefined(id) && !replaces_common {
             let prev = self.symbols.get(id).def_span;
             let name = self.display_name(id);
             self.diags.emit(

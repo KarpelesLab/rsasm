@@ -3415,6 +3415,15 @@ impl Assembler {
                 continue;
             }
             let sym = self.symbols.get(id);
+            if sym.binding == Binding::Weak && matches!(sym.value, SymbolValue::Common { .. }) {
+                self.diags.error(
+                    sym.def_span,
+                    format!(
+                        "symbol `{}` cannot be both weak and common",
+                        self.interner.get(sym.name)
+                    ),
+                );
+            }
             let alias = match sym.value {
                 SymbolValue::Expr(e) if gas => Some(e),
                 _ => None,

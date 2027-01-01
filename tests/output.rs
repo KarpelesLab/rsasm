@@ -1294,6 +1294,64 @@ fn tls_models_need_a_thread_local_variable() {
 }
 
 #[test]
+fn elf_tentative_definitions_accept_sizes_alignments_and_labels() {
+    let b = elf(
+        ".type zero,@common\n.type block STT_COMMON\n.common block,12,32\n\
+         .type label,5\n.weak label\nlabel: .long 0\n\
+         .type tls,@tls_object\n.comm tls,6\n\
+         .local sun\n.comm sun,4,\".bss\"\n\
+         .comm init,8\n.data\ninit: .quad 1\n\
+         .comm tentative,8\n.bss\ntentative:\n",
+    );
+    let sections = sections_of(&b);
+    let index = |name| sections.iter().position(|s| s.0 == name).unwrap() as u16;
+    let syms = symbols_of(&b);
+    for (name, info, section, value, size) in [
+        ("zero", 0x11, 0xfff2, 1, 0),
+        ("block", 0x11, 0xfff2, 32, 12),
+        ("label", 0x21, index(".text"), 0, 0),
+        ("tls", 0x16, 0xfff2, 8, 6),
+        ("sun", 0x11, 0xfff2, 4, 4),
+        ("init", 0x11, index(".data"), 0, 0),
+        ("tentative", 0x11, 0xfff2, 8, 8),
+    ] {
+        assert!(
+            syms.contains(&(name.to_owned(), info, section, value, size)),
+            "{name}: {syms:?}"
+        );
+    }
+}
+
+#[test]
+fn elf_local_common_keeps_the_previous_size_and_type() {
+    let b = elf(".comm a,8\n.local a\n.comm a,3,8\n.type f,@function\n.lcomm f,4\n");
+    let bss = sections_of(&b).iter().position(|s| s.0 == ".bss").unwrap() as u16;
+    let syms = symbols_of(&b);
+    assert!(syms.contains(&("a".into(), 1, bss, 8, 8)));
+    assert!(syms.contains(&("f".into(), 2, bss, 16, 4)));
+}
+
+#[test]
+fn elf_common_rejects_weak_binding_invalid_segments_and_conflicting_definitions() {
+    for src in [
+        ".weak x\n.comm x,8",
+        ".comm x,8\n.weak x",
+        ".type x,@common\n.weak x",
+        ".weak x\n.tls_common x,8",
+    ] {
+        assert!(errors(src).contains("both weak and common"), "{src}");
+    }
+    for src in [
+        ".common x,3,\"text\"",
+        ".comm x,8\nx: ret",
+        "x: ret\n.type x,@common",
+        ".comm x,8\n.type x,@gnu_unique_object",
+    ] {
+        assert!(assemble(src).diags.has_errors(), "{src}");
+    }
+}
+
+#[test]
 #[cfg(feature = "riscv")]
 fn a_common_block_with_no_alignment_is_aligned_by_its_size() {
     // `riscv64-elf-as`'s values, which every ELF target's GNU as shares: the

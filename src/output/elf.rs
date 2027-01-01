@@ -1062,6 +1062,9 @@ fn collect_symbols<'a>(
             {
                 STB_GNU_UNIQUE
             }
+            // ELF has no local common blocks. A late .local affects a
+            // replacement definition, but leaves a retained block global.
+            Binding::Local if matches!(sym.value, SymbolValue::Common { .. }) => STB_GLOBAL,
             // An undefined symbol is the linker's to find, so it is global
             // whether or not the source said `.globl`, as in both references;
             // a linker refuses a local one.

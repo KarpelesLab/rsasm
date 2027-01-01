@@ -39,6 +39,20 @@ symbol table records an object with `STB_GNU_UNIQUE` binding so the GNU
 dynamic linker can share one definition across loaded libraries. Both
 GNU extensions select the GNU OS ABI in the ELF header.
 
+## Common symbols
+
+`.comm buffer,64,16` reserves a tentative 64-byte definition aligned to
+16 bytes. The linker assigns its address. `.common` is a synonym.
+`.type buffer,@common` or `.type buffer STT_COMMON` starts with a size
+of zero. A later `.comm` can supply a size, or a label can define the
+object. Repeating `.comm` keeps the first nonzero size. A common symbol
+cannot be weak.
+
+For local storage in `.bss` use `.lcomm buffer,64` or write `.local buffer`
+before `.comm buffer,64,16`. The Sun syntax with a quoted segment name
+such as `.comm buffer,64,"bss"` always requests a global common block.
+Use `.tls_common buffer,64,16` for thread-local storage.
+
 ## Source and compiler metadata
 
 An unnumbered `.file "src/main.c"` emits a local `STT_FILE` symbol.

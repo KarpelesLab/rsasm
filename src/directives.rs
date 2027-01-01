@@ -416,6 +416,9 @@ impl Assembler {
             ".size" => self.dir_size(&mut cur, span),
             ".type" => self.dir_type(&mut cur, span),
             ".comm" => self.dir_comm(&mut cur, span, false, SymType::Object),
+            ".common" if self.options.format == crate::output::Format::Elf => {
+                self.dir_comm(&mut cur, span, false, SymType::Object)
+            }
             ".lcomm" => self.dir_comm(&mut cur, span, true, SymType::Object),
             // A thread-local common block is an ELF idea; neither the PE nor
             // the Mach-O reference knows the directive, so neither does this.
@@ -1777,17 +1780,8 @@ impl Assembler {
             let elf = self.options.format == crate::output::Format::Elf;
             let sym = self.symbols.get_mut(id);
             // GNU as keeps a symbol weak once `.weak` has named it, whatever
-            // `.globl` says after, where llvm-mc refuses the pair; and a
-            // `.local` after `.comm` leaves the block common and global.
-            let keep = elf
-                && match binding {
-                    Binding::Global => sym.binding == Binding::Weak,
-                    Binding::Local => {
-                        sym.binding == Binding::Weak
-                            || matches!(sym.value, SymbolValue::Common { .. })
-                    }
-                    _ => false,
-                };
+            // `.globl` says after, where llvm-mc refuses the pair.
+            let keep = elf && sym.binding == Binding::Weak;
             if !keep {
                 sym.binding = binding;
             }
@@ -2034,9 +2028,30 @@ impl Assembler {
             self.elf_symbols.gnu_osabi = true;
         }
         let id = self.symbols.intern(name, nspan);
+        if elf
+            && matches!(t, "common" | "5")
+            && !matches!(self.symbols.get(id).value, SymbolValue::Common { .. })
+        {
+            // STT_COMMON starts as a tentative zero-size definition.
+            // A later .comm supplies its size and alignment, or an
+            // ordinary label may replace it at the point of definition.
+            if !self.prepare_assignment(id, nspan, false) {
+                return true;
+            }
+            let sym = self.symbols.get_mut(id);
+            sym.value = SymbolValue::Common { size: 0, align: 1 };
+            sym.def_span = nspan;
+            sym.redefinable = false;
+            sym.size_from = None;
+            sym.target_flags = 0;
+            if sym.binding != Binding::Weak {
+                sym.binding = Binding::Global;
+            }
+        }
         let sym = self.symbols.get_mut(id);
         if elf {
-            if matches!(sym.value, SymbolValue::Common { .. }) && ty != SymType::Object {
+            if matches!(sym.value, SymbolValue::Common { .. }) && (ty != SymType::Object || unique)
+            {
                 self.diags
                     .error(tspan, "cannot change the type of a common symbol");
                 return true;
@@ -2047,10 +2062,12 @@ impl Assembler {
                 self.elf_symbols.unique.remove(&id);
             }
             // Naming the base type again keeps the more specific type.
-            if !matches!(
-                (sym.ty, ty),
-                (SymType::GnuIfunc, SymType::Func) | (SymType::Tls, SymType::Object)
-            ) {
+            if unique
+                || !matches!(
+                    (sym.ty, ty),
+                    (SymType::GnuIfunc, SymType::Func) | (SymType::Tls, SymType::Object)
+                )
+            {
                 if sym.ty != SymType::NoType
                     && sym.ty != ty
                     && ty != SymType::NoType
@@ -2094,12 +2111,30 @@ impl Assembler {
         let Some(size) = self.eval_absolute(e, "`.comm` size") else {
             return true;
         };
+        let elf = self.options.format == crate::output::Format::Elf;
+        let mut explicit_segment = false;
         let mut given = None;
         let mut align_span = span;
         if cur.eat_punct(Punct::Comma).is_some() {
             align_span = cur.peek().span;
-            if let Some(e) = self.parse_expr(cur) {
+            if elf
+                && !lcomm
+                && let TokKind::Str(i) = cur.peek().kind
+            {
+                // The Sun assembler spelling always requests a global
+                // common block, including after a .local declaration.
+                cur.advance();
+                if !matches!(self.pool.get(i), b"bss" | b".bss" | b"data" | b".data") {
+                    self.diags.error(align_span, "invalid common segment");
+                    return true;
+                }
+                explicit_segment = true;
+            } else if let Some(e) = self.parse_expr(cur) {
                 let v = self.eval_absolute(e, "`.comm` alignment").unwrap_or(1);
+                if elf && v < 0 {
+                    self.diags
+                        .warning(align_span, "negative alignment, assuming zero");
+                }
                 given = Some(v.max(0) as u64);
             }
         }
@@ -2107,17 +2142,32 @@ impl Assembler {
             self.diags.error(span, "`.comm` size must not be negative");
             return true;
         }
-        let size = size as u64;
+        let mut size = size as u64;
         let coff = self.options.format.is_coff();
-        let elf = self.options.format == crate::output::Format::Elf;
+        let id = self.symbols.intern(name, nspan);
+        let sym = self.symbols.get(id);
+        // GNU as keeps the first nonzero size, but computes alignment from
+        // the retained size and the most recent alignment argument.
+        if let SymbolValue::Common { size: old, .. } = sym.value
+            && old != 0
+            && old != size
+        {
+            let name = self.display_name(id);
+            self.diags.warning(
+                nspan,
+                format!("size of `{name}` is already {old}, ignoring size {size}"),
+            );
+            size = old;
+        }
+        let ty = if elf && sym.ty == SymType::Tls {
+            SymType::Tls
+        } else {
+            ty
+        };
         // Neither format has a local common block. `.lcomm` reserves the
         // object in `.bss` instead, and on ELF so does a `.comm` of a symbol
         // `.local` named first, which is where llvm-mc and GNU as put both.
-        let declared_local = self
-            .symbols
-            .lookup(name)
-            .is_some_and(|id| self.symbols.get(id).declared_local);
-        if lcomm || (elf && declared_local) {
+        if lcomm || (elf && sym.declared_local && !explicit_segment) {
             let rule = self.target().local_common();
             let (align, sym_ty) = if lcomm {
                 if given.is_some() && !coff && !rule.takes_align {
@@ -2144,29 +2194,26 @@ impl Assembler {
                 None
             } else if ty == SymType::Tls {
                 Some(ty)
+            } else if elf && matches!(sym.ty, SymType::Func | SymType::GnuIfunc) {
+                Some(sym.ty)
             } else {
                 Some(sym_ty)
             };
             self.reserve_bss(name, nspan, size, align, ty, span);
+            if !lcomm {
+                let sym = self.symbols.get_mut(id);
+                if sym.binding != Binding::Weak {
+                    sym.binding = Binding::Local;
+                }
+            }
             for sym in self.target().common_symbols() {
                 self.refer_to_symbol(sym, nspan);
             }
             return true;
         }
-        let id = self.symbols.intern(name, nspan);
-        let mut size = size;
-        // GNU as keeps the first nonzero size, but computes alignment from
-        // the retained size and the most recent alignment argument.
-        if let SymbolValue::Common { size: old, .. } = self.symbols.get(id).value {
-            if old != 0 && old != size {
-                let name = self.display_name(id);
-                self.diags.warning(
-                    nspan,
-                    format!("size of `{name}` is already {old}, ignoring size {size}"),
-                );
-                size = old;
-            }
-        } else if !self.prepare_assignment(id, nspan, false) {
+        if !matches!(sym.value, SymbolValue::Common { .. })
+            && !self.prepare_assignment(id, nspan, false)
+        {
             return true;
         }
         // A COFF common block records only its size, and `.comm`'s alignment
@@ -2204,7 +2251,9 @@ impl Assembler {
         sym.redefinable = false;
         sym.def_span = nspan;
         sym.ty = ty;
-        sym.binding = Binding::Global;
+        if !elf || sym.binding != Binding::Weak {
+            sym.binding = Binding::Global;
+        }
         for sym in self.target().common_symbols() {
             self.refer_to_symbol(sym, nspan);
         }
@@ -2233,6 +2282,18 @@ impl Assembler {
             self.map_data_frag();
         }
         self.align_to(align, span);
+        // When moving a common block to .bss, GNU as keeps the previous
+        // common value (its size) as an offset from the aligned position.
+        if self.options.format == crate::output::Format::Elf
+            && let Some(id) = self.symbols.lookup(name)
+            && let SymbolValue::Common { size: old, .. } = self.symbols.get(id).value
+        {
+            self.symbols.get_mut(id).value = SymbolValue::Undefined;
+            if old != 0 {
+                let padding = self.exprs.int(old, span);
+                self.reserve_zeros(padding, span);
+            }
+        }
         let size = self.exprs.int(size, span);
         // Both references give the symbol the object's size and type, as if
         // `.size` and `.type` had.
@@ -2243,16 +2304,20 @@ impl Assembler {
             sym.ty = ty;
             sym.size = Some(size);
         }
+        self.reserve_zeros(size, span);
+        self.change_location(saved);
+    }
+
+    fn reserve_zeros(&mut self, size: ExprRef, span: Span) {
         let fill = self.exprs.int(0, span);
-        self.cur_section().push(crate::section::Fragment::new(
-            crate::section::FragKind::Space {
+        self.cur_section().push(Fragment::new(
+            FragKind::Space {
                 size,
                 fill,
                 resolved: 0,
             },
             span,
         ));
-        self.change_location(saved);
     }
 
     // ---- conditionals -----------------------------------------------------
