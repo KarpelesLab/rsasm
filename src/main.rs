@@ -3,7 +3,7 @@
 mod response;
 
 use rsasm::arch::{self, CpuOption, TargetFlag};
-use rsasm::assembler::{Assembler, DebugCompression, ImplicitIt, Options};
+use rsasm::assembler::{Assembler, DebugCompression, ImplicitIt, Options, RelocSectionSym};
 use rsasm::lexer::Dialect;
 use rsasm::output::{self, Format};
 use std::io::{self, Write};
@@ -44,6 +44,13 @@ options:
       --sectname-subst
                      expand %S to the current section in GNU ELF section names
       --alternate    start in GNU .altmacro mode
+      --reloc-section-sym=all|internal|none
+                     replace eligible local ELF relocation targets with section
+                     symbols for all labels (default), internal labels or none
+      --size-check=error|warning
+                     diagnose nonconstant ELF .size expressions (default error)
+      --no-pad-sections
+                     omit optional padding at the end of a section
       --noexecstack, --execstack
                      ELF: mark whether the object needs an executable stack
   -f, --format <fmt> output format: elf (default), elf32, elf64, elfx32, coff,
@@ -557,6 +564,25 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             "--no-color" => a.color = false,
             "--alternate" => edit(&mut a.options, |o| o.with_alternate(true)),
             "--sectname-subst" => edit(&mut a.options, |o| o.with_sectname_subst(true)),
+            "--no-pad-sections" | "-no-pad-sections" => {
+                edit(&mut a.options, |o| o.with_pad_sections(false));
+            }
+            "--size-check=warning" | "--size-check=error" => {
+                elf_symbols = true;
+                edit(&mut a.options, |o| {
+                    o.with_warn_size(arg.ends_with("=warning"))
+                });
+            }
+            _ if arg.starts_with("--reloc-section-sym=") => {
+                elf_symbols = true;
+                let mode = match arg.split_once('=').unwrap().1 {
+                    "all" => RelocSectionSym::All,
+                    "internal" => RelocSectionSym::Internal,
+                    "none" => RelocSectionSym::None,
+                    _ => return Err(format!("invalid `{arg}`, expected all, internal or none")),
+                };
+                edit(&mut a.options, |o| o.with_reloc_section_sym(mode));
+            }
             "--link" => a.link.wanted = true,
             "-e" | "--entry" => a.link.entry = Some(next(&mut i, arg)?),
             "-l" => a.link.libraries.push(next(&mut i, "-l")?),

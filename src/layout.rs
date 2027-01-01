@@ -15,7 +15,7 @@
 mod repeat;
 
 use crate::arch::{FlatModifier, Interwork, InterworkTarget, Relaxation};
-use crate::assembler::{Assembler, Relocation};
+use crate::assembler::{Assembler, RelocSectionSym, Relocation};
 use crate::expr::{self, EvalError, ExprKind, ExprRef, Value};
 use crate::intern::Name;
 use crate::lexer::LocalDir;
@@ -589,7 +589,9 @@ impl Assembler {
             // that backend's GNU as would.
             let (arch, state) = self.frag_arch(si, s.frags.len());
             let align = s.align.min(arch.section_tail_align_limit());
-            if !arch.pads_section_tail(&s.flags) {
+            if !arch.pads_section_tail(&s.flags)
+                || (!self.options.pad_sections && !arch.requires_section_tail())
+            {
                 continue;
             }
             let exec = s.flags.exec;
@@ -3257,6 +3259,18 @@ impl Assembler {
                 !crate::coff::keeps_symbol(self, target)
             } else {
                 match binding {
+                    Binding::Local if self.options.format == crate::output::Format::Elf => {
+                        match self.options.reloc_section_sym {
+                            RelocSectionSym::All => true,
+                            RelocSectionSym::None => false,
+                            RelocSectionSym::Internal => {
+                                let name = self.interner.get(sym.name);
+                                sym.local_number.is_some()
+                                    || name.starts_with(".L")
+                                    || name.contains('\0')
+                            }
+                        }
+                    }
                     Binding::Local => true,
                     Binding::Global => arch.relocates_globals_by_section(),
                     Binding::Weak => false,
@@ -3484,10 +3498,13 @@ impl Assembler {
                 && self.eval_absolute_quiet(e).is_none()
             {
                 let name = self.display_name(id);
-                self.diags.error(
-                    self.exprs.span(e),
-                    format!("`.size` expression for `{name}` must be a constant"),
-                );
+                let at = self.exprs.span(e);
+                let message = format!("`.size` expression for `{name}` must be a constant");
+                if self.options.warn_size {
+                    self.diags.warning(at, format!("{message}, using zero"));
+                } else {
+                    self.diags.error(at, message);
+                }
             }
             let Some(e) = alias else {
                 continue;

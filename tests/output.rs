@@ -1962,3 +1962,38 @@ fn large_common_redeclarations_and_32_bit_fallback() {
     assert!(errors(".weak a\n.largecomm a,4").contains("both weak and common"));
     assert!(errors(".local a\n.largecomm a,4,3").contains("power of two"));
 }
+
+#[test]
+fn elf_control_of_local_relocation_targets_preserves_rel_and_rela_addends() {
+    use rsasm::assembler::{Assembler, Options, RelocSectionSym::*};
+    use rsasm::symbol::SymType;
+    for arch in ["i386", "x86-64", "x32"] {
+        for (mode, offsets, converted) in [
+            (All, [5, 6, 7], [true, true, true]),
+            (Internal, [3, 6, 7], [false, true, true]),
+            (None, [3, 3, 3], [false, false, false]),
+        ] {
+            let mut asm = Assembler::new(
+                rsasm::arch::lookup(arch).unwrap(),
+                Options::new().with_reloc_section_sym(mode),
+            );
+            asm.assemble_str("test.s", ".text\n.zero 2\nalpha: .byte 1\n.Lbeta: .byte 1\n1: .byte 1\n.data\n.long alpha+3,.Lbeta+3,1b+3\n");
+            assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+            assert_eq!(asm.relocs.len(), 3);
+            let data = section(&asm, ".data");
+            for (i, r) in asm.relocs.iter().enumerate() {
+                assert_eq!(r.addend, offsets[i]);
+                assert_eq!(
+                    asm.symbols.get(r.symbol.unwrap()).ty == SymType::Section,
+                    converted[i]
+                );
+                assert_eq!(
+                    u32at(&data, i * 4),
+                    if arch == "i386" { offsets[i] as u32 } else { 0 }
+                );
+            }
+            let b = output::elf::build(&asm).unwrap();
+            assert_eq!(b.windows(7).any(|w| w == b".Lbeta\0"), mode == None);
+        }
+    }
+}

@@ -2130,6 +2130,13 @@ pub trait Architecture: sealed::Sealed + Send {
         false
     }
 
+    /// Whether the target's own end-of-code alignment still applies
+    /// with GNU `--no-pad-sections`.
+    #[doc(hidden)]
+    fn requires_section_tail(&self) -> bool {
+        false
+    }
+
     /// The most a section tail is padded to, where
     /// [`Architecture::pads_section_tail`] pads it at all. ARM's GNU as pads
     /// code to its alignment only up to a word.

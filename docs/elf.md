@@ -39,11 +39,25 @@ needs them. The shorthand `-L` works when assembling. With `--link`,
 `--strip-local-absolute` removes local absolute constants unless the
 object needs an entry for them. Global definitions remain visible.
 
+Use `--reloc-section-sym=internal` to preserve local names in relocations
+while still converting numeric, anonymous and `.L` labels to section
+references. The default `all` converts all eligible local labels. With
+`none`, even temporary labels can appear in the symbol table when a
+relocation needs them. Each conversion moves the label's offset into
+the relocation addend. Relocations that require a particular symbol
+kind, including TLS references, keep their ABI rules.
+
 `--elf-stt-common=yes` uses `STT_COMMON` for ordinary common blocks.
 The default `--elf-stt-common=no` uses `STT_OBJECT`. Both modes keep
 `SHN_COMMON` and preserve the TLS type of thread-local common blocks.
 
 ## GNU function and object symbols
+
+An ELF `.size` expression must be constant after layout. Forward
+differences such as `.size fn,end-fn` work when the two labels are in
+the same section. With `--size-check=warning`, a nonconstant size
+produces a warning and a zero size. The default is `--size-check=error`.
+The warning follows `--no-warn` and `--fatal-warnings`.
 
 Use `.type pick,@gnu_indirect_function` or `.type pick STT_GNU_IFUNC`
 for a function selected at load time. Assign the function name to a

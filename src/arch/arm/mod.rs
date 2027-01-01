@@ -725,6 +725,12 @@ impl Architecture for Arm {
         4
     }
 
+    // GNU ARM sets SUB_SEGMENT_ALIGN independently of the generic
+    // section size rounding controlled by --no-pad-sections.
+    fn requires_section_tail(&self) -> bool {
+        true
+    }
+
     fn pads_as_last_instruction(&self) -> bool {
         true
     }

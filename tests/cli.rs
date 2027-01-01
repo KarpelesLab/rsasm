@@ -939,3 +939,55 @@ fn section_name_substitution_is_optional_unquoted_and_single_pass() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("expanded section name"));
     assert!(!run(&["--sectname-subst", "-f", "coff"]).status.success());
 }
+
+#[cfg(feature = "avr")]
+#[test]
+fn optional_tail_padding_is_independent_of_explicit_alignment() {
+    let src = b".text\n.balign 8\n.byte 1\n.balign 4,0\n.byte 2\n";
+    let mut args = vec!["-a", "avr", "-f", "bin", "-o", "-"];
+    let out = pipe(&args, src);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, [1, 0, 0, 0, 2, 0, 0, 0]);
+    for flag in ["--no-pad-sections", "-no-pad-sections"] {
+        args.push(flag);
+        let out = pipe(&args, src);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, [1, 0, 0, 0, 2]);
+        args.pop();
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn elf_size_check_can_downgrade_nonconstant_sizes_to_warnings() {
+    let assemble = |flags: &[&str]| {
+        let mut args = vec!["--64", "-o", "-"];
+        args.extend_from_slice(flags);
+        pipe(&args, b"f: nop\n.size f,missing-f\n.long f@SIZE\n")
+    };
+    let warn = "--size-check=warning";
+    for flags in [
+        &[][..],
+        &[warn, "--size-check=error"],
+        &[warn, "--fatal-warnings"],
+    ] {
+        let out = assemble(flags);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("`.size` expression"));
+    }
+    let out = assemble(&[warn]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("using zero"));
+    let quiet = assemble(&[warn, "--no-warn", "--fatal-warnings"]);
+    assert!(quiet.status.success(), "{quiet:?}");
+    assert!(quiet.stderr.is_empty());
+    assert_eq!(out.stdout, quiet.stdout);
+    assert!(!run(&["--size-check=no"]).status.success());
+    assert!(!run(&["--reloc-section-sym=yes"]).status.success());
+    assert!(
+        !run(&["--reloc-section-sym=none", "-f", "coff"])
+            .status
+            .success()
+    );
+}

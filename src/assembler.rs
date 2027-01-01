@@ -130,6 +130,21 @@ impl DebugCompression {
     }
 }
 
+/// Which local ELF relocation targets can be replaced with a section
+/// symbol and an offset. Target-specific relocation requirements take
+/// precedence over this preference.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RelocSectionSym {
+    /// Convert all eligible local symbols (the default).
+    #[default]
+    All,
+    /// Convert only internal labels, including numeric and `.L` labels.
+    Internal,
+    /// Keep the symbol named by each relocation.
+    None,
+}
+
 /// How a source file is read and what is made of it.
 ///
 /// Built with [`Options::new`] and the `with_*` methods; the struct is
@@ -204,6 +219,9 @@ pub struct Options {
     pub(crate) keep_locals: bool,
     pub(crate) strip_local_absolute: bool,
     pub(crate) elf_stt_common: bool,
+    pub(crate) reloc_section_sym: RelocSectionSym,
+    pub(crate) warn_size: bool,
+    pub(crate) pad_sections: bool,
 }
 
 impl Default for Options {
@@ -237,6 +255,9 @@ impl Default for Options {
             keep_locals: false,
             strip_local_absolute: false,
             elf_stt_common: false,
+            reloc_section_sym: RelocSectionSym::All,
+            warn_size: false,
+            pad_sections: true,
         }
     }
 }
@@ -469,6 +490,28 @@ impl Options {
     /// output uses STT_OBJECT. Thread-local blocks always use STT_TLS.
     pub fn with_elf_stt_common(mut self, yes: bool) -> Options {
         self.elf_stt_common = yes;
+        self
+    }
+
+    /// Choose which local symbols GNU ELF relocations can replace with
+    /// section symbols. See [`RelocSectionSym`].
+    pub fn with_reloc_section_sym(mut self, mode: RelocSectionSym) -> Options {
+        self.reloc_section_sym = mode;
+        self
+    }
+
+    /// Warn and use zero if an ELF `.size` expression is still nonconstant
+    /// after layout. By default this is an error.
+    pub fn with_warn_size(mut self, yes: bool) -> Options {
+        self.warn_size = yes;
+        self
+    }
+
+    /// Enable optional padding at the end of each section (on by default).
+    /// This does not affect explicit alignment directives or mandatory
+    /// target-specific padding.
+    pub fn with_pad_sections(mut self, yes: bool) -> Options {
+        self.pad_sections = yes;
         self
     }
 

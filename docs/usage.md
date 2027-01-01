@@ -111,6 +111,11 @@ This prints `b8 2a 00 00 00 c3`. In Rust, pass a reader to
 | `bin`, `ihex` | Binary image or Intel HEX records | [Flat images](#flat-images) |
 | `--link` | Executable or shared library for supported ELF and PE targets | [Linking](linking.md) |
 
+Use `--no-pad-sections` to save space when a target normally rounds up
+section sizes, for example on AVR or MSP430. The section's start alignment
+and explicit alignment directives within it are unchanged. Arm code still
+gets its target-specific end alignment of up to four bytes.
+
 ## Flat images
 
 `--base` sets the initial address for `bin` and `ihex`. Giving a base,
@@ -164,6 +169,13 @@ options:
       --sectname-subst
                      expand %S to the current section in GNU ELF section names
       --alternate    start in GNU .altmacro mode
+      --reloc-section-sym=all|internal|none
+                     replace eligible local ELF relocation targets with section
+                     symbols for all labels (default), internal labels or none
+      --size-check=error|warning
+                     diagnose nonconstant ELF .size expressions (default error)
+      --no-pad-sections
+                     omit optional padding at the end of a section
       --noexecstack, --execstack
                      ELF: mark whether the object needs an executable stack
   -f, --format <fmt> output format: elf (default), elf32, elf64, elfx32, coff,
