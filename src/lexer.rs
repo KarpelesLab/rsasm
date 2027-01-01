@@ -1456,7 +1456,7 @@ impl<'a> Lexer<'a> {
                         self.pos += 1;
                     }
                 } else {
-                    self.read_escape(&mut buf, diags);
+                    self.read_escape(&mut buf, diags, true);
                 }
             } else {
                 buf.push(c);
@@ -1495,7 +1495,7 @@ impl<'a> Lexer<'a> {
                 }
                 if self.peek() == b'\\' && self.config.dialect.backslash_escapes() {
                     self.pos += 1;
-                    self.read_escape(&mut buf, diags);
+                    self.read_escape(&mut buf, diags, false);
                 } else {
                     let ch = self.src[self.pos..].chars().next().unwrap_or('\0');
                     self.pos += ch.len_utf8();
@@ -1516,7 +1516,7 @@ impl<'a> Lexer<'a> {
             }
             if self.peek() == b'\\' {
                 self.pos += 1;
-                self.read_escape(&mut buf, diags);
+                self.read_escape(&mut buf, diags, false);
             } else {
                 let ch = self.src[self.pos..].chars().next().unwrap_or('\0');
                 self.pos += ch.len_utf8();
@@ -1540,7 +1540,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Reads one escape sequence, the leading backslash already consumed.
-    fn read_escape(&mut self, buf: &mut Vec<u8>, diags: &mut DiagBag) {
+    fn read_escape(&mut self, buf: &mut Vec<u8>, diags: &mut DiagBag, string: bool) {
         let esc_start = self.pos - 1;
         if self.at_end() {
             diags.emit(Diagnostic::error(
@@ -1551,21 +1551,24 @@ impl<'a> Lexer<'a> {
         }
         let c = self.peek();
         self.pos += 1;
+        let gas = self.config.dialect == Dialect::Gas;
+        let gas_string = gas && string;
         let simple = match c {
             b'n' => Some(b'\n'),
             b't' => Some(b'\t'),
             b'r' => Some(b'\r'),
             b'0'..=b'7' => None,
-            b'a' => Some(0x07),
+            b'8' | b'9' if gas_string => None,
+            b'a' if !gas => Some(0x07),
             b'b' => Some(0x08),
-            b'e' => Some(0x1b),
+            b'e' if !gas => Some(0x1b),
             b'f' => Some(0x0c),
-            b'v' => Some(0x0b),
+            b'v' if !gas || string => Some(0x0b),
             b'\\' => Some(b'\\'),
             b'\'' => Some(b'\''),
             b'"' => Some(b'"'),
             b'\n' => return, // escaped newline: nothing emitted
-            b'x' => {
+            b'x' | b'X' if c == b'x' || gas_string => {
                 let mut v: u32 = 0;
                 let mut n = 0;
                 while let Some(d) = (self.peek() as char).to_digit(16) {
@@ -1593,11 +1596,13 @@ impl<'a> Lexer<'a> {
         match simple {
             Some(b) => buf.push(b),
             None => {
-                // Octal: up to three digits, the first already consumed.
+                // GNU as accepts 8 and 9 as octal digits in strings for
+                // Unix compatibility. The multiplier is still eight.
+                let last = if gas_string { b'9' } else { b'7' };
                 let mut v: u32 = (c - b'0') as u32;
                 for _ in 0..2 {
                     let d = self.peek();
-                    if !(b'0'..=b'7').contains(&d) {
+                    if !(b'0'..=last).contains(&d) {
                         break;
                     }
                     v = v * 8 + (d - b'0') as u32;

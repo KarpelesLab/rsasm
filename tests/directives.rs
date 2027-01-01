@@ -797,3 +797,16 @@ fn literal_runs_keep_expression_boundaries_and_fixup_offsets() {
         errors(src);
     }
 }
+
+#[test]
+fn gas_string_escapes_accept_uppercase_hex_and_unix_octal_digits() {
+    assert_eq!(
+        text(r#".ascii "\x41\X42\008\009\8\9\89""#),
+        [65, 66, 8, 9, 8, 9, 73]
+    );
+    assert_eq!(
+        text(r#".ascii "\a\b\e\f\n\r\t\v""#),
+        [b'a', 8, b'e', 12, 10, 13, 9, 11]
+    );
+    assert_eq!(text(r".byte '\a,'\e,'\v"), b"aev");
+}
