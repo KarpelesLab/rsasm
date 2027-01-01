@@ -191,6 +191,24 @@ impl Parser {
             self.spare = toks;
             return None;
         }
+        // Comments have no tokens. Validate just the token spans, after
+        // applying this statement's dialect and architecture comment rules.
+        let invalid = &sm.file(self.file).invalid_utf8;
+        if !invalid.is_empty() {
+            let mut i = invalid.partition_point(|&pos| pos < toks[0].span.lo);
+            for token in &toks {
+                while i < invalid.len() && invalid[i] < token.span.lo {
+                    i += 1;
+                }
+                if i == invalid.len() {
+                    break;
+                }
+                if invalid[i] < token.span.hi {
+                    diags.error(token.span, "invalid UTF-8 outside a comment");
+                    break;
+                }
+            }
+        }
         let dialect = self.dialect();
         // A leading quoted COFF name can define a label or an equate.
         // Leave strings in the operand list to the consumer. Only an

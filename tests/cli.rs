@@ -334,3 +334,33 @@ fn clang_dwarf_options_use_the_requested_version() {
         );
     }
 }
+
+#[cfg(feature = "x86")]
+#[test]
+fn compiler_comments_can_contain_raw_bytes_but_operands_must_be_utf8() {
+    let flags = ["--64", "-f", "bin", "-o", "-"];
+    let src = b".byte 240 # \xf0\n.byte 192 /* \xc0 */ , 255 // \xff\n.ascii \"\xef\xbf\xbd\"\n";
+    let out = pipe(&flags, src);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, [240, 192, 255, 0xef, 0xbf, 0xbd]);
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("raw-comment.s");
+    std::fs::write(&path, src).unwrap();
+    let file = std::process::Command::new(env!("CARGO_BIN_EXE_rsasm"))
+        .args(flags)
+        .arg(&path)
+        .output()
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(file.status.success(), "{file:?}");
+    assert_eq!(file.stdout, out.stdout);
+    for bad in [
+        b".ascii \"#\xff\"\n".as_slice(),
+        b".byte 1 /* \xff */\n.ascii \"\xf0\"\n",
+        b"bad\xc0: ret\n",
+    ] {
+        let out = pipe(&flags, bad);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("invalid UTF-8"));
+    }
+}

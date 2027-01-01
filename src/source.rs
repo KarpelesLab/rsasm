@@ -83,6 +83,9 @@ pub struct SourceFile {
     pub start: u32,
     /// Global position of the first byte of each line.
     line_starts: Vec<u32>,
+    /// Global positions of replacement characters inserted while loading
+    /// non-UTF-8 files. Only the lexer knows which bytes are comments.
+    pub(crate) invalid_utf8: Box<[u32]>,
 }
 
 impl SourceFile {
@@ -99,6 +102,7 @@ impl SourceFile {
             src,
             start,
             line_starts,
+            invalid_utf8: Box::default(),
         }
     }
 
@@ -179,8 +183,29 @@ impl SourceMap {
     }
 
     pub fn load(&mut self, path: &Path) -> std::io::Result<FileId> {
-        let src = std::fs::read_to_string(path)?;
-        Ok(self.add(path.to_path_buf(), src))
+        Ok(self.add_bytes(path, std::fs::read(path)?))
+    }
+
+    pub(crate) fn add_bytes(&mut self, name: impl Into<PathBuf>, bytes: Vec<u8>) -> FileId {
+        let invalid = match String::from_utf8(bytes) {
+            Ok(s) => return self.add(name, s),
+            Err(e) => e.into_bytes(),
+        };
+        // Some compilers print the raw character after a .byte in a comment.
+        // Keep valid UTF-8 intact, including literal U+FFFD characters, and
+        // mark each substitution so no operand can silently change value.
+        let mut src = String::with_capacity(invalid.len());
+        let mut positions = Vec::new();
+        for chunk in invalid.utf8_chunks() {
+            src.push_str(chunk.valid());
+            if !chunk.invalid().is_empty() {
+                positions.push(self.next_start + src.len() as u32);
+                src.push(char::REPLACEMENT_CHARACTER);
+            }
+        }
+        let id = self.add(name, src);
+        self.files[id.0 as usize].invalid_utf8 = positions.into_boxed_slice();
+        id
     }
 
     pub fn file(&self, id: FileId) -> &SourceFile {

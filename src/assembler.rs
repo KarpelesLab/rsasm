@@ -1208,13 +1208,16 @@ impl Assembler {
     }
 
     /// Reads UTF-8 source from a stream, retaining `name` for diagnostics,
-    /// debug information and relative include paths.
+    /// debug information and relative include paths. Comments may contain
+    /// arbitrary bytes. Invalid UTF-8 in tokens is an assembly error.
     pub fn assemble_reader(
         &mut self,
         name: &str,
-        reader: impl std::io::Read,
+        mut reader: impl std::io::Read,
     ) -> std::io::Result<()> {
-        let file = self.sm.add(name, std::io::read_to_string(reader)?);
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes)?;
+        let file = self.sm.add_bytes(name, bytes);
         self.assemble_source(file);
         Ok(())
     }
