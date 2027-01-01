@@ -314,6 +314,10 @@ impl Assembler {
             // ---- symbols --------------------------------------------------
             ".globl" | ".global" => self.dir_binding(&mut cur, Binding::Global, span),
             ".weak" => self.dir_binding(&mut cur, Binding::Weak, span),
+            ".weakref" if self.options.format == crate::output::Format::Elf => {
+                self.dir_weakref(&mut cur);
+                true
+            }
             ".symver" if self.options.format == crate::output::Format::Elf => {
                 self.dir_symver(&mut cur);
                 true
@@ -2096,10 +2100,15 @@ impl Assembler {
         match kind {
             ".ifdef" | ".ifndef" | ".ifnotdef" => {
                 let defined = match self.expect_name(cur) {
-                    Some((name, _)) => self
-                        .symbols
-                        .lookup(name)
-                        .is_some_and(|id| self.symbols.get(id).is_defined()),
+                    Some((name, _)) => self.symbols.lookup(name).is_some_and(|id| {
+                        let sym = self.symbols.get_mut(id);
+                        // The lookup itself is a direct mention of a
+                        // previously introduced .weakref target.
+                        if !sym.is_defined() && self.elf_symbols.is_weak_target(id) {
+                            sym.declared = true;
+                        }
+                        sym.is_defined()
+                    }),
                     None => false,
                 };
                 if kind == ".ifdef" { defined } else { !defined }

@@ -87,6 +87,7 @@ impl Assembler {
             self.bind_section_names();
         }
         if self.options.format == crate::output::Format::Elf {
+            self.bind_elf_weakrefs();
             self.bind_elf_aliases();
             self.finish_elf_sections();
         }
@@ -3340,6 +3341,10 @@ impl Assembler {
         }
         for i in 0..self.symbols.len() {
             let id = SymbolId(i as u32);
+            // A .weakref declaration alone is not a use of its target.
+            if self.elf_symbols.omitted.contains(&id) {
+                continue;
+            }
             let sym = self.symbols.get(id);
             let alias = match sym.value {
                 SymbolValue::Expr(e) if gas => Some(e),

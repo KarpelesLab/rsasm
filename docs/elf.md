@@ -39,6 +39,15 @@ symbol table records an object with `STB_GNU_UNIQUE` binding so the GNU
 dynamic linker can share one definition across loaded libraries. Both
 GNU extensions select the GNU OS ABI in the ELF header.
 
+## Weak references
+
+`.weakref optional_hook, hook` makes `optional_hook` an assembly-only
+alias. A reference to `optional_hook` names `hook` in the relocation.
+If all references go through weak aliases and `hook` is undefined, the
+linker may leave it unresolved. A direct reference, definition or
+explicit binding of `hook` keeps its ordinary effect, even when written
+before `.weakref`. Use `.weak hook` for an explicitly weak symbol.
+
 ## Symbol versions
 
 Use `.symver` to export several implementations under the same public

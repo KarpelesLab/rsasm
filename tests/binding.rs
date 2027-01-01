@@ -207,6 +207,28 @@ fn numeric_resolver_addresses_are_not_the_function_result() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn forward_weakrefs_relocate_against_the_final_target() {
+    let mut src = String::from("call first0\n");
+    for i in 0..128 {
+        src.push_str(&format!(".weakref first{i},first{}\n", i + 1));
+    }
+    src.push_str(
+        ".weakref first128,hook\ncall first0\n.quad first128+8\n\
+                  .weakref other,here\n.globl here\nhere: call other\n",
+    );
+    assert_eq!(
+        relocs(&assemble(&src)),
+        vec![
+            reloc(1, 4, "hook", -4),
+            reloc(6, 4, "hook", -4),
+            reloc(10, 1, "hook", 8),
+            reloc(19, 4, "here", -4),
+        ]
+    );
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn versions_redirect_named_relocations_and_preserve_call_modifiers() {
     let asm = assemble(
         ".symver ext,api@VER_1\ncall ext@PLT\n.globl f,g\n\

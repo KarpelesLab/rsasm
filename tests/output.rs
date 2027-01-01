@@ -765,6 +765,42 @@ fn unique_objects_have_gnu_binding_only_on_definitions() {
 }
 
 #[test]
+fn weakref_weakens_only_undefined_targets_with_no_direct_references() {
+    let syms = symbols_of(&elf(".quad optional,via_later,before\n\
+         .weakref optional,first\n.weakref first,external\n\
+         .weakref via_later,later\n.weakref via_before,before\n.quad via_before,later\n\
+         .weakref via_declared,declared\n.globl declared\n.quad via_declared\n\
+         .weakref via_explicit,explicit\n.weak explicit\n.quad explicit\n\
+         .weakref unused,missing\n.weakref via_here,here\nhere: .quad via_here\n"));
+    for name in ["external", "explicit"] {
+        assert!(syms.contains(&(name.into(), 0x20, 0, 0, 0)));
+    }
+    for name in ["before", "later", "declared"] {
+        assert!(syms.contains(&(name.into(), 0x10, 0, 0, 0)));
+    }
+    assert!(syms.contains(&("here".into(), 0, 1, 56, 0)));
+    assert!(!syms.iter().any(|s| s.0.starts_with("via_")
+        || matches!(s.0.as_str(), "optional" | "first" | "unused" | "missing")));
+}
+
+#[test]
+fn weakref_aliases_are_defined_once_and_cannot_form_cycles() {
+    assert_eq!(text(".weakref a,t\n.ifdef a\n.byte 42\n.endif"), [42]);
+    for src in [
+        ".weakref a,a",
+        ".weakref a,b\n.weakref b,c\n.weakref c,a",
+        ".weakref a,b\n.weakref a,b",
+        "a: ret\n.weakref a,b",
+        ".weakref a,b\na: ret",
+        ".weakref a,b\n.set a,1",
+        ".weakref a",
+        ".weakref a,b+1",
+    ] {
+        assert!(assemble(src).diags.has_errors(), "{src}");
+    }
+}
+
+#[test]
 fn versions_copy_the_definition_before_changing_the_original() {
     let b = elf(
         ".globl f,g,h\n.type f,@function\n.symver f,api@LIB_1.0,local\n\

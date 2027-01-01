@@ -2,6 +2,7 @@
 
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
+use crate::expr::ExprKind;
 use crate::intern::Name;
 use crate::lexer::{Punct, TokKind};
 use crate::source::Span;
@@ -16,9 +17,28 @@ pub(crate) struct State {
     /// unique object receives STB_GNU_UNIQUE when writing the symbol table.
     pub unique: HashSet<SymbolId>,
     versions: BTreeMap<SymbolId, Versions>,
+    weakrefs: HashMap<SymbolId, SymbolId>,
     /// A renamed symbol keeps its original ID for expressions and relocations.
     pub renamed: HashMap<SymbolId, Name>,
     pub omitted: HashSet<SymbolId>,
+}
+
+impl State {
+    pub(crate) fn is_weak_target(&self, id: SymbolId) -> bool {
+        self.weakrefs.values().any(|&t| t == id)
+    }
+
+    /// Every insertion checks for cycles. Shorten the path as we follow
+    /// it, including when later directives extend a forward chain.
+    fn weak_target(&mut self, mut id: SymbolId) -> SymbolId {
+        while let Some(&next) = self.weakrefs.get(&id) {
+            if let Some(&after) = self.weakrefs.get(&next) {
+                self.weakrefs.insert(id, after);
+            }
+            id = next;
+        }
+        id
+    }
 }
 
 #[derive(Default, PartialEq)]
@@ -54,6 +74,92 @@ impl SymType {
 }
 
 impl Assembler {
+    pub(crate) fn dir_weakref(&mut self, cur: &mut Cursor<'_>) {
+        let Some((name, span)) = self.expect_name(cur) else {
+            return;
+        };
+        if cur.eat_punct(Punct::Comma).is_none() {
+            self.diags.error(span, "expected `,` after the symbol name");
+            return;
+        }
+        let Some((target, at)) = self.expect_name(cur) else {
+            return;
+        };
+        let alias = self.symbols.intern(name, span);
+        if !self.prepare_assignment(alias, span, false) {
+            return;
+        }
+        let target = self.symbols.intern(target, at);
+        let target = self.elf_symbols.weak_target(target);
+        if alias == target {
+            self.diags.error(at, "cycle in `.weakref` aliases");
+            return;
+        }
+        self.elf_symbols.weakrefs.insert(alias, target);
+        self.elf_symbols.omitted.insert(alias);
+        // The alias is defined for .ifdef and cannot be defined again.
+        // Use an ID so the definition itself isn't a direct reference.
+        let sym = self.symbols.get_mut(alias);
+        sym.value = SymbolValue::Expr(self.exprs.alloc(ExprKind::SymId(target), at));
+        // Keep the reference indirect even for a target already defined.
+        // In particular, an x86 call must not treat the alias as a label.
+        sym.size_from = Some(target);
+        sym.def_span = span;
+        sym.redefinable = false;
+        self.symbols.mark_defined(alias);
+    }
+
+    /// Rewrite all uses, including forward references, before relaxation.
+    /// An explicitly declared or directly named target retains its normal
+    /// binding. Only references through weak aliases imply STB_WEAK.
+    pub(crate) fn bind_elf_weakrefs(&mut self) {
+        if self.elf_symbols.weakrefs.is_empty() {
+            return;
+        }
+        let mut candidates = HashSet::new();
+        let aliases: Vec<_> = self.elf_symbols.weakrefs.keys().copied().collect();
+        for alias in aliases {
+            let target = self.elf_symbols.weak_target(alias);
+            self.elf_symbols.weakrefs.insert(alias, target);
+            self.symbols.get_mut(alias).size_from = Some(target);
+            if let SymbolValue::Expr(e) = self.symbols.get(alias).value {
+                self.exprs.set_kind(e, ExprKind::SymId(target));
+            }
+            let sym = self.symbols.get(target);
+            if !sym.is_defined()
+                && !sym.declared
+                && sym.binding == Binding::Local
+                && !self.elf_symbols.versions.contains_key(&target)
+            {
+                candidates.insert(target);
+            }
+        }
+        for node in &mut self.exprs.nodes {
+            let id = match node.kind {
+                ExprKind::Sym(name) => {
+                    let Some(id) = self.symbols.lookup(name) else {
+                        continue;
+                    };
+                    candidates.remove(&id);
+                    id
+                }
+                ExprKind::SymId(id) => id,
+                _ => continue,
+            };
+            if let Some(&target) = self.elf_symbols.weakrefs.get(&id) {
+                node.kind = ExprKind::SymId(target);
+            }
+        }
+        for id in &mut self.addrsig.symbols {
+            if let Some(&target) = self.elf_symbols.weakrefs.get(id) {
+                *id = target;
+            }
+        }
+        for target in candidates {
+            self.symbols.get_mut(target).binding = Binding::Weak;
+        }
+    }
+
     /// The number of '@' characters selects an alias, a default version
     /// or a conditional rename. Which ones are legal depends on whether
     /// the symbol has a definition when the input ends.
