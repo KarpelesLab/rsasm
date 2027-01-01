@@ -38,7 +38,8 @@ pub(crate) fn quoted_name(
 fn dollar_is_name(tokens: &[Token], interner: &Interner) -> bool {
     match tokens.last().map(|t| t.kind) {
         None => true,
-        Some(TokKind::Punct(p)) if p != Punct::Comma => true,
+        // A brace-delimited instruction prefix can precede the first operand.
+        Some(TokKind::Punct(p)) if !matches!(p, Punct::Comma | Punct::RBrace) => true,
         _ => {
             let first = tokens
                 .iter()
