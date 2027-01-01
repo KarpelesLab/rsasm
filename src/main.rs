@@ -54,6 +54,8 @@ options:
                      block of its own gets one made up for it -- never, arm
                      (default), thumb or always -- spelled as GNU as spells
                      it, `-mimplicit-it=<m>`, as well
+  -mrelax-relocations=yes|no
+                     Allow the linker to relax x86 GOT references (default yes)
   -mrelax, -mno-relax
                      RISC-V: enable (default) or disable linker relaxation
   -mcsr-check, -mno-csr-check
@@ -266,6 +268,22 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
         // written against `arm-none-eabi-as` or `aarch64-elf-as` passes.
         if let Some((opt, name)) = cpu_option(arg) {
             edit(&mut a.options, |o| o.with_cpu_option(opt, name));
+            i += 1;
+            continue;
+        }
+        #[cfg(feature = "x86")]
+        if let Some(value) = arg
+            .strip_prefix("-mrelax-relocations=")
+            .or_else(|| arg.strip_prefix("--mrelax-relocations="))
+        {
+            let enabled = match value.to_ascii_lowercase().as_str() {
+                "yes" => true,
+                "no" => false,
+                _ => return Err(format!("invalid `{arg}`, expected yes or no")),
+            };
+            edit(&mut a.options, |o| {
+                o.with_target_flag(TargetFlag::X86RelaxRelocations(enabled))
+            });
             i += 1;
             continue;
         }

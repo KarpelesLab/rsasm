@@ -221,6 +221,9 @@ pub struct StackRelocs {
 #[derive(Clone, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum TargetFlag {
+    /// Emit x86 GOT relocations that permit linker relaxation.
+    #[cfg(feature = "x86")]
+    X86RelaxRelocations(bool),
     /// Allow linker relaxation on RISC-V.
     Relax(bool),
     /// Select position-independent addressing for RISC-V or MIPS.
@@ -245,6 +248,10 @@ impl TargetFlag {
     /// Canonical command-line spelling.
     pub fn flag(&self) -> &'static str {
         match self {
+            #[cfg(feature = "x86")]
+            Self::X86RelaxRelocations(true) => "-mrelax-relocations=yes",
+            #[cfg(feature = "x86")]
+            Self::X86RelaxRelocations(false) => "-mrelax-relocations=no",
             Self::Relax(true) => "-mrelax",
             Self::Relax(false) => "-mno-relax",
             Self::Pic(true) => "-fpic",

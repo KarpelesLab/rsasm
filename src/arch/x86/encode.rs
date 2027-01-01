@@ -1202,6 +1202,7 @@ pub fn encode(
     // and therefore the RIP-relative bias, is known.
     if let Some((offset, e, dspan, rip_relative, width)) = disp_fixup {
         let trailing = (bytes.len() - offset - width as usize) as i8;
+        let relax_got = cx.state.features & super::NO_RELAX_RELOCATIONS == 0;
         let kind = if rip_relative {
             let name = modifier(cx, e);
             let gotpcrel = name.as_deref() == Some("gotpcrel");
@@ -1219,7 +1220,9 @@ pub fn encode(
             let reloc = name
                 .as_deref()
                 .filter(|_| abi == reloc::Abi::X86_64)
-                .filter(|_| !gotpcrel || got_load_is_relaxable(def, mem.as_ref(), prefix_len))
+                .filter(|_| {
+                    !gotpcrel || relax_got && got_load_is_relaxable(def, mem.as_ref(), prefix_len)
+                })
                 .and_then(|name| reloc::Abi::relaxable_x86_64(name, prefix_len))
                 .unwrap_or_else(|| abi.pcrel(4).unwrap_or(0));
             FixupKind::pcrel(4, trailing + 4)
@@ -1250,6 +1253,9 @@ pub fn encode(
         } else if abi == reloc::Abi::I386
             && modifier(cx, e).as_deref() == Some("got")
             && got_load_is_relaxable(def, mem.as_ref(), prefix_len)
+            // For i386, GAS keeps GOT32X on absolute disp32 operands
+            // even with -mrelax-relocations=no (ModRM mod=0, r/m=5).
+            && (relax_got || mem.as_ref().is_some_and(|m| m.base.is_none() && m.index.is_none()))
         {
             FixupKind::data(4).with_reloc(reloc::Abi::I386_GOT32X)
         } else {

@@ -174,6 +174,18 @@ impl Architecture for X86 {
         }
     }
 
+    fn select_flag(&self, state: &mut ArchState, flag: crate::arch::TargetFlag) -> bool {
+        let crate::arch::TargetFlag::X86RelaxRelocations(enabled) = flag else {
+            return false;
+        };
+        if enabled {
+            state.features &= !NO_RELAX_RELOCATIONS;
+        } else {
+            state.features |= NO_RELAX_RELOCATIONS;
+        }
+        true
+    }
+
     fn supports_syntax(&self, _syntax: Syntax) -> bool {
         true
     }
@@ -755,6 +767,7 @@ fn compact_unwind_permutation(numbers: &[u32]) -> u32 {
 pub const CODE16GCC: u64 = 1 << 0;
 /// GAS pseudo-registers EIZ and RIZ explicitly request the no-index SIB code.
 const ALLOW_INDEX_REG: u64 = 1 << 1;
+const NO_RELAX_RELOCATIONS: u64 = 1 << 2;
 
 /// A prefix mnemonic, which attaches to the instruction written after it.
 enum PrefixKind {

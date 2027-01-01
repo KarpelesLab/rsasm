@@ -118,6 +118,27 @@ fn riscv_flags_use_the_last_setting_for_each_option() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn compiler_x86_relax_relocation_switch() {
+    let object = |flags: &[&str]| {
+        let mut args = vec!["--64", "-o", "-", "-"];
+        args.extend_from_slice(flags);
+        let o = pipe(&args, b"movq ext@GOTPCREL(%rip), %rax\n");
+        assert!(o.status.success(), "{o:?}");
+        o.stdout
+    };
+    let default = object(&[]);
+    let off = object(&["-mrelax-relocations=no"]);
+    assert_ne!(off, default);
+    assert_eq!(
+        default,
+        object(&["-mrelax-relocations=no", "-mrelax-relocations=YES"])
+    );
+    assert_eq!(off, object(&["--mrelax-relocations=no"]));
+    assert!(!run(&["--64", "-mrelax-relocations=maybe"]).status.success());
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn reject_riscv_flags_on_x86() {
     for arg in ["-fpic", "-mno-relax"] {
         let out = run(&["-a", "x86-64", arg]);

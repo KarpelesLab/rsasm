@@ -128,6 +128,37 @@ fn general_dynamic_tls_call_padding_and_relocations() {
 }
 
 #[test]
+fn disabling_got_relaxation_preserves_the_tls_prefix_relocations() {
+    use rsasm::arch::TargetFlag;
+    use rsasm::assembler::{Assembler, Options};
+
+    let assemble = |arch, src, enabled| {
+        let options = Options::new().with_target_flag(TargetFlag::X86RelaxRelocations(enabled));
+        let mut asm = Assembler::new(rsasm::arch::lookup(arch).unwrap(), options);
+        asm.assemble_str("test.s", src);
+        asm.finish();
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        asm.relocs.iter().map(|r| r.kind).collect::<Vec<_>>()
+    };
+    let long = "movq x@GOTPCREL(%rip),%rax\n\
+                movl x@GOTPCREL(%rip),%eax\n\
+                movq x@GOTPCREL(%rip),%r16\n\
+                {nf} addq x@GOTPCREL(%rip),%r24\n\
+                movq i@GOTTPOFF(%rip),%r16\n\
+                leaq i@TLSDESC(%rip),%r16\n\
+                call *func@GOTPCREL(%rip)";
+    assert_eq!(assemble("x86-64", long, true), [42, 41, 43, 49, 44, 45, 41]);
+    assert_eq!(assemble("x86-64", long, false), [9, 9, 9, 9, 44, 45, 9]);
+    let short = "movl ext@GOT(%ebx),%eax\ncall *func@GOT(%ebx)\nmovl ext@GOT,%eax";
+    assert_eq!(assemble("i386", short, true), [43, 43, 43]);
+    assert_eq!(assemble("i386", short, false), [3, 3, 43]);
+}
+
+#[test]
 fn large_model_got_and_plt_offsets() {
     const CORPUS: &str = include_str!("../tools/gas-diff/x86-64-relocs.txt");
     let relocs = |case| {
