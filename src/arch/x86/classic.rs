@@ -1,4 +1,4 @@
-//! Optional 8086 through P6 instruction-set restrictions. The historical
+//! Optional classic and GNU generic instruction-set restrictions. The historical
 //! i8086 and i386 targets name code modes, so a user may still place 386
 //! instructions in 16-bit code. Numbered 80xxx profiles and --mcpu opt
 //! into processor checks. Level zero means unrestricted.
@@ -14,6 +14,11 @@ pub(super) const I386: u64 = 4;
 pub(super) const I486: u64 = 5;
 pub(super) const I586: u64 = 6;
 pub(super) const I686: u64 = 7;
+pub(super) const GENERIC32: u64 = 8;
+pub(super) const GENERIC64: u64 = 9;
+// cpu_features[1] overrides the profile's choice of multi-byte NOPs.
+pub(super) const NOP_ON: u64 = 1;
+pub(super) const NOP_OFF: u64 = 2;
 const NAMES: &[&str] = &[
     "generic",
     "8086",
@@ -23,6 +28,8 @@ const NAMES: &[&str] = &[
     "80486",
     "Pentium",
     "Pentium Pro",
+    "generic32",
+    "generic64",
 ];
 
 pub(super) fn model(name: &str) -> Option<u64> {
@@ -49,17 +56,81 @@ pub(super) fn name(state: &ArchState) -> &'static str {
         .unwrap_or("generic")
 }
 
+/// GNU's generic64 baseline extends the P6 with SYSCALL, long mode,
+/// CLFLUSH, MMX and SSE2. Match entire opcode maps and mandatory prefixes:
+/// e.g. MOVLPS shares 0F 12 with later SSE3 duplicate instructions.
+fn generic64_extra(def: &Def) -> bool {
+    match def.opcode.as_slice() {
+        [0x0f, 0x05 | 0x07] | [0x0f, 0x01, 0xf8] => true,
+        [0x0f, 0x18] => matches!(def.modrm, ModRm::Ext(0..=3)),
+        [0x0f, 0xae] => def.pfx == 0 && matches!(def.modrm, ModRm::Ext(0..=3 | 7)),
+        [0x0f, 0xae, 0xe8 | 0xf0 | 0xf8] => true,
+        [0x0f, 0x12 | 0x16 | 0x2b] => matches!(def.pfx, 0 | 0x66),
+        [
+            0x0f,
+            0x10..=0x17
+            | 0x28..=0x2f
+            | 0x50..=0x77
+            | 0x7e..=0x7f
+            | 0xc2..=0xc6
+            | 0xd1..=0xef
+            | 0xf1..=0xfe,
+        ] => true,
+        _ => false,
+    }
+}
+
 /// Classify an already matched encoding. This distinguishes e.g. the
 /// one-bit shift from the 186 immediate-count form and a 286 descriptor
 /// instruction from the 486 INVLPG occupying another slot in the group.
 pub(super) fn accepts(state: &ArchState, def: &Def, ops: &[Operand], prefixes: &[u8]) -> bool {
     let cpu = state.cpu_features[0];
+    if state.cpu_features[1] == NOP_OFF && def.opcode == [0x0f, 0x1f] {
+        return false;
+    }
     if cpu == 0 {
         return true;
     }
-    if def.enc != Enc::Legacy || state.bits == 64 || def.pfx != 0 {
+    if def.enc != Enc::Legacy || prefixes.contains(&0xd5) || state.bits == 64 && cpu != GENERIC64 {
         return false;
     }
+    if state.cpu_features[1] == NOP_ON && def.opcode == [0x0f, 0x1f] {
+        return true;
+    }
+    if matches!(cpu, GENERIC32 | GENERIC64)
+        && matches!(
+            def.opcode.as_slice(),
+            [0xf3, 0x90] | [0x0f, 0x0b | 0xaa | 0xb9 | 0xff]
+        )
+    {
+        return true;
+    }
+    if cpu == GENERIC64 {
+        // LAHF/SAHF in long mode and CMPXCHG16B are separate extensions.
+        if state.bits == 64 && matches!(def.opcode.as_slice(), [0x9e | 0x9f])
+            || def.opcode == [0x0f, 0xc7] && def.opsize == 64
+        {
+            return false;
+        }
+        if generic64_extra(def) {
+            return true;
+        }
+    }
+    if def.pfx != 0 {
+        return false;
+    }
+    // The generic32 baseline is an i386 without the optional 387.
+    let cpu = if cpu == GENERIC32 {
+        if matches!(
+            def.opcode.as_slice(),
+            [0xd8..=0xdf, ..] | [0x9b, 0xd8..=0xdf, ..]
+        ) {
+            return false;
+        }
+        I386
+    } else {
+        cpu
+    };
     if pre_386(state)
         && (state.bits != 16
             || def.opsize == 32

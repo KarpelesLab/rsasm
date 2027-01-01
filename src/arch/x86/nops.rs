@@ -177,7 +177,14 @@ pub(super) fn directive(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>, object_bits: 
     if cx.constant(size) == Some(0) {
         return;
     }
-    let modern = object_bits == 64 && cx.state.cpu_features[0] == 0;
+    let modern = match cx.state.cpu_features[1] {
+        classic::NOP_ON => true,
+        classic::NOP_OFF => false,
+        _ => {
+            cx.state.cpu_features[0] == classic::GENERIC64
+                || object_bits == 64 && cx.state.cpu_features[0] == 0
+        }
+    };
     let pattern = match cx.state.bits {
         16 => Pattern::Word,
         _ if modern => Pattern::Modern,

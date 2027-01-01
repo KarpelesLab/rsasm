@@ -109,9 +109,30 @@ impl Architecture for X86 {
     }
 
     fn selects_cpu(&self, state: &mut ArchState, name: &str, cpu: bool) -> Result<bool, String> {
+        // The GNU generic profiles set the ISA without changing the code
+        // mode or object format. A new profile also resets .arch .(no)nop.
+        if matches!(name, "generic32" | "generic64") {
+            let level = match name {
+                "generic32" if state.bits == 64 => {
+                    return Err("generic32 does not support 64-bit code".into());
+                }
+                "generic32" => classic::GENERIC32,
+                _ => classic::GENERIC64,
+            };
+            state.cpu_features = [level, 0, 0];
+            return Ok(true);
+        }
         // .arch i386 etc. already changes both object target and mode.
         // .cpu and the options constrain instruction selection in this target.
         if !cpu {
+            if matches!(name, ".nop" | ".nonop") {
+                state.cpu_features[1] = if name == ".nop" {
+                    classic::NOP_ON
+                } else {
+                    classic::NOP_OFF
+                };
+                return Ok(true);
+            }
             // GNU as requires an explicit enable for withdrawn extensions
             // such as AMX-TRANSPOSE. Unrestricted profiles already expose
             // these rows. An enable never widens a classic CPU profile.
@@ -155,7 +176,7 @@ impl Architecture for X86 {
         let Some(level) = classic::model(name) else {
             return Ok(false);
         };
-        state.cpu_features[0] = level;
+        state.cpu_features = [level, 0, 0];
         if level < classic::I386 {
             state.bits = 16;
         } else if state.bits == 64 {
@@ -673,7 +694,11 @@ impl Architecture for X86 {
     }
 
     fn nop_fill(&self, state: &ArchState, len: u64) -> Vec<u8> {
-        if (classic::I8086..classic::I686).contains(&state.cpu_features[0]) {
+        if state.cpu_features[1] == classic::NOP_OFF
+            || state.cpu_features[1] != classic::NOP_ON
+                && ((classic::I8086..classic::I686).contains(&state.cpu_features[0])
+                    || state.cpu_features[0] == classic::GENERIC32)
+        {
             return vec![0x90; len as usize];
         }
         encode::nop_bytes(state.bits, len as usize)
@@ -698,6 +723,10 @@ impl Architecture for X86 {
                 let bits: u8 = name[5..].parse().expect("literal is numeric");
                 if bits == 64 && cx.format == crate::output::Format::Omf {
                     cx.error(cur.peek().span, "OMF does not support 64-bit code");
+                    return true;
+                }
+                if bits == 64 && cx.state.cpu_features[0] == classic::GENERIC32 {
+                    cx.error(cur.peek().span, "generic32 does not support 64-bit code");
                     return true;
                 }
                 cx.state.bits = bits;
@@ -892,6 +921,12 @@ fn assemble_inner(
         cx.error(req.span, "too many instruction prefixes");
         return None;
     }
+    // GNU as treats WAIT as a CPU instruction and its synonym FWAIT as
+    // an x87 instruction. They share one encoding.
+    if cx.state.cpu_features[0] == classic::GENERIC32 && mnemonic == "fwait" {
+        cx.error(req.mnemonic_span, "`fwait` requires an x87 coprocessor");
+        return None;
+    }
 
     // `lock`, `rep`, `fs` and friends prefix the instruction that follows.
     if let Some(kind) = prefix_kind(mnemonic) {
@@ -951,6 +986,10 @@ fn assemble_inner(
                 }
             }
             PrefixKind::Encoding(e) => {
+                if e == encode::EncodingPrefix::Rex2 && cx.state.cpu_features[0] != 0 {
+                    cx.error(req.mnemonic_span, "`{rex2}` requires APX");
+                    return None;
+                }
                 // `{rex2}` wins over `{rex}` whichever order the two were
                 // written in, as GNU as resolves the pair.
                 if prefixes.encoding != Some(encode::EncodingPrefix::Rex2)

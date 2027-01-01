@@ -898,6 +898,60 @@ fn enc16(src: &str, want: &str) {
 }
 
 #[test]
+fn generic_isa_profiles_keep_the_code_mode() {
+    enc(
+        ".arch generic64\nmovq %r8,%r9\nsyscall\nswapgs\nmovq %mm2,%mm1\naddsd %xmm1,%xmm2",
+        "4d 89 c1 0f 05 0f 01 f8 0f 6f ca f2 0f 58 d1",
+    );
+    enc(
+        ".arch generic64\nclflush (%rax)\nmfence",
+        "0f ae 38 0f ae f0",
+    );
+    enc(".code32\n.arch generic64\ninc %eax\nlahf", "40 9f");
+    enc16(".arch generic32\nmov %eax,%ebx", "66 89 c3");
+    enc32(".arch generic32\nwait\npause\nud2", "9b f3 90 0f 0b");
+    enc32(".arch generic64\n.nops 4", "0f 1f 40 00");
+    enc32(".arch generic32\n.nops 4", "8d 74 26 00");
+    errors(".arch generic32");
+    for insn in [
+        "cpuid",
+        "bswap %eax",
+        "fld1",
+        "fwait",
+        "movq %mm1,%mm2",
+        ".code64",
+    ] {
+        errors_for("i386", &format!(".arch generic32\n{insn}"));
+    }
+    for insn in [
+        "movddup %xmm1,%xmm0",
+        "popcnt %rax,%rcx",
+        "vzeroupper",
+        "lahf",
+        "cmpxchg16b (%rax)",
+        "xsave (%rax)",
+        "clflushopt (%rax)",
+        "endbr64",
+        "mov %r16,%rax",
+        "add %rax,%rdx,%rcx",
+        "{rex2} mov %al,%ah",
+    ] {
+        errors(&format!(".arch generic64\n{insn}"));
+    }
+}
+
+#[test]
+fn multi_byte_nop_isa_selection() {
+    enc(".arch .nonop\n.nops 4", "48 8d 76 00");
+    errors(".arch .nonop\nnopl (%rax)");
+    enc(".arch .nonop\n.arch generic64\n.nops 4", "0f 1f 40 00");
+    enc32(
+        ".arch generic32\n.arch .nop\nnopl (%eax)\n.nops 4",
+        "0f 1f 00 0f 1f 40 00",
+    );
+}
+
+#[test]
 fn nops_pads_a_byte_count_in_the_current_mode() {
     enc(".nops 0\n.nops\nret", "c3");
     enc(".nops 8", "0f 1f 84 00 00 00 00 00");
