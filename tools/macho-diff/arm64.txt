@@ -169,3 +169,5 @@ Lfoo: ret
 .subsections_via_symbols
 .build_version macos, 14, 0
 .build_version ios, 17, 0 sdk_version 17, 2
+.globl _f;.weak_def_can_be_hidden _f;_f: ret
+.weak_def_can_be_hidden Lbad;Lbad: nop

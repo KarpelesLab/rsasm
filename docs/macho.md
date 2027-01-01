@@ -24,8 +24,12 @@ The source is Darwin's assembly, as llvm-mc reads it for those triples:
 - **Symbols.** A label whose name starts with `L` is the assembler's own;
   every other name, `l_.str` included, reaches the symbol table, with no
   underscore added. `.globl`, `.private_extern`, `.weak_definition`,
-  `.weak_reference`, `.alt_entry`, `.no_dead_strip` and
-  `.subsections_via_symbols` say what the linker may do with them.
+  `.weak_reference`, `.alt_entry`, `.symbol_resolver` and `.no_dead_strip`
+  declare symbols even without a reference. Clang's
+  `.weak_def_can_be_hidden` sets both weak bits so the linker may hide
+  the definition. `.reference` and `.lazy_reference` prevent dead stripping.
+  The latter requests lazy binding while the symbol is undefined.
+  `.subsections_via_symbols` lets the linker move individual atoms.
 - **Indirect symbols.** Each pointer or stub section owns a contiguous
   slice of the indirect symbol table. Its `reserved1` is the first index.
   Returning to a section appends entries to that section's slice, preserving

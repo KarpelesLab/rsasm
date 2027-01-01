@@ -386,3 +386,17 @@ L_other$lazy_ptr:
 	.globl	_f
 _f:
 	retq
+=== Darwin symbol declarations and weak definitions
+.text
+.globl _f
+.weak_def_can_be_hidden _f, _g
+_f: nop
+.private_extern _hidden
+.weak_definition _def
+.weak_reference _ref
+.alt_entry _entry
+.symbol_resolver _resolve
+.reference _r
+.lazy_reference _lazy, _now, _defined
+.globl _now
+_defined: nop

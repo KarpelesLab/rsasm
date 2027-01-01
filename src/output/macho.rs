@@ -161,6 +161,7 @@ pub(crate) const REFERENCE_FLAG_UNDEFINED_LAZY: u16 = 0x0001;
 pub(crate) const N_NO_DEAD_STRIP: u16 = 0x0020;
 pub(crate) const N_WEAK_REF: u16 = 0x0040;
 pub(crate) const N_WEAK_DEF: u16 = 0x0080;
+pub(crate) const N_SYMBOL_RESOLVER: u16 = 0x0100;
 pub(crate) const N_ALT_ENTRY: u16 = 0x0200;
 
 // Relocation types, per machine.
@@ -373,8 +374,7 @@ pub(crate) struct State {
     pub(crate) deployment: Deployment,
     pub(crate) build_version: Option<BuildVersion>,
     pub(crate) sections: HashMap<SectionId, SectionInfo>,
-    /// `n_desc` bits from `.weak_definition`, `.weak_reference`,
-    /// `.alt_entry` and `.no_dead_strip`.
+    /// `n_desc` bits set by Darwin's symbol directives.
     pub(crate) symbol_desc: HashMap<SymbolId, u16>,
     /// The symbols `.set` or `.equ` defined, as opposed to `=`.
     pub(crate) set_constants: HashSet<SymbolId>,
@@ -1676,7 +1676,7 @@ fn collect_symbols<'a>(
         if is_temporary(&name) && !visible.contains(&id) {
             continue;
         }
-        if !sym.is_defined() && !sym.used && !indirect.contains_key(&id) {
+        if !sym.is_defined() && !sym.used && !sym.declared && !indirect.contains_key(&id) {
             continue;
         }
         let desc = asm.macho.desc(id);
@@ -1698,14 +1698,14 @@ fn collect_symbols<'a>(
             SymbolValue::Register(_) => continue,
             SymbolValue::Undefined => OutSym {
                 name,
-                n_type: N_UNDF | N_EXT,
+                n_type: N_UNDF | ext_bits(true, sym.visibility),
                 n_sect: 0,
                 n_desc: desc | weak_bits(sym.binding, false),
                 n_value: 0,
             },
             SymbolValue::Common { size, align } => OutSym {
                 name,
-                n_type: N_UNDF | N_EXT,
+                n_type: N_UNDF | ext_bits(true, sym.visibility),
                 n_sect: 0,
                 // A common symbol's alignment lives in its description.
                 n_desc: desc | (((*align).max(1).trailing_zeros() as u16) << 8),
@@ -1717,7 +1717,8 @@ fn collect_symbols<'a>(
                     name,
                     n_type: N_SECT | ext_bits(global, sym.visibility),
                     n_sect,
-                    n_desc: desc | weak_bits(sym.binding, true),
+                    // A label definition clears a previous .lazy_reference.
+                    n_desc: (desc & !REFERENCE_FLAG_UNDEFINED_LAZY) | weak_bits(sym.binding, true),
                     n_value: places.symbol(asm, id) as u64,
                 }
             }

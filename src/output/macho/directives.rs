@@ -7,8 +7,8 @@
 
 use super::{
     BuildVersion, LC_BUILD_VERSION, LC_VERSION_MIN_IPHONEOS, LC_VERSION_MIN_MACOSX,
-    LC_VERSION_MIN_TVOS, LC_VERSION_MIN_WATCHOS, N_ALT_ENTRY, N_NO_DEAD_STRIP, N_WEAK_DEF,
-    N_WEAK_REF, SectionInfo,
+    LC_VERSION_MIN_TVOS, LC_VERSION_MIN_WATCHOS, N_ALT_ENTRY, N_NO_DEAD_STRIP, N_SYMBOL_RESOLVER,
+    N_WEAK_DEF, N_WEAK_REF, REFERENCE_FLAG_UNDEFINED_LAZY, SectionInfo,
 };
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
@@ -20,6 +20,12 @@ use crate::symbol::{Binding, SymType, SymbolValue, Visibility};
 
 /// Mach-O's fixed width for a segment or section name.
 const NAME_MAX: usize = 16;
+
+enum SymbolAttr {
+    Global,
+    PrivateExtern,
+    Flags(u16),
+}
 
 impl Assembler {
     /// The section `segment,section` names, created with `info` (or the
@@ -139,24 +145,22 @@ impl Assembler {
                 self.set_section(id);
                 true
             }
-            ".private_extern" => self.macho_symbols(cur, |asm, id| {
-                let sym = asm.symbols.get_mut(id);
-                sym.binding = Binding::Global;
-                sym.visibility = Visibility::Hidden;
-            }),
-            ".weak_definition" => self.macho_symbols(cur, |asm, id| {
-                *asm.macho.symbol_desc.entry(id).or_default() |= N_WEAK_DEF;
-            }),
-            ".weak_reference" => self.macho_symbols(cur, |asm, id| {
-                *asm.macho.symbol_desc.entry(id).or_default() |= N_WEAK_REF;
-                asm.symbols.get_mut(id).used = true;
-            }),
-            ".alt_entry" => self.macho_symbols(cur, |asm, id| {
-                *asm.macho.symbol_desc.entry(id).or_default() |= N_ALT_ENTRY;
-            }),
-            ".no_dead_strip" => self.macho_symbols(cur, |asm, id| {
-                *asm.macho.symbol_desc.entry(id).or_default() |= N_NO_DEAD_STRIP;
-            }),
+            ".globl" | ".global" => self.macho_symbols(cur, SymbolAttr::Global),
+            ".private_extern" => self.macho_symbols(cur, SymbolAttr::PrivateExtern),
+            ".weak_definition" => self.macho_symbols(cur, SymbolAttr::Flags(N_WEAK_DEF)),
+            ".weak_reference" => self.macho_symbols(cur, SymbolAttr::Flags(N_WEAK_REF)),
+            ".weak_def_can_be_hidden" => {
+                self.macho_symbols(cur, SymbolAttr::Flags(N_WEAK_DEF | N_WEAK_REF))
+            }
+            ".alt_entry" => self.macho_symbols(cur, SymbolAttr::Flags(N_ALT_ENTRY)),
+            ".symbol_resolver" => self.macho_symbols(cur, SymbolAttr::Flags(N_SYMBOL_RESOLVER)),
+            ".reference" | ".no_dead_strip" => {
+                self.macho_symbols(cur, SymbolAttr::Flags(N_NO_DEAD_STRIP))
+            }
+            ".lazy_reference" => self.macho_symbols(
+                cur,
+                SymbolAttr::Flags(N_NO_DEAD_STRIP | REFERENCE_FLAG_UNDEFINED_LAZY),
+            ),
             ".subsections_via_symbols" => {
                 self.macho.subsections_via_symbols = true;
                 true
@@ -194,18 +198,38 @@ impl Assembler {
         }
     }
 
-    /// Applies `f` to each symbol of a comma-separated list.
-    fn macho_symbols(
-        &mut self,
-        cur: &mut Cursor<'_>,
-        f: impl Fn(&mut Assembler, crate::symbol::SymbolId),
-    ) -> bool {
+    /// Darwin attributes declare the symbols even without a use or definition.
+    fn macho_symbols(&mut self, cur: &mut Cursor<'_>, attr: SymbolAttr) -> bool {
         loop {
             let Some((name, span)) = self.expect_name(cur) else {
                 return true;
             };
+            if !matches!(attr, SymbolAttr::Flags(N_ALT_ENTRY))
+                && super::is_temporary(self.interner.get(name))
+            {
+                self.diags.error(span, "non-local symbol required");
+                return true;
+            }
             let id = self.symbols.intern(name, span);
-            f(self, id);
+            let sym = self.symbols.get_mut(id);
+            if matches!(sym.value, SymbolValue::Register(_)) {
+                self.diags.error(span, "a register alias must remain local");
+                return true;
+            }
+            sym.declared = true;
+            match attr {
+                SymbolAttr::Global => {
+                    sym.binding = Binding::Global;
+                    if let Some(desc) = self.macho.symbol_desc.get_mut(&id) {
+                        *desc &= !REFERENCE_FLAG_UNDEFINED_LAZY;
+                    }
+                }
+                SymbolAttr::PrivateExtern => {
+                    sym.binding = Binding::Global;
+                    sym.visibility = Visibility::Hidden;
+                }
+                SymbolAttr::Flags(bits) => *self.macho.symbol_desc.entry(id).or_default() |= bits,
+            }
             if cur.eat_punct(Punct::Comma).is_none() {
                 return true;
             }

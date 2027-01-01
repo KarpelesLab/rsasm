@@ -87,6 +87,19 @@ fn darwin_triples_choose_mach_o() {
     assert_eq!(Format::from_name("macho"), Some(Format::MachO));
 }
 
+#[cfg(any(feature = "x86", feature = "aarch64"))]
+fn command64(b: &[u8], kind: usize) -> usize {
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = 32; // mach_header_64
+    for _ in 0..word(16) {
+        if word(at) == kind {
+            return at;
+        }
+        at += word(at + 4);
+    }
+    panic!("missing load command {kind:#x}")
+}
+
 /// Read the load command independently of the assembler's deployment parser.
 #[cfg(any(feature = "x86", feature = "aarch64"))]
 fn deployment(arch: &str, triple: &str, src: &str) -> Option<(u32, u32, u32, u32)> {
@@ -421,6 +434,57 @@ Ltable:
             "00 5f 63 6c 61 73 73 69 66 79 00 00 00 00 00 00",
         ],
     );
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn darwin_symbol_declarations_keep_their_flags_without_references() {
+    let source = common::corpus_case(
+        include_str!("../tools/macho-diff/x86-64-programs.txt"),
+        "Darwin symbol declarations and weak definitions",
+    );
+    let b = macho_for("x86_64", source).unwrap();
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let sym = command64(&b, 2); // LC_SYMTAB
+    let entries = (0..word(sym + 12))
+        .map(|i| {
+            let at = word(sym + 8) + i * 16;
+            let name = word(sym + 16) + word(at);
+            let name = std::ffi::CStr::from_bytes_until_nul(&b[name..])
+                .unwrap()
+                .to_str()
+                .unwrap();
+            (name, b[at + 4], word(at + 4) >> 16)
+        })
+        .collect::<Vec<_>>();
+    // n_type, n_desc from llvm-mc. A hideable weak definition carries
+    // both weak bits, including when the declaration remains undefined.
+    assert_eq!(
+        entries,
+        [
+            ("_defined", 0xe, 0x20),
+            ("_f", 0xf, 0xc0),
+            ("_def", 1, 0x80),
+            ("_entry", 1, 0x200),
+            ("_g", 1, 0xc0),
+            ("_hidden", 0x11, 0),
+            ("_lazy", 1, 0x21),
+            ("_now", 1, 0x20),
+            ("_r", 1, 0x20),
+            ("_ref", 1, 0x40),
+            ("_resolve", 1, 0x100),
+        ]
+    );
+    for src in [
+        ".weak_def_can_be_hidden Ltmp\nLtmp: nop",
+        ".globl Ltmp\nLtmp: nop",
+    ] {
+        assert!(
+            macho_for("x86_64", src)
+                .unwrap_err()
+                .contains("non-local symbol")
+        );
+    }
 }
 
 /// Symbol attributes, zero-filled storage and section types.
@@ -1022,19 +1086,9 @@ fn indirect_symbols_are_contiguous_per_section() {
     .unwrap();
 
     let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
-    let command = |kind| {
-        let mut at = 32; // mach_header_64
-        for _ in 0..word(16) {
-            if word(at) == kind {
-                return at;
-            }
-            at += word(at + 4);
-        }
-        panic!("missing load command {kind:#x}")
-    };
-    let segment = command(0x19); // LC_SEGMENT_64
-    let sym = command(2); // LC_SYMTAB
-    let dysym = command(0xb); // LC_DYSYMTAB
+    let segment = command64(&b, 0x19); // LC_SEGMENT_64
+    let sym = command64(&b, 2); // LC_SYMTAB
+    let dysym = command64(&b, 0xb); // LC_DYSYMTAB
     assert_eq!(word(dysym + 60), 3);
     let pointers = |section: &str| {
         let h = (0..word(segment + 64))
