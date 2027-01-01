@@ -45,7 +45,10 @@ comma-separated or space-separated parameters and arguments. In
 and sets `y` to 7. The equivalent named call is `emit y=7`. Use
 `:req` to require a nonblank value and `:vararg` on the last parameter
 to collect the rest of the line. Double quotes group arguments with
-commas or spaces and are removed during substitution.
+commas or spaces and are removed during substitution. Reference a parameter
+as `\x` or `&x&`. Use `\x\()_suffix` to append text to its value.
+The zero-based counters `\@` and `\+` count all macro invocations and
+calls to the current definition, respectively.
 
 [`.base64`](https://sourceware.org/binutils/docs/as/Base64.html) decodes
 one or more comma-separated, double-quoted strings into the current

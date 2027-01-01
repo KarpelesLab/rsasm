@@ -240,3 +240,66 @@ impl<'a> Arguments<'a> {
         None
     }
 }
+
+/// Append a GNU expansion. The global invocation number and the instance
+/// number in this particular macro both start at zero.
+pub(crate) fn expand(
+    out: &mut String,
+    body: &str,
+    bindings: &[(String, String)],
+    global: u64,
+    instance: u64,
+) -> Result<(), String> {
+    use std::fmt::Write;
+
+    let mut rest = body;
+    while let Some(i) = rest.find(['\\', '&']) {
+        out.push_str(&rest[..i]);
+        let sigil = rest.as_bytes()[i] as char;
+        rest = &rest[i + 1..];
+        if sigil == '\\' {
+            if let Some(tail) = rest.strip_prefix('@') {
+                write!(out, "{global}").unwrap();
+                rest = tail;
+                continue;
+            }
+            if let Some(tail) = rest.strip_prefix('+') {
+                write!(out, "{instance}").unwrap();
+                rest = tail;
+                continue;
+            }
+            if let Some(tail) = rest.strip_prefix('(') {
+                let Some((literal, tail)) = tail.split_once(')') else {
+                    return Err("missing `)` after `\\(` in macro body".into());
+                };
+                out.push_str(literal);
+                rest = tail;
+                continue;
+            }
+            if let Some(tail) = rest.strip_prefix('\\') {
+                out.push('\\');
+                rest = tail;
+                continue;
+            }
+        }
+        // Whitespace can be introduced by a C preprocessor between the
+        // backslash and the formal name. Keep unknown escapes untouched.
+        let text = if sigil == '\\' {
+            rest.trim_start_matches([' ', '\t'])
+        } else {
+            rest
+        };
+        let (name, tail) = split_name(text);
+        if !name.is_empty()
+            && let Some((_, value)) = bindings.iter().find(|(param, _)| param == name)
+        {
+            out.push_str(value);
+            let terminator = if sigil == '&' { '&' } else { '\'' };
+            rest = tail.strip_prefix(terminator).unwrap_or(tail);
+        } else {
+            out.push(sigil);
+        }
+    }
+    out.push_str(rest);
+    Ok(())
+}

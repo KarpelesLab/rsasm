@@ -653,6 +653,8 @@ pub struct Lexer<'a> {
     /// True until the first token of a physical line, so line-start comments
     /// can be told apart from the same characters later in the line.
     at_line_start: bool,
+    /// Keep escapes in quoted macro templates until expansion.
+    pub(crate) template: bool,
 }
 
 impl<'a> Lexer<'a> {
@@ -674,6 +676,7 @@ impl<'a> Lexer<'a> {
             // What `next_token` would have set: a newline starts a line, a
             // `;` does not.
             at_line_start: offset == 0 || f.src[..offset].ends_with('\n'),
+            template: false,
         }
     }
 
@@ -1381,7 +1384,15 @@ impl<'a> Lexer<'a> {
             }
             if c == b'\\' && self.config.dialect.backslash_escapes() {
                 self.pos += 1;
-                self.read_escape(&mut buf, diags);
+                if self.template {
+                    // \x can name a macro parameter. Only its expansion
+                    // can tell whether this is a hexadecimal escape.
+                    if !self.at_end() && self.peek() != b'\n' {
+                        self.pos += 1;
+                    }
+                } else {
+                    self.read_escape(&mut buf, diags);
+                }
             } else {
                 buf.push(c);
                 self.pos += 1;

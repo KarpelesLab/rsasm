@@ -140,6 +140,7 @@ impl Assembler {
                 params,
                 body,
                 def_span: stmt.span,
+                instances: 0,
             },
         );
     }

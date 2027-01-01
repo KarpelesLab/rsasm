@@ -1524,6 +1524,7 @@ impl Assembler {
         let lo = self.sm.file(reader.parser.file()).start + reader.parser.offset() as u32;
         let mut last = lo;
         let mut depth = 1usize;
+        reader.parser.template = self.options.dialect == Dialect::Gas;
         while let Some(stmt) = self.next_statement(reader) {
             if let Some(name) = self.directive_name(&stmt) {
                 if opens.contains(&name) {
@@ -1535,12 +1536,16 @@ impl Assembler {
                         // itself where a body statement shares that line.
                         let line = self.sm.line_start_of(stmt.span.lo);
                         let hi = if line >= last { line } else { stmt.span.lo };
+                        reader.parser.template = false;
+                        reader.parser.recycle(stmt);
                         return Some(self.sm.span_text(Span::new(lo, hi)).to_string());
                     }
                 }
             }
             last = stmt.span.hi;
+            reader.parser.recycle(stmt);
         }
+        reader.parser.template = false;
         self.diags.error(
             open_span,
             format!("unterminated block, expected `{}`", closes[0]),
@@ -1650,6 +1655,7 @@ impl Assembler {
                 params,
                 body,
                 def_span: stmt.span,
+                instances: 0,
             },
         );
     }
@@ -1857,10 +1863,20 @@ impl Assembler {
         let Some(bindings) = bindings else {
             return true;
         };
-        self.macro_counter += 1;
         let counter = self.macro_counter;
+        self.macro_counter += 1;
         let positional = self.options.dialect.dotless_directives();
-        let text = if self.options.dialect.renesas_cc() {
+        let text = if self.options.dialect == Dialect::Gas {
+            self.macros.get_mut(&mnemonic).unwrap().instances += 1;
+            let mut text = String::with_capacity(def.body.len());
+            if let Err(msg) =
+                macros::gas::expand(&mut text, &def.body, &bindings, counter, def.instances)
+            {
+                self.diags.error(def.def_span, msg);
+                return true;
+            }
+            text
+        } else if self.options.dialect.renesas_cc() {
             let bindings = self.cc_local_bindings(&def.body, &bindings);
             self.cc_substitute(&def.body, &bindings)
         } else if self.options.dialect == Dialect::EightBit
@@ -1873,7 +1889,7 @@ impl Assembler {
             // parameters declared, vasm's `\1` is what the body uses.
             macros::substitute_words(&def.body, &bindings, '\0', false)
         } else {
-            macros::substitute_with(&def.body, &bindings, counter, positional)
+            macros::substitute_with(&def.body, &bindings, self.macro_counter, positional)
         };
         let name = self.interner.get(def.name).to_string();
         self.expand(&format!("macro {name}"), text, span, None);

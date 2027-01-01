@@ -85,6 +85,8 @@ pub struct Parser {
     config: Option<LexConfig>,
     /// An empty token buffer to read the next statement into.
     spare: Vec<Token>,
+    /// A recorded GNU body is substituted before strings are decoded.
+    pub(crate) template: bool,
 }
 
 impl Parser {
@@ -94,6 +96,7 @@ impl Parser {
             offset: 0,
             config: Some(config),
             spare: Vec::new(),
+            template: false,
         }
     }
 
@@ -150,6 +153,7 @@ impl Parser {
         let config = self.config.take().expect("not reading a statement");
         let char_multi = config.char_multi;
         let mut lexer = Lexer::at(sm, self.file, config, self.offset);
+        lexer.template = self.template;
         let mut toks = std::mem::take(&mut self.spare);
         loop {
             let t = lexer.next_token(interner, pool, diags);

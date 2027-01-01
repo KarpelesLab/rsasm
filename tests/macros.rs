@@ -287,3 +287,42 @@ fn gas_checks_macro_argument_order_qualifiers_and_missing_values() {
         assert!(e.contains("macro parameter"), "{e}");
     }
 }
+
+#[test]
+fn gas_macro_counters_are_zero_based_and_local_counts_reset_on_redefinition() {
+    let src = r#"
+        .macro first n
+        .byte \@,\+
+        .ifgt \n - 1
+        first \n-1
+        .endif
+        .endm
+        .macro second
+        .byte \@,\+
+        .endm
+        first 2
+        second
+        first 1
+        .purgem first
+        .macro first
+        .byte \@,\+
+        .endm
+        first
+    "#;
+    assert_eq!(text(src), [0, 0, 1, 1, 2, 0, 3, 2, 4, 0]);
+}
+
+#[test]
+fn gas_substitutes_macro_parameters_before_decoding_string_escapes() {
+    let src = r#"
+        .macro m x, arg
+        .ascii "\x&arg&_\(arg)"
+        .byte \ arg
+        .endm
+        m hello, 8
+    "#;
+    let asm = assemble(src);
+    assert_eq!(section(&asm, ".text"), b"hello8_arg\x08");
+    assert!(asm.diags.is_empty());
+    assert!(errors(".macro m\n.ascii \"\\(oops\"\n.endm\nm").contains("missing"));
+}

@@ -34,6 +34,8 @@ pub struct MacroDef {
     /// The body as it was written, ready to be substituted into.
     pub body: String,
     pub def_span: Span,
+    /// GNU \+ counts calls to this definition. Reset by redefinition.
+    pub instances: u64,
 }
 
 impl MacroDef {
