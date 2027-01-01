@@ -833,25 +833,20 @@ impl Operand<'_> {
 
 /// Splits an operand list and parses each piece.
 pub fn parse_list<'t>(cx: &mut AsmCtx<'_>, cur: &Cursor<'t>) -> Option<Vec<Operand<'t>>> {
-    let pieces = cur.split_commas();
-    let mut out = Vec::with_capacity(pieces.len());
+    let mut pieces = cur.comma_slices();
+    let mut out = Vec::new();
     // A post-index offset (`[x0], #8`) is a separate comma piece that belongs
     // to the address before it, so the memory parser may claim two pieces.
-    let mut i = 0;
-    while i < pieces.len() {
-        let piece = pieces[i];
+    while let Some(piece) = pieces.next() {
         if piece.is_empty() {
             cx.error(cur.remaining_span(), "empty operand");
             return None;
         }
-        if piece.first().is_some_and(|t| t.is_punct(Punct::LBracket)) {
-            let (op, used) = parse_memory(cx, &pieces[i..])?;
-            out.push(op);
-            i += used;
-            continue;
-        }
-        out.push(parse_one(cx, piece)?);
-        i += 1;
+        out.push(if piece[0].is_punct(Punct::LBracket) {
+            parse_memory(cx, piece, &mut pieces)?
+        } else {
+            parse_one(cx, piece)?
+        });
     }
     Some(out)
 }
@@ -1038,12 +1033,15 @@ fn trailing_expr(cx: &mut AsmCtx<'_>, toks: &[Token], kw: Span) -> Option<ExprRe
 /// Parses `[base, ...]` plus whatever follows it, returning how many
 /// comma-separated pieces it consumed.
 ///
-/// `Cursor::split_commas` keeps bracketed text together, so the whole
+/// `Cursor::comma_slices` keeps bracketed text together, so the whole
 /// `[...]` — writeback `!` included — arrives as one piece. A post-index
 /// offset is written *after* the `]`, though, so it arrives as the next piece
 /// and has to be claimed here.
-fn parse_memory<'t>(cx: &mut AsmCtx<'_>, pieces: &[&'t [Token]]) -> Option<(Operand<'t>, usize)> {
-    let toks = pieces[0];
+fn parse_memory<'t>(
+    cx: &mut AsmCtx<'_>,
+    toks: &'t [Token],
+    pieces: &mut impl Iterator<Item = &'t [Token]>,
+) -> Option<Operand<'t>> {
     let Some(close) = toks.iter().position(|t| t.is_punct(Punct::RBracket)) else {
         cx.error(span_of(toks), "unterminated `[` in an address");
         return None;
@@ -1055,8 +1053,8 @@ fn parse_memory<'t>(cx: &mut AsmCtx<'_>, pieces: &[&'t [Token]]) -> Option<(Oper
         return None;
     }
 
-    let parts = split_commas(&toks[1..close]);
-    let Some(base) = (match parts.first().copied() {
+    let mut parts = toks[1..close].split(|t| t.is_punct(Punct::Comma));
+    let Some(base) = (match parts.next() {
         Some([t]) => ident_text(cx, t).and_then(|w| reg::lookup(&w)),
         _ => None,
     }) else {
@@ -1079,16 +1077,25 @@ fn parse_memory<'t>(cx: &mut AsmCtx<'_>, pieces: &[&'t [Token]]) -> Option<(Oper
     }
 
     let span = span_of(toks);
-    let mut used = 1;
-    let kind = if parts.len() == 1 {
+    let kind = if let Some(offset) = parts.next() {
+        let extend = parts.next();
+        if parts.next().is_some() {
+            cx.error(span, "too many parts in an address");
+            return None;
+        }
+        parse_inner(cx, span, offset, extend, writeback)?
+    } else {
         if writeback {
             cx.error(span, "`!` needs an offset to write back");
             return None;
         }
         // `[x0], #off` — the offset is the next comma-separated piece.
-        match pieces.get(1) {
-            Some(next) if !next.is_empty() => {
-                used += 1;
+        match pieces.next() {
+            Some([]) => {
+                cx.error(span, "empty operand after address");
+                return None;
+            }
+            Some(next) => {
                 let mut cur = Cursor::new(next);
                 cur.eat_punct(Punct::Hash);
                 let e = cx.expr_parser().parse(&mut cur)?;
@@ -1098,51 +1105,32 @@ fn parse_memory<'t>(cx: &mut AsmCtx<'_>, pieces: &[&'t [Token]]) -> Option<(Oper
                 }
                 MemKind::PostIndex(e)
             }
-            _ => MemKind::Offset(None),
+            None => MemKind::Offset(None),
         }
-    } else {
-        parse_inner(cx, span, &parts[1..], writeback)?
     };
 
-    Some((
-        Operand {
-            kind: OperandKind::Mem(Mem { base, kind, span }),
-            toks,
-            span,
-        },
-        used,
-    ))
-}
-
-/// Splits a bracket's contents on commas. Nothing inside `[...]` nests, so a
-/// depth counter would be wasted here.
-fn split_commas(toks: &[Token]) -> Vec<&[Token]> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    for (i, t) in toks.iter().enumerate() {
-        if t.is_punct(Punct::Comma) {
-            out.push(&toks[start..i]);
-            start = i + 1;
-        }
-    }
-    out.push(&toks[start..]);
-    out
+    Some(Operand {
+        kind: OperandKind::Mem(Mem { base, kind, span }),
+        toks,
+        span,
+    })
 }
 
 /// Parses what sits between `[x0,` and `]`.
 fn parse_inner(
     cx: &mut AsmCtx<'_>,
     span: Span,
-    parts: &[&[Token]],
+    offset: &[Token],
+    extend: Option<&[Token]>,
     writeback: bool,
 ) -> Option<MemKind> {
-    if parts.is_empty() || parts[0].is_empty() {
+    if offset.is_empty() {
         cx.error(span, "expected an offset after `,`");
         return None;
     }
     // A register index: `[x0, x1]`, `[x0, w1, uxtw #2]`.
-    if parts[0].len() == 1
-        && let Some(word) = ident_text(cx, &parts[0][0])
+    if let [token] = offset
+        && let Some(word) = ident_text(cx, token)
         && let Some(index) = reg::lookup(&word)
         && index.is_gpr()
     {
@@ -1156,7 +1144,7 @@ fn parse_inner(
             cx.error(span, "the stack pointer cannot be an index register");
             return None;
         }
-        let (ext, amount) = match parts.get(1) {
+        let (ext, amount) = match extend {
             None => (
                 // A bare `x` index means `lsl #0`, which shares an encoding
                 // with `uxtx`; a bare `w` index is not encodable.
@@ -1168,6 +1156,10 @@ fn parse_inner(
                 },
                 None,
             ),
+            Some([]) => {
+                cx.error(span, "expected a shift or extend after the index register");
+                return None;
+            }
             Some(rest) => {
                 let op = parse_one(cx, rest)?;
                 match op.kind {
@@ -1188,10 +1180,6 @@ fn parse_inner(
                 }
             }
         };
-        if parts.len() > 2 {
-            cx.error(span, "too many parts in an address");
-            return None;
-        }
         if ext.source_class() != index.class {
             cx.error(
                 span,
@@ -1210,11 +1198,11 @@ fn parse_inner(
         }));
     }
 
-    if parts.len() > 1 {
+    if extend.is_some() {
         cx.error(span, "too many parts in an address");
         return None;
     }
-    Some(match (immediate(cx, parts[0])?, writeback) {
+    Some(match (immediate(cx, offset)?, writeback) {
         ((None, e), false) => MemKind::Offset(Some(e)),
         ((None, e), true) => MemKind::PreIndex(e),
         ((Some(op), e), false) => MemKind::OffsetReloc(op, e),

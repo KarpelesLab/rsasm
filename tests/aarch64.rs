@@ -262,6 +262,16 @@ fn register_branches() {
     ]);
 }
 
+#[test]
+fn memory_operands_require_a_value_after_each_comma() {
+    rejects("ldr x0, [x1, x2,]", &["shift or extend"]);
+    rejects("ldr x0, [x1, w2, ]", &["shift or extend"]);
+    rejects("ldr x0, [x1,]", &["expected an offset"]);
+    rejects("ldr x0, [x1],", &["empty operand"]);
+    rejects("ldr x0, [x1, x2, lsl #3, #8]", &["too many parts"]);
+    rejects("ldr x0, [x1, #8, lsl #3]", &["too many parts"]);
+}
+
 /// Every addressing mode: scaled unsigned offset, unscaled, pre- and
 /// post-index, and register offset with an extend.
 #[test]
