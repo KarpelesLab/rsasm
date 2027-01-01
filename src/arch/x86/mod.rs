@@ -933,10 +933,13 @@ fn prefix_kind(mnemonic: &str) -> Option<PrefixKind> {
             let r = reg::lookup(mnemonic).expect("segment names are in the register table");
             PrefixKind::Segment(encode::segment_prefix(r).expect("segment has a prefix byte"))
         }
-        "data16" => PrefixKind::Data(16),
-        "data32" => PrefixKind::Data(32),
-        "addr16" => PrefixKind::Addr(16),
-        "addr32" => PrefixKind::Addr(32),
+        // Taken and not-taken branch hints share segment override bytes.
+        "ht" => PrefixKind::Segment(0x3e),
+        "hnt" => PrefixKind::Segment(0x2e),
+        "data16" | "word" => PrefixKind::Data(16),
+        "data32" | "dword" => PrefixKind::Data(32),
+        "addr16" | "aword" => PrefixKind::Addr(16),
+        "addr32" | "adword" => PrefixKind::Addr(32),
         // GNU as spells W/R/X/B as 64/x/y/z in its original syntax.
         "rex" => PrefixKind::Rex(0x40),
         "rexz" | "rex.b" => PrefixKind::Rex(0x41),
@@ -1760,7 +1763,19 @@ fn assemble_inner(
         && (ambiguous_memory_size(bits, matches, ops)
             || matches!(
                 mnemonic,
-                "in" | "out" | "movs" | "cmps" | "lods" | "stos" | "scas" | "ins" | "outs"
+                "in" | "out"
+                    | "movs"
+                    | "cmps"
+                    | "lods"
+                    | "stos"
+                    | "scas"
+                    | "ins"
+                    | "outs"
+                    | "smov"
+                    | "scmp"
+                    | "slod"
+                    | "ssto"
+                    | "ssca"
             )
             || bits == 64 && matches!(mnemonic, "iret" | "lret" | "retf"));
     prefer_default_size(bits, gcc16, stack, matches, &resolved);

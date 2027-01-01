@@ -734,7 +734,18 @@ pub fn lookup(mnemonic: &str) -> Option<&'static [Def]> {
     {
         return Some(rows);
     }
-    general().get(mnemonic).map(Vec::as_slice)
+    // Historical System V string spellings use the same operands and
+    // repeat semantics. Reuse the base rows so suffix resolution cannot
+    // select an unrelated scalar SSE instruction such as MOVSD.
+    let name = match mnemonic {
+        "smov" => "movs",
+        "scmp" => "cmps",
+        "slod" => "lods",
+        "ssto" => "stos",
+        "ssca" => "scas",
+        _ => mnemonic,
+    };
+    general().get(name).map(Vec::as_slice)
 }
 
 /// True if `name` names an instruction, ignoring AT&T size suffixes.

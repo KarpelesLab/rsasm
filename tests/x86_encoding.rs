@@ -1877,3 +1877,29 @@ fn x87_conditional_move_synonyms() {
     enc("fcmovna %st(4),%st", "da d4");
     enc("fcmovnae %st(2),%st", "da c2");
 }
+
+#[test]
+fn historical_string_aliases_and_prefixes() {
+    enc("ht jne 1f\nhnt je 1f\n1:", "3e 75 03 2e 74 00");
+    enc(
+        "rep smovb\nscmpw\nslodl\nsscaq\nssto",
+        "f3 a4 66 a7 ad 48 af ab",
+    );
+    enc("smovl (%rsi),(%rdi)\nrepz scmpb", "a5 f3 a6");
+    enc(
+        ".intel_syntax noprefix\nsmovd\nstosd\nscmpd\nslodd\nsscad",
+        "a5 ab a7 ad af",
+    );
+    enc("word nop\nadword mov (%eax),%ecx", "66 90 67 8b 08");
+    enc32("aword nop", "67 90");
+    enc16("dword nop", "66 90");
+    for src in [
+        "ht hnt je 1f\n1:",
+        "aword nop",
+        "dword nop",
+        "smovd",
+        "ssto %xmm0",
+    ] {
+        assert!(!errors_for("x86-64", src).is_empty(), "{src}");
+    }
+}
