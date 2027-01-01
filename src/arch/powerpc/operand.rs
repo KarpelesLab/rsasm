@@ -136,7 +136,20 @@ fn parse_one(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>) -> Option<Operand> {
     // A `(` directly after the expression makes this `d(rA)`. Anything else
     // that follows is the caller's problem to report.
     if cur.check_punct(Punct::LParen) {
-        let (base, base_span, close) = parse_base(cx, cur)?;
+        let (base, base_span, mut close) = parse_base(cx, cur)?;
+        // A TLS marker belongs to the argument, but the PLT modifier
+        // in `bl __tls_get_addr(x@tlsgd)@plt+32768` describes the call.
+        // Resume the target expression only for this special operand.
+        let e = if cur.check_punct(Punct::At)
+            && matches!(cx.exprs.get(e).kind, crate::expr::ExprKind::Sym(n) if cx.name(n) == "__tls_get_addr")
+            && matches!(base, Value::Expr(_))
+        {
+            let target = cx.expr_parser().parse_infix(cur, e, 0)?;
+            close = cx.exprs.span(target);
+            target
+        } else {
+            e
+        };
         return Some(Operand {
             kind: OperandKind::Mem(Mem {
                 disp: Some(e),
@@ -179,7 +192,9 @@ fn parse_base(cx: &mut AsmCtx<'_>, cur: &mut Cursor<'_>) -> Option<(Value, Span,
     {
         cur.advance();
         Value::Number(n)
-    } else if let Some(r) = try_register(cx, cur) {
+    } else if !cur.nth(1).is_punct(Punct::At)
+        && let Some(r) = try_register(cx, cur)
+    {
         Value::Reg(r)
     } else {
         Value::Expr(cx.expr_parser().parse(cur)?)

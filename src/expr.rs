@@ -1037,7 +1037,9 @@ impl<'a> ExprParser<'a> {
         self.parse_infix(cur, lhs, min_prec)
     }
 
-    fn parse_infix(
+    /// Continue after a parsed term. Used when a target-specific
+    /// argument can separate a symbol from its relocation suffix.
+    pub(crate) fn parse_infix(
         &mut self,
         cur: &mut Cursor<'_>,
         mut lhs: ExprRef,

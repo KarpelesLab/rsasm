@@ -354,3 +354,24 @@ fn explicit_power_relocations_respect_field_width_and_object_class() {
             .contains("unknown relocation")
     );
 }
+
+#[test]
+fn plt_after_the_tls_argument_qualifies_the_call_target() {
+    let vars = ".section .tbss,\"awT\",@nobits\nr2: .space 4\n.text\n";
+    let source =
+        format!("{vars}bl __tls_get_addr(r2@tlsgd)@plt+32768\nbl __tls_get_addr(r2@tlsld)@PLT\n");
+    assert_eq!(
+        relocations("powerpc", &source),
+        [(0, 95, 0), (0, 18, 32768), (4, 96, 0), (4, 18, 0)]
+    );
+    assert_eq!(
+        relocations(
+            "powerpc64",
+            &format!("{vars}bl __tls_get_addr(r2@tlsgd)@notoc\n")
+        ),
+        [(0, 107, 0), (0, 116, 0)]
+    );
+    assert!(errors_for("powerpc64", &source).contains("only in PowerPC32"));
+    assert!(errors_for("powerpc", "lwz 3,4(5)@plt\n").contains("unexpected token"));
+    assert!(errors_for("powerpc", "bl __tls_get_addr(x@got)@plt\n").contains("call's argument"));
+}
