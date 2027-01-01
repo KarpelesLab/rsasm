@@ -1715,3 +1715,28 @@ fn wide_sp_transfers_use_scalar_loads_and_stores_for_a_single_register() {
     tenc("stm.w sp, {r8,r9}", "8d e8 00 03");
     errors_for("thumb", "ldmdb.n sp, {r7}");
 }
+
+#[test]
+fn neon_vext_element_indices_are_encoded_in_bytes() {
+    for (ty, n) in [
+        ("8", 8),
+        ("16", 4),
+        ("bf16", 4),
+        ("32", 2),
+        ("f32", 2),
+        ("u64", 1),
+    ] {
+        let src = format!("vext.{ty} q0,q1,q2,#{n}");
+        enc(&src, "44 08 b2 f2");
+        tenc(&src, "b2 ef 44 08");
+    }
+    enc("vext.32 d0,d1,d2,#1", "02 04 b1 f2");
+    for bad in [
+        "vext.32 d0,d1,d2,#2",
+        "vext.16 q0,q1,q2,#8",
+        "vext.64 q0,q1,q2,#-1",
+        "vext.128 q0,q1,q2,#0",
+    ] {
+        assert!(!errors_for("arm", bad).is_empty());
+    }
+}

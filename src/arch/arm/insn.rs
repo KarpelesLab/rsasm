@@ -386,6 +386,23 @@ pub(super) fn neon_types(types: &str) -> bool {
     })
 }
 
+/// Size in bytes of a VEXT element. The encoding carries only a byte
+/// index, so all these source spellings share the VEXT.8 forms.
+pub(super) fn vext_bytes(ty: &str) -> Option<i64> {
+    match ty {
+        "f" => Some(4),
+        "d" => Some(8),
+        "bf16" => Some(2),
+        _ => match ty.strip_prefix(['i', 'f', 'p', 's', 'u']).unwrap_or(ty) {
+            "8" => Some(1),
+            "16" => Some(2),
+            "32" => Some(4),
+            "64" => Some(8),
+            _ => None,
+        },
+    }
+}
+
 /// Requested instruction width, from a Thumb `.n` / `.w` suffix.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Width {
@@ -447,7 +464,9 @@ pub fn resolve(text: &str) -> Option<Resolved> {
     let named = |base: &str| match types {
         None => lookup(base),
         Some(t) => lookup(&format!("{base}.{t}")).or_else(|| {
-            if matches!(base, "dlstp" | "wlstp") && neon_types(t) {
+            if base == "vext" && vext_bytes(t).is_some() {
+                lookup("vext.8")
+            } else if matches!(base, "dlstp" | "wlstp") && neon_types(t) {
                 let size = t.strip_prefix(['s', 'i', 'u', 'f', 'p']).unwrap_or(t);
                 lookup(&format!("{base}.{size}"))
             } else if ignores_type(base) && neon_types(t) {

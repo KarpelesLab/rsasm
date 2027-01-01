@@ -488,6 +488,21 @@ impl Walk<'_, '_, '_> {
     /// and its scale allow.
     fn immediate(&mut self, field: Field, scale: u8, bias: u8) -> Option<()> {
         let v = self.constant()?;
+        if self.ins.text.starts_with("vext")
+            && let Some((_, ty)) = self.ins.text.split_once('.')
+            && let Some(bytes) = super::insn::vext_bytes(ty)
+        {
+            // The low three bits select a byte within a D register. A
+            // Q register has a fourth bit and hence twice as many lanes.
+            let lanes = (1i64 << width_of(field)) / bytes;
+            if !(0..lanes).contains(&v) {
+                return self
+                    .fail(|| format!("VEXT index {v} is out of range (0 to {})", lanes - 1));
+            }
+            place(&mut self.word, field, (v * bytes) as u32);
+            self.take();
+            return Some(());
+        }
         let scale = i64::from(scale);
         let bias = i64::from(bias);
         let hi = ((1i64 << width_of(field)) - 1 + bias) * scale;
