@@ -30,6 +30,10 @@ A `.set` assignment preserves earlier uses of the symbol. Reassigning a name can
 A later `.comm` declaration with a conflicting size keeps the established
 nonzero size. An unresolved `.size` expression is an error.
 
+GAS [ignores `.extern`](https://sourceware.org/binutils/docs/as/Extern.html).
+Undefined references are already external. A declaration alone creates
+no symbol, and a later definition stays local unless exported.
+
 `.zero count,fill` accepts an optional byte value. Symbolic `.space`
 fills require a byte relocation for each copy. In a relocatable object
 the count must be absolute. Each item of a `.uleb128` or `.sleb128` list

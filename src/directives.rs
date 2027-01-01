@@ -348,9 +348,9 @@ impl Assembler {
                 self.dir_gnu_attribute(&mut cur, span)
             }
 
-            // Recognised and ignored: they carry no information this assembler
-            // acts on yet, and rejecting them would break real-world input.
-            ".ident" | ".version" | ".line" => {
+            // GAS ignores .extern. Undefined references are already external,
+            // and an unused declaration must not create a symbol.
+            ".extern" | ".ident" | ".version" | ".line" => {
                 cur.set_pos(cur.all().len());
                 true
             }

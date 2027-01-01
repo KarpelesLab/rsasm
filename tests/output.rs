@@ -1035,6 +1035,15 @@ fn lcomm_reserves_its_object_in_bss_aligned_by_its_size() {
 }
 
 #[test]
+fn gas_extern_leaves_symbols_and_relocations_unchanged() {
+    // GNU as accepts .extern for compatibility. A mere declaration adds
+    // no symbol, and a later definition can still be local.
+    let body = "call helper\nmov caps(%rip), %eax\ncall here\nhere: ret\n";
+    let declarations = ".extern unused\n.extern helper\n.extern caps\n.extern here\n";
+    assert_eq!(elf(&format!("{declarations}{body}")), elf(body));
+}
+
+#[test]
 #[cfg(feature = "riscv")]
 fn a_symbol_only_a_directive_names_is_written_undefined() {
     // `riscv64-elf-as`'s symbols, the same on every ELF target: `.type`,
