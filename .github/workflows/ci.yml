@@ -582,6 +582,9 @@ jobs:
       - name: Build
         run: cargo build --release
 
+      - name: Compile, link and run GCC, Clang and native Cargo dependencies
+        run: tools/compiler-check/run.sh --native
+
       # The unit tests check bytes; this checks that the bytes are a real
       # object file. A relocation with the wrong addend, a bad `sh_info`, or a
       # symbol in the wrong table all produce output that passes every

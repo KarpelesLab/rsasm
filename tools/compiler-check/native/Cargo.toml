@@ -1,0 +1,14 @@
+[workspace]
+
+[package]
+name = "rsasm-native-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Keep this fixture separate from the assembler's dependency graph.
+[dependencies]
+aws-lc-sys = "=0.48.0"
+libsqlite3-sys = { version = "=0.30.1", features = ["bundled"] }
+ring = "=0.17.14"
+zstd-sys = { version = "=2.0.16", default-features = false }

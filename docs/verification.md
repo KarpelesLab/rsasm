@@ -31,6 +31,20 @@ relocation that causes a linker to change its destination register.
 across register combinations. [Arm EHABI tests](../tests/arm_ehabi.rs)
 check code-section links and the program that restores a frame.
 
+## Compiler-generated assembly
+
+On x86-64 Linux, run `cargo build --release` and
+[`tools/compiler-check/run.sh`](../tools/compiler-check/run.sh). GCC and
+Clang invoke rsasm through `-B`. The check records each invocation, so
+using an integrated assembler by accident fails the test. It links and
+runs the resulting programs and checks thread-local variables, indirect
+functions, C++ inline variables and section garbage collection.
+
+Add `--native` to repeat the CI check. A separate locked Cargo project
+builds `ring`, `aws-lc-sys`, bundled SQLite and Zstandard from a clean
+target directory and calls each library. These are test inputs only.
+Set `RSASM` to an absolute path to try another build.
+
 ## Primary specifications
 
 | Question | Source |
