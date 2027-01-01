@@ -226,6 +226,90 @@ fn absolute_section_rejects_values_and_requires_known_sizes() {
 }
 
 #[test]
+fn leb128_retains_the_sign_of_wide_literals() {
+    assert!(errors(".uleb128 0x100000000000000000000000000000000").contains("128-bit"));
+    assert_eq!(text(".sleb128 -1"), [0x7f]);
+    let max = [vec![0xff; 9], vec![1]].concat();
+    assert_eq!(text(".sleb128 0xffffffffffffffff"), max);
+    assert_eq!(text(".uleb128 -1"), max);
+    assert_eq!(text(".sleb128 (0xffffffffffffffff)"), max);
+    assert_eq!(text(".sleb128 0xffffffffffffffff-1"), text(".uleb128 -2"));
+    assert_eq!(text(".sleb128 1<<63"), [vec![0x80; 9], vec![1]].concat());
+    assert_eq!(
+        text(".sleb128 -0x8000000000000001"),
+        [vec![0xff; 9], vec![0x7e]].concat()
+    );
+    assert_eq!(
+        text(".sleb128 0x10000000000000000"),
+        [vec![0x80; 9], vec![2]].concat()
+    );
+    assert_eq!(
+        text(&format!(".uleb128 {}", u128::MAX)),
+        [vec![0xff; 18], vec![3]].concat()
+    );
+    assert_eq!(
+        text(&format!(".sleb128 {}", u128::MAX)),
+        [vec![0xff; 18], vec![3]].concat()
+    );
+    assert_eq!(
+        text(".sleb128 0x80000000000000000000000000000000"),
+        [vec![0x80; 18], vec![0x7e]].concat()
+    );
+    assert_eq!(
+        text(".uleb128 -0x10000000000000000"),
+        [vec![0x80; 9], vec![0xfe], vec![0xff; 35], vec![0x1f]].concat()
+    );
+}
+
+#[test]
+fn leb128_uses_one_byte_for_missing_and_zero_operands() {
+    let asm = assemble(".sleb128 ,1,,2,\n.uleb128\n.bss\n.sleb128 0,0\n.uleb128 1-1");
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".text"), [0, 1, 0, 2, 0, 0]);
+    assert_eq!(asm.sections[1].size, 3);
+    assert_eq!(
+        asm.diags
+            .render(&asm.sm, false)
+            .matches("zero assumed")
+            .count(),
+        4
+    );
+    assert_eq!(
+        text(".struct 1\n.uleb128 0,\n.sleb128\nn:\n.previous\n.byte n"),
+        [4]
+    );
+    assert!(errors(".bss\n.sleb128 1").contains("cannot emit data"));
+    assert!(errors(".struct\n.sleb128 1").contains("absolute section"));
+    let diag = errors(".uleb128 missing\n.sleb128 other");
+    assert_eq!(diag.matches("undefined symbol").count(), 2, "{diag}");
+    assert!(
+        diag.contains("`missing`") && diag.contains("`other`"),
+        "{diag}"
+    );
+}
+
+#[test]
+fn fixed_and_relaxable_leb128_operands_share_a_location_counter() {
+    let src = "
+      start: .uleb128 128, .-start, end-start
+        .sleb128 -65, .-start
+        .space 128
+      end:
+    ";
+    let bytes = text(src);
+    assert_eq!(bytes.len(), 136);
+    assert_eq!(bytes[..8], [0x80, 1, 2, 0x88, 1, 0xbf, 0x7f, 7]);
+    assert_eq!(
+        text("start: .uleb128 128\n.if .-start != 2\n.err\n.endif"),
+        [0x80, 1]
+    );
+}
+
+#[test]
 fn byte_reads_quoted_symbols_as_expressions() {
     let asm = assemble(r#".byte "name with spaces",1,"more+names"+2"#);
     assert!(

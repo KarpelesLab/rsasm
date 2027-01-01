@@ -356,9 +356,6 @@ impl Assembler {
             ".string16" => self.dir_ascii(&mut cur, 2, true, span),
             ".string32" => self.dir_ascii(&mut cur, 4, true, span),
             ".string64" => self.dir_ascii(&mut cur, 8, true, span),
-            ".sleb128" | ".uleb128" if self.in_absolute => {
-                self.absolute_fields(&mut cur, 1, span, false, &text)
-            }
             ".sleb128" => self.dir_leb(&mut cur, true, span),
             ".uleb128" => self.dir_leb(&mut cur, false, span),
             ".zero" | ".space" | ".skip" => self.dir_space(&mut cur, span),
@@ -1319,25 +1316,48 @@ impl Assembler {
     }
 
     fn dir_leb(&mut self, cur: &mut Cursor<'_>, signed: bool, span: Span) -> bool {
-        self.map_data();
+        if self.in_absolute {
+            self.absolute_labels.clear();
+        } else {
+            self.map_data();
+        }
+        let gas = self.options.dialect == Dialect::Gas;
         loop {
-            let Some(e) = self.parse_expr(cur) else {
-                return true;
-            };
-            self.bind_here_to_item(e);
-            // llvm-mc writes a constant as bytes, which consume a `.loc`.
-            if self.dwarf.line.pending && self.eval_ref(e).is_ok_and(|v| v.is_absolute()) {
-                self.dwarf_data();
-            }
-            if !self.check_nobits(span) {
-                self.push_frag(
-                    FragKind::Leb128 {
-                        value: e,
-                        signed,
-                        encoded: vec![0],
-                    },
-                    span,
-                );
+            if gas && (cur.at_end() || cur.check_punct(Punct::Comma)) {
+                self.diags
+                    .warning(span, "zero assumed for missing expression");
+                self.leb_constant(0, false, signed, span);
+            } else if !gas || !self.leb_literal(cur, signed, span) {
+                let Some(e) = self.parse_expr(cur) else {
+                    return true;
+                };
+                self.bind_here_to_item(e);
+                if self.in_absolute {
+                    let n = self
+                        .eval_absolute(e, "value in absolute section")
+                        .unwrap_or(0);
+                    self.leb_constant(n as u128, n < 0, signed, span);
+                } else if let Some(n) = self.eval_ref(e).ok().and_then(|v| v.as_abs()) {
+                    let value = if !signed {
+                        i128::from(n as u64)
+                    } else if gas {
+                        self.signed_leb_value(e, n)
+                    } else {
+                        i128::from(n)
+                    };
+                    self.leb_constant(value as u128, value < 0, signed, span);
+                } else if !self.check_nobits(span) {
+                    // A label difference may change during relaxation or
+                    // require a RISC-V or MSP430 relocation pair.
+                    self.push_frag(
+                        FragKind::Leb128 {
+                            value: e,
+                            signed,
+                            encoded: vec![0],
+                        },
+                        self.exprs.span(e),
+                    );
+                }
             }
             if cur.eat_punct(Punct::Comma).is_none() {
                 break;

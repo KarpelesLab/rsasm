@@ -205,9 +205,14 @@ width for portable results. GNU as leaves partial fill units undefined.
 
 `.zero count,fill` accepts an optional byte value. Symbolic `.space`
 fills require a byte relocation for each copy. In a relocatable object
-the count must be absolute. Each item of a `.uleb128` or `.sleb128` list
-gets its own location counter. GAS `.fill` takes up to four bytes of the
+the count must be absolute. GAS `.fill` takes up to four bytes of the
 value and zero-extends the rest of a larger unit.
+
+Each item of a `.uleb128` or `.sleb128` list gets its own location counter.
+Both directives accept standalone integer literals up to 128 bits.
+`.sleb128 0xffffffffffffffff` writes a positive number in ten bytes,
+while `.sleb128 -1` writes `7f`. An omitted operand warns and defaults
+to zero. A zero operand reserves one byte in `.bss` or `.struct`.
 
 ## Motorola
 

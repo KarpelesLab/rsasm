@@ -60,7 +60,6 @@ enum Task {
     Leb {
         value: ExprRef,
         signed: bool,
-        span: Span,
     },
 }
 
@@ -747,7 +746,6 @@ impl Assembler {
             FragKind::Leb128 { value, signed, .. } => Task::Leb {
                 value: *value,
                 signed: *signed,
-                span: f.span,
             },
         }
     }
@@ -808,19 +806,10 @@ impl Assembler {
                 }
                 (n as u64, None)
             }
-            Task::Leb {
-                value,
-                signed,
-                span,
-            } => {
-                let v = match self.eval_absolute_quiet(value) {
-                    Some(v) => v,
-                    None => {
-                        self.diags
-                            .error(span, "LEB128 value must be an absolute value");
-                        0
-                    }
-                };
+            Task::Leb { value, signed } => {
+                // Keep one byte until the expression resolves. Diagnose an
+                // invalid operand only once, with the final label positions.
+                let v = self.eval_absolute_quiet(value).unwrap_or(0);
                 let encoded = if signed {
                     sleb128(v)
                 } else {
@@ -2298,22 +2287,32 @@ impl Assembler {
                         });
                         (0, 0)
                     }
-                    FragKind::Leb128 {
-                        value,
-                        signed: false,
-                        ..
-                    } if self.options.relocatable => {
-                        let value = *value;
-                        relocs.extend(self.uleb128_relocations(value, id, fi, frag_off));
-                        continue;
-                    }
-                    FragKind::Leb128 {
-                        value,
-                        signed: true,
-                        ..
-                    } if self.options.relocatable => {
-                        let (value, span) = (*value, self.sections[si].frags[fi].span);
-                        self.refuse_signed_leb128_difference(value, id, fi, span);
+                    FragKind::Leb128 { value, signed, .. } => {
+                        let (value, signed) = (*value, *signed);
+                        let span = self.exprs.span(value);
+                        if self.eval_absolute_quiet(value).is_none() {
+                            let msg = match self.exprs.get(value).kind {
+                                ExprKind::Sym(name)
+                                    if self
+                                        .symbols
+                                        .lookup(name)
+                                        .is_none_or(|id| !self.symbols.get(id).is_defined()) =>
+                                {
+                                    format!(
+                                        "undefined symbol `{}` in LEB128 operand",
+                                        self.interner.get(name)
+                                    )
+                                }
+                                _ => "LEB128 value must be an absolute value".into(),
+                            };
+                            self.diags.error(span, msg);
+                        } else if self.options.relocatable {
+                            if signed {
+                                self.refuse_signed_leb128_difference(value, id, fi, span);
+                            } else {
+                                relocs.extend(self.uleb128_relocations(value, id, fi, frag_off));
+                            }
+                        }
                         continue;
                     }
                     _ => continue,

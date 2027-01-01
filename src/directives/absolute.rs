@@ -29,8 +29,7 @@ impl Assembler {
         self.absolute_offset = offset;
     }
 
-    /// Integers of value zero reserve their own width. A zero LEB128
-    /// occupies one byte in either encoding.
+    /// Integers of value zero reserve their own width.
     pub(super) fn absolute_fields(
         &mut self,
         cur: &mut Cursor<'_>,

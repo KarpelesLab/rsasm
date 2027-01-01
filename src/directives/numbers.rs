@@ -5,8 +5,9 @@
 use crate::arch::Endian;
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
+use crate::expr::{BinOp, ExprKind, ExprRef, UnOp};
 use crate::float::Format;
-use crate::lexer::Punct;
+use crate::lexer::{Punct, TokKind};
 use crate::section::SectionKind;
 use crate::source::Span;
 
@@ -51,6 +52,129 @@ fn float_bits(format: Format, raw: &str, padded: bool) -> Option<u128> {
 }
 
 impl Assembler {
+    /// A plain literal retains its sign even when its magnitude exceeds
+    /// i64::MAX. A negative ULEB of an ordinary word wraps at 64 bits.
+    pub(super) fn leb_literal(&mut self, cur: &mut Cursor<'_>, signed: bool, span: Span) -> bool {
+        let sign = matches!(cur.peek().kind, TokKind::Punct(Punct::Plus | Punct::Minus));
+        let token = cur.nth(usize::from(sign));
+        let next = cur.nth(usize::from(sign) + 1);
+        if !next.is_eol() && !next.is_punct(Punct::Comma) {
+            return false;
+        }
+        let mut bits = match token.kind {
+            TokKind::Int(n) => u128::from(n),
+            TokKind::BadNumber(_) => {
+                let Some(n) = octa(self.sm.span_text(token.span)) else {
+                    self.diags
+                        .error(token.span, "expected a 128-bit integer literal");
+                    cur.set_pos(cur.pos() + usize::from(sign) + 1);
+                    return true;
+                };
+                n
+            }
+            _ => return false,
+        };
+        let mut negative = cur.check_punct(Punct::Minus) && bits != 0;
+        cur.set_pos(cur.pos() + usize::from(sign) + 1);
+        if negative {
+            if !signed && bits <= u128::from(u64::MAX) {
+                bits = u128::from((bits as u64).wrapping_neg());
+                negative = false;
+            } else {
+                bits = bits.wrapping_neg();
+            }
+        } else if signed && bits > u128::from(u64::MAX) {
+            // GNU as encodes bignums in 16-bit limbs. A leading 0xffff
+            // gets a zero guard limb. Otherwise the top limb gives the sign.
+            let shift = bits.leading_zeros() / 16 * 16;
+            let top = (bits << shift >> 112) as u16;
+            if (0x8000..0xffff).contains(&top) {
+                negative = true;
+                bits = ((bits << shift) as i128 >> shift) as u128;
+            }
+        }
+        self.leb_constant(bits, negative, signed, span);
+        true
+    }
+
+    /// GAS reads an absolute symbol and an integer literal as unsigned
+    /// words. Preserve their extra sign bit through negation and shifts.
+    pub(super) fn signed_leb_value(&self, e: ExprRef, n: i64) -> i128 {
+        let unsigned = i128::from(n as u64);
+        match self.exprs.get(e).kind {
+            ExprKind::Int(_) | ExprKind::Sym(_) | ExprKind::SymId(_) => unsigned,
+            ExprKind::Unary(UnOp::Plus, inner) => self.signed_leb_value(inner, n),
+            ExprKind::Unary(UnOp::Neg, inner) => -self.signed_leb_value(inner, n.wrapping_neg()),
+            ExprKind::Binary(op, left, right) => {
+                match (&self.exprs.get(left).kind, &self.exprs.get(right).kind) {
+                    (ExprKind::Int(a), ExprKind::Int(b)) if op == BinOp::Sub => {
+                        i128::from(*a) - i128::from(*b)
+                    }
+                    (ExprKind::Int(_) | ExprKind::Sym(_), _)
+                        if matches!(op, BinOp::Shl | BinOp::Shr) =>
+                    {
+                        unsigned
+                    }
+                    (ExprKind::Int(_) | ExprKind::Sym(_), ExprKind::Int(_) | ExprKind::Sym(_))
+                        if op != BinOp::Sub =>
+                    {
+                        unsigned
+                    }
+                    _ => i128::from(n),
+                }
+            }
+            _ => i128::from(n),
+        }
+    }
+
+    /// Write a known constant into the current data run without creating
+    /// a variable-sized fragment or a temporary vector per operand.
+    pub(super) fn leb_constant(
+        &mut self,
+        mut bits: u128,
+        negative: bool,
+        signed: bool,
+        span: Span,
+    ) {
+        if self.in_absolute {
+            if bits != 0 {
+                self.diags
+                    .error(span, "cannot store a nonzero value in the absolute section");
+            }
+            self.absolute_offset = self.absolute_offset.wrapping_add(1);
+            return;
+        }
+        if self.dwarf.line.pending {
+            self.dwarf_data();
+        }
+        if self.section(self.cur).kind == SectionKind::Nobits {
+            if bits == 0 {
+                let one = self.exprs.int(1, span);
+                self.reserve_zeros(one, span);
+            } else {
+                self.check_nobits(span);
+            }
+            return;
+        }
+        let out = &mut self.cur_section().data_run(span).bytes;
+        let extension = if negative { u128::MAX } else { 0 };
+        // Negative bignums in `.uleb128` occupy all 20 GNU 16-bit limbs.
+        let wide_unsigned = !signed && negative;
+        for shift in (0..320).step_by(7) {
+            let byte = (bits & 0x7f) as u8;
+            bits = (bits >> 7) | (extension << 121);
+            if wide_unsigned && shift + 7 >= 320 {
+                out.push(byte & 0x1f);
+                break;
+            }
+            if bits == extension && !wide_unsigned && (!signed || (byte & 0x40 != 0) == negative) {
+                out.push(byte);
+                break;
+            }
+            out.push(byte | 0x80);
+        }
+    }
+
     pub(super) fn gas_extended_float(&self) -> bool {
         // GNU targets whose floating-point parser accepts format 'x'.
         matches!(
