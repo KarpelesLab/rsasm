@@ -1000,6 +1000,40 @@ fn split_line_table_uses_riscv_difference_relocations() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn i386_dwarf_line_rel_fields_include_the_existing_string_pool() {
+    // GCC supplies the first 0x17 bytes of .debug_line_str. In an ELF
+    // REL object each field must hold the full offset from the section
+    // symbol, including those bytes, before the linker merges strings.
+    let asm = assemble_with(
+        "i386",
+        ".file 0 \"/build\" \"/src/compiler.c\"\n.file 1 \"/src/compiler.c\"\n\
+         .loc 1 4 26\nnop\n.section .debug_line_str,\"MS\",@progbits,1\n\
+         .string \"/src/compiler.c\"\n.string \"/build\"\n",
+        false,
+    );
+    let pool = asm
+        .sections
+        .iter()
+        .find(|s| asm.interner.get(s.name) == ".debug_line_str")
+        .unwrap();
+    let line = section(&asm, ".debug_line");
+    let offsets: Vec<_> = asm
+        .relocs
+        .iter()
+        .filter(|r| {
+            asm.interner.get(asm.section(r.section).name) == ".debug_line" && r.symbol == pool.sym
+        })
+        .map(|r| {
+            assert_eq!(r.kind, 1); // R_386_32
+            let i = r.offset as usize;
+            u32::from_le_bytes(line[i..i + 4].try_into().unwrap())
+        })
+        .collect();
+    assert_eq!(offsets, [0x17, 0x1e, 0x23, 0x2e]);
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn dwarf_string_offsets_select_entries_before_the_linker_merges_pools() {
     for wide in [false, true] {
         let options = Options::new().with_dwarf64(wide).with_debug_names(true);
