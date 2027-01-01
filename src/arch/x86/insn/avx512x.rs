@@ -13,7 +13,7 @@
 //! `32x2`/`32x8`/`64x2` sub-vector shuffles; CD is four instructions for
 //! writing a conflict-detecting loop.
 
-use super::avx::{split_escape, vk};
+use super::avx::{split_escape, uimm, vk};
 use super::avx512::{ALL, ev, half, nds, rm, with_imm};
 use super::{Def, EVEX_ER, EVEX_SAE, ModRm, NOMASK, Op, R_IN_RM, Tbl, Tuple, Vk, add, d};
 
@@ -108,16 +108,14 @@ fn install_bw(t: &mut Tbl) {
             );
         }
     }
-    for (mnem, esc) in [
-        ("vpalignr", &[0x0fu8, 0x3a, 0x0f] as &[u8]),
-        ("vdbpsadbw", &[0x0f, 0x3a, 0x42]),
+    for (mnem, esc, byte) in [
+        ("vpalignr", &[0x0fu8, 0x3a, 0x0f] as &[u8], Op::Imm8uGas),
+        ("vdbpsadbw", &[0x0f, 0x3a, 0x42], Op::Imm(1)),
     ] {
         for l in ALL {
-            add(
-                t,
-                mnem,
-                vec![ev(with_imm(nds(vk(l))), 0x66, esc, l, false, Tuple::Fvm)],
-            );
+            let mut ops = nds(vk(l));
+            ops.push(byte);
+            add(t, mnem, vec![ev(ops, 0x66, esc, l, false, Tuple::Fvm)]);
         }
     }
     for (mnem, pfx) in [("vpshufhw", 0xf3u8), ("vpshuflw", 0xf2)] {
@@ -152,7 +150,7 @@ fn install_bw(t: &mut Tbl) {
                 mnem,
                 vec![
                     ev_ext(
-                        vec![Op::Nds(k), Op::Vm(k, 0), Op::Imm(1)],
+                        vec![Op::Nds(k), Op::Vm(k, 0), Op::Imm8uGas],
                         &[0x0f, 0x71],
                         ext,
                         l,
@@ -181,7 +179,7 @@ fn install_bw(t: &mut Tbl) {
                 mnem,
                 vec![
                     ev_ext(
-                        vec![Op::Nds(k), Op::Vm(k, 0), Op::Imm(1)],
+                        vec![Op::Nds(k), Op::Vm(k, 0), Op::Imm8uGas],
                         &[0x0f, 0x73],
                         ext,
                         l,
@@ -284,7 +282,7 @@ fn install_bw(t: &mut Tbl) {
                 t,
                 mnem,
                 vec![ev(
-                    with_imm(to_mask(vk(l))),
+                    uimm(to_mask(vk(l))),
                     0x66,
                     &[0x0f, 0x3a, op],
                     l,
@@ -309,7 +307,7 @@ fn install_bw(t: &mut Tbl) {
         "vpextrb",
         vec![
             ev(
-                vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x14],
                 128,
@@ -318,7 +316,7 @@ fn install_bw(t: &mut Tbl) {
             )
             .flags(NOMASK | super::R_IN_RM),
             ev(
-                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x14],
                 128,
@@ -327,7 +325,7 @@ fn install_bw(t: &mut Tbl) {
             )
             .flags(NOMASK | super::R_IN_RM),
             ev(
-                vec![Op::M(1), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::M(1), Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x14],
                 128,
@@ -342,7 +340,7 @@ fn install_bw(t: &mut Tbl) {
         "vpextrw",
         [
             ev(
-                vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0xc5],
                 128,
@@ -351,7 +349,7 @@ fn install_bw(t: &mut Tbl) {
             )
             .flags(NOMASK),
             ev(
-                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0xc5],
                 128,
@@ -363,7 +361,7 @@ fn install_bw(t: &mut Tbl) {
         .into_iter()
         .chain([Op::R(4), Op::R(8), Op::M(2)].map(|dst| {
             ev(
-                vec![dst, Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![dst, Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x15],
                 128,
@@ -384,7 +382,7 @@ fn install_bw(t: &mut Tbl) {
             mnem,
             vec![
                 ev(
-                    vec![Op::V(Vk::Xmm), Op::Nds(Vk::Xmm), Op::R(4), Op::Imm(1)],
+                    vec![Op::V(Vk::Xmm), Op::Nds(Vk::Xmm), Op::R(4), Op::Imm8uGas],
                     0x66,
                     esc,
                     128,
@@ -393,7 +391,7 @@ fn install_bw(t: &mut Tbl) {
                 )
                 .flags(NOMASK),
                 ev(
-                    vec![Op::V(Vk::Xmm), Op::Nds(Vk::Xmm), Op::R(8), Op::Imm(1)],
+                    vec![Op::V(Vk::Xmm), Op::Nds(Vk::Xmm), Op::R(8), Op::Imm8uGas],
                     0x66,
                     esc,
                     128,
@@ -402,7 +400,7 @@ fn install_bw(t: &mut Tbl) {
                 )
                 .flags(NOMASK),
                 ev(
-                    vec![Op::V(Vk::Xmm), Op::Nds(Vk::Xmm), Op::M(memw), Op::Imm(1)],
+                    vec![Op::V(Vk::Xmm), Op::Nds(Vk::Xmm), Op::M(memw), Op::Imm8uGas],
                     0x66,
                     esc,
                     128,
@@ -510,7 +508,7 @@ fn install_dq(t: &mut Tbl) {
                 } else {
                     rm(vk(l))
                 };
-                let def = ev(with_imm(ops), 0x66, &[0x0f, 0x3a, pop], l, w, Tuple::Fv);
+                let def = ev(uimm(ops), 0x66, &[0x0f, 0x3a, pop], l, w, Tuple::Fv);
                 add(t, mnem, vec![rounding(def, EVEX_SAE, l)]);
             }
         }
@@ -524,7 +522,7 @@ fn install_dq(t: &mut Tbl) {
                             Op::V(Vk::Xmm),
                             Op::Nds(Vk::Xmm),
                             Op::Vm(Vk::Xmm, memw),
-                            Op::Imm(1),
+                            Op::Imm8uGas,
                         ],
                         0x66,
                         &[0x0f, 0x3a, sop],
@@ -615,7 +613,7 @@ fn install_dq(t: &mut Tbl) {
                     t,
                     ins,
                     vec![ev(
-                        vec![Op::V(vk(l)), Op::Nds(vk(l)), Op::Vm(sub, 0), Op::Imm(1)],
+                        vec![Op::V(vk(l)), Op::Nds(vk(l)), Op::Vm(sub, 0), Op::Imm8uGas],
                         0x66,
                         &[0x0f, 0x3a, op],
                         l,
@@ -627,7 +625,7 @@ fn install_dq(t: &mut Tbl) {
                     t,
                     ext,
                     vec![ev(
-                        vec![Op::Vm(sub, 0), Op::V(vk(l)), Op::Imm(1)],
+                        vec![Op::Vm(sub, 0), Op::V(vk(l)), Op::Imm8uGas],
                         0x66,
                         &[0x0f, 0x3a, op + 1],
                         l,
@@ -811,14 +809,7 @@ fn install_late(t: &mut Tbl) {
                 add(
                     t,
                     imm_name,
-                    vec![ev(
-                        with_imm(nds(vk(l))),
-                        0x66,
-                        &[0x0f, 0x3a, op],
-                        l,
-                        w,
-                        tuple,
-                    )],
+                    vec![ev(uimm(nds(vk(l))), 0x66, &[0x0f, 0x3a, op], l, w, tuple)],
                 );
                 add(
                     t,
@@ -933,25 +924,33 @@ fn install_f_rest(t: &mut Tbl) {
     // Float operations with a packed pair (`ps`/`pd`, split by `W`) and a
     // scalar pair one opcode up. `vvvv` is used by the packed form only where
     // the operation has two inputs.
-    #[rustfmt::skip]
-    const FLOAT: &[(&str, &[u8], bool, bool, u32)] = &[
-        // (stem, packed opcode, packed takes vvvv, has immediate, control)
-        ("vgetexp",   &[0x0f, 0x38, 0x42], false, false, EVEX_SAE),
-        ("vscalef",   &[0x0f, 0x38, 0x2c], true,  false, EVEX_ER),
-        ("vrcp14",    &[0x0f, 0x38, 0x4c], false, false, 0),
-        ("vrsqrt14",  &[0x0f, 0x38, 0x4e], false, false, 0),
-        ("vgetmant",  &[0x0f, 0x3a, 0x26], false, true,  EVEX_SAE),
-        ("vfixupimm", &[0x0f, 0x3a, 0x54], true,  true,  EVEX_SAE),
-    ];
-    for &(stem, esc, two, has_imm, ctl) in FLOAT {
+    for (stem, esc, two, imm, ctl) in [
+        // (stem, packed opcode, packed takes vvvv, immediate, control)
+        ("vgetexp", &[0x0f, 0x38, 0x42], false, None, EVEX_SAE),
+        ("vscalef", &[0x0f, 0x38, 0x2c], true, None, EVEX_ER),
+        ("vrcp14", &[0x0f, 0x38, 0x4c], false, None, 0),
+        ("vrsqrt14", &[0x0f, 0x38, 0x4e], false, None, 0),
+        (
+            "vgetmant",
+            &[0x0f, 0x3a, 0x26],
+            false,
+            Some(Op::Imm8uGas),
+            EVEX_SAE,
+        ),
+        (
+            "vfixupimm",
+            &[0x0f, 0x3a, 0x54],
+            true,
+            Some(Op::Imm(1)),
+            EVEX_SAE,
+        ),
+    ] {
         let (map_esc, op) = esc.split_at(esc.len() - 1);
         for (flav, w) in [("ps", false), ("pd", true)] {
             let mnem = leak(format!("{stem}{flav}"));
             for l in ALL {
                 let mut ops = if two { nds(vk(l)) } else { rm(vk(l)) };
-                if has_imm {
-                    ops.push(Op::Imm(1));
-                }
+                ops.extend(imm);
                 let def = ev(ops, 0x66, esc, l, w, Tuple::Fv);
                 add(t, mnem, vec![rounding(def, ctl, l)]);
             }
@@ -960,29 +959,20 @@ fn install_f_rest(t: &mut Tbl) {
             let mnem = leak(format!("{stem}{flav}"));
             let sesc = [map_esc, &[op[0] + 1]].concat();
             let mut def = scalar(0x66, &sesc, w).flags(ctl);
-            if has_imm {
-                def.ops.push(Op::Imm(1));
-            }
+            def.ops.extend(imm);
             add(t, mnem, vec![def]);
         }
     }
     // `vrndscale` gives each of its four forms an opcode of its own.
     for (mnem, op, w) in [("vrndscaleps", 0x08u8, false), ("vrndscalepd", 0x09, true)] {
         for l in ALL {
-            let def = ev(
-                with_imm(rm(vk(l))),
-                0x66,
-                &[0x0f, 0x3a, op],
-                l,
-                w,
-                Tuple::Fv,
-            );
+            let def = ev(uimm(rm(vk(l))), 0x66, &[0x0f, 0x3a, op], l, w, Tuple::Fv);
             add(t, mnem, vec![rounding(def, EVEX_SAE, l)]);
         }
     }
     for (mnem, op, w) in [("vrndscaless", 0x0au8, false), ("vrndscalesd", 0x0b, true)] {
         let mut def = scalar(0x66, &[0x0f, 0x3a, op], w).flags(EVEX_SAE);
-        def.ops.push(Op::Imm(1));
+        def.ops.push(Op::Imm8uGas);
         add(t, mnem, vec![def]);
     }
 
@@ -1003,7 +993,7 @@ fn install_f_rest(t: &mut Tbl) {
                 t,
                 mnem,
                 vec![ev(
-                    with_imm(nds(vk(l))),
+                    uimm(nds(vk(l))),
                     0x66,
                     &[0x0f, 0x3a, 0x03],
                     l,
@@ -1228,7 +1218,7 @@ fn install_f_rest(t: &mut Tbl) {
         "vinsertps",
         vec![
             ev(
-                vec![Op::V(x), Op::Nds(x), Op::Vm(x, 4), Op::Imm(1)],
+                vec![Op::V(x), Op::Nds(x), Op::Vm(x, 4), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x21],
                 128,
@@ -1244,7 +1234,7 @@ fn install_f_rest(t: &mut Tbl) {
             "vextractps",
             vec![
                 ev(
-                    vec![gpr, Op::V(x), Op::Imm(1)],
+                    vec![gpr, Op::V(x), Op::Imm8uGas],
                     0x66,
                     &[0x0f, 0x3a, 0x17],
                     128,
@@ -1261,7 +1251,7 @@ fn install_f_rest(t: &mut Tbl) {
             mnem,
             vec![
                 ev(
-                    vec![Op::Rm(w), Op::V(x), Op::Imm(1)],
+                    vec![Op::Rm(w), Op::V(x), Op::Imm8uGas],
                     0x66,
                     &[0x0f, 0x3a, 0x16],
                     128,
@@ -1278,7 +1268,7 @@ fn install_f_rest(t: &mut Tbl) {
             mnem,
             vec![
                 ev(
-                    vec![Op::V(x), Op::Nds(x), Op::Rm(w), Op::Imm(1)],
+                    vec![Op::V(x), Op::Nds(x), Op::Rm(w), Op::Imm8uGas],
                     0x66,
                     &[0x0f, 0x3a, 0x22],
                     128,
@@ -1409,7 +1399,7 @@ fn install_f_rest(t: &mut Tbl) {
             "vcvtps2ph",
             vec![
                 ev(
-                    vec![Op::Vm(half_k, half_bytes), Op::V(vk(l)), Op::Imm(1)],
+                    vec![Op::Vm(half_k, half_bytes), Op::V(vk(l)), Op::Imm8uGas],
                     0x66,
                     &[0x0f, 0x3a, 0x1d],
                     l,
@@ -1429,7 +1419,7 @@ fn install_f_rest(t: &mut Tbl) {
                 t,
                 mnem,
                 vec![ev(
-                    with_imm(nds(vk(l))),
+                    uimm(nds(vk(l))),
                     0x66,
                     &[0x0f, 0x3a, op],
                     l,

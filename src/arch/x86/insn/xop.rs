@@ -135,7 +135,7 @@ fn install_xop(t: &mut Tbl) {
             t,
             leak(format!("vpcom{flav}")),
             vec![row(
-                vec![Op::V(x), Op::Nds(x), Op::Vm(x, 0), Op::Imm(1)],
+                vec![Op::V(x), Op::Nds(x), Op::Vm(x, 0), Op::Imm8uGas],
                 0x00,
                 8,
                 op,

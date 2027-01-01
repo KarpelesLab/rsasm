@@ -65,6 +65,13 @@ pub fn imm(mut ops: Vec<Op>) -> Vec<Op> {
     ops
 }
 
+/// Counts and selectors that GAS requires to be unsigned. NASM accepts
+/// negative byte spellings for these VEX and EVEX forms.
+pub(super) fn uimm(mut ops: Vec<Op>) -> Vec<Op> {
+    ops.push(Op::Imm8uGas);
+    ops
+}
+
 const BOTH: &[u16] = &[128, 256];
 const X128: &[u16] = &[128];
 const Y256: &[u16] = &[256];
@@ -131,14 +138,20 @@ fn install_float(t: &mut Tbl) {
             add(
                 t,
                 mnem,
-                vec![vex(imm(nds(Vk::Xmm, memw)), pfx, &[0x0f, 0xc2], 128, false)],
+                vec![vex(
+                    uimm(nds(Vk::Xmm, memw)),
+                    pfx,
+                    &[0x0f, 0xc2],
+                    128,
+                    false,
+                )],
             );
         } else {
             for l in [128, 256] {
                 add(
                     t,
                     mnem,
-                    vec![vex(imm(nds(vk(l), 0)), pfx, &[0x0f, 0xc2], l, false)],
+                    vec![vex(uimm(nds(vk(l), 0)), pfx, &[0x0f, 0xc2], l, false)],
                 );
             }
         }
@@ -207,7 +220,7 @@ fn install_float(t: &mut Tbl) {
             add(
                 t,
                 mnem,
-                vec![vex(imm(rm(vk(l), 0)), 0x66, &[0x0f, 0x3a, op], l, false)],
+                vec![vex(uimm(rm(vk(l), 0)), 0x66, &[0x0f, 0x3a, op], l, false)],
             );
         }
     }
@@ -216,7 +229,7 @@ fn install_float(t: &mut Tbl) {
             t,
             mnem,
             vec![vex(
-                imm(nds(Vk::Xmm, memw)),
+                uimm(nds(Vk::Xmm, memw)),
                 0x66,
                 &[0x0f, 0x3a, op],
                 128,
@@ -249,7 +262,7 @@ fn install_float(t: &mut Tbl) {
         t,
         "vinsertps",
         vec![vex(
-            imm(nds(Vk::Xmm, 4)),
+            uimm(nds(Vk::Xmm, 4)),
             0x66,
             &[0x0f, 0x3a, 0x21],
             128,
@@ -261,14 +274,14 @@ fn install_float(t: &mut Tbl) {
         "vextractps",
         vec![
             vex(
-                vec![Op::Rm(4), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::Rm(4), Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x17],
                 128,
                 false,
             ),
             vex(
-                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x17],
                 128,
@@ -651,7 +664,7 @@ fn install_integer(t: &mut Tbl) {
                 v,
                 vec![
                     d(
-                        vec![Op::Nds(k), Op::V(k), Op::Imm(1)],
+                        vec![Op::Nds(k), Op::V(k), Op::Imm8uGas],
                         &[byte],
                         ModRm::Ext(ext),
                         0,
@@ -730,18 +743,16 @@ fn install_integer(t: &mut Tbl) {
         );
     }
 
-    for (mnem, op, lens) in [
-        ("vpblendw", 0x0eu8, BOTH),
-        ("vpalignr", 0x0f, BOTH),
-        ("vmpsadbw", 0x42, BOTH),
-        ("vpclmulqdq", 0x44, X128),
+    for (mnem, op, lens, byte) in [
+        ("vpblendw", 0x0eu8, BOTH, Op::Imm(1)),
+        ("vpalignr", 0x0f, BOTH, Op::Imm8uGas),
+        ("vmpsadbw", 0x42, BOTH, Op::Imm(1)),
+        ("vpclmulqdq", 0x44, X128, Op::Imm(1)),
     ] {
         for &l in lens {
-            add(
-                t,
-                mnem,
-                vec![vex(imm(nds(vk(l), 0)), 0x66, &[0x0f, 0x3a, op], l, false)],
-            );
+            let mut ops = nds(vk(l), 0);
+            ops.push(byte);
+            add(t, mnem, vec![vex(ops, 0x66, &[0x0f, 0x3a, op], l, false)]);
         }
     }
     for (mnem, op) in [
@@ -755,7 +766,7 @@ fn install_integer(t: &mut Tbl) {
             t,
             mnem,
             vec![vex(
-                imm(rm(Vk::Xmm, 0)),
+                uimm(rm(Vk::Xmm, 0)),
                 0x66,
                 &[0x0f, 0x3a, op],
                 128,
@@ -787,7 +798,7 @@ fn install_integer(t: &mut Tbl) {
         "vpextrb",
         vec![
             vex(
-                vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x14],
                 128,
@@ -795,7 +806,7 @@ fn install_integer(t: &mut Tbl) {
             )
             .flags(R_IN_RM),
             vex(
-                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x14],
                 128,
@@ -803,7 +814,7 @@ fn install_integer(t: &mut Tbl) {
             )
             .flags(R_IN_RM),
             vex(
-                vec![Op::M(1), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::M(1), Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x14],
                 128,
@@ -816,14 +827,14 @@ fn install_integer(t: &mut Tbl) {
         "vpextrw",
         [
             vex(
-                vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0xc5],
                 128,
                 false,
             ),
             vex(
-                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0xc5],
                 128,
@@ -833,7 +844,7 @@ fn install_integer(t: &mut Tbl) {
         .into_iter()
         .chain([Op::R(4), Op::R(8), Op::M(2)].map(|dst| {
             vex(
-                vec![dst, Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![dst, Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x15],
                 128,
@@ -848,7 +859,7 @@ fn install_integer(t: &mut Tbl) {
             t,
             mnem,
             vec![vex(
-                vec![Op::Rm(w), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::Rm(w), Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x16],
                 128,
@@ -871,7 +882,7 @@ fn install_integer(t: &mut Tbl) {
                 t,
                 mnem,
                 vec![vex(
-                    vec![Op::V(Vk::Xmm), Op::Nds(Vk::Xmm), src, Op::Imm(1)],
+                    vec![Op::V(Vk::Xmm), Op::Nds(Vk::Xmm), src, Op::Imm8uGas],
                     0x66,
                     esc,
                     128,
@@ -885,7 +896,7 @@ fn install_integer(t: &mut Tbl) {
             t,
             mnem,
             vec![vex(
-                vec![Op::V(Vk::Xmm), Op::Nds(Vk::Xmm), Op::Rm(w), Op::Imm(1)],
+                vec![Op::V(Vk::Xmm), Op::Nds(Vk::Xmm), Op::Rm(w), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x22],
                 128,
@@ -982,7 +993,7 @@ fn install_avx_only(t: &mut Tbl) {
                     Op::V(Vk::Ymm),
                     Op::Nds(Vk::Ymm),
                     Op::Vm(Vk::Xmm, 0),
-                    Op::Imm(1),
+                    Op::Imm8uGas,
                 ],
                 0x66,
                 &[0x0f, 0x3a, op],
@@ -996,7 +1007,7 @@ fn install_avx_only(t: &mut Tbl) {
             t,
             mnem,
             vec![vex(
-                vec![Op::Vm(Vk::Xmm, 0), Op::V(Vk::Ymm), Op::Imm(1)],
+                vec![Op::Vm(Vk::Xmm, 0), Op::V(Vk::Ymm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, op],
                 256,

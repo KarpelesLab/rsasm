@@ -12,7 +12,7 @@
 //! so their VEX rows are installed after the EVEX ones by [`install_late`]
 //! and only a `{vex}` prefix selects them.
 
-use super::avx::{imm, nds, rm, vex, vk};
+use super::avx::{imm, nds, rm, uimm, vex, vk};
 use super::{Def, ModRm, Op, Tbl, Vk, add, d};
 
 const BOTH: [u16; 2] = [128, 256];
@@ -50,14 +50,14 @@ fn install_f16c(t: &mut Tbl) {
         "vcvtps2ph",
         vec![
             vex(
-                vec![Op::Vm(Vk::Xmm, 8), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::Vm(Vk::Xmm, 8), Op::V(Vk::Xmm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x1d],
                 128,
                 false,
             ),
             vex(
-                vec![Op::Vm(Vk::Xmm, 16), Op::V(Vk::Ymm), Op::Imm(1)],
+                vec![Op::Vm(Vk::Xmm, 16), Op::V(Vk::Ymm), Op::Imm8uGas],
                 0x66,
                 &[0x0f, 0x3a, 0x1d],
                 256,
@@ -75,7 +75,7 @@ fn install_gfni(t: &mut Tbl) {
         vec![legacy(xm(), 0x66, &[0x0f, 0x38, 0xcf])],
     );
     for (mnem, op) in [("gf2p8affineqb", 0xceu8), ("gf2p8affineinvqb", 0xcf)] {
-        add(t, mnem, vec![legacy(imm(xm()), 0x66, &[0x0f, 0x3a, op])]);
+        add(t, mnem, vec![legacy(uimm(xm()), 0x66, &[0x0f, 0x3a, op])]);
         let vmnem = if op == 0xce {
             "vgf2p8affineqb"
         } else {
@@ -85,7 +85,7 @@ fn install_gfni(t: &mut Tbl) {
             add(
                 t,
                 vmnem,
-                vec![vex(imm(nds(vk(l), 0)), 0x66, &[0x0f, 0x3a, op], l, true)],
+                vec![vex(uimm(nds(vk(l), 0)), 0x66, &[0x0f, 0x3a, op], l, true)],
             );
         }
     }
@@ -192,7 +192,7 @@ fn install_sha(t: &mut Tbl) {
         t,
         "vsm3rnds2",
         vec![vex(
-            imm(nds(Vk::Xmm, 0)),
+            uimm(nds(Vk::Xmm, 0)),
             0x66,
             &[0x0f, 0x3a, 0xde],
             128,

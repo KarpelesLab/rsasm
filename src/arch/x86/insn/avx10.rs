@@ -20,8 +20,8 @@
 //!
 //! As elsewhere, embedded rounding is on the 512-bit and scalar forms only.
 
-use super::avx::{split_escape, vk};
-use super::avx512::{ALL, half, nds, rm, with_imm};
+use super::avx::{split_escape, uimm, vk};
+use super::avx512::{ALL, half, nds, rm};
 use super::{Def, EVEX_ER, EVEX_SAE, ModRm, NOMASK, Op, Tbl, Tuple, Vk, add, d};
 
 fn leak(s: String) -> &'static str {
@@ -96,7 +96,7 @@ fn install_integer(t: &mut Tbl) {
             t,
             "vmpsadbw",
             vec![ev_esc(
-                with_imm(nds(vk(l))),
+                uimm(nds(vk(l))),
                 0xf3,
                 &[0x0f, 0x3a, 0x42],
                 l,
@@ -121,7 +121,7 @@ fn install_float(t: &mut Tbl) {
                 t,
                 mnem,
                 vec![at512(
-                    ev_esc(with_imm(nds(vk(l))), pfx, &[0x0f, 0x3a, 0x52], l, w, tuple),
+                    ev_esc(uimm(nds(vk(l))), pfx, &[0x0f, 0x3a, 0x52], l, w, tuple),
                     EVEX_SAE,
                     l,
                 )],
@@ -139,7 +139,7 @@ fn install_float(t: &mut Tbl) {
             leak(format!("vminmax{flav}")),
             vec![
                 ev_esc(
-                    vec![Op::V(x), Op::Nds(x), Op::Vm(x, memw), Op::Imm(1)],
+                    vec![Op::V(x), Op::Nds(x), Op::Vm(x, memw), Op::Imm8uGas],
                     pfx,
                     &[0x0f, 0x3a, 0x53],
                     128,
@@ -329,7 +329,7 @@ fn install_bf16(t: &mut Tbl) {
             add(
                 t,
                 mnem,
-                vec![ev(with_imm(rm(vk(l))), 0xf2, 3, op, l, false, Tuple::Fvw)],
+                vec![ev(uimm(rm(vk(l))), 0xf2, 3, op, l, false, Tuple::Fvw)],
             );
         }
     }
@@ -338,13 +338,13 @@ fn install_bf16(t: &mut Tbl) {
         add(
             t,
             "vminmaxbf16",
-            vec![ev(with_imm(nds(k)), 0xf2, 3, 0x52, l, false, Tuple::Fvw)],
+            vec![ev(uimm(nds(k)), 0xf2, 3, 0x52, l, false, Tuple::Fvw)],
         );
         add(
             t,
             "vcmpbf16",
             vec![ev(
-                vec![Op::V(Vk::K), Op::Nds(k), Op::Vm(k, 0), Op::Imm(1)],
+                vec![Op::V(Vk::K), Op::Nds(k), Op::Vm(k, 0), Op::Imm8uGas],
                 0xf2,
                 3,
                 0xc2,
@@ -357,7 +357,7 @@ fn install_bf16(t: &mut Tbl) {
             t,
             "vfpclassbf16",
             vec![ev(
-                vec![Op::V(Vk::K), Op::Vm(k, 0), Op::Imm(1)],
+                vec![Op::V(Vk::K), Op::Vm(k, 0), Op::Imm8uGas],
                 0xf2,
                 3,
                 0x66,

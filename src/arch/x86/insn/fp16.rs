@@ -10,8 +10,8 @@
 //! The element is a word, so a broadcast repeats two bytes and a scalar reads
 //! two, which is what the `Fvw`/`Hvw`/`Qvw` and `T1s16` tuples express.
 
-use super::avx::vk;
-use super::avx512::{ALL, half, nds, rm, with_imm};
+use super::avx::{uimm, vk};
+use super::avx512::{ALL, half, nds, rm};
 use super::{
     DISTINCT_DEST, Def, EVEX_ER, EVEX_SAE, ModRm, NOMASK, Op, R_IN_RM, Tbl, Tuple, Vk, add, d,
 };
@@ -112,7 +112,7 @@ fn install_arith(t: &mut Tbl) {
                 t,
                 ph,
                 vec![at512(
-                    ev(with_imm(rm(vk(l))), 0x00, 3, op, l, false, Tuple::Fvw),
+                    ev(uimm(rm(vk(l))), 0x00, 3, op, l, false, Tuple::Fvw),
                     flag,
                     l,
                 )],
@@ -121,7 +121,7 @@ fn install_arith(t: &mut Tbl) {
         // `vrndscalesh` skips an opcode, as `vrndscaless` does.
         let sop = if op == 0x08 { 0x0a } else { op + 1 };
         let mut sh = scalar(0x00, 3, sop, flag);
-        sh.ops.push(Op::Imm(1));
+        sh.ops.push(Op::Imm8uGas);
         add(t, leak(format!("{stem}sh")), vec![sh]);
     }
     for l in ALL {
@@ -131,7 +131,7 @@ fn install_arith(t: &mut Tbl) {
             "vcmpph",
             vec![at512(
                 ev(
-                    vec![Op::V(Vk::K), Op::Nds(k), Op::Vm(k, 0), Op::Imm(1)],
+                    vec![Op::V(Vk::K), Op::Nds(k), Op::Vm(k, 0), Op::Imm8uGas],
                     0x00,
                     3,
                     0xc2,
@@ -163,7 +163,7 @@ fn install_arith(t: &mut Tbl) {
         "vcmpsh",
         vec![
             ev(
-                vec![Op::V(Vk::K), Op::Nds(x), Op::Vm(x, 2), Op::Imm(1)],
+                vec![Op::V(Vk::K), Op::Nds(x), Op::Vm(x, 2), Op::Imm8uGas],
                 0xf3,
                 3,
                 0xc2,

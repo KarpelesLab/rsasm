@@ -25,7 +25,7 @@ fn bin(op: u8) -> Vec<Def> {
 /// `op mm, imm8`: the shift group's `0F 71`-`0F 73 /digit` forms.
 fn shift_imm(op: u8, ext: u8) -> Def {
     d(
-        vec![Op::V(Vk::Mm), Op::Imm(1)],
+        vec![Op::V(Vk::Mm), Op::Imm8u],
         &[0x0f, op],
         ModRm::Ext(ext),
         0,
@@ -110,19 +110,19 @@ pub fn install(t: &mut Tbl) {
         "pinsrw",
         vec![
             d(
-                vec![Op::V(Vk::Mm), Op::R(4), Op::Imm(1)],
+                vec![Op::V(Vk::Mm), Op::R(4), Op::Imm8u],
                 &[0x0f, 0xc4],
                 ModRm::Reg,
                 0,
             ),
             d(
-                vec![Op::V(Vk::Mm), Op::R(8), Op::Imm(1)],
+                vec![Op::V(Vk::Mm), Op::R(8), Op::Imm8u],
                 &[0x0f, 0xc4],
                 ModRm::Reg,
                 0,
             ),
             d(
-                vec![Op::V(Vk::Mm), Op::M(2), Op::Imm(1)],
+                vec![Op::V(Vk::Mm), Op::M(2), Op::Imm8u],
                 &[0x0f, 0xc4],
                 ModRm::Reg,
                 0,
@@ -134,13 +134,13 @@ pub fn install(t: &mut Tbl) {
         "pextrw",
         vec![
             d(
-                vec![Op::R(4), Op::V(Vk::Mm), Op::Imm(1)],
+                vec![Op::R(4), Op::V(Vk::Mm), Op::Imm8u],
                 &[0x0f, 0xc5],
                 ModRm::Reg,
                 0,
             ),
             d(
-                vec![Op::R(8), Op::V(Vk::Mm), Op::Imm(1)],
+                vec![Op::R(8), Op::V(Vk::Mm), Op::Imm8u],
                 &[0x0f, 0xc5],
                 ModRm::Reg,
                 0,

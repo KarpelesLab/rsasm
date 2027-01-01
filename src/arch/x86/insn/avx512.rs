@@ -135,7 +135,7 @@ fn install_float(t: &mut Tbl) {
         for l in ALL {
             let k = vk(l);
             let def = ev(
-                vec![Op::V(Vk::K), Op::Nds(k), Op::Vm(k, 0), Op::Imm(1)],
+                vec![Op::V(Vk::K), Op::Nds(k), Op::Vm(k, 0), Op::Imm8uGas],
                 pfx,
                 &[0x0f, 0xc2],
                 l,
@@ -155,7 +155,7 @@ fn install_float(t: &mut Tbl) {
                         Op::V(Vk::K),
                         Op::Nds(Vk::Xmm),
                         Op::Vm(Vk::Xmm, memw),
-                        Op::Imm(1),
+                        Op::Imm8uGas,
                     ],
                     pfx,
                     &[0x0f, 0xc2],
@@ -552,7 +552,8 @@ fn install_integer(t: &mut Tbl) {
     }
     add_pshufd(t);
 
-    // Shift and rotate by immediate: `vvvv` is the destination.
+    // Shift and rotate by immediate: `vvvv` is the destination. GAS
+    // accepts signed bytes for rotations (/0 and /1), unsigned for shifts.
     for (mnem, op, ext, w) in [
         ("vpslld", 0x72u8, 6u8, false),
         ("vpsrld", 0x72, 2, false),
@@ -572,7 +573,11 @@ fn install_integer(t: &mut Tbl) {
                 mnem,
                 vec![
                     d(
-                        vec![Op::Nds(k), Op::Vm(k, 0), Op::Imm(1)],
+                        vec![
+                            Op::Nds(k),
+                            Op::Vm(k, 0),
+                            if ext <= 1 { Op::Imm(1) } else { Op::Imm8uGas },
+                        ],
                         &[op],
                         ModRm::Ext(ext),
                         if w { 64 } else { 0 },
@@ -650,7 +655,7 @@ fn install_integer(t: &mut Tbl) {
                 t,
                 mnem,
                 vec![ev(
-                    vec![Op::V(Vk::K), Op::Nds(k), Op::Vm(k, 0), Op::Imm(1)],
+                    vec![Op::V(Vk::K), Op::Nds(k), Op::Vm(k, 0), Op::Imm8uGas],
                     0x66,
                     &[0x0f, 0x3a, op],
                     l,
@@ -798,7 +803,7 @@ fn install_broadcasts(t: &mut Tbl) {
                     t,
                     ins,
                     vec![ev(
-                        vec![Op::V(vk(l)), Op::Nds(vk(l)), Op::Vm(sub, 0), Op::Imm(1)],
+                        vec![Op::V(vk(l)), Op::Nds(vk(l)), Op::Vm(sub, 0), Op::Imm8uGas],
                         0x66,
                         &[0x0f, 0x3a, op],
                         l,
@@ -810,7 +815,7 @@ fn install_broadcasts(t: &mut Tbl) {
                     t,
                     ext,
                     vec![ev(
-                        vec![Op::Vm(sub, 0), Op::V(vk(l)), Op::Imm(1)],
+                        vec![Op::Vm(sub, 0), Op::V(vk(l)), Op::Imm8uGas],
                         0x66,
                         &[0x0f, 0x3a, op + 1],
                         l,
@@ -1086,7 +1091,7 @@ fn install_mask_ops(t: &mut Tbl) {
                 leak(format!("k{stem}{sfx}")),
                 vec![
                     d(
-                        vec![Op::V(Vk::K), Op::V(Vk::K), Op::Imm(1)],
+                        vec![Op::V(Vk::K), Op::V(Vk::K), Op::Imm8uGas],
                         &[if narrow { op } else { op + 1 }],
                         ModRm::Reg,
                         if matches!(sfx, "w" | "q") { 64 } else { 0 },

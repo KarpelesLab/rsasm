@@ -105,6 +105,8 @@ pub enum Op {
     Imm8u,
     /// Like Imm8u, but NASM also accepts negative byte spellings.
     Imm8uGas,
+    /// A byte mask that NASM treats as unsigned and GAS accepts as signed too.
+    Imm8uNasm,
     /// A strictly unsigned immediate such as an MSR number (1 to 4 bytes).
     UImm(u8),
     /// Branch displacement of this many bytes.
@@ -176,6 +178,13 @@ pub enum Op {
 }
 
 impl Op {
+    pub(super) fn is_immediate(self) -> bool {
+        matches!(
+            self,
+            Op::Imm(_) | Op::UImm(_) | Op::Imm8s | Op::Imm8u | Op::Imm8uGas | Op::Imm8uNasm
+        )
+    }
+
     pub fn width(self) -> u8 {
         match self {
             Op::Rm(w)
@@ -186,7 +195,7 @@ impl Op {
             | Op::UImm(w)
             | Op::IndirectRm(w)
             | Op::NdsR(w) => w,
-            Op::Imm8s | Op::Imm8u | Op::Imm8uGas => 1,
+            Op::Imm8s | Op::Imm8u | Op::Imm8uGas | Op::Imm8uNasm => 1,
             Op::Rel(w) => w,
             Op::One | Op::Three | Op::UnsizedMem => 0,
             Op::Fixed(_) => 0,

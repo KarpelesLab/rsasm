@@ -45,9 +45,9 @@ pub fn bin(pfx: u8, opcode: &[u8], memw: u8) -> Def {
 }
 
 /// The same with a trailing `ib`.
-fn bin_imm(pfx: u8, opcode: &[u8], memw: u8) -> Def {
+fn bin_imm(pfx: u8, opcode: &[u8], memw: u8, imm: Op) -> Def {
     d(
-        vec![Op::V(Vk::Xmm), Op::Vm(Vk::Xmm, memw), Op::Imm(1)],
+        vec![Op::V(Vk::Xmm), Op::Vm(Vk::Xmm, memw), imm],
         opcode,
         ModRm::Reg,
         0,
@@ -376,7 +376,7 @@ fn install_arithmetic(t: &mut Tbl) {
         add(
             t,
             leak(format!("cmp{flav}")),
-            vec![bin_imm(pfx, &[0x0f, 0xc2], memw)],
+            vec![bin_imm(pfx, &[0x0f, 0xc2], memw, Op::Imm8u)],
         );
     }
     // `2E` is the unordered compare, `2F` the ordered one.
@@ -412,18 +412,22 @@ fn install_shuffles(t: &mut Tbl) {
         add(t, mnem, vec![bin(pfx, &[0x0f, op], 0)]);
     }
     for (mnem, pfx) in [("shufps", 0x00u8), ("shufpd", 0x66)] {
-        add(t, mnem, vec![bin_imm(pfx, &[0x0f, 0xc6], 0)]);
+        add(t, mnem, vec![bin_imm(pfx, &[0x0f, 0xc6], 0, Op::Imm8uNasm)]);
     }
     for (mnem, pfx) in [("pshufd", 0x66u8), ("pshuflw", 0xf2), ("pshufhw", 0xf3)] {
-        add(t, mnem, vec![bin_imm(pfx, &[0x0f, 0x70], 0)]);
+        add(t, mnem, vec![bin_imm(pfx, &[0x0f, 0x70], 0, Op::Imm(1))]);
     }
-    add(t, "palignr", vec![bin_imm(0x66, &[0x0f, 0x3a, 0x0f], 0)]);
+    add(
+        t,
+        "palignr",
+        vec![bin_imm(0x66, &[0x0f, 0x3a, 0x0f], 0, Op::Imm8u)],
+    );
     // The MMX form of `palignr` predates the xmm one and takes no prefix.
     add(
         t,
         "palignr",
         vec![d(
-            vec![Op::V(Vk::Mm), Op::Vm(Vk::Mm, 0), Op::Imm(1)],
+            vec![Op::V(Vk::Mm), Op::Vm(Vk::Mm, 0), Op::Imm8u],
             &[0x0f, 0x3a, 0x0f],
             ModRm::Reg,
             0,
@@ -553,7 +557,7 @@ fn install_integer(t: &mut Tbl) {
             mnem,
             vec![
                 d(
-                    vec![Op::V(Vk::Xmm), Op::Imm(1)],
+                    vec![Op::V(Vk::Xmm), Op::Imm8u],
                     &[0x0f, op],
                     ModRm::Ext(ext),
                     0,
@@ -569,7 +573,7 @@ fn install_integer(t: &mut Tbl) {
             mnem,
             vec![
                 d(
-                    vec![Op::V(Vk::Xmm), Op::Imm(1)],
+                    vec![Op::V(Vk::Xmm), Op::Imm8u],
                     &[0x0f, 0x73],
                     ModRm::Ext(ext),
                     0,
@@ -665,21 +669,30 @@ fn install_integer(t: &mut Tbl) {
 
     // SSE4.1 and SSE4.2 on the `0F 3A` map, all with an immediate.
     #[rustfmt::skip]
-    const SSE4_3A: &[(&str, u8)] = &[
-        ("roundps", 0x08), ("roundpd", 0x09),
-        ("blendps", 0x0c), ("blendpd", 0x0d), ("pblendw", 0x0e),
-        ("dpps", 0x40), ("dppd", 0x41), ("mpsadbw", 0x42),
-        ("pcmpestrm", 0x60), ("pcmpestri", 0x61),
-        ("pcmpistrm", 0x62), ("pcmpistri", 0x63),
-        ("pclmulqdq", 0x44), ("aeskeygenassist", 0xdf),
+    const SSE4_3A: &[(&str, u8, Op)] = &[
+        ("roundps", 0x08, Op::Imm8u), ("roundpd", 0x09, Op::Imm8u),
+        ("blendps", 0x0c, Op::Imm8uNasm), ("blendpd", 0x0d, Op::Imm8uNasm),
+        ("pblendw", 0x0e, Op::Imm8uNasm), ("mpsadbw", 0x42, Op::Imm8uNasm),
+        ("dpps", 0x40, Op::Imm8uNasm), ("dppd", 0x41, Op::Imm8uNasm),
+        ("pcmpestrm", 0x60, Op::Imm8u), ("pcmpestri", 0x61, Op::Imm8u),
+        ("pcmpistrm", 0x62, Op::Imm8u), ("pcmpistri", 0x63, Op::Imm8u),
+        ("pclmulqdq", 0x44, Op::Imm(1)), ("aeskeygenassist", 0xdf, Op::Imm8uGas),
     ];
-    for &(mnem, op) in SSE4_3A {
-        add(t, mnem, vec![bin_imm(0x66, &[0x0f, 0x3a, op], 0)]);
+    for &(mnem, op, imm) in SSE4_3A {
+        add(t, mnem, vec![bin_imm(0x66, &[0x0f, 0x3a, op], 0, imm)]);
     }
     for (mnem, op, memw) in [("roundss", 0x0au8, 4u8), ("roundsd", 0x0b, 8)] {
-        add(t, mnem, vec![bin_imm(0x66, &[0x0f, 0x3a, op], memw)]);
+        add(
+            t,
+            mnem,
+            vec![bin_imm(0x66, &[0x0f, 0x3a, op], memw, Op::Imm8u)],
+        );
     }
-    add(t, "insertps", vec![bin_imm(0x66, &[0x0f, 0x3a, 0x21], 4)]);
+    add(
+        t,
+        "insertps",
+        vec![bin_imm(0x66, &[0x0f, 0x3a, 0x21], 4, Op::Imm8u)],
+    );
 
     // Element insert and extract. The GPR halves are ordinary `r/m` operands.
     add(
@@ -687,21 +700,21 @@ fn install_integer(t: &mut Tbl) {
         "pinsrw",
         vec![
             d(
-                vec![Op::V(Vk::Xmm), Op::R(4), Op::Imm(1)],
+                vec![Op::V(Vk::Xmm), Op::R(4), Op::Imm8u],
                 &[0x0f, 0xc4],
                 ModRm::Reg,
                 0,
             )
             .pfx(0x66),
             d(
-                vec![Op::V(Vk::Xmm), Op::R(8), Op::Imm(1)],
+                vec![Op::V(Vk::Xmm), Op::R(8), Op::Imm8u],
                 &[0x0f, 0xc4],
                 ModRm::Reg,
                 0,
             )
             .pfx(0x66),
             d(
-                vec![Op::V(Vk::Xmm), Op::M(2), Op::Imm(1)],
+                vec![Op::V(Vk::Xmm), Op::M(2), Op::Imm8u],
                 &[0x0f, 0xc4],
                 ModRm::Reg,
                 0,
@@ -714,14 +727,14 @@ fn install_integer(t: &mut Tbl) {
         "pextrw",
         [
             d(
-                vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm8u],
                 &[0x0f, 0xc5],
                 ModRm::Reg,
                 0,
             )
             .pfx(0x66),
             d(
-                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm8u],
                 &[0x0f, 0xc5],
                 ModRm::Reg,
                 0,
@@ -732,7 +745,7 @@ fn install_integer(t: &mut Tbl) {
         // SSE4.1 can write memory or put a register destination in r/m.
         .chain([Op::R(4), Op::R(8), Op::M(2)].map(|dst| {
             d(
-                vec![dst, Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![dst, Op::V(Vk::Xmm), Op::Imm8u],
                 &[0x0f, 0x3a, 0x15],
                 ModRm::Reg,
                 0,
@@ -752,7 +765,7 @@ fn install_integer(t: &mut Tbl) {
             mnem,
             vec![
                 d(
-                    vec![Op::Rm(w), Op::V(Vk::Xmm), Op::Imm(1)],
+                    vec![Op::Rm(w), Op::V(Vk::Xmm), Op::Imm8u],
                     &[0x0f, 0x3a, op],
                     ModRm::Reg,
                     opsize,
@@ -768,7 +781,7 @@ fn install_integer(t: &mut Tbl) {
         "extractps",
         vec![
             d(
-                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm8u],
                 &[0x0f, 0x3a, 0x17],
                 ModRm::Reg,
                 0,
@@ -783,7 +796,7 @@ fn install_integer(t: &mut Tbl) {
             mnem,
             vec![
                 d(
-                    vec![Op::V(Vk::Xmm), Op::Rm(w), Op::Imm(1)],
+                    vec![Op::V(Vk::Xmm), Op::Rm(w), Op::Imm8u],
                     &[0x0f, 0x3a, op],
                     ModRm::Reg,
                     opsize,
@@ -804,7 +817,7 @@ fn install_byte_elements(t: &mut Tbl) {
         "pextrb",
         vec![
             d(
-                vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::R(4), Op::V(Vk::Xmm), Op::Imm8u],
                 &[0x0f, 0x3a, 0x14],
                 ModRm::Reg,
                 0,
@@ -812,7 +825,7 @@ fn install_byte_elements(t: &mut Tbl) {
             .pfx(0x66)
             .flags(R_IN_RM),
             d(
-                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::R(8), Op::V(Vk::Xmm), Op::Imm8u],
                 &[0x0f, 0x3a, 0x14],
                 ModRm::Reg,
                 0,
@@ -820,7 +833,7 @@ fn install_byte_elements(t: &mut Tbl) {
             .pfx(0x66)
             .flags(R_IN_RM),
             d(
-                vec![Op::M(1), Op::V(Vk::Xmm), Op::Imm(1)],
+                vec![Op::M(1), Op::V(Vk::Xmm), Op::Imm8u],
                 &[0x0f, 0x3a, 0x14],
                 ModRm::Reg,
                 0,
@@ -833,21 +846,21 @@ fn install_byte_elements(t: &mut Tbl) {
         "pinsrb",
         vec![
             d(
-                vec![Op::V(Vk::Xmm), Op::R(4), Op::Imm(1)],
+                vec![Op::V(Vk::Xmm), Op::R(4), Op::Imm8u],
                 &[0x0f, 0x3a, 0x20],
                 ModRm::Reg,
                 0,
             )
             .pfx(0x66),
             d(
-                vec![Op::V(Vk::Xmm), Op::R(8), Op::Imm(1)],
+                vec![Op::V(Vk::Xmm), Op::R(8), Op::Imm8u],
                 &[0x0f, 0x3a, 0x20],
                 ModRm::Reg,
                 0,
             )
             .pfx(0x66),
             d(
-                vec![Op::V(Vk::Xmm), Op::M(1), Op::Imm(1)],
+                vec![Op::V(Vk::Xmm), Op::M(1), Op::Imm8u],
                 &[0x0f, 0x3a, 0x20],
                 ModRm::Reg,
                 0,

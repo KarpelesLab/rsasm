@@ -74,6 +74,46 @@ fn mmx_shift_by_immediate_uses_a_digit_extension() {
     enc("psllq $63, %mm7", "0f 73 f7 3f");
 }
 
+/// GNU as 2.46 checks counts and selectors separately from byte masks.
+#[test]
+fn byte_immediates_follow_the_selected_simd_encoding() {
+    enc("psllw $255,%mm0", "0f 71 f0 ff");
+    enc("cmpps $255,%xmm1,%xmm0", "0f c2 c1 ff");
+    enc("vpcmpd $255,%zmm0,%zmm1,%k1", "62 f3 75 48 1f c8 ff");
+    enc("pblendw $-1,%xmm1,%xmm0", "66 0f 3a 0e c1 ff");
+    enc("pshufd $-1,%xmm1,%xmm0", "66 0f 70 c1 ff");
+    enc("vprold $-1,%zmm1,%zmm0", "62 f1 7d 48 72 c9 ff");
+    enc("vmpsadbw $-1,%xmm1,%xmm2,%xmm3", "c4 e3 69 42 d9 ff");
+    for bad in [
+        "psllw $-1,%mm0",
+        "cmpps $-1,%xmm1,%xmm0",
+        "pextrw $-1,%xmm1,%eax",
+        "vpsrad $-1,%ymm1,%ymm0",
+        "vpcmpd $-1,%zmm0,%zmm1,%k1",
+        "vminmaxps $-1,%zmm1,%zmm2,%zmm3",
+        "{evex} vmpsadbw $-1,%xmm1,%xmm2,%xmm3",
+    ] {
+        rejects(bad, "0 to 255");
+    }
+}
+
+#[test]
+fn nasm_distinguishes_unsigned_selectors_from_byte_masks() {
+    use rsasm::lexer::Dialect::Nasm;
+    for (src, warnings) in [
+        ("psllw mm0,-1", 1),
+        ("pblendw xmm0,xmm1,-1", 1),
+        ("pshufd xmm0,xmm1,-1", 0),
+        ("vpsrad ymm0,ymm1,-1", 0),
+        ("vpsrad ymm0,ymm1,511", 1),
+    ] {
+        let asm = assemble_dialect("x86-64", Nasm, src);
+        assert!(!asm.diags.has_errors(), "{src}");
+        assert_eq!(asm.diags.iter().count(), warnings, "{src}");
+        assert_eq!(section(&asm, ".text").last(), Some(&0xff), "{src}");
+    }
+}
+
 /// AT&T `movq` means `mov` with a `q` suffix whenever that fits the operands, and
 /// the MMX/SSE quadword move only when it does not.
 #[test]

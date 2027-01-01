@@ -256,11 +256,11 @@ fn assign_roles<'o>(def: &Def, ops: &'o [Operand]) -> Roles<'o> {
             // An encoding with no reg field puts its register in r/m instead.
             Op::R(_) if roles.rm.is_none() => roles.rm = Some(o),
             // `enter` has two immediates, written in the order they are encoded.
-            Op::Imm(_) | Op::UImm(_) | Op::Imm8s | Op::Imm8u | Op::Imm8uGas => {
+            op if op.is_immediate() => {
                 if let OperandKind::Imm(e) = &o.kind {
                     match roles.imm {
-                        None => roles.imm = Some((*e, *pat)),
-                        Some(_) => roles.imm2 = Some((*e, *pat)),
+                        None => roles.imm = Some((*e, op)),
+                        Some(_) => roles.imm2 = Some((*e, op)),
                     }
                 }
             }
@@ -1401,27 +1401,31 @@ fn check_immediate(
 ) -> Option<()> {
     use crate::lexer::Dialect;
     let width = op.width();
-    if matches!(op, Op::Imm8u | Op::Imm8uGas) {
-        if cx.dialect == Dialect::Nasm {
-            let min = if op == Op::Imm8u { 0 } else { -255 };
-            if !(min..=255).contains(&value) {
-                cx.diags.warning(
-                    cx.exprs.span(expr),
-                    format!(
-                        "immediate {value} truncated to {:#x} in 8 bits",
-                        value as u8
-                    ),
-                );
-            }
-            return Some(());
-        }
-        if def.opsize != 8 && u8::try_from(value).is_err() {
-            cx.error(
+    if cx.dialect == Dialect::Nasm
+        && matches!(op, Op::Imm(1) | Op::Imm8u | Op::Imm8uGas | Op::Imm8uNasm)
+    {
+        let min = if matches!(op, Op::Imm8u | Op::Imm8uNasm) {
+            0
+        } else {
+            -255
+        };
+        if !(min..=255).contains(&value) {
+            cx.diags.warning(
                 cx.exprs.span(expr),
-                "immediate must be in the range 0 to 255",
+                format!(
+                    "immediate {value} truncated to {:#x} in 8 bits",
+                    value as u8
+                ),
             );
-            return None;
         }
+        return Some(());
+    }
+    if matches!(op, Op::Imm8u | Op::Imm8uGas) && def.opsize != 8 && u8::try_from(value).is_err() {
+        cx.error(
+            cx.exprs.span(expr),
+            "immediate must be in the range 0 to 255",
+        );
+        return None;
     }
     if width == 8 || i8::try_from(value).is_ok() {
         return Some(());

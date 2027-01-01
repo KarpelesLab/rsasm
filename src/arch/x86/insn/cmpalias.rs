@@ -47,7 +47,12 @@ fn predicate_rows(t: &Tbl, mnem: &str) -> Vec<Def> {
         return Vec::new();
     };
     defs.iter()
-        .filter(|d| d.ops.last() == Some(&Op::Imm(1)) && matches!(d.ops[0], Op::V(_)))
+        .filter(|d| {
+            d.ops
+                .last()
+                .is_some_and(|op| op.is_immediate() && op.width() == 1)
+                && matches!(d.ops[0], Op::V(_))
+        })
         .map(|d| {
             let mut d = d.clone();
             d.ops.pop();
