@@ -100,7 +100,12 @@ terminating zero. Each string must contain complete groups of four
 Base64 characters. Use `=` or `==` for final padding and omit whitespace,
 line breaks and escapes inside the quotes.
 
-A `.set` assignment preserves earlier uses of the symbol. Reassigning a name cannot replace a label or a protected `.equiv`.
+A `.set` assignment preserves earlier uses of the symbol. Reassigning a
+name cannot replace a label or a protected `.equiv` or `.eqv` definition.
+GNU [`.eqv`](https://sourceware.org/binutils/docs/as/Eqv.html) evaluates
+the expression at each use. For example, `.eqv size, .-start` and
+`size == .-start` both give the number of bytes since `start` at the
+point where `size` appears in a data directive.
 A later `.comm` declaration with a conflicting size keeps the established
 nonzero size. An unresolved `.size` expression is an error.
 

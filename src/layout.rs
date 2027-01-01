@@ -77,6 +77,12 @@ impl Assembler {
         }
         self.finish_instructions();
         self.flush_all_literals();
+        if !self.exprs.eqv_here.is_empty() {
+            let end = self.anon_label(Span::DUMMY);
+            for r in std::mem::take(&mut self.exprs.eqv_here) {
+                self.exprs.set_kind(r, ExprKind::SymId(end));
+            }
+        }
         self.bind_ccrl_bits();
         #[cfg(feature = "retro")]
         if self.options.dialect == crate::lexer::Dialect::Macro11 {

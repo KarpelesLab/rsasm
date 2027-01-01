@@ -901,3 +901,72 @@ fn gas_fail_threshold_and_deferred_diagnostics() {
             .all(|(_, sym)| asm.interner.get(sym.name) != "unresolved")
     );
 }
+
+#[test]
+fn eqv_snapshots_assignments_and_aliases_at_each_use() {
+    let src = "
+        .set n,1
+        .eqv triple,3*n
+        plus == triple+1
+        .set saved,plus
+        .byte triple,plus
+        .set n,2
+        .if plus == 7
+        .byte triple,plus,saved
+        .else
+        .err
+        .endif
+        .set n,3
+        .byte triple,plus
+    ";
+    assert_eq!(text(src), [3, 4, 6, 7, 4, 9, 10]);
+    let src = "
+        .eqv x,y
+        .eqv y,n
+        n = 4
+        mov $x,%eax
+        n = 8
+        mov $x,%eax
+    ";
+    assert_eq!(text(src), text("mov $4,%eax\nmov $8,%eax"));
+}
+
+#[test]
+fn eqv_location_counters_follow_individual_values() {
+    let asm = assemble(
+        "
+        start:
+        y = . - start
+        z == . - start
+        .byte 1,2,z,z
+        .byte y,z
+        .eqv next, z+1
+        .byte next,z
+    ",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".text"), [1, 2, 2, 3, 0, 5, 7, 7]);
+    let name = asm.interner.lookup("z").unwrap();
+    let id = asm.symbols.lookup(name).unwrap();
+    assert_eq!(asm.symbol_number(id), Some(8));
+}
+
+#[test]
+fn eqv_is_protected_and_reports_cycles() {
+    for src in [
+        ".eqv n, 1\n.set n, 2",
+        "n == 1\nn = 2",
+        "n = 1\nn == 2",
+        ".eqv n, 1\n.eqv n, 2",
+        ".eqv n, 1\nn:",
+    ] {
+        let e = errors(src);
+        assert!(e.contains("already defined"), "{src}: {e}");
+    }
+    assert!(errors(".eqv n, m\nm == n+1\n.byte m").contains("circular"));
+    assert!(errors(".eqv x 1").contains("after the symbol name"));
+}

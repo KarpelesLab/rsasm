@@ -342,6 +342,16 @@ impl Assembler {
             {
                 false
             }
+            ".eqv" if self.options.dialect == Dialect::Gas => {
+                if let Some((name, at)) = self.expect_name(&mut cur) {
+                    if cur.eat_punct(Punct::Comma).is_some() {
+                        self.define_eqv(name, at, &mut cur);
+                    } else {
+                        self.diags.error(span, "expected `,` after the symbol name");
+                    }
+                }
+                true
+            }
             ".set" | ".equ" | ".equiv" => self.dir_set(&mut cur, span, text == ".equiv", 0),
             ".size" => self.dir_size(&mut cur, span),
             ".type" => self.dir_type(&mut cur, span),
@@ -1749,6 +1759,29 @@ impl Assembler {
     fn is_set_option(cur: &Cursor<'_>) -> bool {
         let rest = cur.rest();
         rest.len() == 1 && matches!(rest[0].kind, TokKind::Ident(_))
+    }
+
+    /// .eqv and == preserve an unbound expression for later uses. The
+    /// symbol itself is still a protected definition, just like .equiv.
+    pub(crate) fn define_eqv(&mut self, name: Name, span: Span, cur: &mut Cursor<'_>) {
+        let mark = self.exprs.len();
+        self.exprs.defining_eqv = true;
+        let parsed = self.parse_expr(cur);
+        self.exprs.defining_eqv = false;
+        let Some(expr) = parsed else {
+            return;
+        };
+        let id = self.symbols.intern(name, span);
+        if !self.prepare_assignment(id, span, true) {
+            return;
+        }
+        self.exprs.remember_eqv(name, mark, expr);
+        self.copy_alias_attributes(id, expr, 0);
+        let symbol = self.symbols.get_mut(id);
+        symbol.value = SymbolValue::Expr(expr);
+        symbol.def_span = span;
+        symbol.redefinable = false;
+        self.symbols.mark_defined(id);
     }
 
     /// `.set name, value`, and the spellings that mean the same.

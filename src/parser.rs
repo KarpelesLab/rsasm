@@ -242,7 +242,7 @@ impl Parser {
         if coff && dialect == Dialect::Gas {
             let mut i = 0;
             while let Some(Token {
-                kind: TokKind::Punct(p @ (Punct::Colon | Punct::Eq)),
+                kind: TokKind::Punct(p @ (Punct::Colon | Punct::Eq | Punct::EqEq)),
                 ..
             }) = toks.get(i + 1).copied()
             {
@@ -252,7 +252,7 @@ impl Parser {
                 {
                     toks[i].kind = TokKind::Ident(name);
                 }
-                if p == Punct::Eq {
+                if matches!(p, Punct::Eq | Punct::EqEq) {
                     break;
                 }
                 i += 2;
@@ -612,7 +612,9 @@ impl Builder {
         };
 
         // `sym = expr` is an assignment, not an instruction called `sym`.
-        if toks.get(*i + 1).is_some_and(|t| t.is_punct(Punct::Eq)) {
+        if toks.get(*i + 1).is_some_and(|t| {
+            t.is_punct(Punct::Eq) || (self.dialect == Dialect::Gas && t.is_punct(Punct::EqEq))
+        }) {
             *i += 2;
             return Some(Body::Assign {
                 name,

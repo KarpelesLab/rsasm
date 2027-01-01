@@ -2408,6 +2408,8 @@ impl Assembler {
         let d = self.options.dialect;
         if stmt.toks.iter().any(|t| {
             t.is_punct(Punct::Dot)
+                || t.ident()
+                    .is_some_and(|name| self.exprs.eqv_uses_location(name))
                 || (d.star_is_here() && t.is_punct(Punct::Star))
                 || (d.dollar_is_here() && t.is_punct(Punct::Dollar))
         }) || (matches!(stmt.body, Some(Body::Insn { .. }))
@@ -2456,6 +2458,13 @@ impl Assembler {
                     Some(alias) => self.run_alias(stmt, alias),
                     None => self.instruction(stmt, *mnemonic, *span),
                 }
+            }
+            Some(Body::Assign { name, span })
+                if d == Dialect::Gas && stmt.toks[stmt.args - 1].is_punct(Punct::EqEq) =>
+            {
+                let mut cur = stmt.arg_cursor();
+                self.define_eqv(*name, *span, &mut cur);
+                self.expect_end(&mut cur);
             }
             Some(Body::Assign { name, span }) => {
                 let mut cur = stmt.arg_cursor();

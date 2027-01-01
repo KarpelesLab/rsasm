@@ -12,6 +12,7 @@ use crate::intern::{Interner, Name};
 use crate::lexer::{Dialect, LocalDir, Punct, TokKind};
 use crate::source::Span;
 use crate::symbol::{SymbolId, SymbolTable, SymbolValue};
+use std::collections::HashMap;
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 pub struct ExprRef(u32);
@@ -227,14 +228,89 @@ pub struct ExprNode {
     pub span: Span,
 }
 
+/// GNU .eqv stores the parsed expression before ordinary statement
+/// processing binds the location counter or snapshots .set assignments.
+/// Keep the original node numbering so child references can be mapped to
+/// a fresh copy at each use, including references to other .eqv names.
+struct Equate {
+    first: usize,
+    root: ExprRef,
+    kinds: Vec<ExprKind>,
+}
+
+impl Equate {
+    fn instantiate(
+        &self,
+        arena: &mut Vec<ExprNode>,
+        defs: &HashMap<Name, Equate>,
+        span: Span,
+        active: &mut Vec<Name>,
+        copied: &mut HashMap<Name, ExprRef>,
+    ) -> Result<ExprRef, &'static str> {
+        let mut refs = Vec::with_capacity(self.kinds.len());
+        for kind in &self.kinds {
+            let lookup = |r: ExprRef| refs[r.0 as usize - self.first];
+            let kind = match *kind {
+                ExprKind::Unary(op, r) => ExprKind::Unary(op, lookup(r)),
+                ExprKind::Binary(op, a, b) => ExprKind::Binary(op, lookup(a), lookup(b)),
+                ExprKind::Modifier(n, r) => ExprKind::Modifier(n, lookup(r)),
+                ExprKind::Sym(n) if defs.contains_key(&n) => {
+                    let r = if let Some(&r) = copied.get(&n) {
+                        r
+                    } else {
+                        if active.contains(&n) {
+                            return Err("circular .eqv definition");
+                        }
+                        if active.len() >= 64 {
+                            return Err(".eqv definitions nested too deeply");
+                        }
+                        active.push(n);
+                        let r = defs[&n].instantiate(arena, defs, span, active, copied)?;
+                        active.pop();
+                        copied.insert(n, r);
+                        r
+                    };
+                    refs.push(r);
+                    continue;
+                }
+                _ => kind.clone(),
+            };
+            refs.push(ExprRef(arena.len() as u32));
+            arena.push(ExprNode { kind, span });
+        }
+        Ok(refs[self.root.0 as usize - self.first])
+    }
+}
+
 #[derive(Default)]
 pub struct ExprArena {
     pub(crate) nodes: Vec<ExprNode>,
+    equates: HashMap<Name, Equate>,
+    pub(crate) defining_eqv: bool,
+    /// Location counters in the definitions themselves are resolved
+    /// for the object symbol table at the end of assembly.
+    pub(crate) eqv_here: Vec<ExprRef>,
 }
 
 impl ExprArena {
     pub fn new() -> ExprArena {
         ExprArena::default()
+    }
+
+    pub(crate) fn remember_eqv(&mut self, name: Name, first: usize, root: ExprRef) {
+        let mut kinds = Vec::with_capacity(self.nodes.len() - first);
+        for (i, node) in self.nodes[first..].iter().enumerate() {
+            if node.kind == ExprKind::Here {
+                self.eqv_here.push(ExprRef((first + i) as u32));
+            }
+            kinds.push(node.kind.clone());
+        }
+        self.equates.insert(name, Equate { first, root, kinds });
+    }
+
+    pub(crate) fn eqv_uses_location(&self, name: Name) -> bool {
+        // A definition may reference a second one declared later.
+        !self.eqv_here.is_empty() && self.equates.contains_key(&name)
     }
 
     pub fn alloc(&mut self, kind: ExprKind, span: Span) -> ExprRef {
@@ -790,6 +866,32 @@ pub struct ExprParser<'a> {
 }
 
 impl<'a> ExprParser<'a> {
+    fn symbol(&mut self, name: Name, span: Span) -> Option<ExprRef> {
+        if !self.arena.defining_eqv
+            && let Some(def) = self.arena.equates.get(&name)
+        {
+            if let [kind] = def.kinds.as_slice()
+                && !matches!(kind, ExprKind::Sym(n) if self.arena.equates.contains_key(n))
+            {
+                return Some(self.arena.alloc(kind.clone(), span));
+            }
+            return match def.instantiate(
+                &mut self.arena.nodes,
+                &self.arena.equates,
+                span,
+                &mut vec![name],
+                &mut HashMap::new(),
+            ) {
+                Ok(r) => Some(r),
+                Err(msg) => {
+                    self.diags.error(span, msg);
+                    None
+                }
+            };
+        }
+        Some(self.arena.alloc(ExprKind::Sym(name), span))
+    }
+
     pub fn parse(&mut self, cur: &mut Cursor<'_>) -> Option<ExprRef> {
         let e = if self.bit_dot {
             let (byte, bit) = self.parse_bit_operand(cur)?;
@@ -1246,7 +1348,7 @@ impl<'a> ExprParser<'a> {
                     self.interner,
                     self.diags,
                 )?;
-                let sym = self.arena.alloc(ExprKind::Sym(name), tok.span);
+                let sym = self.symbol(name, tok.span)?;
                 // The lexer keeps `@` in COFF identifiers. A modifier
                 // outside the quotes comes as its own identifier.
                 let next = cur.peek();
@@ -1349,13 +1451,13 @@ impl<'a> ExprParser<'a> {
                 {
                     let base = self.interner.intern(&base);
                     let modifier = self.interner.intern(&modifier);
-                    let sym = self.arena.alloc(ExprKind::Sym(base), tok.span);
+                    let sym = self.symbol(base, tok.span)?;
                     return Some(
                         self.arena
                             .alloc(ExprKind::Modifier(modifier, sym), tok.span),
                     );
                 }
-                Some(self.arena.alloc(ExprKind::Sym(n), tok.span))
+                self.symbol(n, tok.span)
             }
             TokKind::LocalRef(n, dir) => {
                 cur.advance();
