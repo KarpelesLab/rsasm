@@ -1,7 +1,6 @@
 //! x86 register names and properties.
 
-use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::borrow::Cow;
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum RegClass {
@@ -37,7 +36,7 @@ pub enum RegClass {
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub struct Reg {
     pub class: RegClass,
-    /// Encoding number: 0-15 for most classes, 0-31 for `xmm`/`ymm`/`zmm`.
+    /// Encoding number, up to 31 for APX GPRs and `xmm`/`ymm`/`zmm`.
     pub num: u8,
     /// Width in bytes.
     pub size: u8,
@@ -91,212 +90,104 @@ impl Reg {
     }
 }
 
-struct Entry {
-    name: &'static str,
-    class: RegClass,
-    num: u8,
-    size: u8,
-    rex_required: bool,
+/// Derive both directions from the same list of unnumbered registers.
+/// Matching these short names directly keeps the operand parser free
+/// of runtime table construction and hashing.
+macro_rules! named_registers {
+    ($(($name:literal, $class:ident, $num:literal, $size:literal, $rex:literal)),+ $(,)?) => {
+        fn named(name: &str) -> Option<Reg> {
+            match name {
+                $($name => Some(Reg {
+                    class: RegClass::$class, num: $num, size: $size, rex_required: $rex,
+                }),)+
+                _ => None,
+            }
+        }
+
+        fn named_spelling(r: Reg) -> Option<&'static str> {
+            match (r.class, r.num, r.size) {
+                $((RegClass::$class, $num, $size) => Some($name),)+
+                _ => None,
+            }
+        }
+    };
 }
 
-/// Every register this backend understands, keyed by lowercase name.
-///
-/// Laid out one line per group so it reads the way the manuals tabulate it.
 #[rustfmt::skip]
-static REGS: &[Entry] = &{
-    // Built as a literal list rather than generated, so the table reads the
-    // way the manuals do.
-    const fn e(name: &'static str, class: RegClass, num: u8, size: u8, rex_required: bool) -> Entry {
-        Entry { name, class, num, size, rex_required }
-    }
-    use RegClass::*;
-    [
-        // 64-bit
-        e("rax", Gpr, 0, 8, false), e("rcx", Gpr, 1, 8, false),
-        e("rdx", Gpr, 2, 8, false), e("rbx", Gpr, 3, 8, false),
-        e("rsp", Gpr, 4, 8, false), e("rbp", Gpr, 5, 8, false),
-        e("rsi", Gpr, 6, 8, false), e("rdi", Gpr, 7, 8, false),
-        e("r8", Gpr, 8, 8, false), e("r9", Gpr, 9, 8, false),
-        e("r10", Gpr, 10, 8, false), e("r11", Gpr, 11, 8, false),
-        e("r12", Gpr, 12, 8, false), e("r13", Gpr, 13, 8, false),
-        e("r14", Gpr, 14, 8, false), e("r15", Gpr, 15, 8, false),
-        // 32-bit
-        e("eax", Gpr, 0, 4, false), e("ecx", Gpr, 1, 4, false),
-        e("edx", Gpr, 2, 4, false), e("ebx", Gpr, 3, 4, false),
-        e("esp", Gpr, 4, 4, false), e("ebp", Gpr, 5, 4, false),
-        e("esi", Gpr, 6, 4, false), e("edi", Gpr, 7, 4, false),
-        e("r8d", Gpr, 8, 4, false), e("r9d", Gpr, 9, 4, false),
-        e("r10d", Gpr, 10, 4, false), e("r11d", Gpr, 11, 4, false),
-        e("r12d", Gpr, 12, 4, false), e("r13d", Gpr, 13, 4, false),
-        e("r14d", Gpr, 14, 4, false), e("r15d", Gpr, 15, 4, false),
-        // 16-bit
-        e("ax", Gpr, 0, 2, false), e("cx", Gpr, 1, 2, false),
-        e("dx", Gpr, 2, 2, false), e("bx", Gpr, 3, 2, false),
-        e("sp", Gpr, 4, 2, false), e("bp", Gpr, 5, 2, false),
-        e("si", Gpr, 6, 2, false), e("di", Gpr, 7, 2, false),
-        e("r8w", Gpr, 8, 2, false), e("r9w", Gpr, 9, 2, false),
-        e("r10w", Gpr, 10, 2, false), e("r11w", Gpr, 11, 2, false),
-        e("r12w", Gpr, 12, 2, false), e("r13w", Gpr, 13, 2, false),
-        e("r14w", Gpr, 14, 2, false), e("r15w", Gpr, 15, 2, false),
-        // 8-bit, low
-        e("al", Gpr, 0, 1, false), e("cl", Gpr, 1, 1, false),
-        e("dl", Gpr, 2, 1, false), e("bl", Gpr, 3, 1, false),
-        // These four require REX; without it the same encodings mean ah..bh.
-        e("spl", Gpr, 4, 1, true), e("bpl", Gpr, 5, 1, true),
-        e("sil", Gpr, 6, 1, true), e("dil", Gpr, 7, 1, true),
-        e("r8b", Gpr, 8, 1, false), e("r9b", Gpr, 9, 1, false),
-        e("r10b", Gpr, 10, 1, false), e("r11b", Gpr, 11, 1, false),
-        e("r12b", Gpr, 12, 1, false), e("r13b", Gpr, 13, 1, false),
-        e("r14b", Gpr, 14, 1, false), e("r15b", Gpr, 15, 1, false),
-        // 8-bit, high halves of the legacy registers
-        e("ah", GprHigh, 4, 1, false), e("ch", GprHigh, 5, 1, false),
-        e("dh", GprHigh, 6, 1, false), e("bh", GprHigh, 7, 1, false),
-        // Segments
-        e("es", Segment, 0, 2, false), e("cs", Segment, 1, 2, false),
-        e("ss", Segment, 2, 2, false), e("ds", Segment, 3, 2, false),
-        e("fs", Segment, 4, 2, false), e("gs", Segment, 5, 2, false),
-        // Control and debug registers, for `mov cr0, eax` and the like.
-        e("cr0", Control, 0, 4, false), e("cr2", Control, 2, 4, false),
-        e("cr3", Control, 3, 4, false), e("cr4", Control, 4, 4, false),
-        e("cr8", Control, 8, 4, false),
-        e("dr0", Debug, 0, 4, false), e("dr1", Debug, 1, 4, false),
-        e("dr2", Debug, 2, 4, false), e("dr3", Debug, 3, 4, false),
-        e("dr6", Debug, 6, 4, false), e("dr7", Debug, 7, 4, false),
-        // Instruction pointer, usable only as a memory base.
-        e("rip", Rip, 0, 8, false), e("eip", Rip, 0, 4, false),
-        // MMX. The eight registers alias the x87 stack, which is why `emms`
-        // exists and why they are numbered 0-7 with no extension bits.
-        e("mm0", Mmx, 0, 8, false), e("mm1", Mmx, 1, 8, false),
-        e("mm2", Mmx, 2, 8, false), e("mm3", Mmx, 3, 8, false),
-        e("mm4", Mmx, 4, 8, false), e("mm5", Mmx, 5, 8, false),
-        e("mm6", Mmx, 6, 8, false), e("mm7", Mmx, 7, 8, false),
-        // AVX-512 opmask registers. `k0` is a real register everywhere except
-        // in a `{k}` writemask decorator, where it means "no masking".
-        e("k0", Mask, 0, 8, false), e("k1", Mask, 1, 8, false),
-        e("k2", Mask, 2, 8, false), e("k3", Mask, 3, 8, false),
-        e("k4", Mask, 4, 8, false), e("k5", Mask, 5, 8, false),
-        e("k6", Mask, 6, 8, false), e("k7", Mask, 7, 8, false),
-        // Intel MPX lower and upper bounds.
-        e("bnd0", Bnd, 0, 16, false), e("bnd1", Bnd, 1, 16, false),
-        e("bnd2", Bnd, 2, 16, false), e("bnd3", Bnd, 3, 16, false),
-        // AMX tile registers, whose size is set by the tile configuration.
-        e("tmm0", Tmm, 0, 0, false), e("tmm1", Tmm, 1, 0, false),
-        e("tmm2", Tmm, 2, 0, false), e("tmm3", Tmm, 3, 0, false),
-        e("tmm4", Tmm, 4, 0, false), e("tmm5", Tmm, 5, 0, false),
-        e("tmm6", Tmm, 6, 0, false), e("tmm7", Tmm, 7, 0, false),
-        // The top of the x87 stack. `st(1)`-`st(7)` are spelled with an index
-        // in parentheses, which the operand parsers read as one register.
-        e("st", St, 0, 10, false),
-        // xmm0-31, ymm0-31 and zmm0-31, the control and debug registers, and
-        // APX's `r16`-`r31` are added by `tables()`: rows of one shape each,
-        // which read better generated than tabulated.
-    ]
-};
-
-/// The three vector classes, with their name stem and width in bytes.
-const VECTOR_FAMILIES: [(&str, RegClass, u8); 3] = [
-    ("xmm", RegClass::Xmm, 16),
-    ("ymm", RegClass::Ymm, 32),
-    ("zmm", RegClass::Zmm, 64),
-];
-
-struct Tables {
-    by_name: HashMap<&'static str, Reg>,
-    /// Reverse map for diagnostics, keyed by everything `Reg` encodes.
-    by_reg: HashMap<(RegClass, u8, u8), &'static str>,
+named_registers! {
+    // 64-bit
+    ("rax", Gpr, 0, 8, false), ("rcx", Gpr, 1, 8, false),
+    ("rdx", Gpr, 2, 8, false), ("rbx", Gpr, 3, 8, false),
+    ("rsp", Gpr, 4, 8, false), ("rbp", Gpr, 5, 8, false),
+    ("rsi", Gpr, 6, 8, false), ("rdi", Gpr, 7, 8, false),
+    // 32-bit
+    ("eax", Gpr, 0, 4, false), ("ecx", Gpr, 1, 4, false),
+    ("edx", Gpr, 2, 4, false), ("ebx", Gpr, 3, 4, false),
+    ("esp", Gpr, 4, 4, false), ("ebp", Gpr, 5, 4, false),
+    ("esi", Gpr, 6, 4, false), ("edi", Gpr, 7, 4, false),
+    // 16-bit
+    ("ax", Gpr, 0, 2, false), ("cx", Gpr, 1, 2, false),
+    ("dx", Gpr, 2, 2, false), ("bx", Gpr, 3, 2, false),
+    ("sp", Gpr, 4, 2, false), ("bp", Gpr, 5, 2, false),
+    ("si", Gpr, 6, 2, false), ("di", Gpr, 7, 2, false),
+    // Byte registers 4–7 name different registers with and without REX.
+    ("al", Gpr, 0, 1, false), ("cl", Gpr, 1, 1, false),
+    ("dl", Gpr, 2, 1, false), ("bl", Gpr, 3, 1, false),
+    ("spl", Gpr, 4, 1, true), ("bpl", Gpr, 5, 1, true),
+    ("sil", Gpr, 6, 1, true), ("dil", Gpr, 7, 1, true),
+    ("ah", GprHigh, 4, 1, false), ("ch", GprHigh, 5, 1, false),
+    ("dh", GprHigh, 6, 1, false), ("bh", GprHigh, 7, 1, false),
+    // Segments
+    ("es", Segment, 0, 2, false), ("cs", Segment, 1, 2, false),
+    ("ss", Segment, 2, 2, false), ("ds", Segment, 3, 2, false),
+    ("fs", Segment, 4, 2, false), ("gs", Segment, 5, 2, false),
+    // Instruction pointer and x87 stack top.
+    ("rip", Rip, 0, 8, false), ("eip", Rip, 0, 4, false),
+    ("st", St, 0, 10, false),
 }
 
-fn tables() -> &'static Tables {
-    static TABLES: OnceLock<Tables> = OnceLock::new();
-    TABLES.get_or_init(|| {
-        let mut by_name = HashMap::new();
-        let mut by_reg = HashMap::new();
-        let mut add = |name: &'static str, r: Reg| {
-            by_name.insert(name, r);
-            by_reg.entry((r.class, r.num, r.size)).or_insert(name);
-        };
-        for e in REGS {
-            add(
-                e.name,
-                Reg {
-                    class: e.class,
-                    num: e.num,
-                    size: e.size,
-                    rex_required: e.rex_required,
-                },
-            );
+/// Looks up a register by its lowercase name. Numbered families use
+/// canonical decimal spelling, so e.g. `xmm01` remains a symbol.
+pub fn lookup(name: &str) -> Option<Reg> {
+    use RegClass::*;
+    let (digits, class, size, count) = match name.as_bytes() {
+        [b'r', rest @ ..] if rest.first().is_some_and(u8::is_ascii_digit) => {
+            let (digits, size) = match rest {
+                [digits @ .., b'b'] => (digits, 1),
+                [digits @ .., b'w'] => (digits, 2),
+                [digits @ .., b'd'] => (digits, 4),
+                _ => (rest, 8),
+            };
+            (digits, Gpr, size, 32)
         }
-        // `cr0`-`cr15` and `db0`-`db15`, which GNU as also spells `dr0`-`dr15`.
-        // Only some exist on any CPU, but the encoding has room for all of
-        // them and both reference assemblers accept every one; `cr8` and above
-        // need REX, which limits them to 64-bit mode. Their width is the
-        // mode's, so it is left for the instruction table to decide.
-        for (stems, class) in [
-            (&["cr"][..], RegClass::Control),
-            (&["dr", "db"][..], RegClass::Debug),
-            (&["tr"][..], RegClass::Test),
-        ] {
-            for stem in stems {
-                let count = if class == RegClass::Test { 8 } else { 16 };
-                for num in 0..count {
-                    let name: &'static str = Box::leak(format!("{stem}{num}").into_boxed_str());
-                    add(
-                        name,
-                        Reg {
-                            class,
-                            num,
-                            size: 0,
-                            rex_required: false,
-                        },
-                    );
-                }
-            }
-        }
-        // APX's sixteen further general registers. They are spelled by number
-        // in every width -- `r16`, `r16d`, `r16w`, `r16b` -- so there is no
-        // historical name to tabulate, and no high-byte half.
-        for num in 16..32u8 {
-            for (suffix, size) in [("", 8u8), ("d", 4), ("w", 2), ("b", 1)] {
-                let name: &'static str = Box::leak(format!("r{num}{suffix}").into_boxed_str());
-                add(
-                    name,
-                    Reg {
-                        class: RegClass::Gpr,
-                        num,
-                        size,
-                        rex_required: false,
-                    },
-                );
-            }
-        }
-        for (stem, class, size) in VECTOR_FAMILIES {
-            for num in 0..32u8 {
-                // Leaked so the rest of the backend can pass `&'static str`
-                // names around; there are 96 of them and they live as long as
-                // the process anyway.
-                let name: &'static str = Box::leak(format!("{stem}{num}").into_boxed_str());
-                add(
-                    name,
-                    Reg {
-                        class,
-                        num,
-                        size,
-                        rex_required: false,
-                    },
-                );
-            }
-        }
-        Tables { by_name, by_reg }
+        [b'm', b'm', n @ ..] => (n, Mmx, 8, 8),
+        [b'x', b'm', b'm', n @ ..] => (n, Xmm, 16, 32),
+        [b'y', b'm', b'm', n @ ..] => (n, Ymm, 32, 32),
+        [b'z', b'm', b'm', n @ ..] => (n, Zmm, 64, 32),
+        [b'k', n @ ..] => (n, Mask, 8, 8),
+        [b'b', b'n', b'd', n @ ..] => (n, Bnd, 16, 4),
+        [b't', b'm', b'm', n @ ..] => (n, Tmm, 0, 8),
+        // The instruction and mode determine the width of these registers.
+        [b'c', b'r', n @ ..] => (n, Control, 0, 16),
+        [b'd', b'r' | b'b', n @ ..] => (n, Debug, 0, 16),
+        [b't', b'r', n @ ..] => (n, Test, 0, 8),
+        _ => return named(name),
+    };
+    let num = match digits {
+        [d @ b'0'..=b'9'] => d - b'0',
+        [a @ b'1'..=b'3', b @ b'0'..=b'9'] => (a - b'0') * 10 + (b - b'0'),
+        _ => return None,
+    };
+    (num < count && (class != Gpr || num >= 8)).then_some(Reg {
+        class,
+        num,
+        size,
+        rex_required: false,
     })
 }
 
-/// Looks up a register by its lowercase name.
-pub fn lookup(name: &str) -> Option<Reg> {
-    tables().by_name.get(name).copied()
-}
-
 /// Outside `.allow_index_reg`, these are ordinary symbol names in Intel
-/// syntax. Keep them out of the unconditional register table.
+/// syntax. Keep them out of unconditional register lookup.
 pub(super) fn no_index(name: &str, state: &crate::arch::ArchState) -> Option<Reg> {
     if state.features & super::ALLOW_INDEX_REG == 0 {
         return None;
@@ -353,21 +244,38 @@ pub fn st(n: u8) -> Option<Reg> {
 }
 
 /// The canonical name of a register, for diagnostics.
-pub fn name_of(r: Reg) -> &'static str {
-    if r.class == RegClass::NoIndex {
-        return if r.size == 8 { "riz" } else { "eiz" };
+pub fn name_of(r: Reg) -> Cow<'static, str> {
+    use RegClass::*;
+    if let Some(name) = named_spelling(r) {
+        return Cow::Borrowed(name);
     }
-    if r.class == RegClass::St && r.num > 0 {
-        const ST: [&str; 8] = [
-            "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)", "st(6)", "st(7)",
-        ];
-        return ST[r.num as usize & 7];
-    }
-    tables()
-        .by_reg
-        .get(&(r.class, r.num, r.size))
-        .copied()
-        .unwrap_or("?")
+    let n = r.num;
+    let stem = match r.class {
+        NoIndex => return Cow::Borrowed(if r.size == 8 { "riz" } else { "eiz" }),
+        St => return Cow::Owned(format!("st({n})")),
+        Gpr if (8..32).contains(&n) => {
+            let suffix = match r.size {
+                1 => "b",
+                2 => "w",
+                4 => "d",
+                8 => "",
+                _ => return Cow::Borrowed("?"),
+            };
+            return Cow::Owned(format!("r{n}{suffix}"));
+        }
+        Mmx => "mm",
+        Xmm => "xmm",
+        Ymm => "ymm",
+        Zmm => "zmm",
+        Mask => "k",
+        Bnd => "bnd",
+        Tmm => "tmm",
+        Control => "cr",
+        Debug => "dr",
+        Test => "tr",
+        _ => return Cow::Borrowed("?"),
+    };
+    Cow::Owned(format!("{stem}{n}"))
 }
 
 /// True if `name` is a register in this architecture.
@@ -422,6 +330,51 @@ mod tests {
             "rax", "r13d", "sil", "ah", "xmm7", "gs", "mm3", "k5", "ymm12", "zmm31",
         ] {
             assert_eq!(name_of(lookup(n).unwrap()), n);
+        }
+    }
+
+    #[test]
+    fn numbered_registers_require_canonical_spelling_and_range() {
+        use RegClass::*;
+        for (stem, class, size, count) in [
+            ("mm", Mmx, 8, 8),
+            ("xmm", Xmm, 16, 32),
+            ("ymm", Ymm, 32, 32),
+            ("zmm", Zmm, 64, 32),
+            ("k", Mask, 8, 8),
+            ("bnd", Bnd, 16, 4),
+            ("tmm", Tmm, 0, 8),
+            ("cr", Control, 0, 16),
+            ("dr", Debug, 0, 16),
+            ("tr", Test, 0, 8),
+        ] {
+            for n in 0..count {
+                let name = format!("{stem}{n}");
+                let r = lookup(&name).unwrap();
+                assert_eq!((r.class, r.num, r.size), (class, n, size), "{name}");
+                assert_eq!(name_of(r), name);
+                if class == Debug {
+                    assert_eq!(lookup(&format!("db{n}")), Some(r));
+                }
+            }
+            for name in [
+                format!("{stem}{count}"),
+                format!("{stem}01"),
+                format!("{stem}+1"),
+            ] {
+                assert!(lookup(&name).is_none(), "{name}");
+            }
+        }
+        for (suffix, size) in [("", 8), ("d", 4), ("w", 2), ("b", 1)] {
+            for n in 8..32 {
+                let name = format!("r{n}{suffix}");
+                let r = lookup(&name).unwrap();
+                assert_eq!((r.class, r.num, r.size), (Gpr, n, size), "{name}");
+                assert_eq!(name_of(r), name);
+            }
+        }
+        for name in ["r7", "r7d", "r08", "r32w", "r8d0", "xmm1é", "db16", "st0"] {
+            assert!(lookup(name).is_none(), "{name}");
         }
     }
 
