@@ -760,21 +760,31 @@ impl Architecture for X86 {
                 }
                 true
             }
-            ".intel_syntax" => {
-                cx.state.syntax = Syntax::Intel;
-                // `noprefix` (the usual spelling) means registers are written
-                // bare; `prefix` keeps the AT&T `%` sigil.
-                if let TokKind::Ident(n) = cur.peek().kind {
-                    let word = cx.interner.get(n).to_ascii_lowercase();
-                    cur.advance();
-                    cx.state.intel_register_prefix = word == "prefix";
-                }
-                true
-            }
-            ".att_syntax" => {
-                cx.state.syntax = Syntax::Att;
-                if let TokKind::Ident(_) = cur.peek().kind {
-                    cur.advance();
+            ".intel_syntax" | ".att_syntax" => {
+                let intel = name == ".intel_syntax";
+                let prefix = if cur.at_end() {
+                    // GAS permits bare Intel registers by default on
+                    // targets with a leading underscore on C symbols.
+                    !(intel
+                        && (cx.format == crate::output::Format::MachO
+                            || cx.format.is_coff() && self.bits == 32))
+                } else {
+                    let tok = cur.advance();
+                    match tok.ident().map(|n| cx.name(n)) {
+                        Some(s) if s.eq_ignore_ascii_case("prefix") => true,
+                        Some(s) if s.eq_ignore_ascii_case("noprefix") => false,
+                        _ => {
+                            cx.error(tok.span, "expected `prefix` or `noprefix`");
+                            return true;
+                        }
+                    }
+                };
+                cx.state.syntax = if intel { Syntax::Intel } else { Syntax::Att };
+                cx.state.intel_register_prefix = intel && prefix;
+                if !intel && !prefix {
+                    cx.state.features |= ATT_NOPREFIX;
+                } else {
+                    cx.state.features &= !ATT_NOPREFIX;
                 }
                 true
             }
@@ -824,6 +834,15 @@ const ALLOW_INDEX_REG: u64 = 1 << 1;
 const NO_RELAX_RELOCATIONS: u64 = 1 << 2;
 const X32: u64 = 1 << 3;
 const HLE: u64 = 1 << 4;
+const ATT_NOPREFIX: u64 = 1 << 5;
+
+/// In either GNU syntax, `noprefix` makes the percent sign optional.
+pub(crate) fn requires_register_prefix(state: &ArchState) -> bool {
+    match state.syntax {
+        Syntax::Intel => state.intel_register_prefix,
+        Syntax::Att => state.features & ATT_NOPREFIX == 0,
+    }
+}
 
 /// A prefix mnemonic, which attaches to the instruction written after it.
 enum PrefixKind {

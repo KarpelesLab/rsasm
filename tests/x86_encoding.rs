@@ -917,6 +917,61 @@ fn intel_syntax() {
 }
 
 #[test]
+fn intel_prefix_mode_keeps_symbol_and_register_names_distinct() {
+    enc(".intel_syntax prefix\nmov %eax,%ebx", "89 d8");
+    enc(".intel_syntax\nmov %rax,%rbx", "48 89 d8");
+    enc(
+        ".intel_syntax prefix\nmov %eax,%fs:[%rax+4*%rbx]",
+        "64 8b 04 98",
+    );
+    enc(".intel_syntax prefix\nmov %eax,[%rax+%rbx*4]", "8b 04 98");
+    // Without a percent sign, EBX names a symbol in both cases.
+    for source in ["mov %eax,ebx", "mov %eax,[ebx]"] {
+        let asm = assemble(&format!(".intel_syntax prefix\n{source}"));
+        assert!(!asm.diags.has_errors());
+        assert_eq!(hex(&section(&asm, ".text")), "8b 04 25 00 00 00 00");
+        assert_eq!(asm.relocs.len(), 1);
+        assert_eq!(asm.relocs[0].offset, 3);
+    }
+    errors(".intel_syntax prefix\nmov eax,ebx");
+    errors(".intel_syntax prefix\nvaddps %zmm3{k1},%zmm2,%zmm1");
+    errors(".intel_syntax noprefix\nmov eax,%missing");
+    errors(".intel_syntax invalid");
+    errors(".att_syntax invalid");
+}
+
+#[test]
+fn noprefix_makes_the_percent_sign_optional_in_both_grammars() {
+    for (src, bytes) in [
+        ("mov DWORD PTR -4[rsp],%eax", "89 44 24 fc"),
+        ("mov eax,[rbx+%rcx*4]", "8b 04 8b"),
+        ("mov eax,[rax+9%4]", "8b 40 01"),
+        ("fmul %st(1),%st", "dc c9"),
+        ("fst %st(1)", "dd d1"),
+        ("fxch %st(1)", "d9 c9"),
+        ("fsub %st(1),%st", "dc e9"),
+        ("vxorpd %ymm0,%ymm0,%ymm7", "c5 fd 57 c7"),
+        ("vpxord %zmm0,%zmm0,%zmm7", "62 f1 7d 48 ef c7"),
+        ("vaddps %zmm3{%k1}{z},%zmm2,%zmm1", "62 f1 6c c9 58 d9"),
+    ] {
+        enc(&format!(".intel_syntax noprefix\n{src}"), bytes);
+    }
+    enc(".att_syntax noprefix\nmov $1,eax", "b8 01 00 00 00");
+    enc(".att_syntax noprefix\nmov eax,%ebx", "89 c3");
+    enc(
+        ".att_syntax noprefix\nmov fs:8(rax,rcx,4),eax",
+        "64 8b 44 88 08",
+    );
+    enc(".att_syntax noprefix\ncall *rax", "ff d0");
+    enc(
+        ".att_syntax noprefix\nvaddps zmm1,zmm2,zmm3{k1}",
+        "62 f1 6c 49 58 d9",
+    );
+    errors(".att_syntax noprefix\n.att_syntax\nmov eax,ebx");
+    errors(".att_syntax prefix\nvaddps %zmm1,%zmm2,%zmm3{k1}");
+}
+
+#[test]
 fn the_two_syntaxes_agree_and_can_be_switched_mid_file() {
     let att = text("movq 8(%rbx), %rax");
     let intel = text(".intel_syntax noprefix\nmov rax, qword ptr [rbx+8]");

@@ -444,6 +444,10 @@ impl OperandParser<'_, '_> {
         }
         match reg::lookup(&text) {
             Some(r) if r.class == RegClass::Mask => {
+                if !masked && super::requires_register_prefix(self.cx.state) {
+                    self.cx.error(tok.span, "expected `%` before mask register");
+                    return None;
+                }
                 if r.num == 0 {
                     // `k0` is the encoding for "no writemask", so it can never
                     // be named as one; the source almost certainly meant k1-k7.
@@ -503,7 +507,7 @@ impl OperandParser<'_, '_> {
         }
 
         // `%reg`, or `%seg:` introducing a memory operand.
-        if cur.check_punct(Punct::Percent) {
+        if self.att_reg_start(cur.peek()) {
             let r = self.att_register(cur)?;
             if r.class == RegClass::Segment && cur.check_punct(Punct::Colon) {
                 cur.advance();
@@ -539,8 +543,17 @@ impl OperandParser<'_, '_> {
         })
     }
 
+    fn att_reg_start(&self, tok: Token) -> bool {
+        tok.is_punct(Punct::Percent)
+            || !super::requires_register_prefix(self.cx.state)
+                && tok
+                    .ident()
+                    .is_some_and(|n| self.register(&lowercase(self.cx.name(n))).is_some())
+    }
+
     fn att_register(&mut self, cur: &mut Cursor<'_>) -> Option<Reg> {
-        let pct = cur.advance(); // `%`
+        let pct = cur.peek();
+        cur.eat_punct(Punct::Percent);
         let tok = cur.peek();
         let TokKind::Ident(n) = tok.kind else {
             self.cx
@@ -602,7 +615,7 @@ impl OperandParser<'_, '_> {
         // A parenthesized expression is still a displacement. An address
         // tuple starts with a register or a comma, e.g. (,%rax,2).
         if !cur.check_punct(Punct::LParen)
-            || !(cur.nth(1).is_punct(Punct::Percent) || cur.nth(1).is_punct(Punct::Comma))
+            || !(self.att_reg_start(cur.nth(1)) || cur.nth(1).is_punct(Punct::Comma))
         {
             m.disp = Some(self.expr(cur)?);
         }
@@ -618,7 +631,7 @@ impl OperandParser<'_, '_> {
         }
 
         // base
-        if cur.check_punct(Punct::Percent) {
+        if self.att_reg_start(cur.peek()) {
             let r = self.att_register(cur)?;
             if r.class == RegClass::Rip {
                 m.rip_relative = true;
@@ -634,7 +647,7 @@ impl OperandParser<'_, '_> {
 
         // index and scale
         if cur.eat_punct(Punct::Comma).is_some() {
-            if cur.check_punct(Punct::Percent) {
+            if self.att_reg_start(cur.peek()) {
                 let r = self.att_register(cur)?;
                 if !r.valid_index() {
                     self.cx.error(
@@ -682,8 +695,19 @@ impl OperandParser<'_, '_> {
 
     // ---- Intel ------------------------------------------------------------
 
-    fn intel_register(&self, name: &str) -> Option<Reg> {
+    fn register(&self, name: &str) -> Option<Reg> {
         reg::lookup_in_mode(name, self.cx.state.bits).or_else(|| reg::no_index(name, self.cx.state))
+    }
+
+    /// Recognize a register only at the start of an operand or address
+    /// term. Elsewhere '%' can be the remainder operator.
+    fn intel_reg_name(&self, cur: &Cursor<'_>, at: usize) -> Option<(crate::intern::Name, bool)> {
+        let prefixed =
+            cur.nth(at).is_punct(Punct::Percent) && self.cx.dialect == crate::lexer::Dialect::Gas;
+        if !prefixed && super::requires_register_prefix(self.cx.state) {
+            return None;
+        }
+        Some((cur.nth(at + usize::from(prefixed)).ident()?, prefixed))
     }
 
     fn parse_intel(&mut self, cur: &mut Cursor<'_>) -> Option<Operand> {
@@ -819,7 +843,7 @@ impl OperandParser<'_, '_> {
 
         // A bare register or a segment qualifying the following address.
         let mut segment = None;
-        if let TokKind::Ident(n) = cur.peek().kind {
+        if let Some((n, prefixed)) = self.intel_reg_name(cur, 0) {
             let text = lowercase(self.cx.interner.get(n));
             // NASM spells x87 stack registers ST0 through ST7. Keep those
             // names available as symbols in the GNU syntaxes.
@@ -834,7 +858,10 @@ impl OperandParser<'_, '_> {
                     span: start,
                 });
             }
-            if let Some(r) = self.intel_register(&text) {
+            if let Some(r) = self.register(&text) {
+                if prefixed {
+                    cur.advance();
+                }
                 cur.advance();
                 let r = if r.class == RegClass::St {
                     self.st_index(cur, r)?
@@ -849,8 +876,8 @@ impl OperandParser<'_, '_> {
                                 .error(cur.peek().span, "expected `[` to start a memory operand");
                             return None;
                         }
-                        if let Some(n) = cur.peek().ident()
-                            && self.intel_register(&lowercase(self.cx.name(n))).is_some()
+                        if let Some((n, _)) = self.intel_reg_name(cur, 0)
+                            && self.register(&lowercase(self.cx.name(n))).is_some()
                         {
                             self.cx
                                 .error(cur.peek().span, "a register address requires brackets");
@@ -1169,9 +1196,12 @@ impl OperandParser<'_, '_> {
         negated: bool,
     ) -> Option<Option<ExprRef>> {
         // `reg` or `reg*scale`
-        if let TokKind::Ident(n) = cur.peek().kind {
+        if let Some((n, prefixed)) = self.intel_reg_name(cur, 0) {
             let text = lowercase(self.cx.interner.get(n));
-            if let Some(r) = self.intel_register(&text) {
+            if let Some(r) = self.register(&text) {
+                if prefixed {
+                    cur.advance();
+                }
                 let tok = cur.advance();
                 if negated {
                     self.cx.error(
@@ -1305,10 +1335,10 @@ impl OperandParser<'_, '_> {
         // `scale * reg`
         if let TokKind::Int(v) = cur.peek().kind
             && cur.nth(1).is_punct(Punct::Star)
-            && let TokKind::Ident(n) = cur.nth(2).kind
+            && let Some((n, prefixed)) = self.intel_reg_name(cur, 2)
         {
             let text = lowercase(self.cx.interner.get(n));
-            if let Some(r) = self.intel_register(&text) {
+            if let Some(r) = self.register(&text) {
                 let tok = cur.peek();
                 if negated {
                     self.cx.error(
@@ -1335,9 +1365,7 @@ impl OperandParser<'_, '_> {
                     );
                     return None;
                 }
-                cur.advance();
-                cur.advance();
-                cur.advance();
+                cur.set_pos(cur.pos() + 3 + usize::from(prefixed));
                 m.index = Some(r);
                 m.scale = v as u8;
                 note_addr_size(m, r);
