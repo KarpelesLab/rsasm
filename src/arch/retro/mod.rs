@@ -133,6 +133,14 @@ impl Architecture for Retro {
         }
     }
 
+    fn local_common(&self) -> crate::arch::LocalCommon {
+        // The Z80 ELF toolchain packs .lcomm regardless of object size.
+        match self {
+            Z80 | Z180 | Gb => crate::arch::LocalCommon::PACKED,
+            _ => crate::arch::LocalCommon::GNU,
+        }
+    }
+
     // GNU Z80 ELF ABI, include/elf/z80.h. The low byte of e_flags
     // identifies the ISA. Rabbit and Intel have no defined subtype.
     fn elf_flags(&self, _: &ArchState) -> u32 {

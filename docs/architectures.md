@@ -420,10 +420,12 @@ The following conventions matter when comparing object files.
   and aligning less than it does can misalign what the linker places. A
   `.comm` or `.tls_common` that names no alignment (or 0) is aligned to its
   size rounded up to a power of two, at most 16, where llvm-mc aligns it to
-  1. `.lcomm`, and a `.comm` of a symbol `.local` named first, reserve the
-  object in `.bss`, as both references do; `.lcomm` aligns it to 8, 4 or 2 by
-  its size (to 8 whatever the size on PowerPC, and not at all on AVR and
-  MSP430), where llvm-mc packs `.bss`. A name only `.type`, `.size`,
+  1. In GNU syntax, `.lcomm` and a `.comm` following `.local` reserve storage
+  in `.bss` subsection 1, after all plain `.bss` data. Local `.tls_common`
+  follows the same rule and keeps its TLS type. Local x86-64 `.largecomm`
+  uses `.lbss` subsection 1. `.lcomm` aligns an object to 8, 4 or 2 by
+  its size (to 8 whatever the size on PowerPC). AVR, MSP430 and Z80 pack
+  local blocks without alignment. A name only `.type`, `.size`,
   `.globl`, `.local` or a visibility mentions is written as a global
   undefined symbol, and one only `.weak` mentions is left out, even after a
   `.globl`, which leaves it weak; llvm-mc keeps the weak one, leaves out the

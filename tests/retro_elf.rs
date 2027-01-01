@@ -61,6 +61,18 @@ fn z80_elf32_uses_explicit_addends_and_a_distinct_index_displacement() {
 }
 
 #[test]
+fn z80_gas_packs_lcomm_in_bss_subsection_one() {
+    for cpu in ["z80", "z180", "gbz80"] {
+        let asm = common::assemble_for(
+            cpu,
+            ".lcomm a1,2\n.lcomm a2,4\n.bss\nstart: .zero 1\n.text\n.byte a1-start,a2-start",
+        );
+        object(&asm);
+        assert_eq!(section(&asm, ".text"), [1, 3], "{cpu}");
+    }
+}
+
+#[test]
 fn z80_subtypes_and_byte_selectors() {
     for (cpu, flags) in [("z80", 1), ("z180", 2), ("gbz80", 5)] {
         let asm = assemble(

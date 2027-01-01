@@ -98,7 +98,9 @@ object. Repeating `.comm` keeps the first nonzero size. A common symbol
 cannot be weak.
 
 For local storage in `.bss` use `.lcomm buffer,64` or write `.local buffer`
-before `.comm buffer,64,16`. The Sun syntax with a quoted segment name
+before `.comm buffer,64,16`. With GNU syntax both forms allocate in `.bss`
+subsection 1, after ordinary `.bss` declarations even if they come later
+in the source. The Sun syntax with a quoted segment name
 such as `.comm buffer,64,"bss"` always requests a global common block.
 Use `.tls_common buffer,64,16` for thread-local storage.
 

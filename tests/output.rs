@@ -1434,6 +1434,60 @@ fn a_common_block_with_no_alignment_is_aligned_by_its_size() {
 }
 
 #[test]
+fn elf_local_common_uses_subsection_one_and_restores_the_callers_stream() {
+    // GNU as puts local common blocks into .bss 1. They interleave with
+    // explicit data there and follow all of .bss 0, even later declarations.
+    let b = elf(r#"
+        .local local_block, local_tls, large_block
+        .comm local_block,4,4
+        .bss 1
+    middle: .zero 1
+        .bss
+    head: .zero 3
+        .lcomm scratch,2
+    tail: .zero 1
+        .bss 2
+    end: .zero 3
+        .tls_common local_tls,8,8
+    after: .zero 2
+        .section .tbss,"awT",@nobits
+        .subsection 1
+    tls_tail: .zero 5
+        .tls_common tls_global,12,4
+        .subsection 0
+    tls_head: .zero 2
+        .largecomm large_block,4,4
+        .section .lbss,"aw",@nobits
+    large_head: .zero 3
+        .subsection 1
+    large_tail: .zero 5
+    "#);
+    let sections = sections_of(&b);
+    let syms = symbols_of(&b);
+    for (name, section, offset) in [
+        ("head", ".bss", 0),
+        ("tail", ".bss", 3),
+        ("local_block", ".bss", 4),
+        ("middle", ".bss", 8),
+        ("scratch", ".bss", 10),
+        ("local_tls", ".bss", 16),
+        ("end", ".bss", 24),
+        ("after", ".bss", 27),
+        ("tls_head", ".tbss", 0),
+        ("tls_tail", ".tbss", 2),
+        ("large_head", ".lbss", 0),
+        ("large_block", ".lbss", 4),
+        ("large_tail", ".lbss", 8),
+    ] {
+        let sym = syms.iter().find(|s| s.0 == name).expect(name);
+        assert_eq!(sections[sym.2 as usize].0, section, "{name}");
+        assert_eq!(sym.3, offset, "{name}");
+    }
+    assert!(syms.iter().any(|s| s.0 == "local_tls" && s.1 == 6));
+    assert!(syms.contains(&("tls_global".into(), 0x16, 0xfff2, 4, 12)));
+}
+
+#[test]
 #[cfg(feature = "riscv")]
 fn lcomm_reserves_its_object_in_bss_aligned_by_its_size() {
     // `riscv64-elf-as`'s layout: `.lcomm` aligns an object of 8 bytes or

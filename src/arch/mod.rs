@@ -2007,7 +2007,7 @@ pub trait Architecture: sealed::Sealed + Send {
     /// How `.lcomm` lays out what it reserves in an ELF object. Every ELF
     /// target's GNU as aligns an object to 8, 4 or 2 bytes by its size, as
     /// [`LocalCommon::GNU`] does, except where the target overrides that:
-    /// AVR and MSP430 pack `.bss`, and PowerPC aligns every object to 8 and
+    /// AVR, MSP430 and Z80 pack `.bss`, and PowerPC aligns every object to 8 and
     /// leaves its symbol untyped. llvm-mc packs `.bss` on every target, and
     /// GNU as is followed here, since the object the linker then places is
     /// the one the assembler of a GNU toolchain aligned. A COFF object

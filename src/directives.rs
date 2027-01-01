@@ -2454,7 +2454,12 @@ impl Assembler {
             self.standard_section(".bss")
         };
         let saved = self.current_location();
-        self.change_subsection((bss, 0));
+        // GNU as's bss_alloc uses subsection 1, even if the source
+        // switches to plain .bss later. This also applies to the .lbss
+        // storage of a local x86-64 .largecomm.
+        let gas_elf = self.options.dialect == Dialect::Gas
+            && self.options.format == crate::output::Format::Elf;
+        self.change_subsection((bss, u16::from(gas_elf)));
         // GNU as pads to the alignment with a fragment of zeros, which on ARM
         // and AArch64 is data the first time; the object itself it reserves
         // without marking anything.
