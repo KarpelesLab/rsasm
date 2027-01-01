@@ -25,7 +25,7 @@ mod compact;
 
 use super::emit::Blob;
 use super::{Flavor, Pos};
-use crate::assembler::Assembler;
+use crate::assembler::{Assembler, Subsection};
 use crate::cursor::Cursor;
 use crate::expr::{BinOp, ExprKind, ExprRef};
 use crate::lexer::{Punct, TokKind};
@@ -34,6 +34,7 @@ use crate::reloc::RelocClass;
 use crate::section::{SectionFlags, SectionId};
 use crate::source::Span;
 use crate::symbol::{SymbolId, SymbolValue};
+use std::collections::HashMap;
 
 const DW_CFA_ADVANCE_LOC: u8 = 0x40;
 const DW_CFA_OFFSET: u8 = 0x80;
@@ -120,8 +121,9 @@ pub struct Fde {
 /// Frame state gathered while the source is read.
 pub struct CfiState {
     pub fdes: Vec<Fde>,
-    /// The frame between `.cfi_startproc` and `.cfi_endproc`, if any.
-    pub open: Option<usize>,
+    /// GNU as associates CFI state with the selected fragment chain.
+    /// A section switch can suspend a procedure while another is described.
+    last_frame: HashMap<Subsection, usize>,
     pub eh_frame: bool,
     pub debug_frame: bool,
     compact: bool,
@@ -148,7 +150,7 @@ impl Default for CfiState {
     fn default() -> CfiState {
         CfiState {
             fdes: Vec::new(),
-            open: None,
+            last_frame: HashMap::new(),
             eh_frame: true,
             debug_frame: false,
             compact: false,
@@ -176,6 +178,19 @@ fn encoding_size(enc: u8, ptr: u8) -> u8 {
 }
 
 impl Assembler {
+    fn current_frame(&self) -> Option<usize> {
+        self.dwarf
+            .cfi
+            .last_frame
+            .get(&self.current_stream())
+            .copied()
+    }
+
+    fn open_frame(&self) -> Option<usize> {
+        self.current_frame()
+            .filter(|&i| self.dwarf.cfi.fdes[i].end.is_none())
+    }
+
     /// Runs a `.cfi_*` directive. Returns false for a name that is not one.
     pub(crate) fn dir_cfi(&mut self, name: &str, cur: &mut Cursor<'_>, span: Span) -> bool {
         if !name.starts_with(".cfi_") {
@@ -187,14 +202,9 @@ impl Assembler {
             cur.set_pos(cur.all().len());
             return true;
         }
-        if let Some(i) = self.dwarf.cfi.open
-            && self.dwarf.cfi.fdes[i].start.0 != self.cur
-            && !matches!(name, ".cfi_sections" | ".cfi_startproc")
-        {
-            self.diags.error(
-                span,
-                "CFI directives must be in the same section as .cfi_startproc",
-            );
+        if self.in_absolute && name != ".cfi_sections" {
+            self.diags
+                .error(span, "CFI requires a section with code addresses");
             cur.set_pos(cur.all().len());
             return true;
         }
@@ -204,19 +214,22 @@ impl Assembler {
                 self.compact_directive(name, cur, span);
             }
             ".cfi_startproc" => self.cfi_startproc(cur, span),
-            ".cfi_endproc" => match self.dwarf.cfi.open.take() {
+            ".cfi_endproc" => match self.open_frame() {
                 Some(i) => {
                     let pos = self.dwarf_pos();
                     self.dwarf.cfi.fdes[i].end = Some(pos);
                 }
-                None => self
-                    .diags
-                    .error(span, ".cfi_endproc without corresponding .cfi_startproc"),
+                None => self.diags.error(
+                    span,
+                    ".cfi_endproc needs .cfi_startproc in the same section and subsection",
+                ),
             },
             _ => {
-                let Some(i) = self.dwarf.cfi.open else {
-                    self.diags
-                        .error(span, "CFI instruction used without previous .cfi_startproc");
+                let Some(i) = self.open_frame() else {
+                    self.diags.error(
+                        span,
+                        "CFI instruction needs .cfi_startproc in the same section and subsection",
+                    );
                     cur.set_pos(cur.all().len());
                     return true;
                 };
@@ -266,6 +279,10 @@ impl Assembler {
             if cur.eat_punct(Punct::Comma).is_none() {
                 break;
             }
+            if cur.at_end() {
+                self.diags.error(span, "expected a section name after `,`");
+                return;
+            }
         }
         if !self.dwarf.cfi.fdes.is_empty() && compact != self.dwarf.cfi.compact {
             self.diags.error(
@@ -292,7 +309,7 @@ impl Assembler {
                 );
             }
         }
-        if self.dwarf.cfi.open.is_some() {
+        if self.open_frame().is_some() {
             self.diags
                 .error(span, "previous CFI entry not closed (missing .cfi_endproc)");
             return;
@@ -312,7 +329,10 @@ impl Assembler {
             insns: Vec::new(),
             compact: self.dwarf.cfi.compact.then(Box::default),
         });
-        self.dwarf.cfi.open = Some(self.dwarf.cfi.fdes.len() - 1);
+        self.dwarf
+            .cfi
+            .last_frame
+            .insert(self.current_stream(), self.dwarf.cfi.fdes.len() - 1);
     }
 
     /// Parses one instruction directive. Directives that set a property of
@@ -584,14 +604,15 @@ impl Assembler {
     // ---- writing ----------------------------------------------------------
 
     pub(crate) fn emit_frames(&mut self) {
-        if let Some(i) = self.dwarf.cfi.open.take() {
-            let span = self.dwarf.cfi.fdes[i].span;
+        for frame in &mut self.dwarf.cfi.fdes {
+            if frame.end.is_some() {
+                continue;
+            }
             self.diags.error(
-                span,
+                frame.span,
                 "open CFI at the end of file; missing .cfi_endproc directive",
             );
-            let start = self.dwarf.cfi.fdes[i].start;
-            self.dwarf.cfi.fdes[i].end = Some(start);
+            frame.end = Some(frame.start);
         }
         let target = self.dwarf_target();
         let Some(cfi) = target.cfi.clone() else {

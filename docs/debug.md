@@ -216,7 +216,12 @@ CIE version. A later `-g` or `--gdwarf-<n>` resets the line and unit version
 while preserving the CIE choice. For example, use
 `--gdwarf-cie-version=4 --gdwarf-3` for version 4 CIEs with DWARF 3 lines.
 
-`.cfi_startproc` and `.cfi_endproc` delimit one procedure in one section.
+`.cfi_startproc` and `.cfi_endproc` delimit one procedure in the same
+section and numbered subsection. Switching sections suspends the current
+frame. You can describe a different procedure there and then return to
+finish the original procedure. The absolute counter used by `.struct`
+has no code section for a frame.
+
 Use `.cfi_sections .eh_frame` for runtime unwind information or
 `.cfi_sections .debug_frame` for a debugger. Most directives describe a
 register rule or change the canonical frame address (CFA). A few describe

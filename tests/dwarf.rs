@@ -342,6 +342,51 @@ fn cfi_address_spaces_and_aarch64_cie_augmentations_match_llvm() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn interleaved_cfi_frames_resume_in_their_original_subsection() {
+    let asm = assemble_with(
+        "x86-64",
+        ".text 2\nnop\n.cfi_startproc\nnop\n\
+         .text 0\n.cfi_startproc\nnop\n\
+         .pushsection .text.nested,\"ax\"\n.cfi_startproc\nnop\nnop\nnop\n.cfi_endproc\n\
+         .popsection\nnop\n.cfi_endproc\n.text 2\n.cfi_endproc\n",
+        false,
+    );
+    // GNU as writes frames in the order they started, even though
+    // subsection 2 now follows subsection 0 in .text.
+    let frame = section(&asm, ".eh_frame");
+    assert_eq!([frame[0x24], frame[0x38], frame[0x4c]], [1, 2, 3]);
+    let relocations: Vec<_> = asm
+        .relocs
+        .iter()
+        .map(|r| {
+            let (sec, _) = asm.symbol_target_section(r.symbol.unwrap()).unwrap();
+            (r.offset, asm.interner.get(asm.section(sec).name), r.addend)
+        })
+        .collect();
+    assert_eq!(
+        relocations,
+        [
+            (0x20, ".text", 3),
+            (0x34, ".text", 0),
+            (0x48, ".text.nested", 0)
+        ]
+    );
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn a_frame_cannot_finish_in_a_different_subsection() {
+    // Subsection 0 would put the end before the start after ordering.
+    let src = ".text 2\nnop\n.cfi_startproc\nnop\n.text 0\n.cfi_endproc";
+    assert!(errors(src).contains("same section and subsection"));
+    let src = ".text 2\n.cfi_startproc\n.text 0\n.cfi_startproc\nnop";
+    assert_eq!(errors(src).matches("missing .cfi_endproc").count(), 2);
+    assert!(errors(".cfi_sections .eh_frame,").contains("expected a section name"));
+    assert!(errors(".struct 4\n.cfi_startproc").contains("code addresses"));
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn cfi_rejects_bad_encodings_labels_offsets_and_sections() {
     for (directive, reason) in [
         (".cfi_label same\n.cfi_label same", "already defined"),

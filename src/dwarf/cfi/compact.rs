@@ -51,7 +51,7 @@ impl Assembler {
         if name == ".cfi_inline_lsda" {
             return self.inline_lsda(cur, span);
         }
-        let Some(i) = self.dwarf.cfi.open else {
+        let Some(i) = self.open_frame() else {
             self.diags
                 .error(span, "compact unwind directive outside .cfi_startproc");
             return None;
@@ -96,11 +96,15 @@ impl Assembler {
                 .error(span, "compact LSDA alignment exponent out of range");
             return None;
         }
-        let Some(fde) = self.dwarf.cfi.fdes.last().filter(|f| f.end.is_some()) else {
+        let Some(index) = self
+            .current_frame()
+            .filter(|&i| self.dwarf.cfi.fdes[i].end.is_some())
+        else {
             self.diags
                 .error(span, "`.cfi_inline_lsda` requires a completed frame");
             return None;
         };
+        let fde = &self.dwarf.cfi.fdes[index];
         if fde.lsda.is_none() {
             self.diags
                 .error(span, "`.cfi_inline_lsda` requires a preceding `.cfi_lsda`");
@@ -114,7 +118,7 @@ impl Assembler {
         let fde = fde.clone();
         let ptr = self.target().pointer_bytes(&self.target().initial_state());
         let pos = self.extab_program(&fde, 1 << power.max(1), ptr)?;
-        self.dwarf.cfi.fdes.last_mut()?.compact.as_mut()?.inline = Some(pos);
+        self.dwarf.cfi.fdes[index].compact.as_mut()?.inline = Some(pos);
         self.set_section(pos.0);
         Some(())
     }
