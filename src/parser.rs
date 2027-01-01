@@ -148,6 +148,7 @@ impl Parser {
         diags: &mut DiagBag,
     ) -> Option<Statement> {
         let config = self.config.take().expect("not reading a statement");
+        let char_multi = config.char_multi;
         let mut lexer = Lexer::at(sm, self.file, config, self.offset);
         let mut toks = std::mem::take(&mut self.spare);
         loop {
@@ -159,9 +160,24 @@ impl Parser {
                 // A blank line.
                 TokKind::Eol if toks.is_empty() => {}
                 TokKind::Eol => break,
+                // These GNU directives accept single-quoted text, while
+                // ordinary operands can use a one-character literal with
+                // no closing quote. Keep the change local to this line.
+                TokKind::Ident(name)
+                    if lexer.config.dialect == Dialect::Gas
+                        && toks.last().is_none_or(|prev| prev.is_punct(Punct::Colon))
+                        && matches!(t.span.hi - t.span.lo, 4 | 5) =>
+                {
+                    let word = interner.get(name);
+                    if word.eq_ignore_ascii_case(".ifc") || word.eq_ignore_ascii_case(".ifnc") {
+                        lexer.config.char_multi = true;
+                    }
+                    toks.push(t);
+                }
                 _ => toks.push(t),
             }
         }
+        lexer.config.char_multi = char_multi;
         self.offset = lexer.offset();
         let mnemonic = lexer.config.mnemonic;
         let equates = lexer.config.equates;

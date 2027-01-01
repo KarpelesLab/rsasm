@@ -26,6 +26,19 @@ tightly than addition and subtraction. Comparisons come after addition.
 For example, `.long 1<<4-1` emits 15. Use parentheses to make the intended
 order portable across dialects.
 
+[Conditional assembly](https://sourceware.org/binutils/docs/as/If.html)
+uses `.if`, optional `.elseif` and `.else` branches, and `.endif`. The
+`.elsec` and `.endc` spellings also work. The opening tests include
+
+- `.ifeq`, `.ifne`, `.ifgt`, `.ifge`, `.iflt` and `.ifle` to compare an
+  absolute expression with zero
+- `.ifdef`, `.ifndef` and `.ifnotdef` to check for a definition so far
+- `.ifb` and `.ifnb` to test whether a macro argument is blank
+- `.ifc` and `.ifnc` to compare text case-sensitively. Use single quotes
+  around text containing commas or spaces.
+- `.ifeqs` and `.ifnes` to compare double-quoted strings after decoding
+  escapes. For example, `.ifeqs "\141","a"` is true.
+
 [`.base64`](https://sourceware.org/binutils/docs/as/Base64.html) decodes
 one or more comma-separated, double-quoted strings into the current
 section. For example, `.base64 "Zg==", "b28="` emits `foo` with no

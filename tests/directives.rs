@@ -365,6 +365,113 @@ fn conditional_assembly() {
 }
 
 #[test]
+fn signed_conditionals_test_an_absolute_expression_against_zero() {
+    for (comparison, expected) in [
+        (".ifgt", vec![3]),
+        (".ifge", vec![2, 3]),
+        (".iflt", vec![1]),
+        (".ifle", vec![1, 2]),
+        (".ifeq", vec![2]),
+        (".ifne", vec![1, 3]),
+    ] {
+        let mut src = String::from(".set n, 2\n");
+        for i in 1..=3 {
+            src.push_str(&format!("{comparison} {i}-n\n.byte {i}\n.endif\n"));
+        }
+        assert_eq!(text(&src), expected, "{comparison}");
+    }
+    // A reference to a symbol is not its definition.
+    assert_eq!(
+        text(
+            ".globl x\n.ifnotdef x\n.byte 1\n.endc\nx:\n.ifnotdef x\n.err\n.elsec\n.byte 2\n.endc"
+        ),
+        [1, 2]
+    );
+}
+
+#[test]
+fn conditional_text_and_c_string_comparisons() {
+    let source = r#"
+        .ifc %r8, %r8  # no expression evaluation
+        .byte 1
+        .endif
+        .ifnc Name,name
+        .byte 2
+        .endif
+        .ifc ,
+        .byte 3
+        .endif
+        .ifc 1,01
+        .err
+        .endif
+        .ifnc a,a,b
+        .byte 4
+        .endif
+        .ifc "\141","a"
+        .err
+        .endif
+        .ifeqs "x,\141","x,a"
+        .byte 5
+        .endif
+        .ifnes "\377","\376"
+        .byte 6
+        .endif
+        .ifeqs "",""
+        .byte 7
+        .endif
+    "#;
+    assert_eq!(text(source), [1, 2, 3, 4, 5, 6, 7]);
+    // Single quotes group text in this directive only.
+    assert_eq!(
+        text("here: .IFC 'x, y','x, y'\n.byte 'a\n.endif\n.ifnc 'a b','ab'\n.byte 'b\n.endif"),
+        b"ab"
+    );
+}
+
+#[test]
+fn string_conditionals_check_both_operands_and_trailing_text() {
+    for (input, message) in [
+        (".ifc one", "comma-separated"),
+        (".ifnc 'a','a' extra", "comma-separated"),
+        (r#".ifeqs "a" "b""#, "between strings"),
+        (r#".ifnes a,"b""#, "double-quoted"),
+        (r#".ifeqs "a","#, "double-quoted"),
+        (r#".ifeqs "a","a","a""#, "trailing tokens"),
+        (r#".ifeqs "a","a\0""#, "NUL byte"),
+    ] {
+        let e = errors(&format!("{input}\n.endif"));
+        assert!(e.contains(message), "{input} {e}");
+    }
+}
+
+#[test]
+fn inactive_branches_nest_and_skip_operand_checks() {
+    for directive in [
+        ".if",
+        ".ifeq",
+        ".ifne",
+        ".iflt",
+        ".ifgt",
+        ".ifge",
+        ".ifle",
+        ".ifb",
+        ".ifnb",
+        ".ifc",
+        ".ifnc",
+        ".ifeqs",
+        ".ifnes",
+        ".ifdef",
+        ".ifndef",
+        ".ifnotdef",
+    ] {
+        let source = format!(
+            ".if 0\n{directive} unknown\n.err\n.elsec\n.err\n.endc\n.err\n.elif 1\n.byte 1\n.endif"
+        );
+        assert_eq!(text(&source), [1], "{directive}");
+    }
+}
+
+#[test]
 fn sections() {
     let asm = assemble(".text\nnop\n.data\n.byte 1\n.text\nret\n");
     assert_eq!(section(&asm, ".text"), vec![0x90, 0xc3]);

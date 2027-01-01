@@ -200,3 +200,32 @@ fn a_diagnostic_inside_a_macro_names_the_macro() {
         "the location should name the macro: {e}"
     );
 }
+
+#[test]
+fn macro_parameters_can_select_a_branch_or_exit_the_expansion() {
+    let src = r#"
+        .macro emit key, val
+        .ifc \key,%rax
+          .ifb \val
+            .exitm
+          .endif
+          .byte \val
+        .elseif 0
+          .err
+        .else
+          .ifnes "\key","skip"
+            .byte 9
+          .endif
+        .endif
+        .endm
+        .if 1
+        emit %rax
+        emit %rax,4
+        emit skip
+        emit other
+        .else
+        .err
+        .endif
+    "#;
+    assert_eq!(text(src), [4, 9]);
+}

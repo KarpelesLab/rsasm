@@ -17,6 +17,65 @@ use crate::source::Span;
 use crate::symbol::{Binding, SymType, SymbolValue, Visibility};
 use std::path::PathBuf;
 
+/// The same openers must nest inside an inactive branch as in live code.
+pub(crate) fn opens_conditional(name: &str) -> bool {
+    matches!(
+        name,
+        ".if"
+            | ".ifeq"
+            | ".ifne"
+            | ".ifgt"
+            | ".ifge"
+            | ".iflt"
+            | ".ifle"
+            | ".ifdef"
+            | ".ifndef"
+            | ".ifnotdef"
+            | ".ifb"
+            | ".ifnb"
+            | ".ifc"
+            | ".ifnc"
+            | ".ifeqs"
+            | ".ifnes"
+    )
+}
+
+/// `.ifc` compares literal spelling. The second operand can itself
+/// include commas. Only single quotes delimit text in this form.
+fn split_ifc(args: &str) -> Option<(&str, &str)> {
+    fn quoted(text: &str) -> Option<(&str, &str)> {
+        let body = text.strip_prefix('\'')?;
+        let mut rest = body;
+        loop {
+            let (before, after) = rest.split_once('\'')?;
+            if let Some(tail) = after.strip_prefix('\'') {
+                rest = tail;
+            } else {
+                let end = body.len() - rest.len() + before.len();
+                return Some((&body[..end], after.trim_start()));
+            }
+        }
+    }
+    let (left, right) = if args.starts_with('\'') {
+        let (left, tail) = quoted(args)?;
+        (left, tail.strip_prefix(',')?)
+    } else {
+        let (left, right) = args.split_once(',')?;
+        (left.trim_end(), right)
+    };
+    let right = right.trim_start();
+    let right = if right.starts_with('\'') {
+        let (right, tail) = quoted(right)?;
+        if !tail.is_empty() {
+            return None;
+        }
+        right
+    } else {
+        right
+    };
+    Some((left, right))
+}
+
 impl Assembler {
     pub(crate) fn directive(&mut self, stmt: &Statement, name: Name) {
         let text = self.interner.get(name).to_string();
@@ -263,15 +322,13 @@ impl Assembler {
             }
 
             // ---- conditionals ---------------------------------------------
-            ".if" | ".ifeq" | ".ifne" | ".ifdef" | ".ifndef" | ".ifb" | ".ifnb" => {
-                self.dir_if(&mut cur, &text, span)
-            }
+            name if opens_conditional(name) => self.dir_if(&mut cur, name, span),
             ".elseif" | ".elif" => self.dir_elseif(&mut cur, span),
-            ".else" => {
+            ".else" | ".elsec" => {
                 self.dir_else(span);
                 true
             }
-            ".endif" => {
+            ".endif" | ".endc" => {
                 if self.pop_cond().is_none() {
                     self.diags.error(span, "`.endif` without a matching `.if`");
                 }
@@ -1834,7 +1891,7 @@ impl Assembler {
 
     fn eval_condition(&mut self, cur: &mut Cursor<'_>, kind: &str) -> bool {
         match kind {
-            ".ifdef" | ".ifndef" => {
+            ".ifdef" | ".ifndef" | ".ifnotdef" => {
                 let defined = match self.expect_name(cur) {
                     Some((name, _)) => self
                         .symbols
@@ -1843,6 +1900,34 @@ impl Assembler {
                     None => false,
                 };
                 if kind == ".ifdef" { defined } else { !defined }
+            }
+            ".ifc" | ".ifnc" => {
+                let span = cur.remaining_span();
+                cur.set_pos(cur.all().len());
+                let args = self.sm.span_text(span);
+                let Some((left, right)) = split_ifc(args) else {
+                    self.diags.error(
+                        span,
+                        format!("expected two comma-separated operands for `{kind}`"),
+                    );
+                    return false;
+                };
+                (left == right) == (kind == ".ifc")
+            }
+            ".ifeqs" | ".ifnes" => {
+                let Some(left) = self.condition_string(cur) else {
+                    return false;
+                };
+                if cur.eat_punct(Punct::Comma).is_none() {
+                    self.diags
+                        .error(cur.peek().span, "expected `,` between strings");
+                    cur.set_pos(cur.all().len());
+                    return false;
+                }
+                let Some(right) = self.condition_string(cur) else {
+                    return false;
+                };
+                (self.pool.get(left) == self.pool.get(right)) == (kind == ".ifeqs")
             }
             ".ifb" | ".ifnb" => {
                 let blank = cur.at_end() || cur.is_empty();
@@ -1864,11 +1949,34 @@ impl Assembler {
                 };
                 match kind {
                     ".ifeq" => v == 0,
-                    ".ifne" => v != 0,
+                    ".ifgt" => v > 0,
+                    ".ifge" => v >= 0,
+                    ".iflt" => v < 0,
+                    ".ifle" => v <= 0,
                     _ => v != 0,
                 }
             }
         }
+    }
+
+    /// As in GNU as, these operands are decoded C strings, including
+    /// non-UTF-8 bytes but excluding embedded NULs.
+    fn condition_string(&mut self, cur: &mut Cursor<'_>) -> Option<u32> {
+        let token = cur.peek();
+        let TokKind::Str(index) = token.kind else {
+            self.diags
+                .error(token.span, "expected a double-quoted string");
+            cur.set_pos(cur.all().len());
+            return None;
+        };
+        cur.advance();
+        if self.pool.get(index).contains(&0) {
+            self.diags
+                .error(token.span, "conditional string contains a NUL byte");
+            cur.set_pos(cur.all().len());
+            return None;
+        }
+        Some(index)
     }
 
     fn dir_elseif(&mut self, cur: &mut Cursor<'_>, span: Span) -> bool {

@@ -2232,18 +2232,13 @@ impl Assembler {
             match &stmt.body {
                 Some(Body::Directive { name, .. }) => {
                     let text = self.interner.get(*name);
-                    if matches!(
-                        text,
-                        ".if"
-                            | ".ifdef"
-                            | ".ifndef"
-                            | ".ifeq"
-                            | ".ifne"
-                            | ".else"
-                            | ".elseif"
-                            | ".endif"
-                    ) || (self.options.dialect == Dialect::Macro11
-                        && matches!(text, ".iff" | ".ift" | ".iftf"))
+                    if crate::directives::opens_conditional(text)
+                        || matches!(
+                            text,
+                            ".else" | ".elsec" | ".elseif" | ".elif" | ".endif" | ".endc"
+                        )
+                        || (self.options.dialect == Dialect::Macro11
+                            && matches!(text, ".iff" | ".ift" | ".iftf"))
                         || (self.options.dialect.renesas_cc()
                             && dialect::is_conditional(
                                 self.options.dialect,
