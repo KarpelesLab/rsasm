@@ -495,6 +495,72 @@ fn dwarf64_widens_debug_frame_only() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn split_line_table_shares_a_header_and_tracks_comdat_membership() {
+    let src = format!(
+        "{LINES}.section .text.foo,\"axG\",@progbits,foo,comdat\n\
+        .globl foo\nfoo:\n.loc 1 41 0\nnop\n\
+        .section .text.bar,\"ax\"\n.loc 1 52 0\nret\n"
+    );
+    for (wide, at, kind, width) in [(false, 0, 2, 4), (true, 4, 24, 8)] {
+        let build = |split| {
+            let options = Options::new().with_dwarf64(wide).with_dwarf_sections(split);
+            assert_eq!(options.dwarf_sections(), split);
+            let mut asm = Assembler::new(rsasm::arch::lookup("x86-64").unwrap(), options);
+            asm.assemble_str("test.s", &src);
+            assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+            asm
+        };
+        let asm = build(true);
+        let find = |name| {
+            asm.sections
+                .iter()
+                .find(|s| asm.interner.get(s.name) == name)
+                .unwrap()
+        };
+        assert_eq!(find(".debug_line_end").size, 0);
+        assert!(find(".debug_line.text.foo").flags.group);
+        assert_eq!(find(".debug_line.text.foo").group, find(".text.foo").group);
+        assert!(!find(".debug_line.text.bar").flags.group);
+        let length = asm
+            .relocs
+            .iter()
+            .find(|r| r.section == find(".debug_line").id)
+            .unwrap();
+        assert_eq!(
+            (length.offset, length.kind, length.addend),
+            (at, kind, -width)
+        );
+        assert_eq!(length.symbol, find(".debug_line_end").sym);
+        let mut joined = section(&asm, ".debug_line");
+        for name in [".debug_line.text.foo", ".debug_line.text.bar"] {
+            assert_eq!(relocs_in(&asm, name), [(3, 1)]);
+            joined.extend(section(&asm, name));
+        }
+        let after_length = at as usize + width as usize;
+        let ordinary = section(&build(false), ".debug_line");
+        assert_eq!(joined[after_length..], ordinary[after_length..]);
+        rsasm::output::elf::build(&asm).unwrap();
+    }
+}
+
+#[cfg(feature = "riscv")]
+#[test]
+fn split_line_table_uses_riscv_difference_relocations() {
+    let mut asm = Assembler::new(
+        rsasm::arch::lookup("riscv64").unwrap(),
+        Options::new().with_dwarf_sections(true),
+    );
+    asm.assemble_str(
+        "test.s",
+        ".section .text.foo,\"ax\"\n.file 1 \"a.c\"\n.loc 1 1\nnop\n",
+    );
+    assert!(asm.finish());
+    assert_eq!(relocs_in(&asm, ".debug_line"), [(0, 35), (0, 39)]);
+    assert!(relocs_in(&asm, ".debug_line.text.foo").contains(&(3, 2)));
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn dwarf_string_offsets_select_entries_before_the_linker_merges_pools() {
     for wide in [false, true] {
         let options = Options::new().with_dwarf64(wide).with_debug_names(true);

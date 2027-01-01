@@ -175,6 +175,46 @@ fn elf_types_and_entry_sizes_survive_section_switches() {
 }
 
 #[test]
+#[cfg(feature = "link")]
+fn split_dwarf_line_lengths_exclude_duplicate_comdat_code_after_linking() {
+    use rsasm::assembler::{Assembler, Options};
+    use rsasm::{diag::DiagBag, link};
+    let mut objects = vec![];
+    let mut lengths = vec![];
+    for (entry, file) in [("_start", "one.s"), ("other", "two.s")] {
+        let options = Options::new()
+            .with_debug_source(true)
+            .with_dwarf_sections(true);
+        let mut asm = Assembler::new(rsasm::arch::lookup("x86-64").unwrap(), options);
+        asm.assemble_str(
+            file,
+            &format!(
+                ".globl {entry}\n{entry}: call shared\n\
+             .section .text.shared,\"axG\",@progbits,shared,comdat\n\
+             .globl shared\nshared: ret\n",
+            ),
+        );
+        assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+        let mut size = section(&asm, ".debug_line").len();
+        if objects.is_empty() {
+            size += section(&asm, ".debug_line.text.shared").len();
+        }
+        lengths.push(size);
+        objects.push((file.into(), output::elf::build(&asm).unwrap()));
+    }
+    let image = link::link(objects, &link::Options::new(), &mut DiagBag::new()).unwrap();
+    let sections = sections_of(&image);
+    let line = sections.iter().position(|s| s.0 == ".debug_line").unwrap();
+    let header = u64at(&image, 0x28) as usize + line * 64;
+    let mut pos = u64at(&image, header + 0x18) as usize;
+    assert_eq!(sections[line].3 as usize, lengths.iter().sum::<usize>());
+    for size in lengths {
+        assert_eq!(u32at(&image, pos) as usize + 4, size);
+        pos += size;
+    }
+}
+
+#[test]
 fn elf_groups_link_their_signature_members_and_relocations() {
     let b = elf(concat!(
         ".section .text.f,\"axG\",@progbits,f,comdat\n.weak f\nf: ret\n",

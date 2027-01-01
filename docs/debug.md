@@ -19,6 +19,42 @@ Combine it with `-g` or `--gdwarf-5` to describe the assembly source itself.
 `-g` normally selects version 2 on GNU targets and selects version 3
 with `--dwarf64`. The corresponding `--dwarf32` switch restores the default.
 
+## One ELF line program per code section
+
+Use `--gdwarf-sections` or `Options::with_dwarf_sections(true)` to let
+GNU ld discard the source rows for sections removed by `--gc-sections`.
+Supply `.file` and `.loc` directives or enable source rows with `-g`.
+This x86-64 Linux example keeps the three rows for `_start` and drops
+the row for `unused`.
+
+```sh
+rsasm -a x86-64 -g --gdwarf-sections -o start.o - <<'ASM'
+.globl _start
+_start:
+    mov $60,%eax
+    xor %edi,%edi
+    syscall
+.section .text.unused,"ax"
+unused: ret
+ASM
+ld --gc-sections -e _start -o start start.o
+readelf -wL start
+```
+
+The shared header and the ordinary `.text` rows stay in `.debug_line`.
+The `.text.unused` rows go in `.debug_line.text.unused`. A relocation
+against the empty `.debug_line_end` section supplies the final length.
+Unlike GNU as 2.47, rsasm also puts each COMDAT function's line program
+and relocations in the function's group. That way discarding a duplicate
+function removes its rows even when garbage collection is off.
+
+Inspect the finished program for a complete table. Both GNU ld and
+`rsasm --link` merge the fragments. A custom linker script needs the
+rule `.debug_line 0 : { *(.debug_line .debug_line.* .debug_line_end) }`.
+LLD 20 leaves the fragments separate by default. With that rule it can
+merge the table, but warns about the PC-relative length and can retain
+rows at address zero for discarded code outside COMDAT groups.
+
 ## Reproducible source paths
 
 Use `--debug-prefix-map OLD=NEW` or `--debug-prefix-map=OLD=NEW` to replace

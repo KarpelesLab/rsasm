@@ -106,6 +106,8 @@ options:
       --gdwarf-<n>, -gdwarf-<n>
                      the same, as DWARF version <n> (2 to 5). The version
                      also applies to `.loc` source
+      --gdwarf-sections
+                     split ELF line programs by code section for GNU ld
       --dwarf64      use 64-bit DWARF offsets (64-bit ELF or Mach-O,
                      version 3 or newer). --dwarf32 restores the default
       --debug-names  index source labels and functions in DWARF 5
@@ -449,6 +451,9 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                 if let Ok(v) = arg[arg.len() - 1..].parse() {
                     edit(&mut a.options, |o| o.with_dwarf_version(v));
                 }
+            }
+            "--gdwarf-sections" | "-gdwarf-sections" => {
+                edit(&mut a.options, |o| o.with_dwarf_sections(true))
             }
             "--dwarf64" | "-dwarf64" | "-gdwarf64" => {
                 edit(&mut a.options, |o| o.with_dwarf64(true))

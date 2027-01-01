@@ -162,6 +162,8 @@ pub struct Options {
     /// and `.debug_frame` follow unless the source asks for version 5 with
     /// `.file 0`.
     pub(crate) dwarf_version: Option<u8>,
+    /// Split generated ELF line programs by their input code sections.
+    pub(crate) dwarf_sections: bool,
     /// Use the DWARF64 initial length and eight-byte section offsets.
     pub(crate) dwarf64: bool,
     pub(crate) debug_compression: DebugCompression,
@@ -206,6 +208,7 @@ impl Default for Options {
             dialect: Dialect::Gas,
             syntax: None,
             dwarf_version: None,
+            dwarf_sections: false,
             dwarf64: false,
             debug_compression: DebugCompression::None,
             debug_prefix_maps: Vec::new(),
@@ -283,6 +286,14 @@ impl Options {
     /// version 5 with `.file 0`.
     pub fn with_dwarf_version(mut self, version: u8) -> Options {
         self.dwarf_version = Some(version);
+        self
+    }
+
+    /// Split ELF line programs by code section, as with GNU as's
+    /// `--gdwarf-sections`. Requires a linker that merges the fragments.
+    /// This leaves the choice of whether to generate source rows unchanged.
+    pub fn with_dwarf_sections(mut self, yes: bool) -> Options {
+        self.dwarf_sections = yes;
         self
     }
 
@@ -433,6 +444,11 @@ impl Options {
     /// The DWARF version asked for, if any.
     pub fn dwarf_version(&self) -> Option<u8> {
         self.dwarf_version
+    }
+
+    /// Whether to write per-section ELF line programs.
+    pub fn dwarf_sections(&self) -> bool {
+        self.dwarf_sections
     }
 
     /// Whether to generate DWARF64 instead of the default DWARF32 format.

@@ -193,6 +193,8 @@ options:
       --gdwarf-<n>, -gdwarf-<n>
                      the same, as DWARF version <n> (2 to 5). The version
                      also applies to `.loc` source
+      --gdwarf-sections
+                     split ELF line programs by code section for GNU ld
       --dwarf64      use 64-bit DWARF offsets (64-bit ELF or Mach-O,
                      version 3 or newer). --dwarf32 restores the default
       --debug-names  index source labels and functions in DWARF 5

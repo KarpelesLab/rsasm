@@ -176,6 +176,11 @@ impl Assembler {
     /// source asked for, now that layout has settled. Returns whether it added
     /// anything, which means layout has to run again.
     pub(crate) fn emit_dwarf(&mut self) -> bool {
+        if self.options.dwarf_sections && self.options.format != crate::output::Format::Elf {
+            self.diags
+                .error(Span::DUMMY, "--gdwarf-sections requires ELF output");
+            return false;
+        }
         if self.options.debug_compression != crate::assembler::DebugCompression::None {
             if !cfg!(feature = "compression") {
                 self.diags.error(
@@ -454,6 +459,33 @@ impl Assembler {
 
     // ---- .debug_line -------------------------------------------------------
 
+    /// The default .text program stays with the header. GNU ld matches
+    /// other line programs to code by name during garbage collection.
+    /// Keep COMDAT membership as well, so discarding a duplicate group
+    /// removes its rows even in a link without --gc-sections.
+    fn line_program_section(&mut self, code: SectionId) -> SectionId {
+        let s = self.section(code);
+        let name = self.interner.get(s.name);
+        let name = format!(".debug_line.{}", name.strip_prefix('.').unwrap_or(name));
+        let (group, comdat) = (s.group, s.comdat);
+        let flags = SectionFlags {
+            write: true,
+            group: group.is_some(),
+            ..SectionFlags::default()
+        };
+        let key = crate::directives::elf::SectionKey {
+            group,
+            unique: Some(code.0),
+            ..Default::default()
+        };
+        let name = self.interner.intern(&name);
+        let id = self.get_or_create_keyed_section(name, SectionKind::Progbits, flags, 1, key);
+        let s = self.section_mut(id);
+        s.comdat = comdat;
+        s.mark_arch(0);
+        id
+    }
+
     fn emit_debug_line(&mut self) {
         let target = self.dwarf_target();
         let flavor = target.flavor;
@@ -680,6 +712,13 @@ impl Assembler {
         // ones); so the table is cut into fragments at the same places.
         let mut pieces = Vec::new();
         for (section, rows) in &sequences {
+            if self.options.dwarf_sections && *section != SectionId(0) {
+                let sec = self.line_program_section(*section);
+                let mut program = Blob::new(endian);
+                self.line_program(&mut program, &mut cx, *section, rows);
+                self.push_blob(sec, program, Span::DUMMY);
+                continue;
+            }
             self.line_program(&mut b, &mut cx, *section, rows);
             if flavor == Flavor::Llvm {
                 pieces.push(std::mem::replace(&mut b, Blob::new(endian)));
@@ -691,8 +730,26 @@ impl Assembler {
             self.relocs_by_fragment.push(line_sec);
         }
 
-        let total = pieces.iter().map(Blob::len).sum();
-        length.finish_at(&mut pieces[0], total);
+        if self.options.dwarf_sections {
+            // GNU ld collects .debug_line, .debug_line.* and .debug_line_end
+            // together per object. The distance from just beyond the length
+            // to that end label counts only the surviving line programs.
+            let flags = SectionFlags {
+                write: true,
+                ..SectionFlags::default()
+            };
+            let end = self.dwarf_section(".debug_line_end", flags, 0, 1);
+            let end = self.next_pos(end);
+            let start = (line_pos, (length.at + length.width) as u64);
+            let expr = self.difference_expr(start, (end, 0));
+            let width = length.width as u8;
+            pieces[0]
+                .fixups
+                .insert(0, (length.at as u32, width, expr, self.abs_kind(width)));
+        } else {
+            let total = pieces.iter().map(Blob::len).sum();
+            length.finish_at(&mut pieces[0], total);
+        }
         for (i, piece) in pieces.into_iter().enumerate() {
             if i > 0 && piece.bytes.is_empty() {
                 continue;

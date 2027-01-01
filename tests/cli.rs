@@ -375,6 +375,36 @@ fn warning_policy_applies_only_to_visible_warnings() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn gdwarf_sections_splits_existing_elf_debug_output() {
+    let src = b".section .text.other,\"ax\"\nnop\n";
+    let plain = pipe(&["--64", "--gdwarf-sections", "-o", "-"], src);
+    assert!(plain.status.success());
+    assert!(!plain.stdout.windows(11).any(|w| w == b".debug_line"));
+    for flag in ["--gdwarf-sections", "-gdwarf-sections"] {
+        let split = pipe(&["--64", flag, "-g", "-o", "-"], src);
+        assert!(split.status.success());
+        assert!(
+            split
+                .stdout
+                .windows(22)
+                .any(|w| w == b".debug_line.text.other")
+        );
+    }
+    for format in ["coff", "macho", "bin"] {
+        let out = pipe(
+            &["--64", "--gdwarf-sections", "-f", format, "-o", "-"],
+            b"nop\n",
+        );
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("requires ELF"),
+            "{out:?}"
+        );
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn clang_dwarf_options_use_the_requested_version() {
     let src = b".file 1 \"foo.c\"\n.loc 1 1\nnop\n";
     for version in 2..=5 {
