@@ -622,16 +622,22 @@ jobs:
           readelf -hl hello-qld
           test "$(./hello-qld)" = "Hello from rsasm!"
 
-      # And what it refuses: an architecture qld does not link has to say so
-      # rather than write something unrunnable.
-      - name: A link qld cannot do is refused
+      - name: Cross-link a RISC-V executable
         run: |
-          set -uo pipefail
-          ./target/release/rsasm --link -a riscv64 -o never examples/hello.s \
-            > refused.log 2>&1 && { echo "::error::--link accepted riscv64"; exit 1; }
+          set -euxo pipefail
+          printf '.globl _start\n_start: li a0, 0\nli a7, 93\necall\n' |
+            ./target/release/rsasm --link -a riscv64 -o exit-rv64 -
+          readelf -h exit-rv64 | grep -E 'Machine: +RISC-V'
+
+      - name: Reject unsupported links before assembly
+        run: |
+          set -euo pipefail
+          if ./target/release/rsasm --link -a mips -o never examples/hello.s > refused.log 2>&1; then
+            echo "::error::--link accepted MIPS"
+            exit 1
+          fi
           cat refused.log
-          grep -q "x86-64 and AArch64" refused.log \
-            || { echo "::error::the refusal did not say what qld links"; exit 1; }
+          grep -F 'does not support elf output for mips' refused.log
           test ! -e never
 
       - name: Flat binary output

@@ -35,18 +35,48 @@ $ rsasm --link -o hi -L/usr/lib64 --dynamic-linker /lib64/ld-linux-x86-64.so.2 \
 ```
 
 The libraries are searched after the assembled object, in the order they were
-given. `-e` names the entry symbol, which is `_start` otherwise, and `-shared`
-and `-pie` ask for a shared library or a position-independent executable in
-place of the fixed-address static executable `--link` produces on its own.
+given.
 
-qld links ELF and PE32+ images for x86-64 and AArch64, which is a small part
-of what rsasm assembles, so a link it cannot do is refused before anything is
-assembled rather than after:
+## Targets and entry points
 
-```console
-$ rsasm --link -a riscv64 -o never prog.s
-rsasm: `--link` cannot make a program out of elf output for riscv64; qld links ELF and PE32+ objects for x86-64 and AArch64
+`--link` uses the selected object format internally. Choose it with `-f` or
+a target triple. Use `-e symbol` to override the default entry point.
+
+| Format | Targets rsasm can assemble and link | Default entry |
+|---|---|---|
+| ELF | i386, x86-64, x32, Arm and Thumb, AArch64, RISC-V 32/64, PowerPC64 BE/LE, m68k | `_start` |
+| PE32 | i386 (`-f win32`) | CRT startup |
+| PE32+ | x86-64, ARM64 | CRT startup |
+| Mach-O | x86-64, arm64 | `_main` |
+
+```sh
+rsasm --link -a riscv64 -o program start.s
+rsasm --link -f win32 -e entry -o program.exe start.s
+rsasm --link -a arm64-apple-macos13.1 -shared -o libexample.dylib example.s
 ```
+
+ELF defaults to a static executable. Use `-pie` for a position-independent
+executable, or `-shared` for a shared object. `--dynamic-linker` selects
+the ELF interpreter for a dynamic executable or PIE. Mark a Thumb entry
+with `.thumb_func` to set bit zero in the entry address.
+
+PE uses the MinGW conventions. For freestanding assembly use `-e` with
+the exact symbol spelling in the object. Use `-shared` to produce a DLL.
+
+Mach-O executables use PIE. qld reads the deployment target from the
+object. Use `-shared` for a dylib or `-bundle` for a loadable bundle.
+The output path supplies the default dylib install name. For programs
+that use the Apple runtime, pass the SDK library directory with `-L`
+and link `-lSystem`.
+
+The Rust API accepts object bytes through `rsasm::link::link`. Set
+`Options::with_target` for PE and Mach-O. For ELF the linker reads the
+class, byte order and machine from the object. A linker target does
+not imply an assembly backend. For example, qld can link existing
+s390x and LoongArch64 ELF objects, but rsasm has no instruction encoder
+for them.
+
+## Build features
 
 The `link` and [`compression`](debug.md#elf-debug-compression) features
 both use qld, rsasm’s only direct dependency. Both are enabled by default

@@ -157,16 +157,17 @@ options:
       --no-color     do not colorize diagnostics
   -h, --help         show this message
 
-linking (`--link`, x86-64 and AArch64 ELF or PE32+ only):
+linking (ELF, PE/COFF and Mach-O):
       --link         link the object into a runnable program instead of
                      writing it, and write that to <file>
-  -e, --entry <sym>  entry symbol (default: the target's, `_start`)
+  -e, --entry <sym>  entry symbol (ELF: _start, Mach-O: _main, PE: CRT startup)
   -l <name>          link against lib<name>; `-l:<file>` names a file in the
                      search path, which is how `crt1.o` is reached
   -L <dir>           add <dir> to the library search path
       --dynamic-linker <path>
                      record <path> as the program interpreter
-      -shared        link a shared library
+      -shared        link a shared library, DLL or dylib
+      -bundle        link a Mach-O bundle
       -pie           link a position-independent executable
 ";
 
@@ -184,6 +185,7 @@ struct Link {
     search_paths: Vec<PathBuf>,
     dynamic_linker: Option<PathBuf>,
     shared: bool,
+    bundle: bool,
     pie: bool,
 }
 
@@ -619,6 +621,7 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
                 a.link.dynamic_linker = Some(PathBuf::from(next(&mut i, arg)?));
             }
             "-shared" => a.link.shared = true,
+            "-bundle" => a.link.bundle = true,
             "-pie" => a.link.pie = true,
             // GNU as's spelling, which is the one build systems pass, with
             // the long form the other options here have.
@@ -750,10 +753,11 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             || !a.link.search_paths.is_empty()
             || a.link.dynamic_linker.is_some()
             || a.link.shared
+            || a.link.bundle
             || a.link.pie)
     {
         return Err(
-            "`-e`, `-l`, `-L`, `--dynamic-linker`, `-shared` and `-pie` describe a link, \
+            "`-e`, `-l`, `-L`, `--dynamic-linker`, `-shared`, `-bundle` and `-pie` describe a link, \
              which only `--link` asks for"
                 .into(),
         );
@@ -773,8 +777,14 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
         }
         edit(&mut a.options, |o| o.with_executable_stack(exec));
     }
-    if a.link.shared && a.link.pie {
-        return Err("`-shared` and `-pie` ask for different kinds of output".into());
+    if (a.link.shared && a.link.pie) || (a.link.bundle && (a.link.shared || a.link.pie)) {
+        return Err("choose only one of `-shared`, `-bundle` and `-pie`".into());
+    }
+    if a.link.bundle && a.format != Format::MachO {
+        return Err("`-bundle` requires Mach-O output".into());
+    }
+    if a.link.dynamic_linker.is_some() && a.format != Format::Elf {
+        return Err("`--dynamic-linker` requires ELF output".into());
     }
     Ok(Some(a))
 }
@@ -828,22 +838,15 @@ fn run(args: Args) -> Result<ExitCode, String> {
 
     // Refuse a link rsasm cannot hand to qld before assembling anything, so
     // that the answer does not arrive after the work.
-    if arch.name() == "x32" {
-        if args.format != Format::Elf {
-            return Err("x32 requires ELF output".into());
-        }
-        if args.link.wanted {
-            return Err(
-                "`--link` does not support x32. Use an x32 linker such as `ld -m elf32_x86_64`"
-                    .into(),
-            );
-        }
+    if arch.name() == "x32" && args.format != Format::Elf {
+        return Err("x32 requires ELF output".into());
     }
     #[cfg(feature = "link")]
-    if args.link.wanted && !rsasm::link::supports(args.format, arch.elf_machine()) {
+    if args.link.wanted
+        && (arch.name() == "i8086" || !rsasm::link::supports(args.format, arch.elf_machine()))
+    {
         return Err(format!(
-            "`--link` cannot make a program out of {} output for {}; \
-             qld links ELF and PE32+ objects for x86-64 and AArch64",
+            "`--link` does not support {} output for {}",
             format_name(args.format),
             arch.name()
         ));
@@ -1053,7 +1056,9 @@ fn link_image(args: &Args, asm: &Assembler, object: Vec<u8>) -> Result<Vec<u8>, 
     use rsasm::diag::DiagBag;
     use rsasm::link::{self, Kind};
 
-    let kind = if args.link.shared {
+    let kind = if args.link.bundle {
+        Kind::Bundle
+    } else if args.link.shared {
         Kind::Shared
     } else if args.link.pie {
         Kind::Pie
@@ -1068,6 +1073,9 @@ fn link_image(args: &Args, asm: &Assembler, object: Vec<u8>) -> Result<Vec<u8>, 
     #[cfg(feature = "compression")]
     {
         options = options.with_debug_compression(args.options.debug_compression());
+    }
+    if args.output != Path::new("-") {
+        options = options.with_output_name(&args.output);
     }
     if let Some(entry) = &args.link.entry {
         options = options.with_entry(entry);

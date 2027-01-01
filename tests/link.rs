@@ -262,22 +262,29 @@ _start: callq nowhere\n";
 }
 
 #[test]
-fn qld_does_not_link_every_machine_rsasm_assembles() {
-    // EM_X86_64 and EM_AARCH64 in ELF and PE32+; nothing else, and no flat
-    // image, which has no relocations left to resolve anyway.
-    assert!(link::supports(Format::Elf, 62));
-    assert!(link::supports(Format::Coff, 62));
-    assert!(link::supports(Format::Elf, 183));
-    // EM_386 is 3, EM_RISCV is 243.
-    assert!(!link::supports(Format::Elf, 3));
-    assert!(!link::supports(Format::Elf, 243));
+fn link_targets_depend_on_the_object_format() {
+    for machine in [3, 4, 21, 40, 62, 183, 243] {
+        assert!(link::supports(Format::Elf, machine));
+        assert_eq!(
+            link::supports(Format::Coff, machine),
+            matches!(machine, 3 | 62 | 183)
+        );
+        assert_eq!(
+            link::supports(Format::MachO, machine),
+            matches!(machine, 62 | 183)
+        );
+    }
+    assert!(!link::supports(Format::Elf, 20)); // EM_PPC, 32-bit PowerPC
     assert!(!link::supports(Format::Binary, 62));
-    assert!(!link::supports(Format::MachO, 62));
+    let err = link::link(
+        vec![],
+        &Options::new().with_target(Format::Coff, 243),
+        &mut DiagBag::new(),
+    )
+    .unwrap_err();
+    assert!(err.message.contains("unsupported link target"));
 }
 
-/// A PE/COFF object links into a PE32+ image, which is the other container
-/// qld writes. Nothing here can run it — this host is not Windows — so the
-/// check is that the bytes are the image the PE specification describes.
 #[test]
 fn links_a_pe32_plus_image() {
     let arch = rsasm::arch::lookup("x86-64").expect("the x86 backend");

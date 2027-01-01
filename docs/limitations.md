@@ -112,8 +112,10 @@ and the relevant format guide before using compiler-generated input.
 - The [Arm ELF writer](elf.md#arm-exception-handling) accepts compact
   and generic unwind entries. The caller supplies the language-specific
   descriptors in `.handlerdata` and is responsible for their format.
-- The built-in linker supports x86-64 and AArch64 ELF and PE32+.
-  See [linking](linking.md) for APX and TLS limitations.
+- Check the [linker target table](linking.md#targets-and-entry-points)
+  before using `--link`. Some object writers cover additional targets,
+  including 32-bit PowerPC ELF and 32-bit Mach-O. See also the
+  [APX and TLS limitations](linking.md#apx-references).
 
 If rsasm accepts an instruction but emits a different operation, please
 [report the source, target and expected semantics](https://github.com/KarpelesLab/rsasm/issues).

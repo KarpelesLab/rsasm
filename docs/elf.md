@@ -178,10 +178,9 @@ readelf -hWr module.o
 ld -m elf32_x86_64 -r module.o -o combined.o
 ```
 
-Use an x32-capable linker such as GNU ld with the `elf32_x86_64`
-emulation, or `gcc -mx32` with an x32 runtime. The built-in `--link`
-option supports only 64-bit images. Executing an x32 program also requires
-operating system support for the ABI.
+Use `rsasm --x32 --link` for a freestanding executable or `gcc -mx32`
+with an x32 runtime. Executing the program requires operating system
+support for the x32 ABI.
 
 `.quad symbol` and `.quad symbol@SIZE` allow 64-bit data with signed
 32-bit relocation addends. Large-model GOT, PC-relative and thread-local

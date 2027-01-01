@@ -109,7 +109,7 @@ This prints `b8 2a 00 00 00 c3`. In Rust, pass a reader to
 | `o65` | Relocatable 6502-family object | [o65](o65.md) |
 | `vobj` | Relocatable object for retro processors | [VOBJ](vobj.md) |
 | `bin`, `ihex` | Binary image or Intel HEX records | [Flat images](#flat-images) |
-| `--link` | Executable or shared library for supported ELF and PE targets | [Linking](linking.md) |
+| `--link` | Executable or library for supported ELF, PE and Mach-O targets | [Linking](linking.md) |
 
 Use `--no-pad-sections` to save space when a target normally rounds up
 section sizes, for example on AVR or MSP430. The section's start alignment
@@ -282,16 +282,17 @@ options:
       --no-color     do not colorize diagnostics
   -h, --help         show this message
 
-linking (`--link`, x86-64 and AArch64 ELF or PE32+ only):
+linking (ELF, PE/COFF and Mach-O):
       --link         link the object into a runnable program instead of
                      writing it, and write that to <file>
-  -e, --entry <sym>  entry symbol (default: the target's, `_start`)
+  -e, --entry <sym>  entry symbol (ELF: _start, Mach-O: _main, PE: CRT startup)
   -l <name>          link against lib<name>; `-l:<file>` names a file in the
                      search path, which is how `crt1.o` is reached
   -L <dir>           add <dir> to the library search path
       --dynamic-linker <path>
                      record <path> as the program interpreter
-      -shared        link a shared library
+      -shared        link a shared library, DLL or dylib
+      -bundle        link a Mach-O bundle
       -pie           link a position-independent executable
 ```
 

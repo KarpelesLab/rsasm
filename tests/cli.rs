@@ -1,4 +1,8 @@
 //! Target and output selection, including the defaults used by the driver.
+#[cfg(all(feature = "link", feature = "x86"))]
+#[path = "cli/link.rs"]
+mod linking;
+
 #[cfg(feature = "x86")]
 fn run(args: &[&str]) -> std::process::Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_rsasm"))
@@ -475,7 +479,6 @@ fn x32_selects_a_distinct_elf_abi() {
         &["--x32", "-f", "coff"],
         &["--x32", "-f", "macho"],
         &["--x32", "-f", "bin"],
-        &["--x32", "--link"],
     ] {
         assert!(!run(options).status.success(), "{options:?}");
     }

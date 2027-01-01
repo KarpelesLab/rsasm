@@ -16,20 +16,17 @@
 use crate::diag::{DiagBag, Diagnostic, Severity};
 use crate::output::Format;
 use crate::source::Span;
+use qld::elf::read::consts::{
+    EM_68K, EM_386, EM_AARCH64, EM_ARM, EM_LOONGARCH, EM_PPC64, EM_RISCV, EM_S390, EM_X86_64,
+};
 use std::path::PathBuf;
-
-/// ELF `e_machine` for x86-64.
-const EM_X86_64: u16 = 62;
-/// ELF `e_machine` for AArch64.
-const EM_AARCH64: u16 = 183;
 
 /// What the link produces.
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
 #[non_exhaustive]
 pub enum Kind {
-    /// An executable that carries everything it needs and names no
-    /// interpreter. This is the default, because it is the only kind that
-    /// can be linked from assembly alone.
+    /// The default executable. Static on ELF, a PE executable on Windows,
+    /// and an ld64-style PIE on Apple platforms.
     #[default]
     StaticExecutable,
     /// An executable that a dynamic loader completes, at a fixed address.
@@ -37,8 +34,10 @@ pub enum Kind {
     /// A position-independent executable. Without a dynamic linker it is a
     /// static PIE.
     Pie,
-    /// A shared library.
+    /// A shared library, DLL or dylib.
     Shared,
+    /// A loadable Mach-O bundle.
+    Bundle,
 }
 
 /// How to link: everything [`link`] needs beyond the objects themselves.
@@ -50,6 +49,7 @@ pub enum Kind {
 pub struct Options {
     kind: Kind,
     target: Option<(Format, u16)>,
+    output: Option<PathBuf>,
     entry: Option<String>,
     libraries: Vec<String>,
     search_paths: Vec<PathBuf>,
@@ -76,17 +76,23 @@ impl Options {
     /// [`arch::Architecture::elf_machine`](crate::arch::Architecture::elf_machine)
     /// gives it. [`supports`] says which pairs qld accepts.
     ///
-    /// An ELF link needs none of this, because qld reads the class, the
-    /// byte order and the machine out of the first object. A PE32+ link
-    /// does: nothing in a COFF object says which of the two containers it
-    /// is destined for.
+    /// This is optional for ELF. qld infers the ABI, including the class
+    /// and byte order, from the input. Specify the target for COFF or
+    /// Mach-O to select the corresponding linker backend.
     pub fn with_target(mut self, format: Format, elf_machine: u16) -> Options {
         self.target = Some((format, elf_machine));
         self
     }
 
-    /// The entry symbol, as `-e` names it. Left unset, the target's usual
-    /// one is used, which is `_start` everywhere rsasm can link.
+    /// Name the image for metadata such as a dylib's install name.
+    /// The linker returns the bytes in memory and never writes this file.
+    pub fn with_output_name(mut self, name: impl Into<PathBuf>) -> Options {
+        self.output = Some(name.into());
+        self
+    }
+
+    /// The entry symbol, as `-e` names it. Defaults include `_start` for
+    /// ELF and `_main` for Mach-O. PE uses the target's CRT startup symbol.
     pub fn with_entry(mut self, symbol: impl Into<String>) -> Options {
         self.entry = Some(symbol.into());
         self
@@ -145,18 +151,30 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Whether qld links 64-bit objects of this format for this ELF machine.
-/// The x32 ABI also uses EM_X86_64 but its ELF32 objects need a separate
-/// x32 linker. Check the ELF class as well when selecting a target.
+/// Whether the linker accepts this object format and ELF machine number.
 ///
-/// qld reads and writes ELF and PE32+ for x86-64 and AArch64, which is a
-/// part of what rsasm assembles, so a driver that offers to link asks first
-/// and says plainly what it cannot do. The machine is named by its ELF
-/// number even for a PE/COFF object, since that is what
-/// [`arch::Architecture::elf_machine`](crate::arch::Architecture::elf_machine)
-/// returns.
+/// The ELF machine number comes from
+/// [`Architecture::elf_machine`](crate::arch::Architecture::elf_machine)
+/// even for COFF and Mach-O. An ELF machine can have multiple ABIs, such
+/// as x86-64 and x32. qld checks the actual objects at link time.
 pub fn supports(format: Format, elf_machine: u16) -> bool {
-    matches!(format, Format::Elf | Format::Coff) && matches!(elf_machine, EM_X86_64 | EM_AARCH64)
+    match format {
+        Format::Elf => matches!(
+            elf_machine,
+            EM_386
+                | EM_X86_64
+                | EM_ARM
+                | EM_AARCH64
+                | EM_RISCV
+                | EM_PPC64
+                | EM_68K
+                | EM_S390
+                | EM_LOONGARCH
+        ),
+        Format::Coff => matches!(elf_machine, EM_386 | EM_X86_64 | EM_AARCH64),
+        Format::MachO => matches!(elf_machine, EM_X86_64 | EM_AARCH64),
+        _ => false,
+    }
 }
 
 /// Links `objects` into a program and returns its bytes.
@@ -189,9 +207,10 @@ pub fn link(
         (Kind::Executable, _) => qld::OutputKind::Executable,
         (Kind::Pie, true) => qld::OutputKind::Pie,
         (Kind::Pie, false) => qld::OutputKind::StaticPie,
-        (Kind::Shared, _) => qld::OutputKind::Shared,
+        (Kind::Shared | Kind::Bundle, _) => qld::OutputKind::Shared,
     };
-    request.target = qld_target(options.target);
+    configure_target(&mut request, options)?;
+    request.output = options.output.clone();
     #[cfg(feature = "compression")]
     {
         request.compress_debug_sections = options.debug_compression.qld();
@@ -281,22 +300,60 @@ fn prepare_x86_64_elf(name: &str, bytes: &mut [u8], diags: &mut DiagBag) -> Resu
     Ok(())
 }
 
-/// The target to hand qld, which is `None` — infer it from the first
-/// object — unless the objects are PE/COFF, where the container has to be
-/// named because nothing in the object names it.
-fn qld_target(target: Option<(Format, u16)>) -> Option<qld::Target> {
-    let (Format::Coff, machine) = target? else {
-        return None;
+/// ELF class and endianness must come from the object. In particular
+/// EM_RISCV covers both XLENs and EM_PPC64 covers both byte orders.
+fn configure_target(request: &mut qld::LinkOptions, options: &Options) -> Result<(), Error> {
+    use qld::args::darwin::MachOutputType;
+
+    let format = options.target.map_or(Format::Elf, |(format, _)| format);
+    if options.kind == Kind::Bundle && format != Format::MachO {
+        return Err(Error {
+            message: "a bundle requires Mach-O objects".into(),
+        });
+    }
+    if options.dynamic_linker.is_some() && format != Format::Elf {
+        return Err(Error {
+            message: "`--dynamic-linker` requires ELF output".into(),
+        });
+    }
+    let Some((format, machine)) = options.target else {
+        return Ok(());
     };
-    let arch = match machine {
-        EM_AARCH64 => qld::Architecture::Aarch64,
-        _ => qld::Architecture::X86_64,
+    if !supports(format, machine) {
+        return Err(Error {
+            message: format!("unsupported link target {format:?} for machine {machine}"),
+        });
+    }
+    if format == Format::Elf {
+        return Ok(());
+    }
+
+    // All supported PE and Mach-O machines are little-endian.
+    let mut target = match machine {
+        EM_AARCH64 => qld::Target::AARCH64_LINUX,
+        EM_386 => {
+            let mut target = qld::Target::X86_64_LINUX;
+            target.arch = qld::Architecture::X86;
+            target.pointer_width = qld::PointerWidth::Bits32;
+            target
+        }
+        _ => qld::Target::X86_64_LINUX,
     };
-    let mut target = qld::Target::X86_64_LINUX;
-    target.format = qld::BinaryFormat::Pe;
-    target.arch = arch;
-    target.os = qld::OperatingSystem::Windows;
-    Some(target)
+    if format == Format::MachO {
+        target.format = qld::BinaryFormat::MachO;
+        target.os = qld::OperatingSystem::Darwin;
+        request.flavor = qld::args::Flavor::Darwin;
+        request.darwin.output_type = match options.kind {
+            Kind::Shared => MachOutputType::Dylib,
+            Kind::Bundle => MachOutputType::Bundle,
+            _ => MachOutputType::Execute,
+        };
+    } else {
+        target.format = qld::BinaryFormat::Pe;
+        target.os = qld::OperatingSystem::Windows;
+    }
+    request.target = Some(target);
+    Ok(())
 }
 
 /// Turns one of qld's diagnostics into rsasm's.
