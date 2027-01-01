@@ -38,10 +38,20 @@ const MAX_PASSES: u32 = 32;
 /// passes than growth alone ever does; the guard is what bounds it.
 const MAX_PASSES_SHRINKING: u32 = 1000;
 
+/// The first pass discovers which sections need more work. Fixed-size
+/// data and instructions need one offset assignment, even if other
+/// sections still have branches to grow. An alignment by itself only
+/// depends on earlier fragments in its own section.
+#[derive(Default)]
+struct SectionLayout {
+    changed: bool,
+    variable: bool,
+    choices: bool,
+}
+
 /// What a fragment's size depends on, extracted so the size computation can
 /// call back into the assembler without holding a borrow on the fragment.
 enum Task {
-    Fixed(u64),
     Align {
         align: u64,
         max_skip: Option<u64>,
@@ -266,7 +276,9 @@ impl Assembler {
         } else {
             MAX_PASSES
         };
-        for _ in 0..limit {
+        let mut variable = Vec::new();
+        let mut choices = Vec::new();
+        for pass in 0..limit {
             // Addresses are assigned from the previous pass's sizes before
             // this pass computes new ones. For relocatable output every
             // section sits at zero and this changes nothing; for a flat image
@@ -275,11 +287,27 @@ impl Assembler {
             // offset within the section. The loop only ends on a pass where no
             // size changed, and addresses are a function of sizes, so the
             // addresses that pass used are the final ones.
-            if !self.assign_addresses() {
+            if (pass == 0 || !self.options.relocatable) && !self.assign_addresses() {
                 return false;
             }
-            let sizes_changed = self.assign_offsets();
-            let relaxed = self.relax(&mut history);
+            let mut sizes_changed = false;
+            if pass == 0 {
+                for si in 0..self.sections.len() {
+                    let state = self.assign_offsets(si);
+                    sizes_changed |= state.changed;
+                    if state.variable || state.choices {
+                        variable.push(si);
+                    }
+                    if state.choices {
+                        choices.push(si);
+                    }
+                }
+            } else {
+                for &si in &variable {
+                    sizes_changed |= self.assign_offsets(si).changed;
+                }
+            }
+            let relaxed = !choices.is_empty() && self.relax(&choices, &mut history);
             if !sizes_changed && !relaxed {
                 settled = true;
                 break;
@@ -671,27 +699,35 @@ impl Assembler {
         true
     }
 
-    /// Walks every section assigning fragment offsets, recomputing the sizes
-    /// that depend on them. Returns true if any size changed.
-    fn assign_offsets(&mut self) -> bool {
-        let mut changed = false;
-        for si in 0..self.sections.len() {
-            let mut off: u64 = 0;
-            for fi in 0..self.sections[si].frags.len() {
-                self.sections[si].frags[fi].offset = off;
-                let prev = self.sections[si].frags[fi].size();
-                let size = self.assign_size(si, fi, off);
-                if prev != size {
-                    changed = true;
+    /// Assign offsets and identify which sections need more passes or
+    /// relaxation. Fixed fragments have their final size for this pass already.
+    fn assign_offsets(&mut self, si: usize) -> SectionLayout {
+        let mut state = SectionLayout::default();
+        let mut off: u64 = 0;
+        for fi in 0..self.sections[si].frags.len() {
+            let frag = &mut self.sections[si].frags[fi];
+            frag.offset = off;
+            let size = match &frag.kind {
+                FragKind::Bytes { variants, .. } => {
+                    state.choices |= variants.len() > 1;
+                    frag.size()
                 }
-                off = off.saturating_add(size);
-            }
-            if self.sections[si].size != off {
-                self.sections[si].size = off;
-                changed = true;
-            }
+                FragKind::Fill { size, .. } => *size,
+                _ => {
+                    state.variable |= !matches!(frag.kind, FragKind::Align { .. });
+                    let prev = frag.size();
+                    let size = self.assign_size(si, fi, off);
+                    state.changed |= prev != size;
+                    size
+                }
+            };
+            off = off.saturating_add(size);
         }
-        changed
+        if self.sections[si].size != off {
+            self.sections[si].size = off;
+            state.changed = true;
+        }
+        state
     }
 
     fn assign_size(&mut self, si: usize, fi: usize, off: u64) -> u64 {
@@ -724,7 +760,7 @@ impl Assembler {
     fn task_for(&self, si: usize, fi: usize) -> Task {
         let f = &self.sections[si].frags[fi];
         match &f.kind {
-            FragKind::Bytes { .. } | FragKind::Fill { .. } => Task::Fixed(f.size()),
+            FragKind::Bytes { .. } | FragKind::Fill { .. } => unreachable!(),
             FragKind::Align {
                 align, max_skip, ..
             } => Task::Align {
@@ -753,7 +789,6 @@ impl Assembler {
     /// Computes a fragment's size, plus the encoded bytes for LEB128.
     fn compute_size(&mut self, si: usize, off: u64, task: Task) -> (u64, Option<Vec<u8>>) {
         match task {
-            Task::Fixed(n) => (n, None),
             Task::Align { align, max_skip } => {
                 let pad = if align <= 1 {
                     0
@@ -824,17 +859,21 @@ impl Assembler {
     /// reaches. `history` is only used by [`Self::repick`], for targets whose
     /// sizes may also shrink, and by [`Self::repick_each_pass`], where it
     /// holds the fragments whose size is settled.
-    fn relax(&mut self, history: &mut HashMap<(usize, usize), (u32, u32)>) -> bool {
+    fn relax(
+        &mut self,
+        sections: &[usize],
+        history: &mut HashMap<(usize, usize), (u32, u32)>,
+    ) -> bool {
         let relaxation = self.relaxation();
         match relaxation {
-            Relaxation::Shrinking => return self.repick(history),
-            Relaxation::EachPass => return self.repick_each_pass(history),
+            Relaxation::Shrinking => return self.repick(sections, history),
+            Relaxation::EachPass => return self.repick_each_pass(sections, history),
             Relaxation::InOrder | Relaxation::FromLastPass => {}
         }
         let in_order = relaxation == Relaxation::InOrder;
         let nasm = self.options.dialect == crate::lexer::Dialect::Nasm;
         let mut changed = false;
-        for si in 0..self.sections.len() {
+        for &si in sections {
             // NASM ALIGN and ALIGNB expand to TIMES or RESB using $-$$.
             // Process branches in source order so growing one doesn't
             // unnecessarily widen another just before the same padding.
@@ -885,9 +924,13 @@ impl Assembler {
     ///
     /// Alignment padding is recomputed on the way, as GNU as does; `.org`,
     /// `.space` and LEB128 sizes wait for the next full pass.
-    fn repick(&mut self, history: &mut HashMap<(usize, usize), (u32, u32)>) -> bool {
+    fn repick(
+        &mut self,
+        sections: &[usize],
+        history: &mut HashMap<(usize, usize), (u32, u32)>,
+    ) -> bool {
         let mut changed = false;
-        for si in 0..self.sections.len() {
+        for &si in sections {
             let mut off: u64 = 0;
             for fi in 0..self.sections[si].frags.len() {
                 let old_off = self.sections[si].frags[fi].offset;
@@ -960,9 +1003,13 @@ impl Assembler {
     /// fragments that took a larger size on a pass where nothing before them
     /// had grown, which keep it.
     ///
-    fn repick_each_pass(&mut self, settled: &mut HashMap<(usize, usize), (u32, u32)>) -> bool {
+    fn repick_each_pass(
+        &mut self,
+        sections: &[usize],
+        settled: &mut HashMap<(usize, usize), (u32, u32)>,
+    ) -> bool {
         let mut changed = false;
-        for si in 0..self.sections.len() {
+        for &si in sections {
             let mut off: u64 = 0;
             for fi in 0..self.sections[si].frags.len() {
                 let old_off = self.sections[si].frags[fi].offset;

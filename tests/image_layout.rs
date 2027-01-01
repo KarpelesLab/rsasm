@@ -92,3 +92,27 @@ fn explicit_origins_set_the_first_address_and_cannot_overlap() {
         assert!(result.unwrap_err().to_string().contains("overlap"));
     }
 }
+
+#[cfg(feature = "x86")]
+#[test]
+fn flat_bases_follow_relaxation_even_when_their_section_offsets_are_fixed() {
+    let src = ".text
+entry: jmp end
+.space 140
+end: .long fixed
+.section .ratio,\"a\"
+.uleb128 end-entry
+.section .fixed,\"a\"
+.byte 77
+.balign 8,0
+fixed: .quad end";
+    let asm = image("x86-64", Options::new().with_format(Format::Binary), src);
+    let bytes = raw::build(&asm).unwrap();
+    // The near jump grows to five bytes. The resulting distance also
+    // widens the LEB, so the next aligned section starts at 152.
+    assert_eq!(bytes.len(), 168);
+    assert_eq!(&bytes[..5], &[0xe9, 140, 0, 0, 0]);
+    assert_eq!(&bytes[145..149], &160u32.to_le_bytes());
+    assert_eq!(&bytes[149..153], &[0x91, 1, 0, 77]);
+    assert_eq!(&bytes[160..], &145u64.to_le_bytes());
+}
