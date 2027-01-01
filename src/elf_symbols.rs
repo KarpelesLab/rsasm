@@ -1,10 +1,11 @@
-//! ELF symbol attributes and aliases from GNU assembly.
+//! ELF symbol attributes, aliases and metadata from GNU assembly.
 
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
 use crate::expr::ExprKind;
 use crate::intern::Name;
 use crate::lexer::{Punct, TokKind};
+use crate::section::{FragKind, Fragment, SectionFlags, SectionKind};
 use crate::source::Span;
 use crate::symbol::{Binding, SymType, Symbol, SymbolId, SymbolValue, Visibility};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -21,6 +22,10 @@ pub(crate) struct State {
     /// A renamed symbol keeps its original ID for expressions and relocations.
     pub renamed: HashMap<SymbolId, Name>,
     pub omitted: HashSet<SymbolId>,
+    /// File names can repeat and never participate in symbol lookup.
+    /// Each entry precedes the local symbols that belong to that file.
+    pub files: Vec<(usize, String)>,
+    has_ident: bool,
 }
 
 impl State {
@@ -74,6 +79,87 @@ impl SymType {
 }
 
 impl Assembler {
+    pub(crate) fn dir_elf_file(&mut self, cur: &mut Cursor<'_>) {
+        let Some(bytes) = self.expect_string(cur, "file name") else {
+            return;
+        };
+        let name = bytes.split(|&b| b == 0).next().unwrap_or_default();
+        let before = if self.elf_symbols.files.is_empty() {
+            0
+        } else {
+            self.symbols.len()
+        };
+        self.elf_symbols
+            .files
+            .push((before, String::from_utf8_lossy(name).into_owned()));
+    }
+
+    /// Emit directly into the metadata section, leaving the current and
+    /// previous sections and any pending .loc untouched.
+    pub(crate) fn dir_elf_ident(&mut self, cur: &mut Cursor<'_>, span: Span) {
+        let name = self.interner.intern(".comment");
+        let flags = SectionFlags {
+            merge: true,
+            strings: true,
+            ..Default::default()
+        };
+        let id = self.get_or_create_section(name, SectionKind::Progbits, flags, 1);
+        if !self.elf_symbols.has_ident {
+            self.elf_symbols.has_ident = true;
+            let section = self.section_mut(id);
+            section.flags = flags;
+            section.entsize = 1;
+            section.emit_bytes(&[0], span);
+        }
+        while !cur.at_end() {
+            let Some(mut bytes) = self.expect_string(cur, "literal") else {
+                return;
+            };
+            while let TokKind::Str(i) = cur.peek().kind {
+                bytes.extend_from_slice(self.pool.get(i));
+                cur.advance();
+            }
+            bytes.push(0);
+            self.section_mut(id).emit_bytes(&bytes, span);
+            if cur.eat_punct(Punct::Comma).is_none() {
+                break;
+            }
+        }
+    }
+
+    pub(crate) fn dir_elf_version(&mut self, cur: &mut Cursor<'_>, span: Span) {
+        let tok = cur.advance();
+        // GNU as copies the literal spelling of escapes into the note.
+        let raw = self.sm.span_text(tok.span).as_bytes();
+        let (TokKind::Str(_), [b'"', name @ .., b'"']) = (tok.kind, raw) else {
+            self.diags
+                .error(tok.span, "expected a quoted version string");
+            return;
+        };
+        let endian = self.arch.endian();
+        // The name size includes the terminator and excludes padding.
+        let mut note = endian.bytes(name.len() as u64 + 1, 4);
+        note.extend_from_slice(&[0; 4]); // no descriptor
+        note.extend(endian.bytes(1, 4)); // NT_VERSION
+        note.extend_from_slice(name);
+        note.push(0);
+        let name = self.interner.intern(".note");
+        let id = self.get_or_create_section(name, SectionKind::Note, SectionFlags::default(), 4);
+        let section = self.section_mut(id);
+        section.align = section.align.max(4);
+        section.emit_bytes(&note, span);
+        section.push(Fragment::new(
+            FragKind::Align {
+                align: 4,
+                fill: vec![0],
+                max_skip: None,
+                pad: 0,
+                nop_state: None,
+            },
+            span,
+        ));
+    }
+
     pub(crate) fn dir_weakref(&mut self, cur: &mut Cursor<'_>) {
         let Some((name, span)) = self.expect_name(cur) else {
             return;

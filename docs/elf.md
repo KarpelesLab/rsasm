@@ -39,6 +39,17 @@ symbol table records an object with `STB_GNU_UNIQUE` binding so the GNU
 dynamic linker can share one definition across loaded libraries. Both
 GNU extensions select the GNU OS ABI in the ELF header.
 
+## Source and compiler metadata
+
+An unnumbered `.file "src/main.c"` emits a local `STT_FILE` symbol.
+Repeated file names are allowed. The numbered form belongs to the
+[DWARF line table](debug.md).
+
+`.ident "compiler name"` appends a NUL-terminated string to the mergeable
+`.comment` section. `.version "1.2"` adds an `NT_VERSION` record to
+`.note`. Both leave the current section and `.previous` unchanged.
+For a public API version use `.symver` instead.
+
 ## Weak references
 
 `.weakref optional_hook, hook` makes `optional_hook` an assembly-only

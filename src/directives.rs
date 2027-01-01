@@ -403,8 +403,15 @@ impl Assembler {
             }
             ".arch" | ".cpu" => self.dir_arch(&mut cur, span, text == ".cpu"),
             // ---- debugging information ------------------------------------
-            // A COFF object records the source file name as a symbol of its
-            // own; the numbered form is DWARF's either way.
+            // ELF and COFF each have a file symbol. The numbered form
+            // belongs to DWARF on every object format.
+            ".file"
+                if self.options.format == crate::output::Format::Elf
+                    && !Self::is_numbered_file(&cur) =>
+            {
+                self.dir_elf_file(&mut cur);
+                true
+            }
             ".file" if self.options.format.is_coff() && !Self::is_numbered_file(&cur) => {
                 if let Some(s) = self.expect_string(&mut cur, "a file name") {
                     let name = String::from_utf8_lossy(&s).into_owned();
@@ -447,6 +454,14 @@ impl Assembler {
                 self.dir_gnu_attribute(&mut cur, span)
             }
 
+            ".ident" if self.options.format == crate::output::Format::Elf => {
+                self.dir_elf_ident(&mut cur, span);
+                true
+            }
+            ".version" if self.options.format == crate::output::Format::Elf => {
+                self.dir_elf_version(&mut cur, span);
+                true
+            }
             // GAS ignores .extern. Undefined references are already external,
             // and an unused declaration must not create a symbol.
             ".extern" | ".ident" | ".version" | ".line" => {

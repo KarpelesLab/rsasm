@@ -765,6 +765,76 @@ fn unique_objects_have_gnu_binding_only_on_definitions() {
 }
 
 #[test]
+fn bare_file_names_identify_their_locals_without_shadowing_labels() {
+    let syms = symbols_of(&elf(
+        ".file \"source\"\n.file 1 \"dwarf.c\"\nsource: ret\n.file \"src/other.c\"\n\
+         second: ret\n.file \"source\"\n.quad source\n",
+    ));
+    let file = ("source".into(), 4, 0xfff1, 0, 0);
+    assert_eq!(syms[1], file);
+    assert_eq!(syms.last().unwrap(), &file);
+    assert!(syms.windows(3).any(|s| s
+        == [
+            ("source".into(), 0, 1, 0, 0),
+            ("src/other.c".into(), 4, 0xfff1, 0, 0),
+            ("second".into(), 0, 1, 1, 0),
+        ]));
+    assert!(!syms.iter().any(|s| s.0 == "dwarf.c"));
+}
+
+#[test]
+fn elf_ident_and_version_emit_non_allocated_metadata_without_switching_sections() {
+    let asm = assemble(
+        ".text\n.byte 1\n.data\n.byte 2\n.ident \"one\", \"t\" \"wo\"\n\
+         .version \"v1\"\n.ident \"third\"\n.version \"test\"\n.byte 3\n.previous\n.byte 4\n",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(section(&asm, ".text"), [1, 4]);
+    assert_eq!(section(&asm, ".data"), [2, 3]);
+    assert_eq!(section(&asm, ".comment"), b"\0one\0two\0third\0");
+    assert_eq!(
+        section(&asm, ".note"),
+        b"\x03\0\0\0\0\0\0\0\x01\0\0\0v1\0\0\x05\0\0\0\0\0\0\0\x01\0\0\0test\0\0\0\0"
+    );
+    let b = output::elf::build(&asm).unwrap();
+    let secs = sections_of(&b);
+    let header =
+        |name: &str| u64at(&b, 0x28) as usize + secs.iter().position(|s| s.0 == name).unwrap() * 64;
+    assert!(secs.contains(&(".comment".into(), 1, 0x30, 15)));
+    assert_eq!(u64at(&b, header(".comment") + 56), 1);
+    assert!(secs.contains(&(".note".into(), 7, 0, 36)));
+    assert_eq!(u64at(&b, header(".note") + 48), 4);
+}
+
+#[cfg(feature = "sparc")]
+#[test]
+fn version_notes_use_target_byte_order_and_literal_escapes() {
+    let asm = assemble_for("sparc", r#".version "v\n""#);
+    assert_eq!(
+        section(&asm, ".note"),
+        b"\0\0\0\x04\0\0\0\0\0\0\0\x01v\\n\0"
+    );
+}
+
+#[test]
+fn elf_metadata_rejects_non_strings() {
+    for src in [
+        ".file",
+        ".file foo",
+        ".ident 9",
+        ".version",
+        ".version 1",
+        ".version \"a\" \"b\"",
+    ] {
+        assert!(assemble(src).diags.has_errors(), "{src}");
+    }
+}
+
+#[test]
 fn weakref_weakens_only_undefined_targets_with_no_direct_references() {
     let syms = symbols_of(&elf(".quad optional,via_later,before\n\
          .weakref optional,first\n.weakref first,external\n\

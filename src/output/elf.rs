@@ -868,8 +868,21 @@ fn collect_symbols(
         named[id.0 as usize] = true;
     }
     let mut temps = 0;
+    let mut files = asm.elf_symbols.files.iter().peekable();
+    let file = |strtab: &mut StrTab, name: &str| OutSym {
+        id: None,
+        name: strtab.add(name),
+        info: (STB_LOCAL << 4) | STT_FILE,
+        other: 0,
+        shndx: SHN_ABS,
+        value: 0,
+        size: 0,
+    };
 
     for (id, sym) in asm.symbols.iter() {
+        while let Some((_, name)) = files.next_if(|(before, _)| *before <= id.0 as usize) {
+            locals.push(file(strtab, name));
+        }
         if asm.elf_symbols.omitted.contains(&id) {
             continue;
         }
@@ -1022,6 +1035,8 @@ fn collect_symbols(
         }
     }
 
+    locals.extend(files.map(|(_, name)| file(strtab, name)));
+
     // A signature need not be a label. If the symbol is otherwise absent,
     // GNU as defines a local symbol on the group itself. This also covers
     // assembler-local .L names that were omitted above.
@@ -1067,9 +1082,10 @@ fn collect_symbols(
         });
     }
 
-    // Section symbols sort first among locals, which is what linkers expect
-    // and what makes `.rela` entries against them readable.
-    locals.sort_by_key(|s| (s.info & 0xf) != STT_SECTION);
+    // The first file symbol precedes other locals. Sort section symbols
+    // just after it, preserving subsequent files among their local labels.
+    let first = usize::from(!asm.elf_symbols.files.is_empty());
+    locals[first..].sort_by_key(|s| (s.info & 0xf) != STT_SECTION);
 
     let first_global = locals.len() as u32;
     locals.extend(globals);
