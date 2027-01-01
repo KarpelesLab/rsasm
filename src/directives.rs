@@ -842,7 +842,14 @@ impl Assembler {
                 return true;
             }
             let mark = self.exprs.len();
-            let Some(e) = self.parse_data_expr(cur, directive) else {
+            let e = if self.options.warn_truncate
+                && self.options.dialect == Dialect::Gas
+                && let Some(wide) = self.truncated_data_literal(cur, size)
+            {
+                wide
+            } else if let Some(e) = self.parse_data_expr(cur, directive) {
+                e
+            } else {
                 return true;
             };
             if self.dwarf.line.pending {
@@ -1226,9 +1233,7 @@ impl Assembler {
                     && directive.is_some()
                     && self.find_modifier(e).is_none()
                 {
-                    let low = (v as u64) & (u64::MAX >> (64 - size * 8));
-                    self.diags
-                        .warning(espan, format!("value {v} truncated to {low:#x}"));
+                    self.truncate_data(espan, size, v as u64, v);
                 } else {
                     let msg = if kind.value_align > 1 && v % kind.value_align as i64 != 0 {
                         format!("value {v} is not a multiple of {}", kind.value_align)

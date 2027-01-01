@@ -52,6 +52,55 @@ fn float_bits(format: Format, raw: &str, padded: bool) -> Option<u128> {
 }
 
 impl Assembler {
+    /// Report the original value even when it is wider than the word
+    /// written by the ordinary expression evaluator.
+    pub(super) fn truncate_data(
+        &mut self,
+        span: Span,
+        size: u8,
+        bits: u64,
+        value: impl std::fmt::Display,
+    ) -> u64 {
+        let low = bits & (u64::MAX >> (64 - size * 8));
+        self.diags
+            .warning(span, format!("value {value} truncated to {low:#x}"));
+        low
+    }
+
+    /// Recognize only a standalone bignum, with an optional sign. Leave
+    /// invalid digits, expressions and relocations to the regular parser.
+    pub(super) fn truncated_data_literal(
+        &mut self,
+        cur: &mut Cursor<'_>,
+        size: u8,
+    ) -> Option<ExprRef> {
+        let signed = matches!(cur.peek().kind, TokKind::Punct(Punct::Plus | Punct::Minus));
+        let token = cur.nth(usize::from(signed));
+        let TokKind::BadNumber(_) = token.kind else {
+            return None;
+        };
+        let count = usize::from(signed) + 1;
+        let next = cur.nth(count);
+        if (!next.is_eol() && !next.is_punct(Punct::Comma))
+            || self.section(self.cur).kind == SectionKind::Nobits
+        {
+            return None;
+        }
+        let magnitude = octa(self.sm.span_text(token.span))?;
+        if magnitude <= u128::from(u64::MAX) {
+            return None;
+        }
+        let (prefix, bits) = if cur.check_punct(Punct::Minus) {
+            ("-", magnitude.wrapping_neg())
+        } else {
+            ("", magnitude)
+        };
+        let span = cur.peek().span.to(token.span);
+        let low = self.truncate_data(span, size, bits as u64, format_args!("{prefix}{magnitude}"));
+        cur.set_pos(cur.pos() + count);
+        Some(self.exprs.int(low, span))
+    }
+
     /// A plain literal retains its sign even when its magnitude exceeds
     /// i64::MAX. A negative ULEB of an ordinary word wraps at 64 bits.
     pub(super) fn leb_literal(&mut self, cur: &mut Cursor<'_>, signed: bool, span: Span) -> bool {

@@ -184,7 +184,8 @@ Integer data directives such as `.byte`, `.short`, `.word` and `.long`
 accept a signed or unsigned value that fits the field. For `.byte` the
 range is −128 through 255. With `--warn-truncate`, an out-of-range
 constant produces a warning and emits its low bits in target byte order.
-This includes expressions that fold to constants as the assembler reads
+Standalone literals can have up to 128 bits. Expressions retain their
+usual 64-bit precision and must fold to constants as the assembler reads
 the directive. Instruction operands, relocation modifiers and values
 that require later fixups keep their normal checks. The option applies
 only to GNU syntax. See [warning options](usage.md#using-rsasm-with-gcc-on-x86-64-linux).

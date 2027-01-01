@@ -33,6 +33,29 @@ fn truncate_only_out_of_range_constants_and_folded_expressions() {
 }
 
 #[test]
+fn warn_truncate_accepts_only_standalone_wide_integer_literals() {
+    use rsasm::assembler::{Assembler, Options};
+
+    let mut asm = Assembler::new(
+        rsasm::arch::lookup("x86-64").unwrap(),
+        Options::new().with_warn_truncate(true),
+    );
+    let src = "
+        .byte 1,0x10000000000000002,-18446744073709551619,4
+        .short +0x1234455667788990abcd
+        .quad -0x10000000000000001,0x10000000000000003
+    ";
+    assert!(errors(src).contains("64 bits"));
+    asm.assemble_str("wide.s", src);
+    assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+    assert_eq!(asm.diags.iter().count(), 5);
+    assert_eq!(
+        hex(&section(&asm, ".text")),
+        "01 02 fd 04 cd ab ff ff ff ff ff ff ff ff 03 00 00 00 00 00 00 00"
+    );
+}
+
+#[test]
 fn absolute_fields_are_numbers_and_do_not_modify_output_sections() {
     let asm = assemble(
         "
