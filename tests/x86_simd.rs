@@ -1429,3 +1429,51 @@ fn xeon_phi_groups_and_m128_displacements() {
         errors(bad);
     }
 }
+
+#[test]
+fn sse4a_uses_register_only_bit_fields_and_scalar_stores() {
+    // AMD64 APM vol. 4. Length is encoded before the starting index.
+    for (att, dest_first, bytes) in [
+        ("extrq $8,$16,%xmm0", "extrq xmm0,16,8", "66 0f 78 c0 10 08"),
+        ("extrq %xmm10,%xmm13", "extrq xmm13,xmm10", "66 45 0f 79 ea"),
+        (
+            "insertq $9,$12,%xmm14,%xmm9",
+            "insertq xmm9,xmm14,12,9",
+            "f2 45 0f 78 ce 0c 09",
+        ),
+        ("insertq %xmm3,%xmm4", "insertq xmm4,xmm3", "f2 0f 79 e3"),
+        (
+            "movntss %xmm11,8(%r10)",
+            "movntss dword ptr [r10+8],xmm11",
+            "f3 45 0f 2b 5a 08",
+        ),
+        (
+            "movntsd %xmm2,16(%rdx)",
+            "movntsd qword ptr [rdx+16],xmm2",
+            "f2 0f 2b 52 10",
+        ),
+    ] {
+        enc(att, bytes);
+        intel(dest_first, bytes);
+        let asm = assemble_dialect(
+            "x86-64",
+            rsasm::lexer::Dialect::Nasm,
+            &dest_first.replace(" ptr", ""),
+        );
+        assert!(!asm.diags.has_errors(), "{dest_first}");
+        assert_eq!(hex(&section(&asm, ".text")), bytes);
+        assert!(!errors_for("x86-64", &format!(".arch generic64\n{att}")).is_empty());
+    }
+    for src in [
+        "extrq (%rdx),%xmm0",
+        "extrq $12,$256,%xmm0",
+        "insertq $256,$12,%xmm0,%xmm1",
+        "insertq $1,$2,(%rdx),%xmm1",
+        "insertq %xmm0,%ymm1",
+        "movntss %xmm0,%xmm1",
+        ".intel_syntax noprefix\nmovntss qword ptr [rax],xmm1",
+        ".intel_syntax noprefix\nmovntsd dword ptr [rax],xmm1",
+    ] {
+        assert!(!errors_for("x86-64", src).is_empty(), "{src}");
+    }
+}

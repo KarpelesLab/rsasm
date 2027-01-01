@@ -162,17 +162,19 @@ fn install_moves(t: &mut Tbl) {
     }
 
     // Non-temporal stores.
-    for (mnem, pfx, opcode) in [
-        ("movntps", 0x00u8, 0x2bu8),
-        ("movntpd", 0x66, 0x2b),
-        ("movntdq", 0x66, 0xe7),
+    for (mnem, pfx, opcode, size) in [
+        ("movntps", 0x00u8, 0x2bu8, 16),
+        ("movntpd", 0x66, 0x2b, 16),
+        ("movntdq", 0x66, 0xe7, 16),
+        ("movntss", 0xf3, 0x2b, 4),
+        ("movntsd", 0xf2, 0x2b, 8),
     ] {
         add(
             t,
             mnem,
             vec![
                 d(
-                    vec![Op::M(16), Op::V(Vk::Xmm)],
+                    vec![Op::M(size), Op::V(Vk::Xmm)],
                     &[0x0f, opcode],
                     ModRm::Reg,
                     0,
@@ -547,6 +549,35 @@ fn install_conversions(t: &mut Tbl) {
 }
 
 fn install_integer(t: &mut Tbl) {
+    // AMD64 APM vol. 4, SSE4a. EXTRQ with immediates puts the
+    // destination in r/m and reserves reg for /0. The other forms
+    // put the destination in reg. None accepts a memory source.
+    let dst = Op::V(Vk::Xmm);
+    let src = Op::Vr(Vk::Xmm);
+    for (name, pfx, operands, modrm) in [
+        (
+            "extrq",
+            0x66,
+            vec![dst, Op::Imm8u, Op::Imm8u],
+            ModRm::Ext(0),
+        ),
+        (
+            "insertq",
+            0xf2,
+            vec![dst, src, Op::Imm8u, Op::Imm8u],
+            ModRm::Reg,
+        ),
+    ] {
+        add(
+            t,
+            name,
+            vec![
+                d(operands, &[0x0f, 0x78], modrm, 0).pfx(pfx),
+                d(vec![dst, src], &[0x0f, 0x79], ModRm::Reg, 0).pfx(pfx),
+            ],
+        );
+    }
+
     // Every MMX packed operation again, on `xmm` under a `66` prefix.
     for &(mnem, op) in PACKED_BINARY {
         add(t, mnem, vec![bin(0x66, &[0x0f, op], 0)]);

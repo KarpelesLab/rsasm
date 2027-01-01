@@ -894,3 +894,9 @@ kshiftrq $3, %k1, %k2
 kunpckbw %k1, %k2, %k3
 kunpckwd %k1, %k2, %k3
 kunpckdq %k1, %k2, %k3
+extrq $8,$16,%xmm0
+extrq %xmm10,%xmm13
+insertq $9,$12,%xmm14,%xmm9
+insertq %xmm3,%xmm4
+movntss %xmm11,8(%r10)
+movntsd %xmm2,16(%rdx)

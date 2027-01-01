@@ -255,7 +255,8 @@ fn assign_roles<'o>(def: &Def, ops: &'o [Operand]) -> Roles<'o> {
             }
             // An encoding with no reg field puts its register in r/m instead.
             Op::R(_) if roles.rm.is_none() => roles.rm = Some(o),
-            // `enter` has two immediates, written in the order they are encoded.
+            // ENTER, EXTRQ and INSERTQ each encode two immediates in
+            // their normalized (Intel) operand order.
             op if op.is_immediate() => {
                 if let OperandKind::Imm(e) = &o.kind {
                     match roles.imm {
