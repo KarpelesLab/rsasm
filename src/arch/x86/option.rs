@@ -9,6 +9,7 @@ pub(super) const ADD_BND: u64 = 1 << 9;
 pub(super) const OPTIMIZE: u64 = 1 << 10;
 pub(super) const SPEED: u64 = 1 << 11;
 pub(super) const SIZE: u64 = 1 << 12;
+pub(super) const SHARED: u64 = 1 << 13;
 
 /// Level of optional x86 instruction rewrites.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -44,6 +45,8 @@ pub enum X86Flag {
     UnalignedVectorMove,
     /// Attach MPX BND prefixes to near branches.
     AddBndPrefix,
+    /// Leave jumps to preemptible globals to the dynamic linker.
+    Shared,
 }
 
 impl X86Flag {
@@ -66,6 +69,7 @@ impl X86Flag {
             "mindex-reg" => Self::IndexReg,
             "muse-unaligned-vector-move" => Self::UnalignedVectorMove,
             "madd-bnd-prefix" => Self::AddBndPrefix,
+            "mshared" => Self::Shared,
             _ => match s.split_once('=') {
                 Some(("msyntax", "att")) => Self::Syntax(Syntax::Att),
                 Some(("msyntax", "intel")) => Self::Syntax(Syntax::Intel),
@@ -95,6 +99,7 @@ impl X86Flag {
             Self::FenceAsLockAdd(false) => "-mfence-as-lock-add=no",
             Self::UnalignedVectorMove => "-muse-unaligned-vector-move",
             Self::AddBndPrefix => "-madd-bnd-prefix",
+            Self::Shared => "-mshared",
         }
     }
 
@@ -124,6 +129,7 @@ impl X86Flag {
             Self::FenceAsLockAdd(enable) => (FENCE_AS_LOCK_ADD, enable),
             Self::UnalignedVectorMove => (UNALIGNED_MOVES, true),
             Self::AddBndPrefix => (ADD_BND, true),
+            Self::Shared => (SHARED, true),
         };
         if enabled {
             state.features |= mask;

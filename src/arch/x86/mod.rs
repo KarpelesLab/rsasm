@@ -260,14 +260,19 @@ impl Architecture for X86 {
     /// GNU as, the x86 reference, relocates a reference to a weak symbol in
     /// its own section, and one to a global symbol except from a jump it
     /// relaxes: `jmp global` and `jz global` are resolved, since without
-    /// `-shared` it takes a global symbol to stay where it is, but `call
+    /// `-mshared` it takes a global symbol to stay where it is, but `call
     /// global`, `lea global(%rip)` and `jmp global@PLT` are not. llvm-mc
     /// relocates all of them, and a `call local@PLT` besides.
     fn defers_to_linker(&self, r: &crate::arch::SameSectionRef<'_>) -> bool {
         match r.binding {
             Binding::Local => false,
             Binding::Weak => true,
-            Binding::Global => !r.relaxable || r.modifier.is_some(),
+            Binding::Global => {
+                !r.relaxable
+                    || r.modifier.is_some()
+                    || r.state.features & option::SHARED != 0
+                        && r.visibility == crate::symbol::Visibility::Default
+            }
         }
     }
 

@@ -1901,7 +1901,7 @@ impl Assembler {
             return self.find_modifier(e).is_some()
                 || crate::output::macho::defers_to_linker(self, target, section, fi as u32);
         }
-        let (arch, _) = self.frag_arch(section.0 as usize, fi);
+        let (arch, state) = self.frag_arch(section.0 as usize, fi);
         let modifier = self.find_modifier(e).map(|m| self.interner.get(m));
         let reloc = modifier
             .and_then(|m| arch.modifier_reloc(m, kind.size, kind.pcrel))
@@ -1927,8 +1927,11 @@ impl Assembler {
         if reloc == 0 && !relaxable {
             return false;
         }
+        let symbol = self.symbols.get(target);
         arch.defers_to_linker(&crate::arch::SameSectionRef {
-            binding: self.symbols.get(target).binding,
+            state,
+            visibility: symbol.visibility,
+            binding: symbol.binding,
             reloc,
             modifier,
             relaxable,

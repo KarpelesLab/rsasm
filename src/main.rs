@@ -68,6 +68,7 @@ options:
   -muse-unaligned-vector-move
                      x86: use unaligned SIMD move instructions
   -madd-bnd-prefix   x86: prefix near branches with BND
+  -mshared           x86: keep relocations on jumps to preemptible globals
   -momit-lock-prefix=yes|no
                      x86: omit explicit LOCK prefixes (default no)
   -mfence-as-lock-add=yes|no

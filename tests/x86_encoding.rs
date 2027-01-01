@@ -172,6 +172,52 @@ fn x32_tls_access_reserves_the_rex_byte_for_linker_relaxation() {
 }
 
 #[test]
+fn shared_code_keeps_preemptible_jump_targets_for_the_linker() {
+    use rsasm::arch::{TargetFlag, X86Flag};
+    use rsasm::assembler::{Assembler, Options};
+
+    let src = r#"
+        .globl exported,hidden,protected,internal
+        .hidden hidden
+        .protected protected
+        .internal internal
+    exported:
+        jmp exported
+        jz hidden
+        jz protected
+        jz internal
+        jz local
+    hidden:
+    protected:
+    internal:
+    local:
+        ret
+    "#;
+    assert_eq!(hex(&text(src)), "eb fe 74 06 74 04 74 02 74 00 c3");
+    for (arch, reloc, branch) in [
+        ("i386", 2, "e9 fc ff ff ff"),
+        ("x86-64", 4, "e9 00 00 00 00"),
+        ("x32", 4, "e9 00 00 00 00"),
+    ] {
+        let flag = X86Flag::parse("-mshared").unwrap().unwrap();
+        assert_eq!(flag, X86Flag::Shared);
+        let options = Options::new().with_target_flag(TargetFlag::X86(flag));
+        let mut asm = Assembler::new(rsasm::arch::lookup(arch).unwrap(), options);
+        asm.assemble_str("test.s", src);
+        assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+        assert_eq!(
+            hex(&section(&asm, ".text")),
+            format!("{branch} 74 06 74 04 74 02 74 00 c3"),
+            "{arch}"
+        );
+        assert_eq!(asm.relocs.len(), 1);
+        let r = &asm.relocs[0];
+        assert_eq!((r.offset, r.kind), (1, reloc));
+        assert_eq!(asm.display_name(r.symbol.unwrap()), "exported");
+    }
+}
+
+#[test]
 fn disabling_got_relaxation_preserves_the_tls_prefix_relocations() {
     use rsasm::arch::TargetFlag;
     use rsasm::assembler::{Assembler, Options};

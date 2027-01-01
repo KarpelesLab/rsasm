@@ -689,6 +689,10 @@ pub enum LiteralPool {
 #[non_exhaustive]
 #[doc(hidden)]
 pub struct SameSectionRef<'a> {
+    /// Target settings for the referencing fragment.
+    pub state: &'a ArchState,
+    /// The symbol's ELF visibility controls shared-object interposition.
+    pub visibility: crate::symbol::Visibility,
     /// The binding of the symbol as written: `alias` in `call alias` after
     /// `.set alias, target`, not `target`.
     pub binding: Binding,
