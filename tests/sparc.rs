@@ -1540,3 +1540,83 @@ f: add %i0, .Lhere-base, %i0
         assert!(flat.diags.render(&flat.sm, false).contains("GOT entry"));
     }
 }
+
+#[test]
+fn v9_sets_distinguish_sign_extension_from_zero_extension() {
+    // SPARC V9, table 37. OR with an immediate of -1 sets *64* bits.
+    enc9("set 0xffffffff,%o0", "11 3f ff ff 90 12 23 ff");
+    enc9("setuw -1,%o0", "11 3f ff ff 90 12 23 ff");
+    enc9("setsw -1,%o0", "90 10 3f ff");
+    enc9(
+        "setsw 0x80000123,%o5",
+        "1b 20 00 00 9a 13 61 23 9b 3b 40 00",
+    );
+    enc9("setx 0x80000123,%g1,%o4", "19 20 00 00 98 13 21 23");
+    enc9(
+        "setx 0xabcdef456789abcd,%g1,%o2",
+        "03 2a f3 7b 82 10 63 45 15 19 e2 6a 94 12 a3 cd 83 28 70 20 94 12 80 01",
+    );
+    enc9("setx -4097,%g1,%o2", "15 3f ff fb 94 12 a3 ff 95 3a 80 00");
+    enc9("setx 0x100000000,%g0,%g1", "82 10 20 01 83 28 70 20");
+    for src in ["setuw 1,%o0", "setsw 1,%o0", "setx 1,%o1,%o0"] {
+        assert!(!errors_for("sparc", src).is_empty(), "{src}");
+    }
+    for src in [
+        "setuw 0x100000000,%o0",
+        "setsw -2147483649,%o0",
+        "setx symbol,%g0,%o1",
+        "setx 0xabcdef456789abcd,%o2,%o2",
+        "setx %hi(symbol),%g1,%o1",
+        "setx 1,%o1",
+        "setx 1,%f0,%o1",
+    ] {
+        assert!(!errors_for("sparcv9", src).is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn v9_setx_relocates_each_field_of_the_same_address() {
+    use rsasm::arch::TargetFlag;
+    use rsasm::assembler::{Assembler, Options};
+    let asm = assemble_for(
+        "sparcv9",
+        "setx sym+48,%g1,%o1\nsetsw sym,%o2\nsetuw sym,%o3",
+    );
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    let rels: Vec<_> = asm
+        .relocs
+        .iter()
+        .map(|r| (r.offset, r.kind, r.addend))
+        .collect();
+    assert_eq!(
+        rels,
+        [
+            (0, 34, 48),
+            (4, 36, 48),
+            (8, 35, 48),
+            (12, 12, 48),
+            (24, 9, 0),
+            (28, 12, 0),
+            (36, 9, 0),
+            (40, 12, 0)
+        ]
+    );
+    assert!(
+        asm.relocs
+            .iter()
+            .all(|r| asm.display_name(r.symbol.unwrap()) == "sym")
+    );
+    enc9(
+        "sethi %uhi(0xabcdef456789abcd),%g1\nor %g1,%ulo(0xabcdef456789abcd),%g1",
+        "03 2a f3 7b 82 10 63 45",
+    );
+    let options = Options::new().with_target_flag(TargetFlag::Pic(true));
+    let mut asm = Assembler::new(arch::lookup("sparcv9").unwrap(), options);
+    asm.assemble_str("pic.s", "setx sym,%g1,%o0");
+    assert!(!asm.finish());
+    assert!(asm.diags.render(&asm.sm, false).contains("GOT load"));
+}

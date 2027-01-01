@@ -129,9 +129,13 @@ impl Split {
 
     fn lookup(name: &str) -> Option<Self> {
         use Split::*;
-        [Hh, Hm, Lm, Hix, Lox, H44, M44, L44]
-            .into_iter()
-            .find(|p| p.name() == name)
+        match name {
+            "uhi" => Some(Hh),
+            "ulo" => Some(Hm),
+            _ => [Hh, Hm, Lm, Hix, Lox, H44, M44, L44]
+                .into_iter()
+                .find(|p| p.name() == name),
+        }
     }
 }
 

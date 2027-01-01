@@ -96,10 +96,11 @@ impl Word {
 /// Turns assembled words into the single [`Variant`] a fixed-width
 /// architecture always produces. Multi-word synthetics such as `set` are one
 /// variant of several words, not several variants.
-pub fn variant(words: Vec<Word>) -> Variant {
-    let mut bytes = Vec::with_capacity(words.len() * 4);
+pub fn variant(words: impl IntoIterator<Item = Word>) -> Variant {
+    let words = words.into_iter();
+    let mut bytes = Vec::with_capacity(words.size_hint().0 * 4);
     let mut fixups = Vec::new();
-    for (i, w) in words.into_iter().enumerate() {
+    for (i, w) in words.enumerate() {
         bytes.extend_from_slice(&w.word.to_be_bytes());
         if let Some(p) = w.fixup {
             fixups.push(Fixup {
@@ -114,7 +115,7 @@ pub fn variant(words: Vec<Word>) -> Variant {
 }
 
 pub fn one(word: Word) -> Vec<Variant> {
-    vec![variant(vec![word])]
+    vec![variant([word])]
 }
 
 // ---- field assembly -------------------------------------------------------
@@ -255,8 +256,12 @@ fn split_field(cx: &mut AsmCtx<'_>, imm: &Imm, part: Split, high: bool) -> Optio
         );
         return None;
     }
+    Some(split_fixup(part))
+}
+
+pub(super) fn split_fixup(part: Split) -> FixupKind {
     let kind = FixupKind::data(4).with_field(64, 1);
-    Some(match part {
+    match part {
         Split::Hh => kind
             .with_reloc(reloc::HH22)
             .scatter(|w, v| imm22(w, v >> 42)),
@@ -279,7 +284,7 @@ fn split_field(cx: &mut AsmCtx<'_>, imm: &Imm, part: Split, high: bool) -> Optio
         Split::L44 => kind
             .with_reloc(reloc::L44)
             .scatter(|w, v| simm13(w, v & 0xfff)),
-    })
+    }
 }
 
 pub fn simm13_fixup() -> FixupKind {

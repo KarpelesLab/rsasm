@@ -14,12 +14,11 @@
 //! ret            jmpl  %i7 + 8, %g0  jump, discarding the return address
 //! ```
 //!
-//! `set` is the exception: it is the one synthetic that can expand to *two*
-//! instructions, because a 32-bit constant does not fit in the 13-bit
-//! immediate every format 3 instruction has to work with.
+//! The `set` family can expand to several instructions to build constants
+//! too wide for an immediate. See SPARC V9, table 37.
 
 use super::encode::{self, Pending, Word};
-use super::operand::{ImmPart, Operand};
+use super::operand::{ImmPart, Operand, Split};
 use super::reg::{self, Reg};
 use crate::arch::AsmCtx;
 use crate::section::Variant;
@@ -62,6 +61,9 @@ pub fn is_synthetic(name: &str) -> bool {
             | "bclr"
             | "btog"
             | "set"
+            | "setuw"
+            | "setsw"
+            | "setx"
             | "ret"
             | "retl"
             | "jmp"
@@ -220,9 +222,13 @@ pub fn assemble(cx: &mut AsmCtx<'_>, m: &str, span: Span, ops: &[Operand]) -> Op
             alu(cx, op3, rd.num, &ops[0], dst)
         }
 
-        "set" => {
-            expect(cx, m, span, ops, 2)?;
-            set(cx, ops)
+        "set" | "setuw" | "setsw" | "setx" => {
+            if m != "set" && cx.state.bits < 64 {
+                cx.error(span, format!("`{m}` requires SPARC V9"));
+                return None;
+            }
+            expect(cx, m, span, ops, if m == "setx" { 3 } else { 2 })?;
+            set(cx, m, ops)
         }
 
         _ => None,
@@ -294,84 +300,159 @@ fn mov(cx: &mut AsmCtx<'_>, ops: &[Operand]) -> Option<Vec<Variant>> {
     alu(cx, OR, 0, &ops[0], rd.num)
 }
 
-/// `set value, rd`: load an arbitrary 32-bit constant.
-///
-/// The split is the whole point of the synthetic, and it has to match what
-/// other assemblers pick, because a linker relaxing or a debugger decoding
-/// the pair expects the canonical sequence:
-///
-/// * a value that fits `simm13` is one `or`;
-/// * a value whose low ten bits are zero is one `sethi`;
-/// * anything else, and anything symbolic, is `sethi` plus `or`.
-fn set(cx: &mut AsmCtx<'_>, ops: &[Operand]) -> Option<Vec<Variant>> {
+/// SPARC V9 table 37. The single signed immediate in a V8 `set` is
+/// safe for any matching 32-bit pattern. On V9 that instruction would
+/// sign-extend into bits 63:32, which `setuw` and its alias `set` clear.
+fn set(cx: &mut AsmCtx<'_>, name: &str, ops: &[Operand]) -> Option<Vec<Variant>> {
     let Some(imm) = ops[0].imm() else {
-        cx.error(ops[0].span, "`set` takes a constant or a symbol");
+        cx.error(
+            ops[0].span,
+            format!("`{name}` takes a constant or a symbol"),
+        );
         return None;
     };
-    // `set` builds the halves itself, so an operator naming one of them has
-    // nothing to say here. Both references let the `sethi` and `or` keep
-    // their own `%hi()`/`%lo()` relocations and drop whatever the operand
-    // asked for, which for a thread-local operator silently assembles an
-    // ordinary address; refusing is the only answer that cannot be wrong.
     if imm.part != ImmPart::Whole {
         cx.error(
             imm.span,
             format!(
-                "`set` builds the whole value; drop the {}",
+                "`{name}` builds the whole value; drop the {}",
                 imm.part.spelling()
             ),
         );
         return None;
     }
-    let rd = encode::int_reg(cx, &ops[1], "destination")?;
-
-    let Some(v) = cx.constant(imm.expr) else {
-        // A symbol's value is not known yet, so the two-instruction form is
-        // the only one that can always work.
-        return Some(vec![encode::variant(vec![
-            Word::fixed(
-                sethi(rd, 0),
-                Pending {
-                    expr: imm.expr,
-                    kind: encode::hi22_fixup(),
-                    span: imm.span,
-                },
-            ),
-            Word::fixed(
-                or_lo(rd, 0),
-                Pending {
-                    expr: imm.expr,
-                    kind: encode::lo10_fixup(),
-                    span: imm.span,
-                },
-            ),
-        ])]);
+    let rd = encode::int_reg(cx, ops.last()?, "destination")?;
+    let value = cx.constant(imm.expr);
+    let mut words = Vec::with_capacity(if name == "setx" { 6 } else { 3 });
+    let fixed = |word, kind| {
+        Word::fixed(
+            word,
+            Pending {
+                expr: imm.expr,
+                kind,
+                span: imm.span,
+            },
+        )
     };
-
-    if !(-(1i64 << 31)..=(1i64 << 32) - 1).contains(&v) {
-        cx.error(imm.span, format!("`set` value {v} does not fit in 32 bits"));
-        return None;
+    if name == "setx" {
+        let tmp = encode::int_reg(cx, &ops[1], "temporary")?;
+        match value {
+            Some(v) if u32::try_from(v).is_ok() => {
+                load_word(&mut words, rd, v as u32, false, false)
+            }
+            Some(v) if i32::try_from(v).is_ok() => load_word(&mut words, rd, v as u32, true, false),
+            Some(v) if v as u32 == 0 => {
+                load_word(&mut words, rd, (v >> 32) as u32, false, false);
+                words.push(shift_upper(rd));
+            }
+            _ => {
+                if tmp.num == 0 || tmp.num == rd.num {
+                    cx.error(
+                        ops[1].span,
+                        "`setx` requires a writable temporary distinct from the destination",
+                    );
+                    return None;
+                }
+                if let Some(v) = value {
+                    load_word(&mut words, tmp, (v >> 32) as u32, false, false);
+                    load_word(&mut words, rd, v as u32, false, false);
+                } else {
+                    if cx.state.features & super::PIC != 0 {
+                        cx.error(
+                            imm.span,
+                            "symbolic `setx` loads an absolute address; use a GOT load in PIC code",
+                        );
+                        return None;
+                    }
+                    words.extend([
+                        fixed(sethi(tmp, 0), encode::split_fixup(Split::Hh)),
+                        fixed(sethi(rd, 0), encode::split_fixup(Split::Lm)),
+                        fixed(or_lo(tmp, 0), encode::split_fixup(Split::Hm)),
+                        fixed(or_lo(rd, 0), encode::lo10_fixup()),
+                    ]);
+                }
+                words.push(shift_upper(tmp));
+                words.push(Word::plain(encode::format3(
+                    encode::OP_ALU,
+                    rd.num.into(),
+                    OR.into(),
+                    rd.num.into(),
+                    tmp.num.into(),
+                )));
+            }
+        }
+    } else if let Some(v) = value {
+        if !(-(1i64 << 31)..=(1i64 << 32) - 1).contains(&v) {
+            cx.error(
+                imm.span,
+                format!("`{name}` value {v} does not fit in 32 bits"),
+            );
+            return None;
+        }
+        load_word(
+            &mut words,
+            rd,
+            v as u32,
+            name == "setsw",
+            cx.state.bits == 32,
+        );
+    } else {
+        words.extend([
+            fixed(sethi(rd, 0), encode::hi22_fixup()),
+            fixed(or_lo(rd, 0), encode::lo10_fixup()),
+        ]);
+        if name == "setsw" {
+            words.push(sign_extend(rd));
+        }
     }
-    let bits = v as u32;
-    let signed = bits as i32 as i64;
+    Some(vec![encode::variant(words)])
+}
 
-    if (encode::SIMM13.0..=encode::SIMM13.1).contains(&signed) {
-        return Some(encode::one(Word::plain(encode::format3(
+fn load_word(words: &mut Vec<Word>, rd: Reg, bits: u32, signed: bool, v8: bool) {
+    let value = if signed || v8 {
+        bits as i32 as i64
+    } else {
+        bits as i64
+    };
+    if (encode::SIMM13.0..=encode::SIMM13.1).contains(&value) {
+        words.push(Word::plain(encode::format3(
             encode::OP_ALU,
-            u32::from(rd.num),
-            u32::from(OR),
+            rd.num.into(),
+            OR.into(),
             0,
             encode::I_BIT | (bits & 0x1fff),
-        ))));
+        )));
+        return;
     }
-    let high = Word::plain(sethi(rd, bits >> 10));
-    if bits & 0x3ff == 0 {
-        return Some(vec![encode::variant(vec![high])]);
+    words.push(Word::plain(sethi(rd, bits >> 10)));
+    if bits & 0x3ff != 0 {
+        words.push(Word::plain(or_lo(rd, bits)));
     }
-    Some(vec![encode::variant(vec![
-        high,
-        Word::plain(or_lo(rd, bits & 0x3ff)),
-    ])])
+    if signed && value < 0 {
+        words.push(sign_extend(rd));
+    }
+}
+
+fn shift_upper(rd: Reg) -> Word {
+    // SLLX rd, 32, rd
+    Word::plain(encode::format3(
+        encode::OP_ALU,
+        rd.num.into(),
+        0x25,
+        rd.num.into(),
+        encode::I_BIT | 0x1000 | 32,
+    ))
+}
+
+fn sign_extend(rd: Reg) -> Word {
+    // SRA rd, %g0, rd
+    Word::plain(encode::format3(
+        encode::OP_ALU,
+        rd.num.into(),
+        0x27,
+        rd.num.into(),
+        0,
+    ))
 }
 
 fn sethi(rd: Reg, imm22: u32) -> u32 {

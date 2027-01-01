@@ -661,8 +661,23 @@ retain their usual meaning. A flat image cannot supply a GOT entry.
 
 ### SPARC V9 address construction
 
+Use `setuw value, %o0` (or `set`) for a zero-extended 32-bit
+value and `setsw value, %o0` for a sign-extended one. For example,
+`set 0xffffffff, %o0` clears the high 32 bits on V9 and
+`setsw 0xffffffff, %o0` sets them. Both forms accept a 32-bit bit
+pattern written as a signed or unsigned number.
+
+`setx value, %g1, %o0` loads a full 64-bit value. Here `%g1` is the
+temporary and `%o0` is the destination. When the sequence needs a
+temporary, use a writable register distinct from the destination.
+A symbolic `setx` loads an absolute address through four relocations.
+In PIC code use a GOT load for symbols. These instructions can expand
+to several words, so keep them out of delay slots. See the
+[SPARC V9 manual](https://sparc.org/technical-documents/), table 37.
+
 For a 64-bit address, build its upper 32 bits with `%hh` and `%hm`,
-then build the lower 32 with `%lm` and `%lo`. Each pair supplies
+then build the lower 32 with `%lm` and `%lo`. The manual’s `%uhi`
+and `%ulo` spellings are aliases for `%hh` and `%hm`. Each pair supplies
 a 22-bit `sethi` operand and a 10-bit immediate.
 
 ```asm
