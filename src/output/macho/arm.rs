@@ -19,6 +19,17 @@ const THUMB_BR22: u8 = 6;
 const HALF: u8 = 8;
 const HALF_SECTDIFF: u8 = 9;
 
+/// llvm-mc follows assignments (including offsets) when querying a
+/// function's instruction set. A raw `.desc` only affects the nlist entry.
+fn thumb_function(asm: &Assembler, id: SymbolId, base: SymbolId) -> bool {
+    let marked = |id| {
+        let sym = asm.symbols.get(id);
+        asm.macho.symbol_desc.get(&id).is_some_and(|d| d.thumb_func)
+            || arm::thumb_is_func(sym.target_flags, sym.ty)
+    };
+    marked(id) || (base != id && marked(base))
+}
+
 /// A global Thumb definition contributes its state bit to an address,
 /// never to a branch displacement or a scattered relocation's r_value.
 pub(super) fn thumb_pointer(asm: &Assembler, r: &Relocation) -> bool {
@@ -26,8 +37,7 @@ pub(super) fn thumb_pointer(asm: &Assembler, r: &Relocation) -> bool {
         let sym = asm.symbols.get(id);
         sym.is_defined()
             && sym.binding != crate::symbol::Binding::Local
-            && (asm.macho.desc(id) & N_ARM_THUMB_DEF != 0
-                || arm::thumb_is_func(sym.target_flags, sym.ty))
+            && thumb_function(asm, id, super::alias_base(asm, id))
     })
 }
 
@@ -56,9 +66,9 @@ pub(super) fn reloc_type(r: &Relocation) -> Option<u8> {
 /// Leave ARM calls, Thumb BLX and branches crossing instruction sets to
 /// ld64. Even a call within a section may need a change of state or a stub.
 pub(crate) fn interwork(asm: &Assembler, id: SymbolId, class: u8) -> Interwork {
-    let sym = asm.symbols.get(id);
-    let thumb =
-        sym.target_flags & arm::LABEL_THUMB != 0 || asm.macho.desc(id) & N_ARM_THUMB_DEF != 0;
+    let base = super::alias_base(asm, id);
+    let sym = asm.symbols.get(base);
+    let thumb = sym.target_flags & arm::LABEL_THUMB != 0 || thumb_function(asm, id, base);
     let defer = match class {
         arm::IW_ARM_BL | arm::IW_ARM_BL_EARLY | arm::IW_ARM_BLX | arm::IW_THUMB_BLX => true,
         arm::IW_ARM_JUMP => thumb,

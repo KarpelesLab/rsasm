@@ -220,9 +220,13 @@ _value:
 ```
 
 The symbol table holds the even address of `_f` with `N_ARM_THUMB_DEF`.
-A pointer to this global function carries bit zero. Branch displacements
-exclude it. `ARM_RELOC_BR24` and `ARM_THUMB_RELOC_BR22` allow the linker to
-choose a call that changes state. An explicitly narrow Thumb branch or a
+A pointer to this global function or a global alias of it carries bit zero.
+Use `.thumb_func` to mark a Thumb function. A raw `.desc` replaces the
+symbol table flags without changing how the assembler encodes pointers.
+Branch displacements exclude the state bit. For branches across instruction
+sets, rsasm keeps an `ARM_RELOC_BR24` or `ARM_THUMB_RELOC_BR22` relocation
+so the linker can handle the state change, even where llvm-mc folds a
+same-section displacement. An explicitly narrow Thumb branch or a
 conditional Thumb branch must resolve within the assembler. rsasm rejects
 `b.n _external` even when another assembler silently widens it.
 

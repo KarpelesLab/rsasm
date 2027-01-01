@@ -2113,6 +2113,32 @@ mod armv7 {
     }
 
     #[test]
+    fn thumb_function_aliases_keep_the_instruction_set_independently_of_desc() {
+        let cases = include_str!("../tools/macho-diff/armv7-programs.txt");
+        let src = crate::common::corpus_case(cases, "Thumb aliases and raw descriptors");
+        let bytes = macho_for("armv7", src).unwrap();
+        // Only the MOVW/MOVT pair needs relocations. Both branches to
+        // Thumb aliases resolve locally, including the narrow branch.
+        assert_eq!(word(&bytes, TEXT + 52), 4);
+        assert_eq!(field(&bytes, TEXT, 12), 0xe300_1001);
+        assert_eq!(field(&bytes, DATA, 0), 0); // local definition
+        assert_eq!(field(&bytes, DATA, 4), 1); // global alias
+        assert_eq!(field(&bytes, DATA, 8), 3); // global alias with offset
+        assert_eq!(field(&bytes, DATA, 12), 20); // raw descriptor alone
+
+        let src =
+            crate::common::corpus_case(cases, "Thumb marker survives a replacement descriptor");
+        let bytes = macho_for("armv7", src).unwrap();
+        assert_eq!(field(&bytes, DATA, 0), 1);
+        assert_eq!(field(&bytes, DATA, 4), 1);
+        let symtab = 28 + word(&bytes, 32) as usize;
+        let first = word(&bytes, symtab + 8) as usize;
+        for entry in [first, first + 12] {
+            assert_eq!(word(&bytes, entry + 4) >> 16, 0);
+        }
+    }
+
+    #[test]
     fn thumb_branch_to_the_current_instruction_stays_narrow() {
         let bytes = macho_for("thumbv7", "b.n .\nb.n .+4").unwrap();
         assert_eq!(field(&bytes, TEXT, 0), 0xe000_e7fe);

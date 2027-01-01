@@ -60,3 +60,33 @@ _x:
 === undefined difference
 .arm
  movt r1, :upper16:(_ext-.)
+=== Thumb aliases and raw descriptors
+.syntax unified
+.thumb
+.globl _alias, _later, _manual
+.thumb_func _original
+_original:
+    bx lr
+    bx lr
+_alias = _original
+_later = _original+2
+    bl _alias
+    b.n _later
+.align 2
+.arm
+    movw r1, :lower16:_alias
+    movt r1, :upper16:_alias
+_manual:
+    bx lr
+.desc _manual, 8
+.data
+.long _original, _alias, _later, _manual
+=== Thumb marker survives a replacement descriptor
+.thumb
+.globl _target, _forward
+_forward = _target
+.thumb_func _target
+_target: bx lr
+.desc _target, 0
+.data
+.long _target, _forward

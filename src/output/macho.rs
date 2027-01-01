@@ -381,6 +381,10 @@ struct LinkerHint {
 struct Descriptor {
     bits: u16,
     explicit_after: Option<u32>,
+    /// A named `.thumb_func` marks how to reference the function even if
+    /// a later `.desc` replaces the bits in the symbol table.
+    #[cfg(feature = "arm")]
+    thumb_func: bool,
 }
 
 /// Everything the source told the assembler that only Mach-O output cares

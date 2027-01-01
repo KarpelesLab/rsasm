@@ -125,8 +125,9 @@ impl Assembler {
             {
                 if let Some((name, span)) = self.expect_name(cur) {
                     let id = self.symbols.intern(name, span);
-                    self.macho.symbol_desc.entry(id).or_default().bits |=
-                        super::arm::N_ARM_THUMB_DEF;
+                    let desc = self.macho.symbol_desc.entry(id).or_default();
+                    desc.bits |= super::arm::N_ARM_THUMB_DEF;
+                    desc.thumb_func = true;
                 }
                 true
             }
@@ -233,13 +234,9 @@ impl Assembler {
         let id = self.symbols.intern(name, nspan);
         let sym = self.symbols.get_mut(id);
         sym.declared = true;
-        self.macho.symbol_desc.insert(
-            id,
-            super::Descriptor {
-                bits: value as u16,
-                explicit_after: sym.is_defined().then_some(sym.def_order),
-            },
-        );
+        let desc = self.macho.symbol_desc.entry(id).or_default();
+        desc.bits = value as u16;
+        desc.explicit_after = sym.is_defined().then_some(sym.def_order);
         true
     }
 
