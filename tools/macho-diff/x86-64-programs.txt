@@ -473,3 +473,11 @@ _buffer: .long _array, _reserved
 _other = _buffer + 4
 .long _other
 .long _flag
+=== zero-fill alignment beyond the common exponent
+.text
+nop
+.lcomm _wide, 8, 16
+.lcomm _wider, 12, 17
+.zerofill __DATA,__scratch,_extra,16,20
+.tbss _tls,8,21
+.comm _common, 1024, 15

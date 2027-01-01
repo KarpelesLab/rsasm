@@ -66,3 +66,7 @@ movl _v@TLVP, %ecx
 nop;.p2align 5;ret
 .code16;nop;.p2align 4;ret
 .code64;nop;.p2align 4;ret
+.lcomm _wide, 8, 16
+.zerofill __TEXT,__text,_bad,8
+.zerofill __DATA,__data
+.section __DATA,__ordinary; .zerofill __DATA,__ordinary,_bad,4

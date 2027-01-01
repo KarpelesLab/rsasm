@@ -23,6 +23,10 @@ The source is Darwin's assembly, as llvm-mc reads it for those triples:
   label or assignment can provide its definition. Repeating `.comm` updates
   the size and alignment. A `.comm` may not replace a label. All three
   directives take a power-of-two alignment exponent, as does `.align`.
+  The four alignment bits in a common symbol allow exponents 0 through
+  15. Zero-fill sections also support larger alignments, up to exponent
+  31 in a 32-bit object or 63 in a 64-bit object, subject to address
+  space. Use `.zero` or `.space` for zeros in a file-backed section.
   In x86 code, the default padding follows llvm-mc's active code mode.
   For example, `.p2align 4` can use a single 15-byte NOP in 64-bit mode.
   An explicit `.p2align 4, 0x90` fills with one-byte NOPs.

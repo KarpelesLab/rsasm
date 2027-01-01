@@ -678,6 +678,59 @@ fn private_mach_o_aliases_use_their_base_atom_and_keep_the_offset() {
 
 #[cfg(feature = "x86")]
 #[test]
+fn mach_o_zero_fill_uses_section_alignment_and_checks_object_widths() {
+    let source = common::corpus_case(
+        include_str!("../tools/macho-diff/x86-64-programs.txt"),
+        "zero-fill alignment beyond the common exponent",
+    );
+    let b = macho_for("x86-64", source).unwrap();
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let text = command64(&b, 0x19) + 72;
+    for (i, align) in [(1, 17), (2, 20), (3, 21)] {
+        let section = text + i * 80;
+        assert_eq!(word(section + 32), 1 << align);
+        assert_eq!(word(section + 48), 0); // no file contents
+        assert_eq!(word(section + 52), align);
+    }
+    let large = macho_for("x86-64", ".lcomm _large, 4294967296, 32").unwrap();
+    assert!(large.len() < 1024);
+    let section = command64(&large, 0x19) + 72 + 80;
+    assert_eq!(
+        &large[section + 40..section + 48],
+        &(1u64 << 32).to_le_bytes()
+    );
+
+    for (arch, src, message) in [
+        (
+            "x86-64",
+            ".zerofill __DATA,__data,_x,8",
+            "zero-fill section",
+        ),
+        ("x86-64", ".zerofill __TEXT,__text", "zero-fill section"),
+        ("x86-64", ".comm _x,4,16", "2^15"),
+        ("x86-64", ".tbss _x,4,64", "2^63"),
+        ("i386", ".lcomm _x,4,32", "2^31"),
+        ("i386", ".comm _x,4294967296", "32-bit"),
+        ("i386", ".lcomm _x,4294967296", "32-bit"),
+        ("i386", ".lcomm _x,4294967295\n.tbss _y,1", "32-bit"),
+        (
+            "x86-64",
+            ".lcomm _x,1,63\n.lcomm _y,1,63\n.lcomm _z,1,63",
+            "size overflow",
+        ),
+        (
+            "x86-64",
+            "nop\n.lcomm _x,1,63\n.tbss _y,1,63",
+            "address overflow",
+        ),
+    ] {
+        let err = macho_for(arch, src).unwrap_err();
+        assert!(err.contains(message), "{src}: {err}");
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn mach_o_commons_stay_tentative_until_the_input_ends() {
     let source = common::corpus_case(
         include_str!("../tools/macho-diff/x86-64-programs.txt"),

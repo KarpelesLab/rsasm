@@ -1143,11 +1143,12 @@ impl Places {
         let Some(offset) = asm.symbol_addr(id) else {
             return 0;
         };
-        offset
-            + section_of(asm, id)
+        offset.wrapping_add(
+            section_of(asm, id)
                 .and_then(|s| self.addr.get(s.0 as usize))
                 .copied()
-                .unwrap_or(0) as i64
+                .unwrap_or(0) as i64,
+        )
     }
 
     /// What a named symbol or section adds when the linker applies a
@@ -1184,8 +1185,7 @@ pub fn build(asm: &Assembler) -> Result<Vec<u8>, OutputError> {
         ));
     }
 
-    let mut secs = collect_sections(asm)?;
-    assign_addresses(&mut secs);
+    let mut secs = collect_sections(asm, cpu)?;
     let places = Places {
         addr: secs.iter().map(|s| s.addr).collect(),
     };
@@ -1576,7 +1576,7 @@ fn linker_hints(asm: &Assembler, places: &Places) -> Result<Vec<u8>, OutputError
 }
 
 /// Every section of the object, in the order the source created them.
-fn collect_sections(asm: &Assembler) -> Result<Vec<Sec>, OutputError> {
+fn collect_sections(asm: &Assembler, cpu: Cpu) -> Result<Vec<Sec>, OutputError> {
     if asm.sections.len() > u8::MAX as usize {
         return Err(OutputError::Unsupported(
             "Mach-O supports at most 255 sections per object".into(),
@@ -1587,7 +1587,7 @@ fn collect_sections(asm: &Assembler) -> Result<Vec<Sec>, OutputError> {
         counts[r.section.0 as usize] += 1;
     }
     let mut out = Vec::with_capacity(asm.sections.len());
-    for (s, relocations) in asm.sections.iter().zip(counts) {
+    for (s, &relocations) in asm.sections.iter().zip(&counts) {
         let name = asm.interner.get(s.name);
         let (segment, section) = split_name(name).ok_or_else(|| {
             OutputError::Unsupported(format!(
@@ -1617,25 +1617,43 @@ fn collect_sections(asm: &Assembler) -> Result<Vec<Sec>, OutputError> {
             addr: 0,
             size: s.size,
             zerofill,
-            bytes: (!zerofill && relocations != 0).then(|| asm.section_bytes(s.id)),
+            bytes: None,
             relocs: Vec::with_capacity(relocations),
         });
     }
-    Ok(out)
-}
-
-/// Gives every section an address in the object's single address space:
-/// those with contents first, in order, then the zero-filled ones, which the
-/// segment's file image cannot have in between.
-fn assign_addresses(secs: &mut [Sec]) {
+    // Place file-backed sections first. The segment's file image has
+    // no space for zero-filled storage between them. Check the addresses
+    // before allocating writable copies of any relocated sections.
     let mut addr = 0u64;
     for zerofill in [false, true] {
-        for s in secs.iter_mut().filter(|s| s.zerofill == zerofill) {
-            addr = addr.next_multiple_of(1u64 << s.align);
-            s.addr = addr;
-            addr += s.size;
+        for s in out.iter_mut().filter(|s| s.zerofill == zerofill) {
+            let next = addr.checked_next_multiple_of(1u64 << s.align);
+            let Some((start, end)) = next.and_then(|n| n.checked_add(s.size).map(|end| (n, end)))
+            else {
+                return Err(OutputError::Unsupported(format!(
+                    "Mach-O address overflow in section `{},{}`",
+                    s.segment, s.section
+                )));
+            };
+            // A section's file offset is 32 bits in both object classes.
+            if (!cpu.wide() || !zerofill) && u32::try_from(end).is_err() {
+                return Err(OutputError::Unsupported(format!(
+                    "section `{},{}` exceeds the 32-bit Mach-O {} range",
+                    s.segment,
+                    s.section,
+                    if zerofill { "address" } else { "file offset" }
+                )));
+            }
+            s.addr = start;
+            addr = end;
         }
     }
+    for (s, count) in out.iter_mut().zip(counts) {
+        if !s.zerofill && count != 0 {
+            s.bytes = Some(asm.section_bytes(s.id));
+        }
+    }
+    Ok(out)
 }
 
 /// Whether a section is one of the debugging sections, whose relocations
@@ -2134,6 +2152,11 @@ fn write(
     let indirectoff = hintoff + hints.len() as u64;
     let symoff = indirectoff + indirect.len() as u64 * INDIRECT_SYMBOL_SIZE;
     let stroff = symoff + syms.len() as u64 * nlist_size;
+    if u32::try_from(stroff).is_err() {
+        return Err(OutputError::Unsupported(
+            "the Mach-O string table offset does not fit in 32 bits".into(),
+        ));
+    }
 
     let mut b = Buf {
         out: Vec::with_capacity(stroff as usize + strings.bytes.len()),

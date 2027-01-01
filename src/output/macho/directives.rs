@@ -378,8 +378,14 @@ impl Assembler {
         self.cur = saved;
     }
 
-    /// Reads `, size[, align]`, with the alignment as a power of two.
-    fn macho_size_align(&mut self, cur: &mut Cursor<'_>, span: Span) -> Option<(i64, u64)> {
+    /// Reads `, size[, align]`. Only a common symbol packs its alignment
+    /// exponent into four bits. Zero-filled storage uses section alignment.
+    fn macho_size_align(
+        &mut self,
+        cur: &mut Cursor<'_>,
+        span: Span,
+        common: bool,
+    ) -> Option<(i64, u64)> {
         if cur.eat_punct(Punct::Comma).is_none() {
             self.diags.error(span, "expected `,` and a size");
             return None;
@@ -390,14 +396,29 @@ impl Assembler {
             self.diags.error(span, "the size must not be negative");
             return None;
         }
+        let wide = super::Cpu::for_arch(self.target()).is_some_and(super::Cpu::wide);
+        if !wide && u32::try_from(size).is_err() {
+            self.diags
+                .error(span, "the size must fit in a 32-bit Mach-O object");
+            return None;
+        }
         let mut align = 0;
         if cur.eat_punct(Punct::Comma).is_some() {
             let e = self.parse_expr(cur)?;
             align = self.eval_absolute(e, "alignment")?;
-            if !(0..=15).contains(&align) {
+            let max = if common {
+                15
+            } else if wide {
+                63
+            } else {
+                31
+            };
+            if !(0..=max).contains(&align) {
                 self.diags.error(
                     span,
-                    format!("an alignment of 2^{align} is out of range; Mach-O allows up to 2^15"),
+                    format!(
+                        "an alignment of 2^{align} is out of range, expected 2^0 through 2^{max}"
+                    ),
                 );
                 return None;
             }
@@ -411,13 +432,20 @@ impl Assembler {
             return true;
         };
         let id = self.macho_section(&segment, &section, Some((super::S_ZEROFILL, 0, 0)));
+        if self.section(id).kind != SectionKind::Nobits {
+            self.diags.error(
+                span,
+                format!("`.zerofill` requires a zero-fill section, but `{segment},{section}` has file contents"),
+            );
+            return true;
+        }
         if cur.eat_punct(Punct::Comma).is_none() {
             return true;
         }
         let Some((name, nspan)) = self.expect_name(cur) else {
             return true;
         };
-        let Some((size, align)) = self.macho_size_align(cur, span) else {
+        let Some((size, align)) = self.macho_size_align(cur, span, false) else {
             return true;
         };
         self.macho_reserve(id, name, nspan, size, align);
@@ -431,7 +459,7 @@ impl Assembler {
         let Some((name, nspan)) = self.expect_name(cur) else {
             return true;
         };
-        let Some((size, align)) = self.macho_size_align(cur, span) else {
+        let Some((size, align)) = self.macho_size_align(cur, span, false) else {
             return true;
         };
         let id = self.macho_section("__DATA", "__thread_bss", None);
@@ -444,7 +472,7 @@ impl Assembler {
         let Some((name, nspan)) = self.expect_name(cur) else {
             return true;
         };
-        let Some((size, align)) = self.macho_size_align(cur, span) else {
+        let Some((size, align)) = self.macho_size_align(cur, span, false) else {
             return true;
         };
         let id = self.macho_section("__DATA", "__bss", None);
@@ -458,7 +486,7 @@ impl Assembler {
         let Some((name, nspan)) = self.expect_name(cur) else {
             return true;
         };
-        let Some((size, align)) = self.macho_size_align(cur, span) else {
+        let Some((size, align)) = self.macho_size_align(cur, span, true) else {
             return true;
         };
         let id = self.symbols.intern(name, nspan);
