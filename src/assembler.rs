@@ -192,6 +192,9 @@ pub struct Options {
     /// [`Options::with_target_triple`].
     pub(crate) target_triple: Option<String>,
     pub(crate) executable_stack: Option<bool>,
+    pub(crate) keep_locals: bool,
+    pub(crate) strip_local_absolute: bool,
+    pub(crate) elf_stt_common: bool,
 }
 
 impl Default for Options {
@@ -215,6 +218,9 @@ impl Default for Options {
             target_flags: Vec::new(),
             target_triple: None,
             executable_stack: None,
+            keep_locals: false,
+            strip_local_absolute: false,
+            elf_stt_common: false,
         }
     }
 }
@@ -370,6 +376,25 @@ impl Options {
     /// selects its simulator.
     pub fn with_target_triple(mut self, triple: impl Into<String>) -> Options {
         self.target_triple = Some(triple.into());
+        self
+    }
+
+    /// Keep named `.L` locals in ELF symbol tables, including unreferenced ones.
+    pub fn with_keep_locals(mut self, yes: bool) -> Options {
+        self.keep_locals = yes;
+        self
+    }
+
+    /// Omit local absolute constants from ELF unless required by a relocation.
+    pub fn with_strip_local_absolute(mut self, yes: bool) -> Options {
+        self.strip_local_absolute = yes;
+        self
+    }
+
+    /// Give ordinary ELF common blocks type STT_COMMON. By default the
+    /// output uses STT_OBJECT. Thread-local blocks always use STT_TLS.
+    pub fn with_elf_stt_common(mut self, yes: bool) -> Options {
+        self.elf_stt_common = yes;
         self
     }
 

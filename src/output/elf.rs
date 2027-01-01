@@ -74,6 +74,7 @@ const STT_OBJECT: u8 = 1;
 const STT_FUNC: u8 = 2;
 const STT_SECTION: u8 = 3;
 const STT_FILE: u8 = 4;
+const STT_COMMON: u8 = 5;
 const STT_TLS: u8 = 6;
 const STT_GNU_IFUNC: u8 = 10;
 
@@ -953,6 +954,9 @@ fn collect_symbols<'a>(
     for id in asm.relocs.iter().filter_map(|r| r.symbol) {
         named[id.0 as usize] = true;
     }
+    for id in &asm.addrsig.symbols {
+        named[id.0 as usize] = true;
+    }
     let mut temps = 0;
     let mut files = asm.elf_symbols.files.iter().peekable();
     let file = |strtab: &mut StrTab<'a>, name: &'a str| OutSym {
@@ -1011,7 +1015,8 @@ fn collect_symbols<'a>(
         }
         // A `.L` label is local to the assembly, by the ELF convention GNU as
         // and llvm-mc both follow, unless a relocation has to name it.
-        if raw.starts_with(".L")
+        if !asm.options.keep_locals
+            && raw.starts_with(".L")
             && sym.binding == Binding::Local
             && sym.is_defined()
             && !named[id.0 as usize]
@@ -1053,6 +1058,13 @@ fn collect_symbols<'a>(
             SymbolValue::Undefined => (SymbolSection::Index(SHN_UNDEF), 0),
         };
 
+        if asm.options.strip_local_absolute
+            && matches!(shndx, SymbolSection::Absolute)
+            && sym.binding == Binding::Local
+            && !named[id.0 as usize]
+        {
+            continue;
+        }
         let bind = match sym.binding {
             _ if asm.elf_symbols.unique.contains(&id)
                 && !matches!(
@@ -1090,6 +1102,11 @@ fn collect_symbols<'a>(
         };
         let ty = match sym_ty {
             SymType::NoType => STT_NOTYPE,
+            SymType::Object
+                if asm.options.elf_stt_common && matches!(shndx, SymbolSection::Common) =>
+            {
+                STT_COMMON
+            }
             SymType::Object => STT_OBJECT,
             SymType::Func => STT_FUNC,
             SymType::GnuIfunc => STT_GNU_IFUNC,

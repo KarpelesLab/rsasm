@@ -8,6 +8,18 @@ table and relocations with `readelf -WSsr hello.o`. The architecture
 selected at startup determines the ELF class and machine number. Later
 mode changes such as `.code32` affect instruction encoding.
 
+## Choosing which symbols to keep
+
+`--keep-locals` includes named `.L` labels even when no relocation
+needs them. The shorthand `-L` works when assembling. With `--link`,
+`-L dir` still adds a library search directory, so use the long form.
+`--strip-local-absolute` removes local absolute constants unless the
+object needs an entry for them. Global definitions remain visible.
+
+`--elf-stt-common=yes` uses `STT_COMMON` for ordinary common blocks.
+The default `--elf-stt-common=no` uses `STT_OBJECT`. Both modes keep
+`SHN_COMMON` and preserve the TLS type of thread-local common blocks.
+
 ## GNU function and object symbols
 
 Use `.type pick,@gnu_indirect_function` or `.type pick STT_GNU_IFUNC`

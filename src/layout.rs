@@ -212,7 +212,9 @@ impl Assembler {
             let private = if self.options.format.is_coff() {
                 !crate::coff::keeps_symbol(self, id)
             } else {
-                sym.binding == Binding::Local && self.interner.get(sym.name).starts_with(".L")
+                !self.options.keep_locals
+                    && sym.binding == Binding::Local
+                    && self.interner.get(sym.name).starts_with(".L")
             };
             if private && let Some(section) = self.symbol_section(id) {
                 self.addrsig.symbols[i] = self.section_symbol(section);

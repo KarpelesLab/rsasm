@@ -31,6 +31,11 @@ options:
                      or `arm64-apple-ios17-simulator`
       --32, --64, --x32
                      select i386, x86-64 or the x32 ABI, as requested by GCC
+  -L, --keep-locals  retain named .L locals in ELF (use the long form with --link)
+      --strip-local-absolute
+                     drop unneeded local absolute symbols from ELF
+      --elf-stt-common=yes|no
+                     emit ELF common blocks as STT_COMMON or STT_OBJECT (default)
       --noexecstack, --execstack
                      ELF: mark whether the object needs an executable stack
   -f, --format <fmt> output format: elf (default), elf32, elf64, elfx32, coff,
@@ -251,6 +256,12 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
     let mut x86_mode = None;
     let mut elfx32 = false;
     let mut execstack = None;
+    // The original linker interface takes -L DIR even before --link.
+    let linking = args
+        .iter()
+        .take_while(|s| *s != "--")
+        .any(|s| s == "--link");
+    let mut elf_symbols = false;
     let mut kpic = false;
     let mut i = 0;
     // A value may be written `-o x`, `-ox` or `--out=x`.
@@ -478,7 +489,21 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             "--link" => a.link.wanted = true,
             "-e" | "--entry" => a.link.entry = Some(next(&mut i, arg)?),
             "-l" => a.link.libraries.push(next(&mut i, "-l")?),
-            "-L" => a.link.search_paths.push(PathBuf::from(next(&mut i, "-L")?)),
+            "-L" if linking => a.link.search_paths.push(PathBuf::from(next(&mut i, "-L")?)),
+            "-L" | "--keep-locals" => {
+                elf_symbols = true;
+                edit(&mut a.options, |o| o.with_keep_locals(true));
+            }
+            "--strip-local-absolute" => {
+                elf_symbols = true;
+                edit(&mut a.options, |o| o.with_strip_local_absolute(true));
+            }
+            "--elf-stt-common=yes" | "--elf-stt-common=no" => {
+                elf_symbols = true;
+                edit(&mut a.options, |o| {
+                    o.with_elf_stt_common(arg.ends_with("=yes"))
+                });
+            }
             "--dynamic-linker" => {
                 a.link.dynamic_linker = Some(PathBuf::from(next(&mut i, arg)?));
             }
@@ -620,6 +645,9 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
     }
     if obj_alias && a.options.dialect() == Dialect::Nasm {
         a.format = Format::Omf;
+    }
+    if elf_symbols && a.format != Format::Elf {
+        return Err("ELF symbol options require ELF output".into());
     }
     if let Some(exec) = execstack {
         if a.format != Format::Elf {

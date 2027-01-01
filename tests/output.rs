@@ -1821,3 +1821,28 @@ fn register_assignments_are_local_and_resolved_at_each_use() {
     assert!(errors(".equiv a,%rax\na = %ecx").contains("already defined"));
     assert!(errors("a = %rax\n.long a").contains("register alias"));
 }
+
+#[test]
+fn local_symbol_options_keep_labels_and_strip_only_local_constants() {
+    use rsasm::assembler::{Assembler, Options};
+    let options = Options::new()
+        .with_keep_locals(true)
+        .with_strip_local_absolute(true)
+        .with_elf_stt_common(true);
+    let mut asm = Assembler::new(rsasm::arch::lookup("x86-64").unwrap(), options);
+    asm.assemble_str("names.s", ".Lpos: nop\n1: nop\n.Lconst = 9\nlocal = 5\n.globl export\nexport=7\n.comm block,4\n.tls_common tls,8\n.addrsig\n.addrsig_sym .Lpos");
+    assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+    let syms = symbols_of(&output::elf::build(&asm).unwrap());
+    for name in [".Lconst", "local"] {
+        assert!(!syms.iter().any(|s| s.0 == name));
+    }
+    for (name, ty) in [
+        (".Lpos", 0),
+        ("export", 0x10),
+        ("block", 0x15),
+        ("tls", 0x16),
+    ] {
+        assert!(syms.iter().any(|s| s.0 == name && s.1 == ty), "{syms:?}");
+    }
+    assert!(!syms.iter().any(|s| s.0.contains(".Ltmp")));
+}

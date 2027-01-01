@@ -444,3 +444,30 @@ fn print_uses_stdout_unless_reserved_for_assembled_output() {
     assert_eq!(o.stdout, b"01\n");
     assert_eq!(o.stderr, b"hello\n");
 }
+
+#[cfg(feature = "x86")]
+#[test]
+fn keep_locals_does_not_consume_the_input_argument() {
+    let source = b".Lkept: nop\nremove_me=4\n";
+    for flag in ["-L", "--keep-locals"] {
+        let out = pipe(
+            &[
+                flag,
+                "--strip-local-absolute",
+                "--elf-stt-common=yes",
+                "--64",
+                "-o",
+                "-",
+                "-",
+            ],
+            source,
+        );
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stdout.windows(7).any(|s| s == b".Lkept\0"));
+        assert!(!out.stdout.windows(9).any(|s| s == b"remove_me"));
+    }
+    let out = pipe(&["--64", "-o", "-", "-"], source);
+    assert!(out.status.success(), "{out:?}");
+    assert!(!out.stdout.windows(7).any(|s| s == b".Lkept\0"));
+    assert!(out.stdout.windows(9).any(|s| s == b"remove_me"));
+}
