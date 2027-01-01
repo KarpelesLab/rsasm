@@ -108,6 +108,35 @@ fn explicit_empty_sections_survive_without_labels() {
 }
 
 #[test]
+fn elf_stack_options_preserve_explicit_source_requirements() {
+    use rsasm::assembler::{Assembler, Options};
+
+    for (exec, source, expected_flags) in [
+        (false, "nop", 0),
+        (true, "nop", 4),
+        (false, ".section .note.GNU-stack,\"x\",@progbits", 4),
+        (true, ".section .note.GNU-stack,\"\",@progbits", 4),
+        (
+            false,
+            ".section .note.GNU-stack,\"\"\n.section .note.GNU-stack,\"x\"",
+            4,
+        ),
+    ] {
+        let mut asm = Assembler::new(
+            rsasm::arch::lookup("x86-64").unwrap(),
+            Options::new().with_executable_stack(exec),
+        );
+        asm.assemble_str("test.s", source);
+        assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+        let sections = sections_of(&output::elf::build(&asm).unwrap());
+        let mut markers = sections.iter().filter(|s| s.0 == ".note.GNU-stack");
+        let marker = markers.next().unwrap();
+        assert_eq!((marker.2, marker.3), (expected_flags, 0));
+        assert!(markers.next().is_none());
+    }
+}
+
+#[test]
 fn elf_types_and_entry_sizes_survive_section_switches() {
     let src = concat!(
         ".section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"a\"\n",

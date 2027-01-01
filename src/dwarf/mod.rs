@@ -32,6 +32,7 @@ pub mod source;
 
 use crate::assembler::Assembler;
 use crate::section::SectionId;
+use std::borrow::Cow;
 
 /// A position in a section: the section, and the index of the fragment that
 /// starts there, as a label records it.
@@ -109,6 +110,34 @@ pub struct DwarfState {
 }
 
 impl Assembler {
+    /// GNU as applies the last matching prefix once, at emission time.
+    /// Keep the original paths for file numbering and diagnostics.
+    fn debug_path<'a>(&self, path: &'a str) -> Cow<'a, str> {
+        for (old, new) in self.options.debug_prefix_maps().iter().rev() {
+            if let Some(rest) = path.strip_prefix(old) {
+                // An empty string terminates the DWARF 2–4 directory table.
+                // Keep its slot and the source name relative in every version.
+                if new.is_empty() && rest.is_empty() {
+                    return Cow::Borrowed(".");
+                }
+                return Cow::Owned(format!("{new}{rest}"));
+            }
+        }
+        Cow::Borrowed(path)
+    }
+
+    /// LLVM's DWARF 5 root file can keep its full path in the file table.
+    /// Bare file names have no directory prefix.
+    fn llvm_debug_filename<'a>(&self, name: &'a str) -> Cow<'a, str> {
+        if let Some((dir, file)) = name.rsplit_once('/') {
+            let mapped = self.debug_path(dir);
+            if mapped != dir {
+                return Cow::Owned(format!("{mapped}/{file}"));
+            }
+        }
+        Cow::Borrowed(name)
+    }
+
     /// The DWARF conventions of the object being written.
     pub(crate) fn dwarf_target(&self) -> DwarfTarget {
         let (arch, state) = self.target_state();

@@ -164,6 +164,52 @@ fn pipe(args: &[&str], source: &[u8]) -> std::process::Output {
 
 #[cfg(feature = "x86")]
 #[test]
+fn gcc_x86_options_select_the_machine_and_stack_marker() {
+    let src = b".extern helper\ncall helper\n";
+    for (mode, class, machine) in [("--32", 1, 3), ("--64", 2, 62)] {
+        let o = pipe(&[mode, "--noexecstack", "-o", "-", "-"], src);
+        assert!(o.status.success(), "{o:?}");
+        assert_eq!(o.stdout[4], class);
+        assert_eq!(&o.stdout[18..20], &[machine, 0]);
+        assert!(o.stdout.split(|&b| b == 0).any(|s| s == b".note.GNU-stack"));
+    }
+    assert!(!run(&["-a", "i386", "--64"]).status.success());
+    assert!(!run(&["--64", "-f", "elf32"]).status.success());
+    assert!(
+        !run(&["--64", "--noexecstack", "-f", "coff"])
+            .status
+            .success()
+    );
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn gcc_debug_prefix_maps_accept_both_argument_forms() {
+    let src = b".file 1 \"/build/project/file.s\"\n.loc 1 1\nnop\n";
+    let o = pipe(
+        &[
+            "--64",
+            "--debug-prefix-map=/build=/old",
+            "--debug-prefix-map",
+            "/build=/new",
+            "-o",
+            "-",
+            "-",
+        ],
+        src,
+    );
+    assert!(o.status.success(), "{o:?}");
+    let strings = String::from_utf8_lossy(&o.stdout);
+    assert!(strings.contains("/new/project"));
+    assert!(!strings.contains("/build/project"));
+    assert!(!strings.contains("/old/project"));
+    let o = run(&["--64", "--debug-prefix-map=invalid"]);
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("OLD=NEW"));
+}
+
+#[cfg(feature = "x86")]
+#[test]
 fn standard_streams_preserve_binary_bytes_and_separate_errors() {
     let o = pipe(
         &["-a", "x86-64", "-f", "bin", "-o", "-", "--", "-"],

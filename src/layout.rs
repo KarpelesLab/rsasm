@@ -97,6 +97,16 @@ impl Assembler {
         self.pad_section_tails();
         self.bind_cc_section_refs();
         self.add_attributes_section();
+        if self.options.format == crate::output::Format::Elf
+            && let Some(exec) = self.options.executable_stack
+        {
+            let name = self.interner.intern(".note.GNU-stack");
+            let id =
+                self.get_or_create_section(name, SectionKind::Progbits, SectionFlags::default(), 1);
+            let section = self.section_mut(id);
+            section.explicit = true;
+            section.flags.exec |= exec;
+        }
         // Which references a Mach-O object resolves depends on where its
         // atoms start, which is settled once every label has been read.
         if self.macho_object() {

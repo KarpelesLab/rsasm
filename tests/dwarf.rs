@@ -142,6 +142,123 @@ fn llvm_describes_the_source_with_g() {
     );
 }
 
+#[cfg(any(feature = "x86", feature = "aarch64"))]
+fn mapped_source(arch: &str, version: u8, src: &str) -> Assembler {
+    let pwd = std::env::current_dir().unwrap();
+    let options = Options::new()
+        .with_debug_source(true)
+        .with_dwarf_version(version)
+        .with_debug_prefix_map(pwd.to_string_lossy(), "/work")
+        .with_debug_prefix_map("build/tree", "/earlier")
+        .with_debug_prefix_map("build", "/src")
+        .with_debug_prefix_map("/src", "/second-pass")
+        .with_debug_prefix_map("main", "other");
+    let mut asm = Assembler::new(rsasm::arch::lookup(arch).unwrap(), options);
+    asm.assemble_str("build/tree/main.s", src);
+    asm.finish();
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    asm
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn gnu_debug_prefix_maps_use_the_last_match_once() {
+    for version in [2, 3, 4, 5] {
+        let asm = mapped_source("x86-64", version, "nop\n");
+        let strings = section(&asm, ".debug_str");
+        assert!(strings.starts_with(b"/src/tree/main.s\0/work\0"));
+        if version == 5 {
+            assert_eq!(
+                section(&asm, ".debug_line_str"),
+                b"/work\0/src/tree\0main.s\0"
+            );
+        } else {
+            let line = section(&asm, ".debug_line");
+            let expected = b"/src/tree\0\0main.s\0";
+            assert!(line.windows(expected.len()).any(|s| s == expected));
+        }
+    }
+}
+
+#[cfg(feature = "x86")]
+#[test]
+fn gnu_debug_prefix_maps_include_numbered_file_directories() {
+    let src = ".file 0 \"build/out\" \"main.c\"\n.file 1 \"build/tree/a.c\"\n\
+               .file 2 \"builder\" \"b.h\"\n.loc 1 1 0\nnop\n";
+    let asm = mapped_source("x86-64", 5, src);
+    // GNU as matches a text prefix even within a directory component.
+    assert_eq!(
+        section(&asm, ".debug_line_str"),
+        b"/src/out\0/src/tree\0/srcer\0main.c\0a.c\0b.h\0"
+    );
+    assert!(section(&asm, ".debug_str").starts_with(b"main.c\0/work\0"));
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
+fn llvm_debug_prefix_maps_cover_split_and_full_paths() {
+    for version in [4, 5] {
+        let asm = mapped_source("aarch64", version, "nop\n");
+        let info = section(&asm, ".debug_info");
+        let expected = b"/src/tree/main.s\0/work\0";
+        assert!(info.windows(expected.len()).any(|s| s == expected));
+        if version == 5 {
+            assert_eq!(
+                section(&asm, ".debug_line_str"),
+                b"/work\0/src/tree/main.s\0"
+            );
+        } else {
+            let line = section(&asm, ".debug_line");
+            let expected = b"/src/tree\0\0main.s\0";
+            assert!(line.windows(expected.len()).any(|s| s == expected));
+        }
+    }
+}
+
+#[cfg(any(feature = "x86", feature = "aarch64"))]
+#[test]
+fn removing_a_debug_directory_keeps_the_file_table_and_relative_unit_name() {
+    let pwd = std::env::current_dir().unwrap();
+    let source_dir = format!("{}/build/tree", pwd.to_string_lossy());
+    for version in [2, 3, 4, 5] {
+        for arch in ["x86-64", "aarch64"]
+            .into_iter()
+            .filter_map(rsasm::arch::lookup)
+        {
+            let options = Options::new()
+                .with_debug_source(true)
+                .with_dwarf_version(version)
+                .with_debug_prefix_map(pwd.to_string_lossy(), "")
+                .with_debug_prefix_map(&source_dir, "");
+            let mut asm = Assembler::new(arch, options);
+            asm.assemble_str(&format!("{source_dir}/main.s"), "nop\n");
+            asm.finish();
+            assert!(
+                !asm.diags.has_errors(),
+                "{}",
+                asm.diags.render(&asm.sm, false)
+            );
+            let gnu = asm.target().name() == "x86-64";
+            let unit = section(&asm, if gnu { ".debug_str" } else { ".debug_info" });
+            let expected = b"./main.s\0.\0";
+            assert!(unit.windows(expected.len()).any(|s| s == expected));
+            if version < 5 {
+                let line = section(&asm, ".debug_line");
+                let expected = b".\0\0main.s\0\x01";
+                assert!(line.windows(expected.len()).any(|s| s == expected));
+            } else if gnu {
+                assert_eq!(section(&asm, ".debug_line_str"), b".\0.\0main.s\0");
+            } else {
+                assert_eq!(section(&asm, ".debug_line_str"), b".\0./main.s\0");
+            }
+        }
+    }
+}
+
 /// llvm-mc picks SPARC's unaligned data relocation by the offset of the field
 /// in its fragment, and each sequence of a line table starts a fragment.
 #[cfg(feature = "sparc")]

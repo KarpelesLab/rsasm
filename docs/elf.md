@@ -41,9 +41,14 @@ making GNU ld subtract the field offset twice.
 
 Explicit declarations survive even if a section is empty. For example,
 `.section .note.GNU-stack,"",@progbits` tells a GNU linker that the file
-does not require an executable stack. A section reopened by name retains
-its original entry size. Pointer arrays use the target pointer width as
-the entry size for `@init_array`, `@fini_array` and `@preinit_array`.
+does not require an executable stack. `--noexecstack` adds this marker
+and `--execstack` sets its executable flag. The last option wins. An
+explicit executable stack requirement in the source is preserved in
+either case.
+
+A section reopened by name retains its original entry size. Pointer
+arrays use the target pointer width as the entry size for `@init_array`,
+`@fini_array` and `@preinit_array`.
 
 A compiler can put each copy of an inline function in a COMDAT group.
 This x86-64 example names the group and its signature symbol `twice`.

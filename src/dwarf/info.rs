@@ -345,12 +345,12 @@ impl Assembler {
         if dir != 0
             && let Some(Some(d)) = self.dwarf.line.gnu.dirs.get(dir as usize)
         {
-            s.bytes.extend_from_slice(d.as_bytes());
+            s.bytes.extend_from_slice(self.debug_path(d).as_bytes());
             s.bytes.push(b'/');
         }
         s.str(&name);
         let comp_dir_at = s.len();
-        s.str(&super::line::current_dir());
+        s.str(&self.debug_path(&super::line::current_dir()));
         let producer_at = s.len();
         s.str(&producer());
         let mut name_at = Vec::new();
@@ -638,21 +638,21 @@ impl Assembler {
         }
         let l = &self.dwarf.line.llvm;
         if let Some(root) = &l.root {
-            b.str(&root.name);
+            b.str(&self.llvm_debug_filename(&root.name));
         } else {
             if let Some(d) = l.dirs.first() {
-                b.bytes.extend_from_slice(d.as_bytes());
+                b.bytes.extend_from_slice(self.debug_path(d).as_bytes());
                 b.bytes.push(b'/');
             }
-            b.str(
-                l.files
-                    .get(1)
-                    .and_then(Option::as_ref)
-                    .map_or("", |f| &f.name),
-            );
+            let name = l
+                .files
+                .get(1)
+                .and_then(Option::as_ref)
+                .map_or("", |f| &f.name);
+            b.str(&self.llvm_debug_filename(name));
         }
         if !comp_dir.is_empty() {
-            b.str(&comp_dir);
+            b.str(&self.debug_path(&comp_dir));
         }
         b.str(&producer());
         b.int(DW_LANG_MIPS_ASSEMBLER, 2);
@@ -736,8 +736,12 @@ impl Assembler {
                 };
                 let source = self.sm.file(main);
                 let mut name = source.name.to_string_lossy().into_owned();
+                // Keep an absolute name until emission when a mapping
+                // applies. Removing the working directory first can hide
+                // a more specific prefix for a subdirectory.
                 if let Some(rest) = name.strip_prefix(&pwd)
                     && let Some(rest) = rest.strip_prefix('/')
+                    && self.llvm_debug_filename(&name) == name
                 {
                     name = rest.to_string();
                 }

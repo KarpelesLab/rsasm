@@ -537,7 +537,7 @@ impl Assembler {
                 b.uleb(DW_FORM_LINE_STRP);
                 b.uleb(dirs.len() as u64);
                 for d in &dirs {
-                    path(self, &mut b, d);
+                    path(self, &mut b, &self.debug_path(d));
                 }
                 let mut files = t.files.clone();
                 if files.is_empty() {
@@ -593,7 +593,7 @@ impl Assembler {
             (Flavor::Gnu, false) => {
                 let t = &self.dwarf.line.gnu;
                 for d in t.dirs.iter().skip(1) {
-                    b.str(d.as_deref().unwrap_or(""));
+                    b.str(&self.debug_path(d.as_deref().unwrap_or("")));
                 }
                 b.u8(0);
                 for f in t.files.iter().skip(1).flatten() {
@@ -611,9 +611,9 @@ impl Assembler {
                 b.uleb(DW_LNCT_PATH);
                 b.uleb(DW_FORM_LINE_STRP);
                 b.uleb(t.dirs.len() as u64 + 1);
-                path(self, &mut b, &comp);
+                path(self, &mut b, &self.debug_path(&comp));
                 for d in &t.dirs {
-                    path(self, &mut b, d);
+                    path(self, &mut b, &self.debug_path(d));
                 }
                 let md5 = t.all_md5;
                 b.u8(if md5 { 3 } else { 2 });
@@ -633,7 +633,7 @@ impl Assembler {
                 let root = t.root.clone().or_else(|| t.files.get(1).cloned().flatten());
                 let entries = root.iter().chain(t.files.iter().skip(1).flatten());
                 for f in entries {
-                    path(self, &mut b, &f.name);
+                    path(self, &mut b, &self.llvm_debug_filename(&f.name));
                     b.uleb(f.dir as u64);
                     if md5 {
                         let v = f.md5.unwrap_or(0);
@@ -645,11 +645,11 @@ impl Assembler {
             (Flavor::Llvm, false) => {
                 let t = &self.dwarf.line.llvm;
                 for d in &t.dirs {
-                    b.str(d);
+                    b.str(&self.debug_path(d));
                 }
                 b.u8(0);
                 for f in t.files.iter().skip(1).flatten() {
-                    b.str(&f.name);
+                    b.str(&self.llvm_debug_filename(&f.name));
                     b.uleb(f.dir as u64);
                     b.u8(0);
                     b.u8(0);

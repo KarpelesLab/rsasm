@@ -23,6 +23,9 @@ options:
                      A Darwin triple can also set the deployment target,
                      e.g. `x86_64-apple-macos10.6`, `arm64-apple-ios17`
                      or `arm64-apple-ios17-simulator`
+      --32, --64     select i386 or x86-64, as requested by GCC
+      --noexecstack, --execstack
+                     ELF: mark whether the object needs an executable stack
   -f, --format <fmt> output format: elf (default), elf32, elf64, coff,
                      win64, win32, macho, vobj, o65, omf, omf16, omf32, bin or ihex.
                      NASM also accepts obj for OMF. An explicit word size
@@ -90,6 +93,8 @@ options:
                      version 3 or newer). --dwarf32 restores the default
       --debug-names  index source labels and functions in DWARF 5
       --debug-macro  record macro definitions and includes in DWARF 5
+      --debug-prefix-map OLD=NEW
+                     replace a directory prefix in generated DWARF paths
       --compress-debug-sections[=<type>]
                      compress ELF debug sections with zlib (default for
                      this flag), zlib-gabi, zlib-gnu, zstd or none
@@ -227,6 +232,8 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
     let mut base = None;
     let mut obj_alias = false;
     let mut mips_abi = None;
+    let mut x86_mode = None;
+    let mut execstack = None;
     let mut kpic = false;
     let mut i = 0;
     // A value may be written `-o x`, `-ox` or `--out=x`.
@@ -284,6 +291,9 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             }
             "-o" => a.output = PathBuf::from(next(&mut i, "-o")?),
             "-a" | "--arch" => a.arch = Some(next(&mut i, arg)?),
+            "--32" => x86_mode = Some("i386"),
+            "--64" => x86_mode = Some("x86-64"),
+            "--noexecstack" | "--execstack" => execstack = Some(arg == "--execstack"),
             "-f" | "--format" => {
                 let v = next(&mut i, arg)?;
                 a.format = Format::from_name(&v).ok_or_else(|| format!("unknown format `{v}`"))?;
@@ -382,6 +392,16 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             }
             "--debug-names" => edit(&mut a.options, |o| o.with_debug_names(true)),
             "--debug-macro" | "-g3" => edit(&mut a.options, |o| o.with_debug_macro(true)),
+            _ if arg == "--debug-prefix-map" || arg.starts_with("--debug-prefix-map=") => {
+                let map = match arg.strip_prefix("--debug-prefix-map=") {
+                    Some(map) => map,
+                    None => &next(&mut i, arg)?,
+                };
+                let (old, new) = map
+                    .split_once('=')
+                    .ok_or("`--debug-prefix-map` needs OLD=NEW")?;
+                edit(&mut a.options, |o| o.with_debug_prefix_map(old, new));
+            }
             "--compress-debug-sections" => {
                 edit(&mut a.options, |o| {
                     o.with_debug_compression(DebugCompression::Zlib)
@@ -469,6 +489,17 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
         // compact unwind table; see `rsasm::output::macho`.
         edit(&mut a.options, |o| o.with_target_triple(name));
     }
+    if let Some(mode) = x86_mode {
+        if let Some(name) = &a.arch {
+            if arch::lookup(name).is_none_or(|target| target.name() != mode) {
+                return Err(format!(
+                    "requested {mode} mode is incompatible with `{name}`"
+                ));
+            }
+        } else {
+            a.arch = Some(mode.into());
+        }
+    }
     // The ABI selects the pointer width, register names, ELF class and
     // relocation format together. Retain the target's byte order.
     if kpic || mips_abi.is_some() {
@@ -516,6 +547,12 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
     }
     if obj_alias && a.options.dialect() == Dialect::Nasm {
         a.format = Format::Omf;
+    }
+    if let Some(exec) = execstack {
+        if a.format != Format::Elf {
+            return Err("`--noexecstack` and `--execstack` require ELF output".into());
+        }
+        edit(&mut a.options, |o| o.with_executable_stack(exec));
     }
     if a.link.shared && a.link.pie {
         return Err("`-shared` and `-pie` ask for different kinds of output".into());

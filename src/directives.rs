@@ -1456,6 +1456,11 @@ impl Assembler {
         }
         // A bare reopen must not clear the original entry size.
         let section = self.section_mut(id);
+        // GAS allows an executable stack requirement to be added on a
+        // later declaration, for example in a second input file.
+        if text == ".note.GNU-stack" {
+            section.flags.exec |= flags.exec;
+        }
         if !section.explicit {
             section.elf_processor_flags |= processor_flags;
             if let Some(n) = entsize {

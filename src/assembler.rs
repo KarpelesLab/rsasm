@@ -164,6 +164,7 @@ pub struct Options {
     /// Use the DWARF64 initial length and eight-byte section offsets.
     pub(crate) dwarf64: bool,
     pub(crate) debug_compression: DebugCompression,
+    debug_prefix_maps: Vec<(String, String)>,
     /// Describe the assembly source itself in a line table and a
     /// compilation unit, as `-g` asks GNU as and llvm-mc to.
     pub(crate) debug_source: bool,
@@ -189,6 +190,7 @@ pub struct Options {
     /// Mach-O output still needs after the two have been settled; see
     /// [`Options::with_target_triple`].
     pub(crate) target_triple: Option<String>,
+    pub(crate) executable_stack: Option<bool>,
 }
 
 impl Default for Options {
@@ -202,6 +204,7 @@ impl Default for Options {
             dwarf_version: None,
             dwarf64: false,
             debug_compression: DebugCompression::None,
+            debug_prefix_maps: Vec::new(),
             debug_source: false,
             debug_names: false,
             debug_macro: false,
@@ -210,6 +213,7 @@ impl Default for Options {
             cpu_options: Vec::new(),
             target_flags: Vec::new(),
             target_triple: None,
+            executable_stack: None,
         }
     }
 }
@@ -290,6 +294,17 @@ impl Options {
         self
     }
 
+    /// Replace a directory prefix in generated DWARF paths. The last
+    /// matching mapping applies once, without changing file lookup.
+    pub fn with_debug_prefix_map(
+        mut self,
+        old: impl Into<String>,
+        new: impl Into<String>,
+    ) -> Options {
+        self.debug_prefix_maps.push((old.into(), new.into()));
+        self
+    }
+
     /// Describe the assembly source itself in DWARF, as `-g` asks GNU as to.
     pub fn with_debug_source(mut self, yes: bool) -> Options {
         self.debug_source = yes;
@@ -357,6 +372,13 @@ impl Options {
         self
     }
 
+    /// Emit an ELF `.note.GNU-stack` marker. A source file that explicitly
+    /// requests an executable stack keeps that requirement even with `false`.
+    pub fn with_executable_stack(mut self, required: bool) -> Options {
+        self.executable_stack = Some(required);
+        self
+    }
+
     /// Whether relocations are emitted; see [`Options::with_relocatable`].
     pub fn relocatable(&self) -> bool {
         self.relocatable
@@ -397,6 +419,11 @@ impl Options {
         self.debug_compression
     }
 
+    /// DWARF directory prefix mappings in the order they were added.
+    pub fn debug_prefix_maps(&self) -> &[(String, String)] {
+        &self.debug_prefix_maps
+    }
+
     /// Whether the assembly source itself is described in DWARF.
     pub fn debug_source(&self) -> bool {
         self.debug_source || self.debug_names || self.debug_macro
@@ -425,6 +452,11 @@ impl Options {
     /// The target triple given, if any; see [`Options::with_target_triple`].
     pub fn target_triple(&self) -> Option<&str> {
         self.target_triple.as_deref()
+    }
+
+    /// The requested ELF stack marker, if any. See [`Self::with_executable_stack`].
+    pub fn executable_stack(&self) -> Option<bool> {
+        self.executable_stack
     }
 }
 

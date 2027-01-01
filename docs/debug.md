@@ -19,6 +19,18 @@ Combine it with `-g` or `--gdwarf-5` to describe the assembly source itself.
 `-g` normally selects version 2 on GNU targets and selects version 3
 with `--dwarf64`. The corresponding `--dwarf32` switch restores the default.
 
+## Reproducible source paths
+
+Use `--debug-prefix-map OLD=NEW` or `--debug-prefix-map=OLD=NEW` to replace
+a directory prefix in generated DWARF, including the compilation directory
+and the line table. For example, `rsasm -a x86-64 -g --debug-prefix-map "$PWD"=. main.s`
+records the working directory as `.`. The last matching prefix applies once.
+Matching is textual and can end within a directory name. If `OLD=` removes
+an entire directory name, rsasm records `.` to keep source names relative
+and preserve the file table in DWARF 2 through 4. The option leaves
+file lookup, diagnostics and source-supplied debug bytes unchanged.
+Library callers can repeat `Options::with_debug_prefix_map(old, new)`.
+
 ## DWARF 5 name lookup
 
 Use `--debug-names` or `Options::with_debug_names(true)` to describe the

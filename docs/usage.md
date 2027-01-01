@@ -27,6 +27,23 @@ Override the ABI with `-mabi=32`, `-mabi=n32` or `-mabi=64` (also `-32`,
 `-f elf32` is the matching format. See [MIPS](mips.md) for ISA options,
 register names and floating-point modes.
 
+## Using rsasm with GCC on x86-64 Linux
+
+GCC looks for a program named `as` in the directory given by `-B`. With
+`rsasm` on your path, you can select it for one Cargo build that uses
+the `cc` crate, including native code in `ring` and `aws-lc-sys`.
+
+```sh
+as_dir=$(mktemp -d)
+ln -s "$(command -v rsasm)" "$as_dir/as"
+CC=gcc CFLAGS="-B$as_dir/ ${CFLAGS:-}" cargo build --release
+```
+
+GCC preprocesses `.S` files and passes `--64` to rsasm. For 32-bit x86
+it passes `--32`. An explicit `-a` target must match that mode. See the
+[ELF stack marker](elf.md#sections-and-groups) and
+[debug path mapping](debug.md#reproducible-source-paths) options.
+
 ## Shell pipelines
 
 Use `-` for one input and `-o -` for binary output on standard output.
@@ -88,6 +105,9 @@ options:
                      A Darwin triple can also set the deployment target,
                      e.g. `x86_64-apple-macos10.6`, `arm64-apple-ios17`
                      or `arm64-apple-ios17-simulator`
+      --32, --64     select i386 or x86-64, as requested by GCC
+      --noexecstack, --execstack
+                     ELF: mark whether the object needs an executable stack
   -f, --format <fmt> output format: elf (default), elf32, elf64, coff,
                      win64, win32, macho, vobj, o65, omf, omf16, omf32, bin or ihex.
                      NASM also accepts obj for OMF. An explicit word size
@@ -155,6 +175,8 @@ options:
                      version 3 or newer). --dwarf32 restores the default
       --debug-names  index source labels and functions in DWARF 5
       --debug-macro  record macro definitions and includes in DWARF 5
+      --debug-prefix-map OLD=NEW
+                     replace a directory prefix in generated DWARF paths
       --compress-debug-sections[=<type>]
                      compress ELF debug sections with zlib (default for
                      this flag), zlib-gabi, zlib-gnu, zstd or none
