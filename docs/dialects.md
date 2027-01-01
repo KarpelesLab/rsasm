@@ -65,6 +65,18 @@ GAS [ignores `.extern`](https://sourceware.org/binutils/docs/as/Extern.html).
 Undefined references are already external. A declaration alone creates
 no symbol, and a later definition stays local unless exported.
 
+`.ascii` and `.asciz` concatenate adjacent quoted strings. A comma starts
+a new string, so `.asciz "a" "b","c"` emits `ab\0c\0`. The `.string8`,
+`.string16`, `.string32` and `.string64` directives widen each input byte
+and the terminating zero to the requested width in target byte order.
+Use `.incbin "file",skip,count` for arbitrary binary data. Both numbers
+are optional. The assembler skips that many bytes and reads at most
+`count` bytes without adding alignment.
+
+`.balignw` and `.p2alignw` repeat a two-byte fill value. The corresponding
+`l` forms use four bytes. Choose a padding length divisible by the fill
+width for portable results. GNU as leaves partial fill units undefined.
+
 `.zero count,fill` accepts an optional byte value. Symbolic `.space`
 fills require a byte relocation for each copy. In a relocatable object
 the count must be absolute. Each item of a `.uleb128` or `.sleb128` list

@@ -1,0 +1,67 @@
+//! GAS data constructors and layout on little- and big-endian targets.
+#![cfg(feature = "x86")]
+
+mod common;
+use common::*;
+
+#[test]
+fn strings_widen_each_byte_and_terminate_each_comma_group() {
+    assert_eq!(text(r#".asciz "a" "b","c""#), b"ab\0c\0");
+    assert_eq!(text(r#".ascii "a" "b","c""#), b"abc");
+    assert_eq!(text(r#".string8 "a","""#), b"a\0\0");
+    assert_eq!(
+        text(r#".string16 "A" "\377","é""#),
+        [65, 0, 255, 0, 0, 0, 0xc3, 0, 0xa9, 0, 0, 0]
+    );
+    assert_eq!(text(r#".string32 "A""#), [65, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(text(r#".string64 """#), [0; 8]);
+    assert!(errors(".string16 4").contains("string literal"));
+    assert!(errors(".bss\n.string32 \"A\"").contains("cannot emit data"));
+}
+
+#[test]
+fn alignment_patterns_are_repeated_in_target_byte_order() {
+    for directive in [".balignw 8", ".p2alignw 3"] {
+        assert_eq!(
+            text(&format!(".short 0\n{directive},0x1234")),
+            [0, 0, 0x34, 0x12, 0x34, 0x12, 0x34, 0x12]
+        );
+        assert_eq!(text(&format!(".short 0\n{directive},0x1234,5")), [0, 0]);
+    }
+    for directive in [".balignl 8", ".p2alignl 3"] {
+        assert_eq!(
+            text(&format!(".long 0\n{directive},0x12345678,4")),
+            [0, 0, 0, 0, 0x78, 0x56, 0x34, 0x12]
+        );
+    }
+}
+
+#[cfg(feature = "powerpc")]
+#[test]
+fn wide_units_follow_big_endian_targets() {
+    assert_eq!(
+        text_for("powerpc", ".string16 \"a\"\n.balignl 8,0x12345678"),
+        [0, 97, 0, 0, 0x12, 0x34, 0x56, 0x78]
+    );
+}
+
+#[test]
+fn incbin_reads_a_bounded_range_without_padding() {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("gas-data.bin");
+    std::fs::write(&path, [0x80, 1, 2, 3, 4, 0xff]).unwrap();
+    let source = |args: &str| {
+        format!(
+            ".byte 10\n.incbin \"{}\"{args}\n.byte 20",
+            path.display().to_string().replace('\\', "/")
+        )
+    };
+    assert_eq!(text(&source("")), [10, 0x80, 1, 2, 3, 4, 0xff, 20]);
+    assert_eq!(text(&source(",3")), [10, 3, 4, 0xff, 20]);
+    assert_eq!(text(&source(",1+2,2")), [10, 3, 4, 20]);
+    assert_eq!(text(&source(",4,99")), [10, 4, 0xff, 20]);
+    assert_eq!(text(&source(",,1")), [10, 0x80, 20]);
+    assert_eq!(text(&source(",1,0")), [10, 20]);
+    assert!(errors(&source(",-1")).contains("nonnegative"));
+    assert!(errors(&source(",0,-1")).contains("nonnegative"));
+    std::fs::remove_file(path).unwrap();
+}

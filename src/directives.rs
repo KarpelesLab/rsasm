@@ -256,9 +256,14 @@ impl Assembler {
                 self.alias_fill(&mut cur, motorola_width(&text), span);
                 true
             }
-            ".ascii" => self.dir_ascii(&mut cur, false, span),
+            ".ascii" => self.dir_ascii(&mut cur, 1, false, span),
             ".base64" => self.dir_base64(&mut cur, span),
-            ".asciz" | ".string" | ".asciiz" => self.dir_ascii(&mut cur, true, span),
+            ".asciz" | ".string" | ".asciiz" | ".string8" => {
+                self.dir_ascii(&mut cur, 1, true, span)
+            }
+            ".string16" => self.dir_ascii(&mut cur, 2, true, span),
+            ".string32" => self.dir_ascii(&mut cur, 4, true, span),
+            ".string64" => self.dir_ascii(&mut cur, 8, true, span),
             ".sleb128" => self.dir_leb(&mut cur, true, span),
             ".uleb128" => self.dir_leb(&mut cur, false, span),
             ".zero" | ".space" | ".skip" => self.dir_space(&mut cur, span),
@@ -272,6 +277,10 @@ impl Assembler {
             }
             ".balign" => self.dir_align(&mut cur, span, false),
             ".p2align" => self.dir_align(&mut cur, span, true),
+            ".balignw" | ".p2alignw" | ".balignl" | ".p2alignl" => {
+                let width = if text.ends_with('w') { 2 } else { 4 };
+                self.align_with_fill(&mut cur, span, text.starts_with(".p2"), width)
+            }
             ".org" => {
                 if let Some(e) = self.parse_expr(&mut cur) {
                     let fill = self.optional_byte(&mut cur, 0);
@@ -1024,22 +1033,56 @@ impl Assembler {
             .emit_fixup_at(size, field_offset, e, kind, espan);
     }
 
-    fn dir_ascii(&mut self, cur: &mut Cursor<'_>, terminate: bool, span: Span) -> bool {
+    fn dir_ascii(
+        &mut self,
+        cur: &mut Cursor<'_>,
+        width: usize,
+        terminate: bool,
+        span: Span,
+    ) -> bool {
         if cur.at_end() {
             return true;
         }
         self.map_data();
+        if self.dwarf.line.pending {
+            self.dwarf_data();
+        }
+        if self.check_nobits(span) {
+            cur.set_pos(cur.all().len());
+            return true;
+        }
+        let endian = self.arch.endian();
+        let out = &mut self.sections[self.cur.0 as usize].data_run(span).bytes;
         loop {
-            let Some(mut bytes) = self.expect_string(cur, "literal") else {
+            let tok = cur.peek();
+            let TokKind::Str(id) = tok.kind else {
+                self.diags.error(tok.span, "expected a string literal");
                 return true;
             };
+            cur.advance();
+            // Each source byte is one unit, including UTF-8 continuation
+            // bytes. Adjacent literals share the terminating zero unit.
+            let bytes = self.pool.get(id);
+            if width == 1 {
+                out.extend_from_slice(bytes);
+            } else {
+                let pos = out.len();
+                out.resize(pos + bytes.len() * width, 0);
+                let offset = if endian == crate::arch::Endian::Little {
+                    0
+                } else {
+                    width - 1
+                };
+                for (unit, byte) in out[pos..].chunks_exact_mut(width).zip(bytes) {
+                    unit[offset] = *byte;
+                }
+            }
+            if matches!(cur.peek().kind, TokKind::Str(_)) {
+                continue;
+            }
             if terminate {
-                bytes.push(0);
+                out.resize(out.len() + width, 0);
             }
-            if self.dwarf.line.pending {
-                self.dwarf_data();
-            }
-            self.emit_bytes(&bytes, span);
             if cur.eat_punct(Punct::Comma).is_none() {
                 break;
             }
@@ -1216,22 +1259,56 @@ impl Assembler {
         let Some(name) = self.expect_string(cur, "file name") else {
             return true;
         };
-        let name = String::from_utf8_lossy(&name).into_owned();
+        use std::io::{Read, Seek, SeekFrom};
+
+        let name = String::from_utf8_lossy(&name);
+        let mut range = [0, u64::MAX];
+        for (i, field) in range.iter_mut().enumerate() {
+            if cur.eat_punct(Punct::Comma).is_none() {
+                break;
+            }
+            if i == 0 && cur.check_punct(Punct::Comma) {
+                continue;
+            }
+            let Some(e) = self.parse_expr(cur) else {
+                return true;
+            };
+            let Some(n) = self.eval_absolute(e, "`.incbin` range") else {
+                return true;
+            };
+            let Ok(n) = u64::try_from(n) else {
+                self.diags
+                    .error(span, "`.incbin` skip and count must be nonnegative");
+                return true;
+            };
+            *field = n;
+        }
+        let [skip, count] = range;
         let Some(path) = self.find_include(&name) else {
             self.diags.error(span, format!("cannot find `{name}`"));
             return true;
         };
-        match std::fs::read(&path) {
-            Ok(data) => {
-                self.map_data();
-                if self.dwarf.line.pending {
-                    self.dwarf_data();
-                }
-                self.emit_bytes(&data, span)
+        if self.check_nobits(span) {
+            return true;
+        }
+        self.map_data();
+        if self.dwarf.line.pending {
+            self.dwarf_data();
+        }
+        // Read directly into the data fragment. Limit the reader, rather
+        // than loading a potentially large file to copy one small slice.
+        let out = &mut self.cur_section().data_run(span).bytes;
+        let before = out.len();
+        let result = std::fs::File::open(&path).and_then(|mut file| {
+            if skip != 0 {
+                file.seek(SeekFrom::Start(skip))?;
             }
-            Err(e) => self
-                .diags
-                .error(span, format!("cannot read `{}`: {e}", path.display())),
+            file.take(count).read_to_end(out)
+        });
+        if let Err(e) = result {
+            out.truncate(before);
+            self.diags
+                .error(span, format!("cannot read `{}`: {e}", path.display()));
         }
         true
     }
@@ -1244,6 +1321,19 @@ impl Assembler {
         span: Span,
         power_of_two: bool,
     ) -> bool {
+        self.align_with_fill(cur, span, power_of_two, 1)
+    }
+
+    fn align_with_fill(
+        &mut self,
+        cur: &mut Cursor<'_>,
+        span: Span,
+        power_of_two: bool,
+        width: usize,
+    ) -> bool {
+        if cur.at_end() {
+            return true;
+        }
         let Some(e) = self.parse_expr(cur) else {
             return true;
         };
@@ -1286,7 +1376,10 @@ impl Assembler {
         // Executable sections pad with real no-ops so the padding stays
         // executable; everything else pads with zeroes.
         let fill = match fill_expr {
-            Some(e) => vec![self.eval_absolute(e, "fill value").unwrap_or(0) as u8],
+            Some(e) => {
+                let value = self.eval_absolute(e, "fill value").unwrap_or(0);
+                self.arch.endian().bytes(value as u64, width)
+            }
             None if self.section(self.cur).flags.exec => Vec::new(),
             None => vec![0],
         };
