@@ -23,7 +23,7 @@ use crate::source::Span;
 use crate::symbol::Binding;
 use encode::{Direction, Prefixes};
 use insn::{ATT_ONLY, DEF64, Def, Enc, INTEL_ONLY, NO64, NOTACC, ONLY64, Op};
-use operand::{Operand, OperandKind, OperandParser, RoundCtl};
+use operand::{Operand, OperandKind, OperandParser};
 use reg::RegClass;
 
 pub const NAMES: &[&str] = &[
@@ -1281,9 +1281,14 @@ fn assemble_inner(
             prefixes.dfv = Some(found?);
         }
     }
-    // Most instructions have two operands. Stream comma-delimited spans
-    // directly into the parser instead of collecting a second vector.
-    let mut ops = Vec::with_capacity(if cur.is_empty() { 0 } else { 2 });
+    // Reserve for the preferred form, including three- and four-operand
+    // vector instructions. Stream comma-delimited spans into the parser.
+    let capacity = if cur.is_empty() {
+        0
+    } else {
+        resolved.defs.first().map_or(2, |d| d.ops.len().max(2))
+    };
+    let mut ops = Vec::with_capacity(capacity);
     for piece in cur.comma_slices() {
         if piece.is_empty() {
             cx.error(req.span, "empty operand");
@@ -1460,10 +1465,8 @@ fn assemble_inner(
     // byte 1` is a byte store, though the memory operand itself is unsized.
     // NASM lets the keyword ride on whichever operand it likes, so the hint
     // is carried to an unsized memory operand from a sized sibling.
-    if let Some(hint) = ops
-        .iter()
-        .find(|o| matches!(o.kind, OperandKind::Imm(_)) && o.size_hint.is_some())
-        .and_then(|o| o.size_hint)
+    if syntax == Syntax::Intel
+        && let Some(hint) = immediate_size_hint(&ops)
     {
         for o in &mut ops {
             if o.is_mem() && o.size_hint.is_none() {
@@ -1474,24 +1477,24 @@ fn assemble_inner(
 
     // `{rn-sae}` occupies an operand slot in the source but encodes as bits in
     // the EVEX prefix, so it is lifted out before the operands are matched.
-    let mut rounding: Option<(RoundCtl, Span)> = None;
-    for o in &ops {
-        if let Some(ctl) = o.rounding() {
-            if rounding.is_some() {
-                cx.error(o.span, "only one rounding-control decorator is allowed");
-                return None;
-            }
-            rounding = Some((ctl, o.span));
+    let mut controls = ops
+        .iter()
+        .enumerate()
+        .filter_map(|(pos, o)| o.rounding().map(|ctl| (pos, ctl, o.span)));
+    let rounding = if let Some((pos, ctl, span)) = controls.next() {
+        if let Some((_, _, duplicate)) = controls.next() {
+            cx.error(duplicate, "only one rounding-control decorator is allowed");
+            return None;
         }
-    }
-    if let Some(pos) = ops.iter().position(|o| o.rounding().is_some())
-        && cx.dialect != crate::lexer::Dialect::Nasm
-        && !rounding_in_place(&ops, pos, syntax)
-    {
-        cx.error(ops[pos].span, "the rounding-control operand is misplaced");
-        return None;
-    }
-    ops.retain(|o| o.rounding().is_none());
+        if cx.dialect != crate::lexer::Dialect::Nasm && !rounding_in_place(&ops, pos, syntax) {
+            cx.error(span, "the rounding-control operand is misplaced");
+            return None;
+        }
+        ops.remove(pos);
+        Some((ctl, span))
+    } else {
+        None
+    };
 
     // A 32-bit register write clears the high half in long mode. NASM
     // uses B8+rd imm32 for unsigned constants and REX.W C7 /0 imm32
@@ -1963,6 +1966,9 @@ fn prefer_evex_when_required<'d>(
     ops: &[Operand],
     rounding: bool,
 ) -> Vec<&'d Def> {
+    if matches.len() < 2 {
+        return matches;
+    }
     // A general register's fourth number bit is APX's business, not the
     // vector file's, and REX2 carries it on a legacy row.
     let high = |r: &reg::Reg| r.needs_evex_ext() && !r.is_gpr();
@@ -1989,6 +1995,9 @@ fn prefer_evex_when_required<'d>(
 /// of REX2's reach -- the `0F 38` map, or a VEX row, neither of which REX2
 /// covers -- only an EVEX row is left, promoted or AVX-512's own.
 fn prefer_apx_when_required<'d>(matches: Vec<&'d Def>, ops: &[Operand]) -> Vec<&'d Def> {
+    if matches.len() < 2 || matches[0].egpr_ok() {
+        return matches;
+    }
     let egpr = |r: &reg::Reg| r.needs_rex2();
     let needs = ops.iter().any(|o| match &o.kind {
         OperandKind::Reg(r) => egpr(r),
@@ -2004,7 +2013,7 @@ fn prefer_apx_when_required<'d>(matches: Vec<&'d Def>, ops: &[Operand]) -> Vec<&
         },
         _ => false,
     });
-    if !needs || matches[0].egpr_ok() || !matches.iter().any(|d| d.egpr_ok()) {
+    if !needs || !matches.iter().any(|d| d.egpr_ok()) {
         return matches;
     }
     matches.into_iter().filter(|d| d.egpr_ok()).collect()
@@ -2460,12 +2469,26 @@ fn select(
     let defs = resolved.defs;
     let mut out = Vec::new();
     let excluded = excluded_flags(cx, bits);
-    let mut consider = |def: &'static Def| {
+    let mut candidates = index.and_then(|index| index.candidates(ops));
+    let mut all = defs.iter();
+    let rows = std::iter::from_fn(|| {
+        let Some(mask) = &mut candidates else {
+            return all.next();
+        };
+        if *mask == 0 {
+            return None;
+        }
+        // Visit set bits in declaration order to preserve encoding priority.
+        let i = mask.trailing_zeros();
+        *mask &= *mask - 1;
+        Some(&defs[i as usize])
+    });
+    for def in rows {
         if resolved.opsize.is_some_and(|want| want != def.opsize)
             || def.ops.len() != ops.len()
             || def.flags & excluded != 0
         {
-            return;
+            continue;
         }
         if let Some(want) = resolved.rm_width {
             let rm = def.ops.iter().find_map(|o| match o {
@@ -2473,13 +2496,13 @@ fn select(
                 _ => None,
             });
             if rm != Some(want) {
-                return;
+                continue;
             }
         }
         // XRELEASE on MOV requires a ModRM store, even for an accumulator
         // and an absolute address in 16- or 32-bit mode.
         if prefixes.hle && def.flags & insn::AUTO_MOFFS != 0 {
-            return;
+            continue;
         }
         // In long mode a short absolute address normally uses ModRM.
         // GNU as suppresses this shortening for `{disp32}` as well.
@@ -2496,10 +2519,10 @@ fn select(
                         .is_none_or(|v| i32::try_from(v).is_ok())
             })
         {
-            return;
+            continue;
         }
         if def.flags & NOTACC != 0 && all_accumulator(ops) {
-            return;
+            continue;
         }
         if def
             .ops
@@ -2509,16 +2532,6 @@ fn select(
         {
             out.push(def);
         }
-    };
-    if let Some(mut candidates) = index.and_then(|index| index.candidates(ops)) {
-        // Visit set bits in declaration order to preserve encoding priority.
-        while candidates != 0 {
-            let i = candidates.trailing_zeros();
-            candidates &= candidates - 1;
-            consider(&defs[i as usize]);
-        }
-    } else {
-        defs.iter().for_each(consider);
     }
     // A relative `call` has no operand size of its own to match, but takes
     // the suffix of the mode's: `callq` in 64-bit code. Any other suffix on
@@ -2554,7 +2567,20 @@ fn select(
             }
         }
     }
-    prefer_imm_size(out, ops)
+    if out.len() > 1
+        && cx.state.syntax == Syntax::Intel
+        && let Some(hint) = immediate_size_hint(ops)
+    {
+        return prefer_imm_size(out, hint);
+    }
+    out
+}
+
+fn immediate_size_hint(ops: &[Operand]) -> Option<u8> {
+    ops.iter().find_map(|o| match o.kind {
+        OperandKind::Imm(_) => o.size_hint,
+        _ => None,
+    })
 }
 
 /// Narrows a match list to the operation size a size keyword on an immediate
@@ -2567,13 +2593,7 @@ fn select(
 /// bytes in sixteen bits whatever the mode, so `ret word 4` names that field
 /// and leaves the operand size alone. A keyword whose size no remaining row
 /// has is left alone too, as `mov rax, dword 1` is.
-fn prefer_imm_size<'d>(matches: Vec<&'d Def>, ops: &[Operand]) -> Vec<&'d Def> {
-    let Some(hint) = ops.iter().find_map(|o| match o.kind {
-        OperandKind::Imm(_) => o.size_hint,
-        _ => None,
-    }) else {
-        return matches;
-    };
+fn prefer_imm_size(matches: Vec<&Def>, hint: u8) -> Vec<&Def> {
     let imm_width = |d: &Def| d.ops.iter().find(|o| o.is_immediate()).map(|o| o.width());
     let want = u16::from(hint) * 8;
     if matches
@@ -2888,6 +2908,9 @@ fn fold_operand(cx: &mut AsmCtx<'_>, o: &mut Operand) {
 /// GNU as's Intel syntax refuses `add [eax], 1` and `fld [eax]` for want of a
 /// `dword ptr`, where its AT&T syntax only warns and takes a default.
 fn ambiguous_memory_size(bits: u8, matches: &[&Def], ops: &[Operand]) -> bool {
+    if matches.len() < 2 {
+        return false;
+    }
     let Some(slot) = ops.iter().position(|o| o.is_mem() && o.size_hint.is_none()) else {
         return false;
     };

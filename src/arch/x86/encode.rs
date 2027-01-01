@@ -546,21 +546,27 @@ pub fn encode(
     let mut mem = mem;
     let tls = check_tls(cx, target, def, &roles, &mut mem)?;
 
+    let rm_reg = roles.rm.and_then(rm_register);
+    let registers = || {
+        [
+            roles.reg,
+            roles.nds,
+            roles.is4,
+            rm_reg,
+            mem.as_ref().and_then(|m| m.base),
+            mem.as_ref().and_then(|m| m.index),
+        ]
+        .into_iter()
+        .flatten()
+    };
+
     // Only EVEX has the fifth register-number bit, so `xmm16` and above are
     // unreachable from any other encoding even though they parse fine. A
     // general register's fourth bit is in reach of REX2 as well, which is why
     // a legacy row is let through to the check that builds that prefix.
     if !matches!(def.enc, Enc::Evex | Enc::Apx) {
-        let high = [
-            roles.reg,
-            roles.nds,
-            roles.is4,
-            roles.rm.and_then(rm_register),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(mem.iter().flat_map(|m| [m.base, m.index]).flatten())
-        .find(|r| r.needs_evex_ext() && !(def.enc == Enc::Legacy && r.needs_rex2()));
+        let high =
+            registers().find(|r| r.needs_evex_ext() && !(def.enc == Enc::Legacy && r.needs_rex2()));
         if let Some(r) = high {
             cx.error(
                 span,
@@ -578,7 +584,7 @@ pub fn encode(
     // `rsp` and its neighbours. The legacy path says the same thing where it
     // finds it has to write a REX byte.
     if def.enc != Enc::Legacy {
-        let high = [roles.reg, roles.nds, roles.rm.and_then(rm_register)]
+        let high = [roles.reg, roles.nds, rm_reg]
             .into_iter()
             .flatten()
             .find(|r| r.class == RegClass::GprHigh);
@@ -710,7 +716,6 @@ pub fn encode(
         bytes.push(0x67);
     }
 
-    let rm_reg = roles.rm.and_then(rm_register);
     let plus_reg = def.flags & PLUSREG != 0;
 
     if def.flags & DISTINCT_DEST != 0
@@ -758,11 +763,7 @@ pub fn encode(
     // instruction, so the registers that need one simply do not exist.
     // The legacy path makes the same check when it builds a REX byte.
     if bits != 64 && def.enc != Enc::Legacy {
-        let all = [roles.reg, roles.nds, roles.is4, rm_reg]
-            .into_iter()
-            .flatten()
-            .chain(mem.iter().flat_map(|m| [m.base, m.index]).flatten());
-        for r in all {
+        for r in registers() {
             if r.num >= 8 || (r.is_gpr() && r.size == 8) {
                 cx.error(
                     span,
