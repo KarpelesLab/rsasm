@@ -44,8 +44,8 @@ fn classic_and_embedded_models() {
         ),
         (
             "ppc603",
-            "addi 3,4,-5\nlwz 6,12(4)\nblr\nclrlslwi 3,4,5,2",
-            "38 64 ff fb 80 c4 00 0c 4e 80 00 20 54 83 10 fa",
+            "addi 3,4,-5\nlwz 6,12(4)\nblr\nclrlslwi 3,4,5,2\nstfiwx 3,4,5",
+            "38 64 ff fb 80 c4 00 0c 4e 80 00 20 54 83 10 fa 7c 64 2f ae",
         ),
         (
             "ppc604",
@@ -113,6 +113,38 @@ fn classic_and_embedded_models() {
 }
 
 #[test]
+fn shared_select_encodings_keep_the_embedded_isel_note() {
+    for src in [
+        "isel 3,4,5,6",
+        "isellt 3,4,5",
+        "iselgt 3,4,5",
+        "iseleq 3,4,5",
+    ] {
+        let bytes = text_for("powerpc", src);
+        for cpu in ["e500", "e500mc", "ppcvle", "ppc440", "powerpc"] {
+            let asm = assemble_for(cpu, src);
+            assert!(!asm.diags.has_errors(), "{cpu}: {src}");
+            assert_eq!(section(&asm, ".text"), bytes, "{cpu}: {src}");
+            let note = asm
+                .sections
+                .iter()
+                .find(|s| asm.interner.get(s.name) == ".PPC.EMB.apuinfo")
+                .map(|s| hex(&asm.section_bytes(s.id)));
+            if matches!(cpu, "e500" | "e500mc" | "ppcvle") {
+                // NXP VLEPIM §2.1, ISEL unit 0x40, revision 1.
+                assert_eq!(
+                    note.as_deref(),
+                    Some("00 00 00 08 00 00 00 04 00 00 00 02 41 50 55 69 6e 66 6f 00 00 40 00 01"),
+                    "{cpu}: {src}"
+                );
+            } else {
+                assert!(note.is_none(), "{cpu}: {src}");
+            }
+        }
+    }
+}
+
+#[test]
 fn selection_and_cpu_specific_encodings() {
     let src =
         ".machine 405\nmfpid 3\n.cpu e500\nmfpid 3\n.machine \"603\"\neieio\n.arch e500\neieio";
@@ -129,6 +161,7 @@ fn selection_and_cpu_specific_encodings() {
         ("booke", "evaddw 3,4,5"),
         ("e500mc", "evaddw 3,4,5"),
         ("ppc405", "isel 3,4,5,6"),
+        ("e500", "stfiwx 3,4,5"),
         ("ppc7400", "xxlor 32,33,34"),
         ("power", "add 3,4,5"),
         ("e500", "mfdcr 3,66"),

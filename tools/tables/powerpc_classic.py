@@ -167,7 +167,10 @@ def collect():
         for feature in row["cpu"].split("|"):
             if feature in APUS:
                 apus[name, word] = APUS[feature]
-        if name in old:
+        # BASE stores only a CPU mask. Keep the embedded form for APU
+        # instructions even when the generic table has the same encoding,
+        # so selecting e500 or VLE still records the unit in the ELF note.
+        if name in old and (name, word) not in apus:
             base[name] |= mask
             # Keep hand-written fields, except where the CPU selects a
             # different opcode or a profile-specific operand list.
