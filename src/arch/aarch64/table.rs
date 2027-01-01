@@ -451,7 +451,7 @@ fn parse(cx: &mut AsmCtx<'_>, toks: &[Token], suffix: Option<&str>) -> Option<Ve
     if cur.at_end() {
         return Some(out);
     }
-    for piece in cur.split_commas() {
+    for piece in cur.comma_slices() {
         if piece.is_empty() {
             cx.error(cur.remaining_span(), "empty operand");
             return None;
@@ -681,94 +681,103 @@ fn parse_list(cx: &mut AsmCtx<'_>, toks: &[Token], short: Option<&str>) -> Optio
         }
     };
     let inner = Cursor::new(&toks[1..close]);
-    // Each item is a register, or a range of them written with `-`.
-    let mut regs: Vec<(char, u8, String)> = Vec::new();
-    for item in inner.split_commas() {
-        let names: Vec<&[Token]> = item.split(|t| t.is_punct(Punct::Minus)).collect();
-        let mut ends = Vec::new();
-        for n in &names {
-            let parsed = match n {
-                [t] => ident(cx, t).and_then(|w| {
-                    let (letter, rest) = w.split_at_checked(1)?;
-                    let (num, suffix) = match short {
-                        Some(s) if letter == "v" => (rest, s),
-                        Some(_) => return None,
-                        None => rest.split_once('.')?,
-                    };
-                    let c = letter.chars().next()?;
-                    matches!(c, 'v' | 'z' | 'p')
-                        .then(|| reg_number(num).map(|n| (c, n, suffix.to_string())))?
-                }),
-                _ => None,
-            };
-            let Some(p) = parsed else {
-                cx.error(span_of(n), "expected a register in a register list");
-                return None;
-            };
-            ends.push(p);
-        }
-        match ends.as_slice() {
-            [one] => regs.push(one.clone()),
-            [lo, hi] if lo.0 == hi.0 && lo.2 == hi.2 => {
-                let count = (hi.1 as i32 - lo.1 as i32).rem_euclid(32) + 1;
-                for k in 0..count {
-                    regs.push((lo.0, ((lo.1 as i32 + k) % 32) as u8, lo.2.clone()));
-                }
-            }
-            _ => {
+    // Keep only the first register and the length. A valid range is
+    // consecutive by construction, even when it crosses register 31.
+    let mut start = None;
+    let mut count = 0;
+    for item in inner.comma_slices() {
+        let mut names = item.split(|t| t.is_punct(Punct::Minus));
+        let lo = list_register(cx, names.next()?, short, index.is_some())?;
+        let modulus = if lo.0 == b'p' { 16 } else { 32 };
+        let n = if let Some(name) = names.next() {
+            let hi = list_register(cx, name, short, index.is_some())?;
+            if names.next().is_some() || lo.0 != hi.0 || lo.2 != hi.2 {
                 cx.error(
                     span_of(item),
                     "a register range joins two registers of one kind",
                 );
                 return None;
             }
-        }
-    }
-    let Some((letter, first, suffix)) = regs.first().cloned() else {
-        cx.error(span, "an empty register list");
-        return None;
-    };
-    let modulus = if letter == 'p' { 16 } else { 32 };
-    for (k, r) in regs.iter().enumerate() {
-        if r.0 != letter || r.2 != suffix {
+            (hi.1 + modulus - lo.1) % modulus + 1
+        } else {
+            1
+        };
+        let (letter, first, suffix) = *start.get_or_insert(lo);
+        if lo.0 != letter || lo.2 != suffix {
             cx.error(span, "every register in a list must be of the same kind");
             return None;
         }
-        if r.1 as usize != (first as usize + k) % modulus {
+        if lo.1 != (first + count) % modulus {
             cx.error(span, "the registers in a list must be consecutive");
             return None;
         }
+        count += n;
+        // Advanced SIMD and SVE lists encoded by this table have at
+        // most four registers. Check before accumulating any more.
+        if count > 4 {
+            cx.error(span, "a register list can contain at most four registers");
+            return None;
+        }
     }
-    let count = regs.len() as u8;
-    let bad = || format!("`.{suffix}` is not an element size or arrangement here");
+    let Some((letter, first, suffix)) = start else {
+        cx.error(span, "an empty register list");
+        return None;
+    };
     Some(match (letter, index) {
-        ('v', Some(i)) => match elem_code(&suffix) {
-            Some(e) => Atom::VecListIdx(first, count, e, i),
-            None => {
-                cx.error(span, bad());
-                return None;
-            }
-        },
-        ('v', None) => match arrangement_code(&suffix) {
-            Some(a) => Atom::VecList(first, count, a),
-            None => {
-                cx.error(span, bad());
-                return None;
-            }
-        },
+        (b'v', Some(i)) => Atom::VecListIdx(first, count, suffix, i),
+        (b'v', None) => Atom::VecList(first, count, suffix),
         (_, Some(_)) => {
             cx.error(span, "only a vector register list takes a lane index");
             return None;
         }
-        (c, None) => match elem_code(&suffix) {
-            Some(e) if c == 'z' => Atom::ZList(first, count, e),
-            Some(e) => Atom::PList(first, count, e),
-            None => {
-                cx.error(span, bad());
-                return None;
-            }
-        },
+        (b'z', None) => Atom::ZList(first, count, suffix),
+        _ => Atom::PList(first, count, suffix),
     })
+}
+
+/// The register bank, index and element or arrangement code. Decode
+/// the suffix while the name returned by register alias lookup is live.
+fn list_register(
+    cx: &mut AsmCtx<'_>,
+    toks: &[Token],
+    short: Option<&str>,
+    indexed: bool,
+) -> Option<(u8, u8, u8)> {
+    let invalid = || "expected a register in a register list".to_string();
+    let parse = || {
+        let [t] = toks else { return Err(invalid()) };
+        let word = ident(cx, t).ok_or_else(invalid)?;
+        let (letter, rest) = word.split_at_checked(1).ok_or_else(invalid)?;
+        let letter = match letter {
+            "v" => b'v',
+            "z" => b'z',
+            "p" => b'p',
+            _ => return Err(invalid()),
+        };
+        let (num, suffix) = match short {
+            Some(s) if letter == b'v' => (rest, s),
+            Some(_) => return Err(invalid()),
+            None => rest.split_once('.').ok_or_else(invalid)?,
+        };
+        let n = reg_number(num).ok_or_else(invalid)?;
+        if letter == b'p' && n >= 16 {
+            return Err(invalid());
+        }
+        let code = if letter == b'v' && !indexed {
+            arrangement_code(suffix)
+        } else {
+            elem_code(suffix)
+        };
+        code.map(|c| (letter, n, c))
+            .ok_or_else(|| format!("`.{suffix}` is not an element size or arrangement here"))
+    };
+    match parse() {
+        Ok(r) => Some(r),
+        Err(msg) => {
+            cx.error(span_of(toks), msg);
+            None
+        }
+    }
 }
 
 /// `[x0]`, `[x0, #1, mul vl]`, `[x0, z1.d, lsl #3]`, `[x0, #8]!`.
@@ -789,7 +798,7 @@ fn parse_address(cx: &mut AsmCtx<'_>, toks: &[Token], out: &mut Vec<(Atom, Span)
     };
     out.push((Atom::Open, toks[0].span));
     let inner = Cursor::new(&toks[1..close]);
-    for (k, part) in inner.split_commas().into_iter().enumerate() {
+    for (k, part) in inner.comma_slices().enumerate() {
         if part.is_empty() {
             cx.error(span, "an empty part of an address");
             return None;

@@ -1625,6 +1625,31 @@ fn simd_diagnostics_name_the_operand_and_its_limit() {
     rejects("frobnicate v0.8b", &["unknown instruction `frobnicate`"]);
 }
 
+#[test]
+fn register_lists_cannot_wrap_their_length_or_exceed_the_register_bank() {
+    let list = (0..257)
+        .map(|i| format!("v{}.16b", i % 32))
+        .collect::<Vec<_>>()
+        .join(",");
+    rejects(&format!("ld1 {{{list}}}, [x0]"), &["at most four"]);
+    rejects("ld1 {v30.16b-v2.16b}, [x0]", &["at most four"]);
+    rejects("ld1 {v0.16b-v3.16b, v4.16b}, [x0]", &["at most four"]);
+    rejects("ld1 {p16.b, p17.b}, [x0]", &["expected a register"]);
+    // A range can cross the end of the register bank.
+    for (range, expanded) in [
+        (
+            "ld1 {v30.16b-v1.16b}, [x0]",
+            "ld1 {v30.16b,v31.16b,v0.16b,v1.16b}, [x0]",
+        ),
+        (
+            "st4w {z31.s-z2.s}, p1, [x0, x1, lsl #2]",
+            "st4w {z31.s,z0.s,z1.s,z2.s}, p1, [x0, x1, lsl #2]",
+        ),
+    ] {
+        assert_eq!(text_for(ARCH, range), text_for(ARCH, expanded));
+    }
+}
+
 /// `dc`, `ic`, `at`, `tlbi` and the rest are names for a `sys` word; the
 /// name decides whether an address register follows it. Every name comes
 /// from GNU as's tables through `tools/tables/aarch64-sys.py`.
