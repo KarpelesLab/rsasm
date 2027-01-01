@@ -211,6 +211,12 @@ fn the_forms_that_zero_the_upper_half() {
     enc("imulzu $3, %ax, %bx", "62 f4 7d 18 6b d8 03");
     enc("imulzu $300, %r16w, %r17w", "62 ec 7d 18 69 c8 2c 01");
     enc("imulzu $3, %bx", "62 f4 7d 18 6b db 03");
+    // APX 6.24. GCC writes the word suffix alongside the NF and ZU bits.
+    enc("{nf} imulzuw $1000,%di,%ax", "62 f4 7d 1c 69 c7 e8 03");
+    enc("imulzuw $3,%bx", "62 f4 7d 18 6b db 03");
+    enc("imulzuw $1,8(%rax),%r16w", "62 e4 7d 18 6b 40 08 01");
+    errors("imulzul $1,%ecx,%eax");
+    errors("imulzuw $1,%edx,%eax");
 }
 
 #[test]

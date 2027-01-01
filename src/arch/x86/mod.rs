@@ -1275,6 +1275,19 @@ fn assemble_inner(
     if syntax == Syntax::Att && !named("enter") && !named("bound") && !implicit {
         ops.reverse();
     }
+    // Writemasks belong to the destination, including a memory store.
+    // Check before merging the operands' decorators into the EVEX prefix.
+    if let Some(o) = ops
+        .iter()
+        .skip(1)
+        .find(|o| o.decor.mask.is_some() || o.decor.zeroing)
+    {
+        cx.error(
+            o.decor.span,
+            "a writemask or `{z}` belongs on the destination",
+        );
+        return None;
+    }
     // The RMP memory spelling only supplies a segment and address size.
     // Warn about components the processor cannot use instead of silently
     // discarding the source address.
@@ -1295,7 +1308,7 @@ fn assemble_inner(
     // three-operand form with the register as both source and destination.
     // APX's `imulzu` has the same shape, and `clr` names the one register its
     // encoding holds twice.
-    if (named("imul") || mnemonic == "imulzu")
+    if (named("imul") || named("imulzu"))
         && ops.len() == 2
         && ops[0].reg().is_some()
         && matches!(ops[1].kind, OperandKind::Imm(_))
@@ -2055,8 +2068,9 @@ fn resolve_mnemonic(mnemonic: &str, syntax: Syntax) -> Option<Resolved> {
             branch: false,
         });
     }
-    // Only an instruction that comes in more than one size takes a suffix:
+    // Normally only an instruction with multiple sizes takes a suffix:
     // `cwtl` and `lodsl` already name theirs, so `cwtll` is no instruction.
+    // GCC writes `imulzuw` even though GNU as only takes IMULZU on words.
     // An AVX-512 row's size is its `EVEX.W`, which no suffix selects, unless
     // the row's `W` sizes a general register, as `vcvtusi2sd`'s does.
     let gpr_sized = |d: &Def| {
@@ -2064,7 +2078,7 @@ fn resolve_mnemonic(mnemonic: &str, syntax: Syntax) -> Option<Resolved> {
             .iter()
             .any(|o| matches!(o, Op::Rm(x) | Op::R(x) if *x == w))
     };
-    if defs.iter().all(|d| d.opsize == defs[0].opsize)
+    if stem != "imulzu" && defs.iter().all(|d| d.opsize == defs[0].opsize)
         || !defs
             .iter()
             .any(|d| d.opsize == w * 8 && (d.enc != Enc::Evex || gpr_sized(d)))

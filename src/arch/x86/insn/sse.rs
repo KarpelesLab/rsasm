@@ -194,7 +194,12 @@ fn install_moves(t: &mut Tbl) {
             .pfx(0x66),
         ],
     );
-    for (mnem, w) in [("movnti", 4u8), ("movntil", 4), ("movntiq", 8)] {
+    for (mnem, w) in [
+        ("movnti", 4u8),
+        ("movnti", 8),
+        ("movntil", 4),
+        ("movntiq", 8),
+    ] {
         add(
             t,
             mnem,

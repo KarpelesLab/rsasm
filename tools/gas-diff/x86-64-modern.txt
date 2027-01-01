@@ -1,3 +1,12 @@
+# Scalar memory operations and APX word multiply as emitted by GCC.
+movnti %rax,(%rdi)
+vmovsd %xmm0,(%rax){%k5}
+vmovss %xmm3,4(%rax){%k5}
+vmovsd %xmm19,1016(%r10){%k3}
+vmovss %xmm21,-512(%r13){%k7}
+{nf} imulzuw $1000,%di,%ax
+imulzuw $3,%bx
+
 # Intel USER_MSR, MSR_IMM and their APX forms.
 urdmsr %r14,%r12
 uwrmsr %r14,%r12

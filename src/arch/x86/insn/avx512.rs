@@ -315,8 +315,7 @@ fn install_moves(t: &mut Tbl) {
                     128,
                     w,
                     Tuple::T1s,
-                )
-                .flags(NOMASK),
+                ),
                 ev(
                     vec![Op::V(Vk::Xmm), Op::Nds(Vk::Xmm), Op::V(Vk::Xmm)],
                     pfx,

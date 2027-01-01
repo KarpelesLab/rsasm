@@ -425,6 +425,33 @@ fn evex_prefix_and_high_register_bits() {
 }
 
 #[test]
+fn movnti_infers_the_store_width_from_the_register() {
+    enc("movnti %eax,(%rdi)", "0f c3 07");
+    enc("movnti %rax,(%rdi)", "48 0f c3 07");
+    enc("movnti %r12,4(%rdi)", "4c 0f c3 67 04");
+    intel("movnti [rdi],rax", "48 0f c3 07");
+    errors("movnti %ax,(%rdi)");
+    errors("movntil %rax,(%rdi)");
+    errors_for("i386", "movnti %rax,(%edi)");
+}
+
+#[test]
+fn scalar_evex_stores_accept_merge_masks_only_on_memory() {
+    // Intel SDM Vol. 2B, MOVSD and MOVSS opcode 11, operand encoding G.
+    enc("vmovsd %xmm0,(%rax){%k5}", "62 f1 ff 0d 11 00");
+    enc("vmovss %xmm3,4(%rax){%k5}", "62 f1 7e 0d 11 58 01");
+    enc("vmovsd %xmm19,1016(%r10){%k3}", "62 c1 ff 0b 11 5a 7f");
+    enc("vmovss %xmm21,-512(%r13){%k7}", "62 c1 7e 0f 11 6d 80");
+    enc("vmovsd (%rax),%xmm1{%k2}{z}", "62 f1 ff 8a 10 08");
+    intel("vmovsd qword ptr [rax]{k2},xmm3", "62 f1 ff 0a 11 18");
+    intel("vmovss dword ptr [r8+4]{k4},xmm3", "62 d1 7e 0c 11 58 01");
+    rejects("vmovss %xmm1,(%rdi){%k2}{z}", "`{z}` cannot be used");
+    rejects("vmovsd %xmm1{%k1},(%rdi)", "destination");
+    rejects("vmovss (%rdi){%k1},%xmm1", "destination");
+    rejects("vaddps %zmm1{%k1},%zmm2,%zmm3{%k2}", "destination");
+}
+
+#[test]
 fn evex_writemask_and_zeroing() {
     enc("vaddps %ymm1, %ymm2, %ymm3 {%k2}", "62 f1 6c 2a 58 d9");
     enc("vaddps %zmm1, %zmm2, %zmm3 {%k1}{z}", "62 f1 6c c9 58 d9");
