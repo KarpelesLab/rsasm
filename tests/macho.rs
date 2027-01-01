@@ -595,6 +595,29 @@ _constant = 42
 
 #[cfg(feature = "aarch64")]
 #[test]
+fn arm64_compiler_dwarf_sections_keep_their_flags_and_start_symbols() {
+    let source = common::corpus_case(
+        include_str!("../tools/macho-diff/arm64-programs.txt"),
+        "Darwin accelerator and location sections",
+    );
+    let b = macho_for("arm64", source).unwrap();
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let segment = command64(&b, 0x19);
+    let attrs = |section: usize| word(segment + 72 + section * 80 + 64);
+    for i in 1..=12 {
+        assert_eq!(attrs(i), 0x0200_0000); // S_ATTR_DEBUG
+    }
+    assert_eq!(attrs(13), 0); // A user section in __DWARF stays ordinary.
+    let sym = command64(&b, 2);
+    assert_eq!(word(sym + 12), 5);
+    let sections: Vec<_> = (0..5).map(|i| b[word(sym + 8) + 16 * i + 5]).collect();
+    // Only __text, __debug_pubnames, __debug_cu_index, __swift_ast and
+    // the user-defined section have explicit ltmpN entries.
+    assert_eq!(sections, [1, 11, 12, 13, 14]);
+}
+
+#[cfg(feature = "aarch64")]
+#[test]
 fn arm64_linker_hints_use_final_addresses_and_leave_room_for_indirect_symbols() {
     let corpus = include_str!("../tools/macho-diff/arm64-programs.txt");
     let src = common::corpus_case(

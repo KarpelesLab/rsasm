@@ -913,11 +913,12 @@ pub(crate) fn precreated(
         // The debugging sections, which a linker copies without looking
         // inside and a `strip` drops; the segment alone does not say so, and
         // `__DWARF,__foo` is an ordinary section.
+        _ if has_start_symbol(segment, section) => (S_REGULAR, S_ATTR_DEBUG),
         (
             "__DWARF",
-            "__debug_line" | "__debug_line_str" | "__debug_info" | "__debug_abbrev" | "__debug_str"
-            | "__debug_aranges" | "__debug_ranges" | "__debug_rnglists" | "__debug_frame"
-            | "__debug_names" | "__debug_macro",
+            "__debug_aranges" | "__debug_cu_index" | "__debug_tu_index" | "__debug_pubnames"
+            | "__debug_pubtypes" | "__debug_gnu_pubn" | "__debug_gnu_pubt" | "__debug_inlined"
+            | "__swift_ast",
         ) => (S_REGULAR, S_ATTR_DEBUG),
         // The compact unwind table is read by the linker alone, and
         // dropped once it has read it.
@@ -940,13 +941,33 @@ pub(crate) fn precreated(
 /// there (`MCMachOStreamer::changeSection` leaves a section that has one
 /// alone).
 ///
-/// `MCObjectFileInfo` names one for each debugging section it creates, and
-/// the symbol is dropped from the table again because nothing relocates
-/// against it; `__debug_aranges` is the one it creates without.
-fn has_start_symbol(deployment: &Deployment, segment: &str, section: &str) -> bool {
+/// `MCObjectFileInfo` gives these debugging sections a start symbol that
+/// drops out of the table unless referenced by a relocation. Other debug
+/// sections, such as `__debug_aranges`, keep their ordinary `ltmpN` label.
+fn has_start_symbol(segment: &str, section: &str) -> bool {
     segment == "__DWARF"
-        && section != "__debug_aranges"
-        && precreated(deployment, segment, section).is_some()
+        && matches!(
+            section,
+            "__debug_line"
+                | "__debug_line_str"
+                | "__debug_info"
+                | "__debug_abbrev"
+                | "__debug_str"
+                | "__debug_str_offs"
+                | "__debug_addr"
+                | "__debug_loc"
+                | "__debug_loclists"
+                | "__debug_ranges"
+                | "__debug_rnglists"
+                | "__debug_frame"
+                | "__debug_names"
+                | "__debug_macro"
+                | "__debug_macinfo"
+                | "__apple_names"
+                | "__apple_objc"
+                | "__apple_namespac"
+                | "__apple_types"
+        )
 }
 
 /// Whether a linker-visible label starts an atom strictly after `from` and
@@ -1691,10 +1712,7 @@ fn collect_symbols<'a>(
     let mut labels = secs
         .iter()
         .enumerate()
-        .filter(|(_, s)| {
-            cpu.labels_sections()
-                && !has_start_symbol(&asm.macho.deployment, &s.segment, &s.section)
-        })
+        .filter(|(_, s)| cpu.labels_sections() && !has_start_symbol(&s.segment, &s.section))
         .map(|(i, s)| {
             let mark = asm.macho.section_marks.get(&s.id).copied().unwrap_or(0);
             let label = OutSym {

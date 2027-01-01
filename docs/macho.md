@@ -65,7 +65,9 @@ The source is Darwin's assembly, as llvm-mc reads it for those triples:
   comment.
 - **Debugging information** goes in a `__DWARF` segment of its own and in
   `__TEXT,__eh_frame`, as llvm-mc writes it; see
-  [Debug information](debug.md). On arm64 a frame is described in
+  [Debug information](debug.md). Compiler-supplied location lists,
+  string offsets and Apple accelerator tables such as `__apple_names`
+  also receive `S_ATTR_DEBUG`. On arm64 a frame is described in
   `__LD,__compact_unwind` as well, and often only there, and on x86-64 from
   macOS 10.6 on; see [Compact unwind](#compact-unwind).
 

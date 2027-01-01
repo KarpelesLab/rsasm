@@ -359,3 +359,32 @@ ret
 .non_lazy_symbol_pointer
 .indirect_symbol _ind
 .quad 0
+=== Darwin accelerator and location sections
+.text
+nop
+.section __DWARF,__debug_addr
+.long 1
+.section __DWARF,__debug_loc
+.long 2
+.section __DWARF,__debug_loclists
+.long 3
+.section __DWARF,__debug_macinfo
+.long 4
+.section __DWARF,__debug_str_offs
+.long 5
+.section __DWARF,__apple_names
+.long 6
+.section __DWARF,__apple_objc
+.long 7
+.section __DWARF,__apple_namespac
+.long 8
+.section __DWARF,__apple_types
+.long 9
+.section __DWARF,__debug_pubnames
+.long 10
+.section __DWARF,__debug_cu_index
+.long 11
+.section __DWARF,__swift_ast
+.long 12
+.section __DWARF,__unknown
+.long 13
