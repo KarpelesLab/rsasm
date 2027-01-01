@@ -202,6 +202,7 @@ impl Assembler {
         let mut parser = Parser::new(file, self.lex_config());
         while let Some(stmt) = parser.next_statement(
             false,
+            None,
             &self.sm,
             &mut self.interner,
             &mut self.pool,

@@ -50,6 +50,30 @@ as `\x` or `&x&`. Use `\x\()_suffix` to append text to its value.
 The zero-based counters `\@` and `\+` count all macro invocations and
 calls to the current definition, respectively.
 
+[`.altmacro`](https://sourceware.org/binutils/docs/as/Altmacro.html)
+changes the syntax of subsequent calls until `.noaltmacro`. Arguments
+are positional, so `x=3` is literal text. Bare parameter names expand in
+the body, and `&` separates a name from text to append. Within a macro,
+`LOCAL` creates fresh names on each call.
+
+```asm
+.altmacro
+.macro emit prefix, n
+  LOCAL start
+start:
+  prefix&_size = n
+  .byte prefix&_size
+.endm
+emit first, %(2+3)
+emit second, %7
+.noaltmacro
+```
+
+The example emits bytes 5 and 7. The `%` prefix converts an absolute
+expression to decimal text. Single or double quotes pass a quoted string.
+Angle brackets group text without adding quotes and can nest. Use `!`
+to escape one character, as in `<a!>b!!>` for `a>b!`.
+
 [`.base64`](https://sourceware.org/binutils/docs/as/Base64.html) decodes
 one or more comma-separated, double-quoted strings into the current
 section. For example, `.base64 "Zg==", "b28="` emits `foo` with no

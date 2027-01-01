@@ -368,8 +368,12 @@ impl Assembler {
             // `.macro`, `.endm`, `.exitm`, `.rept`, `.irp`, `.irpc` and
             // `.endr` never reach here: the statement walker intercepts them
             // because they consume the statements that follow. Only `.purgem`
-            // is an ordinary directive.
+            // and the alternate syntax switches reach this table.
             ".purgem" => self.dir_purgem(&mut cur),
+            ".altmacro" | ".noaltmacro" if self.options.dialect == Dialect::Gas => {
+                self.altmacro = text == ".altmacro";
+                true
+            }
 
             // ---- files and configuration ----------------------------------
             ".include" => self.dir_include(&mut cur, span),
@@ -483,6 +487,11 @@ impl Assembler {
                          indent it, or assemble with `-d gas`"
                     )),
             );
+            return;
+        }
+        // A macro name can begin with a dot. Native directives take
+        // precedence over a macro of the same name.
+        if self.options.dialect == Dialect::Gas && self.try_expand_macro(stmt, name, span) {
             return;
         }
         self.diags

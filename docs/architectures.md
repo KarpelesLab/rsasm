@@ -209,8 +209,8 @@ form by form and in random whole programs as well.
   Darwin triple such as `-a arm64-apple-macos`), with Darwin's section, symbol
   and data-in-code directives and its `__DWARF` segment. See [Mach-O objects](macho.md).
 - branch relaxation, alignment, `.org`, symbol arithmetic, conditionals
-- macros: `.macro` with defaults, `:req` and `:vararg`, plus `.rept`, `.irp`,
-  `.irpc`, `.exitm` and `.purgem`
+- [GNU macros](dialects.md#gnu-as) with defaults, `:req`, `:vararg`, `.altmacro`,
+  `LOCAL`, `.rept`, `.irp`, `.irpc`, `.exitm` and `.purgem`
 - DWARF: line tables from `.file` and `.loc`, versions 2 to 5, call frame
   information from `.cfi_*` in `.eh_frame` or `.debug_frame`, and `-g` to
   describe the assembly source itself, in ELF, PE/COFF and Mach-O objects

@@ -655,6 +655,10 @@ pub struct Lexer<'a> {
     at_line_start: bool,
     /// Keep escapes in quoted macro templates until expansion.
     pub(crate) template: bool,
+    /// This statement takes GNU alternate macro arguments.
+    pub(crate) alt_args: bool,
+    /// Within a % expression, < and > retain their operator meanings.
+    alt_expr: bool,
 }
 
 impl<'a> Lexer<'a> {
@@ -677,6 +681,8 @@ impl<'a> Lexer<'a> {
             // `;` does not.
             at_line_start: offset == 0 || f.src[..offset].ends_with('\n'),
             template: false,
+            alt_args: false,
+            alt_expr: false,
         }
     }
 
@@ -783,6 +789,13 @@ impl<'a> Lexer<'a> {
     ) -> Token {
         let spaced = self.skip_trivia(diags);
         let token = self.lex_one(spaced, interner, pool, diags);
+        if self.alt_args {
+            match token.kind {
+                TokKind::Punct(Punct::Percent) => self.alt_expr = true,
+                TokKind::Punct(Punct::Comma) => self.alt_expr = false,
+                _ => {}
+            }
+        }
         // Only a physical newline starts a line. A `;` statement separator
         // does not, which is what GAS does too.
         self.at_line_start = token.kind == TokKind::Eol && self.src[..self.pos].ends_with('\n');
@@ -890,6 +903,12 @@ impl<'a> Lexer<'a> {
             return mk(TokKind::Ident(name), self);
         }
 
+        if self.alt_args
+            && (matches!(c, b'"' | b'\'') || (c == b'<' && !self.alt_expr))
+            && let Some(token) = self.alt_string(start, spaced, pool)
+        {
+            return token;
+        }
         if c == b'"' {
             return self.lex_string(start, spaced, pool, diags);
         }
@@ -1353,6 +1372,52 @@ impl<'a> Lexer<'a> {
             return mk(TokKind::BadNumber(text), self);
         }
         mk(TokKind::Int(value), self)
+    }
+
+    /// Alternate macro arguments support nested angle brackets and ! escapes.
+    /// Leave a lone < or << to the expression parser for % arguments.
+    fn alt_string(&mut self, start: usize, spaced: bool, pool: &mut LitPool) -> Option<Token> {
+        let open = self.peek();
+        let close = if open == b'<' { b'>' } else { open };
+        let mut i = start + 1;
+        let mut nesting = 0;
+        let mut value = Vec::new();
+        while let Some(&c) = self.bytes.get(i) {
+            i += 1;
+            if c == b'\n' {
+                break;
+            }
+            if c == b'!' || (c == b'\\' && open != b'<') {
+                if c == b'\\' {
+                    value.push(c);
+                }
+                let next = *self.bytes.get(i)?;
+                if next == b'\n' {
+                    break;
+                }
+                value.push(next);
+                i += 1;
+                continue;
+            }
+            if c == close {
+                if nesting > 0 {
+                    nesting -= 1;
+                } else if open != b'<' && self.bytes.get(i) == Some(&open) {
+                    i += 1;
+                } else {
+                    self.pos = i;
+                    return Some(Token {
+                        kind: TokKind::Str(pool.add(value)),
+                        span: self.span_from(start),
+                        preceded_by_space: spaced,
+                    });
+                }
+            } else if open == b'<' && c == open {
+                nesting += 1;
+            }
+            value.push(c);
+        }
+        None
     }
 
     fn lex_string(

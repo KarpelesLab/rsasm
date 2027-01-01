@@ -9,7 +9,9 @@ use crate::cursor::Cursor;
 use crate::diag::DiagBag;
 use crate::intern::{Interner, Name};
 use crate::lexer::{Dialect, LexConfig, Lexer, LitPool, Punct, TokKind, Token};
+use crate::macros::MacroDef;
 use crate::source::{FileId, SourceMap, Span};
+use std::collections::HashMap;
 
 /// The numeric local label that stands for CC-RX's `?:`: the largest number
 /// a numeric label can have, which no real source writes.
@@ -145,6 +147,7 @@ impl Parser {
     pub fn next_statement(
         &mut self,
         coff: bool,
+        alt_macros: Option<&HashMap<Name, MacroDef>>,
         sm: &SourceMap,
         interner: &mut Interner,
         pool: &mut LitPool,
@@ -179,11 +182,24 @@ impl Parser {
                 TokKind::Ident(name)
                     if lexer.config.dialect == Dialect::Gas
                         && toks.last().is_none_or(|prev| prev.is_punct(Punct::Colon))
-                        && matches!(t.span.hi - t.span.lo, 4 | 5) =>
+                        && (alt_macros.is_some() || matches!(t.span.len(), 4 | 5)) =>
                 {
                     let word = interner.get(name);
                     if word.eq_ignore_ascii_case(".ifc") || word.eq_ignore_ascii_case(".ifnc") {
                         lexer.config.char_multi = true;
+                    }
+                    // Angle-bracket strings only apply to arguments of
+                    // macros and repeat lists. Expressions and instructions
+                    // must still tokenize comparisons and shifts normally.
+                    if let Some(macros) = alt_macros {
+                        lexer.alt_args = word.eq_ignore_ascii_case(".macro")
+                            || word.eq_ignore_ascii_case(".irp")
+                            || word.eq_ignore_ascii_case(".irpc")
+                            || macros.contains_key(&name)
+                            || (word.bytes().any(|b| b.is_ascii_uppercase())
+                                && interner
+                                    .lookup(&word.to_ascii_lowercase())
+                                    .is_some_and(|id| macros.contains_key(&id)));
                     }
                     toks.push(t);
                 }
@@ -678,9 +694,14 @@ mod tests {
         let mut out = Vec::new();
         {
             let mut p = Parser::new(f, LexConfig::for_dialect(Dialect::Gas));
-            while let Some(s) =
-                p.next_statement(false, &h.sm, &mut h.interner, &mut h.pool, &mut h.diags)
-            {
+            while let Some(s) = p.next_statement(
+                false,
+                None,
+                &h.sm,
+                &mut h.interner,
+                &mut h.pool,
+                &mut h.diags,
+            ) {
                 out.push(s);
             }
         }

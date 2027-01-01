@@ -326,3 +326,116 @@ fn gas_substitutes_macro_parameters_before_decoding_string_escapes() {
     assert!(asm.diags.is_empty());
     assert!(errors(".macro m\n.ascii \"\\(oops\"\n.endm\nm").contains("missing"));
 }
+
+#[test]
+fn altmacro_evaluates_absolute_arguments_and_binds_by_position() {
+    let src = r#"
+        .altmacro
+        .set n,3
+        .macro nums a=%(2+1),b=<4>
+        .byte a,b
+        .endm
+        nums
+        nums %(n * 4), %1<<3
+        nums %(1<2), %-7
+        nums %((1 < 3) > 0),%2+3
+        .byte 1 < 2, 2 << 2
+        .macro show x,y
+        .ascii "x:y"
+        .endm
+        show y=5,9
+    "#;
+    assert_eq!(text(src), b"\x03\x04\x0c\x08\xff\xf9\x00\x05\xff\x08y=5:9");
+    let e = errors(".altmacro\n.macro m val\n.endm\nm %missing");
+    assert!(e.contains("absolute"), "{e}");
+}
+
+#[test]
+fn altmacro_string_delimiters_nest_and_allow_literal_punctuation() {
+    let src = r#"
+        .altmacro
+        .macro raw message
+        .ascii "message"
+        .endm
+        raw <hello, world>
+        RAW <4.3 !> 5.4!!>
+        raw <x!<b!>!!>
+        raw <x<y>z>
+        raw <ab><cd>
+        .macro quoted arg
+        .ascii arg
+        .endm
+        quoted "a!!"
+        quoted <"a!>b">
+        quoted 'ok!!'
+    "#;
+    assert_eq!(text(src), b"hello, world4.3 > 5.4!x<b>!x<y>zabcda!a>bok!");
+    let e = errors(".altmacro\n.macro m val\n.endm\nm <a!>");
+    assert!(e.contains("unterminated"), "{e}");
+}
+
+#[test]
+fn altmacro_local_names_are_unique_and_do_not_escape_their_invocation() {
+    let src = r#"
+        .altmacro
+        .macro jump val
+        LOCAL here,done
+        here:
+        .byte val
+        jmp done
+        .byte 9
+        done:
+        jmp here
+        .endm
+        jump 3
+        JUMP %2*4
+        .macro names
+        .ascii "local "
+        local local
+        .ascii "local"
+        .endm
+        names
+        names
+        here:
+        done:
+    "#;
+    assert_eq!(
+        text(src),
+        b"\x03\xeb\x01\x09\xeb\xfa\x08\xeb\x01\x09\xeb\xfalocal .LL0005local .LL0006"
+    );
+    for declarations in ["LOCAL n", "LOCAL x,x", "LOCAL x\nlocal x"] {
+        let e = errors(&format!(".altmacro\n.macro m n\n{declarations}\n.endm\nm"));
+        assert!(e.contains("duplicate"), "{e}");
+    }
+}
+
+#[test]
+fn altmacro_is_an_assembly_setting_at_the_call_site() {
+    let src = r#"
+        .macro switch
+        .altmacro
+        .endm
+        .macro m arg
+        .ascii "arg|\arg"
+        .endm
+        .if 0
+        .altmacro
+        .endif
+        m arg=8
+        switch
+        .if 0
+        .noaltmacro
+        .endif
+        m 9
+        .macro .seq prefix,val
+        prefix&_n=val
+        .byte prefix&_n
+        .endm
+        here: .seq x, %3+4
+        .seq y, %(-1)
+        .noaltmacro
+        m arg=10
+        .byte 'a
+    "#;
+    assert_eq!(text(src), b"arg|89|9\x07\xffarg|10a");
+}

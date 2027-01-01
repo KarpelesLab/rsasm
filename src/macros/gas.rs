@@ -3,6 +3,7 @@
 
 use super::{MacroDef, MacroParam};
 use crate::assembler::Assembler;
+use crate::lexer::{Punct, TokKind};
 use crate::parser::Statement;
 
 fn name_char(c: char) -> bool {
@@ -112,7 +113,8 @@ impl<'a> Arguments<'a> {
         while !self.rest.is_empty() {
             let (name, tail) = split_name(self.rest);
             let tail = tail.trim_start();
-            if !name.is_empty()
+            if !self.asm.altmacro
+                && !name.is_empty()
                 && let Some(value) = tail.strip_prefix('=')
             {
                 named = true;
@@ -169,7 +171,49 @@ impl<'a> Arguments<'a> {
         Some(out)
     }
 
+    /// The argument text is always a suffix of the original statement.
+    /// Reuse the assembler's tokens to evaluate % expressions with the
+    /// current bindings, relocation rules and operator precedence.
+    fn alternate_value(&mut self) -> Option<String> {
+        let mut cur = self.stmt.arg_cursor();
+        let start = self.stmt.span.hi - self.rest.len() as u32;
+        cur.set_pos(cur.rest().partition_point(|t| t.span.lo < start));
+        if cur.eat_punct(Punct::Percent).is_some() {
+            let expr = self.asm.parse_expr(&mut cur)?;
+            let value = self
+                .asm
+                .eval_absolute(expr, "alternate macro `%` argument")?;
+            let end = cur.all()[cur.pos() - 1].span.hi;
+            self.rest = &self.rest[(end - start) as usize..];
+            return Some(value.to_string());
+        }
+        let quoted = !self.rest.starts_with('<');
+        let mut value = String::new();
+        if quoted {
+            value.push('"');
+        }
+        loop {
+            let token = cur.advance();
+            let TokKind::Str(index) = token.kind else {
+                self.error("unterminated alternate macro string");
+                return None;
+            };
+            value.push_str(&String::from_utf8_lossy(self.asm.pool.get(index)));
+            self.rest = &self.rest[(token.span.hi - token.span.lo) as usize..];
+            if !self.rest.starts_with(['<', '\'', '"']) {
+                break;
+            }
+        }
+        if quoted {
+            value.push('"');
+        }
+        Some(value)
+    }
+
     fn value(&mut self) -> Option<String> {
+        if self.asm.altmacro && self.rest.starts_with(['%', '<', '\'', '"']) {
+            return self.alternate_value();
+        }
         if self.rest.starts_with('"') {
             return self.quoted();
         }
@@ -241,6 +285,52 @@ impl<'a> Arguments<'a> {
     }
 }
 
+/// LOCAL introduces substitutions for the remainder of one invocation.
+/// Keep a line for each declaration so diagnostics retain their positions.
+pub(crate) fn expand_macro(
+    asm: &mut Assembler,
+    def: &MacroDef,
+    mut bindings: Vec<(String, String)>,
+    global: u64,
+) -> Result<String, String> {
+    let mut out = String::with_capacity(def.body.len());
+    if !asm.altmacro {
+        expand(&mut out, &def.body, &bindings, global, def.instances, false)?;
+        return Ok(out);
+    }
+    for line in def.body.split_inclusive('\n') {
+        let (keyword, mut rest) = split_name(line.trim_start());
+        if keyword.eq_ignore_ascii_case("local") && rest.starts_with(char::is_whitespace) {
+            rest = rest.trim();
+            while !rest.is_empty() && !rest.starts_with([';', '#']) && !rest.starts_with("//") {
+                let (name, tail) = split_name(rest);
+                if name.is_empty() {
+                    return Err("expected a macro-local name".into());
+                }
+                if bindings.iter().any(|(n, _)| n == name) {
+                    return Err(format!("duplicate parameter or local name `{name}`"));
+                }
+                asm.gas_local_counter += 1;
+                let prefix = if asm.options.format == crate::output::Format::Elf {
+                    ".LL"
+                } else {
+                    "LL"
+                };
+                bindings.push((
+                    name.to_string(),
+                    format!("{prefix}{:04x}", asm.gas_local_counter),
+                ));
+                rest = tail.trim_start();
+                rest = rest.strip_prefix(',').unwrap_or(rest).trim_start();
+            }
+            out.push('\n');
+        } else {
+            expand(&mut out, line, &bindings, global, def.instances, true)?;
+        }
+    }
+    Ok(out)
+}
+
 /// Append a GNU expansion. The global invocation number and the instance
 /// number in this particular macro both start at zero.
 pub(crate) fn expand(
@@ -249,14 +339,21 @@ pub(crate) fn expand(
     bindings: &[(String, String)],
     global: u64,
     instance: u64,
+    alternate: bool,
 ) -> Result<(), String> {
     use std::fmt::Write;
 
     let mut rest = body;
-    while let Some(i) = rest.find(['\\', '&']) {
+    let marker =
+        |c: char| matches!(c, '\\' | '&') || (alternate && name_char(c) && !c.is_ascii_digit());
+    while let Some(i) = rest.find(marker) {
         out.push_str(&rest[..i]);
-        let sigil = rest.as_bytes()[i] as char;
-        rest = &rest[i + 1..];
+        rest = &rest[i..];
+        let sigil = rest.chars().next().unwrap();
+        let bare = !matches!(sigil, '\\' | '&');
+        if !bare {
+            rest = &rest[1..];
+        }
         if sigil == '\\' {
             if let Some(tail) = rest.strip_prefix('@') {
                 write!(out, "{global}").unwrap();
@@ -294,8 +391,11 @@ pub(crate) fn expand(
             && let Some((_, value)) = bindings.iter().find(|(param, _)| param == name)
         {
             out.push_str(value);
-            let terminator = if sigil == '&' { '&' } else { '\'' };
+            let terminator = if sigil == '&' || alternate { '&' } else { '\'' };
             rest = tail.strip_prefix(terminator).unwrap_or(tail);
+        } else if bare {
+            out.push_str(name);
+            rest = tail;
         } else {
             out.push(sigil);
         }

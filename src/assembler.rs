@@ -584,6 +584,8 @@ pub struct Assembler {
     /// Bumped per macro invocation and substituted for `\@`, which is how
     /// macro bodies name labels that must not collide between calls.
     macro_counter: u64,
+    pub(crate) altmacro: bool,
+    pub(crate) gas_local_counter: u64,
     macro_depth: u32,
     /// Set by `.exitm`; unwinds the innermost expansion.
     exiting_macro: bool,
@@ -762,6 +764,8 @@ impl Assembler {
             include_depth: 0,
             macros: HashMap::new(),
             macro_counter: 0,
+            altmacro: false,
+            gas_local_counter: 0,
             macro_depth: 0,
             exiting_macro: false,
             end_of_source: false,
@@ -1335,6 +1339,7 @@ impl Assembler {
         }
         reader.parser.next_statement(
             self.options.format.is_coff(),
+            self.altmacro.then_some(&self.macros),
             &self.sm,
             &mut self.interner,
             &mut self.pool,
@@ -1440,7 +1445,9 @@ impl Assembler {
                     return false;
                 }
                 None => {
-                    if self.try_expand_macro(stmt) {
+                    if let Some(Body::Insn { mnemonic, span }) = stmt.body
+                        && self.try_expand_macro(stmt, mnemonic, span)
+                    {
                         return !(self.exiting_macro
                             || self.end_of_source
                             || self.diags.saturated());
@@ -1827,19 +1834,22 @@ impl Assembler {
     }
 
     /// Expands `stmt` if its mnemonic names a macro. Returns whether it did.
-    fn try_expand_macro(&mut self, stmt: &Statement) -> bool {
-        let Some(Body::Insn { mnemonic, span }) = stmt.body else {
+    pub(crate) fn try_expand_macro(
+        &mut self,
+        stmt: &Statement,
+        mnemonic: Name,
+        span: Span,
+    ) -> bool {
+        let Some(def) = self.macros.get(&mnemonic).cloned() else {
             return false;
         };
-        if !self.macros.contains_key(&mnemonic) {
-            return false;
+        // A directive has already had its labels defined by process().
+        // On an instruction line define them at the call site now.
+        if matches!(stmt.body, Some(Body::Insn { .. })) {
+            for l in &stmt.labels {
+                self.define_label(l);
+            }
         }
-        // Labels on the invocation line belong to the call site, not to the
-        // expansion, so they are defined before anything is substituted.
-        for l in &stmt.labels {
-            self.define_label(l);
-        }
-        let def = self.macros[&mnemonic].clone();
         let args = self.arg_text(stmt);
         #[cfg(feature = "avr")]
         if self.options.dialect == Dialect::AvrAsm2 {
@@ -1874,14 +1884,13 @@ impl Assembler {
         let positional = self.options.dialect.dotless_directives();
         let text = if self.options.dialect == Dialect::Gas {
             self.macros.get_mut(&mnemonic).unwrap().instances += 1;
-            let mut text = String::with_capacity(def.body.len());
-            if let Err(msg) =
-                macros::gas::expand(&mut text, &def.body, &bindings, counter, def.instances)
-            {
-                self.diags.error(def.def_span, msg);
-                return true;
+            match macros::gas::expand_macro(self, &def, bindings, counter) {
+                Ok(text) => text,
+                Err(msg) => {
+                    self.diags.error(def.def_span, msg);
+                    return true;
+                }
             }
-            text
         } else if self.options.dialect.renesas_cc() {
             let bindings = self.cc_local_bindings(&def.body, &bindings);
             self.cc_substitute(&def.body, &bindings)
