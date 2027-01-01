@@ -1402,8 +1402,21 @@ fn assemble_inner(
     {
         ops.insert(1, ops[0].clone());
     }
-    if mnemonic == "clr" && ops.len() == 1 && ops[0].reg().is_some() {
+    if named("clr") || gnu_intel && mnemonic == "clrd" {
+        if ops.len() != 1 || ops[0].reg().is_none() {
+            cx.error(req.span, "`clr` requires a single general register");
+            return None;
+        }
         ops.push(ops[0].clone());
+    }
+    // AT&T MOVSB/W/L with a register destination means sign extension,
+    // while a pair of memory operands still names a string operation.
+    if syntax == Syntax::Att
+        && matches!(mnemonic, "movsb" | "movsw" | "movsl")
+        && ops.len() == 2
+        && ops[0].reg().is_some()
+    {
+        resolved = resolve_size_suffix("movsx", suffix_width(mnemonic.as_bytes()[4])?)?;
     }
     // AT&T writes a direct far pointer as two immediates, segment first.
     if syntax == Syntax::Att
@@ -2132,6 +2145,10 @@ fn resolve_mnemonic(mnemonic: &str, syntax: Syntax) -> Option<Resolved> {
     }
     let b = mnemonic.as_bytes();
 
+    // A single source suffix leaves the destination size to its register.
+    if matches!(mnemonic, "movzb" | "movzw") {
+        return resolve_size_suffix("movzx", suffix_width(b[4])?);
+    }
     // `movzbl`, `movswq`, `movslq`: source width then destination width.
     if b.len() == 6
         && (mnemonic.starts_with("movz") || mnemonic.starts_with("movs"))

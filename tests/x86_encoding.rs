@@ -747,6 +747,25 @@ fn extending_moves() {
     enc("movsbl %al, %eax", "0f be c0");
     enc("movswq %ax, %rax", "48 0f bf c0");
     enc("movslq %eax, %rax", "48 63 c0");
+    enc("movsb %al,%ecx", "0f be c8");
+    enc("movsw %cx,%rax", "48 0f bf c1");
+    enc("movsl (%rbx),%rax", "48 63 03");
+    enc("movzb %bl,%r9", "4c 0f b6 cb");
+    enc("movzw %bx,%rax", "48 0f b7 c3");
+    enc("movsb (%rsi),(%rdi)", "a4");
+    errors("movsw %ax,%bx");
+    errors("movzl %ecx,%rax");
+}
+
+#[test]
+fn clr_accepts_exactly_one_register_with_or_without_a_size_suffix() {
+    enc("clrq %rax", "48 31 c0");
+    enc("clrw %ax", "66 31 c0");
+    enc("clrl %eax", "31 c0");
+    enc("clr %rbx", "48 31 db");
+    errors("clr %rax,%rbx");
+    errors("clrq %rax,%rax");
+    errors("clr (%rax)");
 }
 
 #[test]
