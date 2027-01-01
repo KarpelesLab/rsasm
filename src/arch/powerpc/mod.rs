@@ -437,7 +437,7 @@ impl Architecture for PowerPc {
             None
         };
 
-        let ops = operand::parse_list(cx, &cur)?;
+        let mut ops = operand::parse_list(cx, &cur)?;
         let mnemonic = cx.name(req.mnemonic);
         let Some(resolved) = classic::lookup(cx.state, mnemonic, ops.len()) else {
             let message = if let Some(model) = classic::selected(cx.state)
@@ -457,6 +457,25 @@ impl Architecture for PowerPc {
                 format!("`{mnemonic}` is a 64-bit instruction, but this is 32-bit code"),
             );
             return None;
+        }
+
+        // C function names such as f1 overlap bare FPR names. A direct
+        // branch cannot use an FPR. Keep the source spelling (and reject
+        // an explicit %f1) by checking the original token and its span.
+        use insn::F;
+        use operand::{OperandKind, Value};
+        if matches!(
+            resolved.def.ops.last(),
+            Some(F::Rel24 | F::Abs24 | F::Rel14 | F::Abs14)
+        ) && let Some(op) = ops.last_mut()
+            && let OperandKind::Value(Value::Reg(r)) = op.kind
+            && r.class == reg::RegClass::Fpr
+            && let Some(tok) = cur.rest().last()
+            && tok.span == op.span
+            && let Some(name) = tok.ident()
+        {
+            let expr = cx.exprs.alloc(crate::expr::ExprKind::Sym(name), op.span);
+            op.kind = OperandKind::Value(Value::Expr(expr));
         }
 
         let variant = encode::Encoder::new(cx, self.endian())

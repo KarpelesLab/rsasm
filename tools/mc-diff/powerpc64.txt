@@ -2571,3 +2571,26 @@ xxsplti32dx 34, 1, 0xdeadbeef
 xxeval 63, 62, 61, 60, 255
 xxpermx 1, 2, 3, 4, 7
 xxblendvd 32, 33, 34, 35
+
+# Indexed loads, selects, rounding and conversions
+ldbrx 3, 4, 5
+stdbrx 3, 4, 5
+isel 3, 4, 5, 31
+isellt 3, 4, 5
+iseleq 3, 4, 5
+iselgt 3, 4, 5
+lfiwax 3, 4, 5
+lfiwzx 3, 4, 5
+stfiwx 3, 4, 5
+fcpsgn. 3, 4, 5
+frin 3, 5
+friz. 3, 5
+frip 3, 5
+frim. 3, 5
+fctiwu 3, 5
+fctiwuz. 3, 5
+fctidu 3, 5
+fctiduz. 3, 5
+fcfidu 3, 5
+fcfids. 3, 5
+fcfidus 3, 5

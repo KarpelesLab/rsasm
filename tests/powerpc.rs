@@ -1309,3 +1309,54 @@ fn gnu_attribute_records_the_abi() {
         assert_eq!(hex(&section(&asm, ".gnu.attributes")), want, "{arch}");
     }
 }
+
+#[test]
+fn power_isa_indexed_loads_select_and_fp_conversions() {
+    each(
+        "powerpc64",
+        &[
+            ("ldbrx 3, 4, 5", "7c642c28"),
+            ("stdbrx 3, 4, 5", "7c642d28"),
+            ("isel 3, 4, 5, 31", "7c642fde"),
+            ("isellt 3, 4, 5", "7c64281e"),
+            ("iseleq 3, 4, 5", "7c64289e"),
+            ("iselgt 3, 4, 5", "7c64285e"),
+            ("lfiwax f3, r4, r5", "7c642eae"),
+            ("lfiwzx 3, 4, 5", "7c642eee"),
+            ("stfiwx 3, 4, 5", "7c642fae"),
+            ("fcpsgn. 3, 4, 5", "fc642811"),
+            ("frin 3, 5", "fc602b10"),
+            ("friz. 3, 5", "fc602b51"),
+            ("frip 3, 5", "fc602b90"),
+            ("frim. 3, 5", "fc602bd1"),
+            ("fctiwu 3, 5", "fc60291c"),
+            ("fctiwuz. 3, 5", "fc60291f"),
+            ("fctidu 3, 5", "fc602f5c"),
+            ("fctiduz. 3, 5", "fc602f5f"),
+            ("fcfidu 3, 5", "fc602f9c"),
+            ("fcfids. 3, 5", "ec602e9d"),
+            ("fcfidus 3, 5", "ec602f9c"),
+        ],
+    );
+    assert!(errors_for("powerpc", "ldbrx 3, 4, 5\n").contains("64-bit"));
+    assert!(errors_for("ppc603", "isel 3, 4, 5, 1\n").contains("not available"));
+    assert!(errors_for("powerpc64", "isel 3, 4, 5, 32\n").contains("31"));
+}
+
+#[test]
+fn direct_calls_can_name_functions_spelled_like_fprs() {
+    assert_eq!(
+        text_for("powerpc64", "b f1\nbeq f1\nf1: bl f1\n"),
+        [0x48, 0, 0, 8, 0x41, 0x82, 0, 4, 0x48, 0, 0, 1]
+    );
+    let asm = assemble_for("powerpc64le", "bl f2\n");
+    assert!(
+        !asm.diags.has_errors(),
+        "{}",
+        asm.diags.render(&asm.sm, false)
+    );
+    assert_eq!(asm.relocs[0].kind, 10); // R_PPC64_REL24
+    for src in ["bl %f1\n", "bl r3\n"] {
+        assert!(errors_for("powerpc64", src).contains("branch target"));
+    }
+}
