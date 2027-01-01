@@ -2578,17 +2578,30 @@ impl Assembler {
     }
 
     fn dir_purgem(&mut self, cur: &mut Cursor<'_>) -> bool {
+        let gas = self.options.dialect == Dialect::Gas;
+        if gas && cur.at_end() {
+            return true;
+        }
         loop {
-            let Some((name, span)) = self.expect_name(cur) else {
-                return true;
-            };
-            let lowered = self.interner.get(name).to_ascii_lowercase();
-            let key = self.interner.intern(&lowered);
-            if self.macros.remove(&key).is_none() {
+            if gas && (cur.at_end() || cur.check_punct(Punct::Comma)) {
                 self.diags
-                    .error(span, format!("no macro named `{lowered}` to purge"));
+                    .warning(cur.peek().span, "missing macro name in `.purgem`");
             } else {
-                self.dwarf_macro_undef(span, lowered);
+                let Some((name, span)) = self.expect_name(cur) else {
+                    return true;
+                };
+                let lowered = self.interner.get(name).to_ascii_lowercase();
+                let key = self.interner.intern(&lowered);
+                if self.macros.remove(&key).is_some() {
+                    self.dwarf_macro_undef(span, lowered);
+                } else {
+                    let message = format!("no macro named `{lowered}` to purge");
+                    if gas {
+                        self.diags.warning(span, message);
+                    } else {
+                        self.diags.error(span, message);
+                    }
+                }
             }
             if cur.eat_punct(Punct::Comma).is_none() {
                 break;

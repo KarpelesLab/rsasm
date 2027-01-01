@@ -157,7 +157,37 @@ fn purgem_removes_a_definition() {
     // After purging, the name is an instruction again rather than a macro.
     let out = text(".macro nop\n.byte 0xcc\n.endm\nnop\n.purgem nop\nnop\n");
     assert_eq!(out, vec![0xcc, 0x90]);
-    assert!(errors(".purgem nosuch\n").contains("no macro named"));
+    let asm = assemble(
+        r#"
+        .macro Foo
+        .byte 1
+        .endm
+        .macro bar
+        .byte 2
+        .endm
+        .purgem
+        foo
+        BAR
+        .purgem "FOO",nosuch,BaR,
+        .macro foo
+        .byte 3
+        .endm
+        .macro BAR
+        .byte 4
+        .endm
+        FOO
+        bar
+    "#,
+    );
+    let diag = asm.diags.render(&asm.sm, false);
+    assert!(!asm.diags.has_errors(), "{diag}");
+    assert!(
+        diag.contains("no macro named `nosuch`") && diag.contains("missing macro name"),
+        "{diag}"
+    );
+    assert_eq!(section(&asm, ".text"), [1, 2, 3, 4]);
+    assert!(errors(".purgem 123").contains("symbol name"));
+    assert!(errors(".purgem foo bar").contains("trailing"));
 }
 
 #[test]

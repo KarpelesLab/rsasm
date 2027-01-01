@@ -49,6 +49,10 @@ commas or spaces and are removed during substitution. Reference a parameter
 as `\x` or `&x&`. Use `\x\()_suffix` to append text to its value.
 The zero-based counters `\@` and `\+` count all macro invocations and
 calls to the current definition, respectively.
+[`.purgem foo,bar`](https://sourceware.org/binutils/docs/as/Purgem.html)
+removes both definitions so you can reuse their names. Macro names are
+case-insensitive. An unknown name warns and leaves the rest of the list
+in effect.
 
 [`.altmacro`](https://sourceware.org/binutils/docs/as/Altmacro.html)
 changes the syntax of subsequent calls until `.noaltmacro`. Arguments
