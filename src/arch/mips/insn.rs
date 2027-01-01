@@ -484,8 +484,8 @@ static R2: &[Def] = &[
     d("synci", Form::Mem, REGIMM | (31 << 16)),
     d("di", Form::Interrupt, 0x4160_6000),
     d("ei", Form::Interrupt, 0x4160_6020),
-    d("mfhc1", Form::RtFs, 0x4460_0000),
-    d("mthc1", Form::RtFs, 0x44e0_0000),
+    d("mfhc1", Form::RtFs, 0x4460_0000).wide(2),
+    d("mthc1", Form::RtFs, 0x44e0_0000).wide(2),
     d("rdpgpr", Form::RdRt, 0x4140_0000),
     d("wrpgpr", Form::RdRt, 0x41c0_0000),
 ];

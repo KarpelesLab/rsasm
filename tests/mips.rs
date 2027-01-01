@@ -1363,6 +1363,24 @@ fn a_double_on_a_32_bit_floating_point_file_names_a_register_pair() {
     }
 }
 
+#[test]
+fn high_word_transfers_require_and_mark_double_precision_registers() {
+    let body = ".set mips32r2\nmfhc1 $2,$f4\nmthc1 $3,$f6";
+    for (module, expected) in [("", 0xf0), (".module fp=xx", 0xf0), (".module fp=64", 0x50)] {
+        let asm = assemble_for("mipsel", &format!("{module}\n{body}"));
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        assert_eq!(&section(&asm, ".reginfo")[8..12], &[expected, 0, 0, 0]);
+    }
+    for op in ["mfhc1", "mthc1"] {
+        let src = format!(".set mips32r2\n.set singlefloat\n{op} $2,$f4");
+        assert!(errors_for("mips", &src).contains("single-precision FPU"));
+    }
+}
+
 /// `.module` is how a source says what the file needs of a floating-point
 /// unit, which `.MIPS.abiflags` records. Every expected string is
 /// `llvm-objcopy --dump-section .MIPS.abiflags` of llvm-mc's object.

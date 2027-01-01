@@ -36,7 +36,8 @@
 //! six registers and not three. Both references mark the whole pair for an
 //! operand that holds 64 bits: the `.d` operands of the arithmetic, the
 //! comparisons, `mov.d` and the conditional moves, and the register of
-//! `ldc1` and `sdc1`. A single-precision or integer operand marks only
+//! `ldc1` and `sdc1`. The high-word transfers `mfhc1` and `mthc1` also
+//! name a double-width register. A single-precision or integer operand marks only
 //! itself, which is why `lwc1`, `mtc1` and the `.s` forms are unchanged, and
 //! why a 64-bit target or `.module fp=64` — where one register holds the
 //! whole value — marks one register everywhere. A condition flag belongs to
