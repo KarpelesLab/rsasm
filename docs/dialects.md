@@ -185,7 +185,9 @@ Write decimal floating-point constants with `.float` (also `.single` or
 `.tfloat` and `.dc.x` emit ten bytes in x87 extended precision. Values
 round directly to the destination precision with ties to even.
 `.octa` takes signed or unsigned 128-bit integer literals in target byte
-order. Use `.dc.a` for a pointer-sized address expression.
+order. Use `.dc.a` for the GNU address width of the selected target.
+It follows the ABI on x86, the banked address width on 68HC12 and the
+selected core on [AVR](avr.md).
 
 [`.dc`](https://sourceware.org/binutils/docs/as/Dc.html) writes a list of
 values. [`.dcb`](https://sourceware.org/binutils/docs/as/Dcb.html) and

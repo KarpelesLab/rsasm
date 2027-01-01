@@ -88,6 +88,10 @@ impl Architecture for Cpu {
     fn pointer_bytes(&self, _: &ArchState) -> u8 {
         2
     }
+    fn gas_address_bytes(&self) -> u8 {
+        // BFD describes the banked HC12 address space with 32 bits.
+        if matches!(self, Hc12) { 4 } else { 2 }
+    }
     fn initial_state(&self) -> ArchState {
         ArchState {
             bits: 16,

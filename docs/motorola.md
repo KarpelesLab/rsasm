@@ -54,6 +54,8 @@ at address `$8000`. The final word contains `80 00`.
   wraps at 64 KiB. For example, `BRA $0001` placed at `$FFFC` encodes
   an offset of +3. PC-relative indexed addressing uses the same rule.
   For relocations to external targets the linker checks the distance.
+- GNU `.dc.a` writes two bytes on the 68HC11 and four on the 68HC12
+  to accommodate banked addresses. Use `.dc.w` for a 16-bit value on either.
 - With `-d gas`, use dotted GAS directives. With `-d mot`, indent instructions
   and directives so they are not read as labels.
 

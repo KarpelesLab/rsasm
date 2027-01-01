@@ -280,7 +280,7 @@ impl Assembler {
             ".hfloat" => self.numeric_literals(&mut cur, span, Some(Float::Half)),
             ".bfloat16" => self.numeric_literals(&mut cur, span, Some(Float::BFloat16)),
             ".dc.a" => {
-                let width = self.target().pointer_bytes(&self.target().initial_state());
+                let width = self.target().gas_address_bytes();
                 self.dir_data(&mut cur, width, span, false, &text)
             }
             // SPARC and SuperH share .uaword but disagree about its width.

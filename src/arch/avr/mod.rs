@@ -198,6 +198,15 @@ impl Architecture for Avr {
         4
     }
 
+    /// GNU as rounds BFD's 16, 22 or 24 address bits up to the next power
+    /// of two in bytes. The family numbers follow bfd/cpu-avr.c.
+    fn gas_address_bytes(&self) -> u8 {
+        match self.mcu.get().mach {
+            1 | 2 | 25 | 35 | 4 | 100 => 2,
+            _ => 4,
+        }
+    }
+
     fn initial_state(&self) -> ArchState {
         ArchState {
             bits: 16,

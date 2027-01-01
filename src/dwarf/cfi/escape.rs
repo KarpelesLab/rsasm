@@ -12,7 +12,7 @@ pub enum Escape {
 
 impl Assembler {
     pub(super) fn cfi_escape(&mut self, cur: &mut Cursor<'_>) -> Option<Insn> {
-        let ptr = self.target().pointer_bytes(&self.target().initial_state());
+        let ptr = self.target().gas_address_bytes();
         let mut fields = Vec::new();
         let mut bytes = Vec::new();
         loop {

@@ -31,6 +31,18 @@ fn reject(cpu: &str, src: &str) {
 }
 
 #[test]
+fn gas_address_directive_uses_banked_width_on_the_hc12() {
+    for (name, size, kind) in [("68hc11", 2, 5), ("68hc12", 4, 6)] {
+        let mut asm = Assembler::new(arch::lookup(name).unwrap(), Options::new());
+        asm.assemble_str("address.s", ".dc.a ext\n");
+        assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+        assert_eq!(asm.relocs.len(), 1);
+        assert_eq!(asm.relocs[0].kind, kind);
+        assert_eq!(asm.section(asm.relocs[0].section).size, size);
+    }
+}
+
+#[test]
 fn m6800_addressing_matrix_and_origins() {
     check(
         "6800",

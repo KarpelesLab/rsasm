@@ -1422,6 +1422,13 @@ pub trait Architecture: sealed::Sealed + Send {
     /// Width of a pointer in bytes, in the current mode.
     fn pointer_bytes(&self, state: &ArchState) -> u8;
 
+    /// Address field width for GNU .dc.a and .cfi_escape addr().
+    /// Some targets use a different size for ordinary DWARF addresses.
+    #[doc(hidden)]
+    fn gas_address_bytes(&self) -> u8 {
+        self.pointer_bytes(&self.initial_state())
+    }
+
     fn initial_state(&self) -> ArchState;
 
     /// Bits of [`ArchState::private`] that belong to a section. They start

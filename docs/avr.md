@@ -25,6 +25,11 @@ where the linker may need to build a stub. Select individual bytes with
 for an indirect jump with `ldi ZL, pm_lo8(target)` and
 `ldi ZH, pm_hi8(target)`.
 
+GNU `.dc.a` and `.cfi_escape addr(...)` use two bytes for AVR1, AVR2,
+AVR25, AVR35, AVR4 and AVR Tiny, including devices in those families.
+The other AVR families use four bytes. Ordinary DWARF addresses always
+occupy four bytes.
+
 Objects are ready for linker relaxation. Even a branch to a local label
 carries a relocation. Code alignment and origin changes go in `.avr.prop`.
 On a flat image, linker-only operations such as generating stubs are

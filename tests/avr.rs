@@ -81,6 +81,42 @@ fn refused(arch: &str, src: &str, why: &str) {
 // ---- the target -----------------------------------------------------------
 
 #[test]
+fn address_fields_follow_the_selected_avr_device() {
+    for arch in [
+        "avr", "avr1", "avr2", "avr25", "avr35", "avr4", "avrtiny", "attiny85",
+    ] {
+        assert_eq!(text_for(arch, ".dc.a 0x1234"), [0x34, 0x12], "{arch}");
+        assert_eq!(relocs(arch, ".dc.a ext")[0].2, 4); // R_AVR_16
+        refused(
+            arch,
+            ".cfi_startproc\n.cfi_escape data4(1)\n.cfi_endproc",
+            "address size",
+        );
+    }
+    for arch in [
+        "avr3",
+        "avr31",
+        "avr5",
+        "avr51",
+        "avr6",
+        "avrxmega3",
+        "atmega328p",
+    ] {
+        assert_eq!(text_for(arch, ".dc.a 0x1234"), [0x34, 0x12, 0, 0], "{arch}");
+        assert_eq!(relocs(arch, ".dc.a ext")[0].2, 1); // R_AVR_32
+    }
+    let src = ".cfi_startproc\nnop\n.cfi_escape 0x2e,1,addr(0x1234),data2(0x7654)\n.cfi_endproc\n";
+    assert_eq!(
+        &section(&object("avr", src), ".eh_frame")[44..48],
+        &[0x34, 0x12, 0x54, 0x76]
+    );
+    assert_eq!(
+        &section(&object("avr5", src), ".eh_frame")[44..50],
+        &[0x34, 0x12, 0, 0, 0x54, 0x76]
+    );
+}
+
+#[test]
 fn target_properties_match_the_reference_objects() {
     let a = arch::lookup("avr").expect("avr backend");
     // `avr-elf-readelf -h`: "Class: ELF32", "Machine: Atmel AVR 8-bit
