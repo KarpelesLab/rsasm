@@ -21,6 +21,12 @@ pub const ABS22: u32 = 10;
 pub const ABS13: u32 = 11;
 /// The low 10 bits of a value, as `%lo()` produces them.
 pub const LO10: u32 = 12;
+pub const GOT10: u32 = 13;
+pub const GOT13: u32 = 14;
+pub const GOT22: u32 = 15;
+pub const PC10: u32 = 16;
+pub const PC22: u32 = 17;
+pub const WPLT30: u32 = 18;
 pub const ABS64: u32 = 32;
 pub const HH22: u32 = 34;
 pub const HM10: u32 = 35;

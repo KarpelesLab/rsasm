@@ -125,6 +125,7 @@ options:
   -msoft-float       MIPS floating-point ABI, also -mhard-float,
                      -msingle-float, -mdouble-float, -mfp32, -mfp64, -mfpxx
   -KPIC              MIPS: use GOT loads and indirect calls
+                     SPARC: select GOT and PLT relocations (also -K PIC)
   -I <dir>           add <dir> to the .include search path
   -D <sym>[=<val>]   define <sym> before assembling (default value 1)
       --defsym <sym>=<val>
@@ -460,8 +461,11 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             "-32" | "-mabi=32" | "-mabi=o32" => mips_abi = Some("mips"),
             "-n32" | "-mabi=n32" => mips_abi = Some("mipsn32"),
             "-64" | "-mabi=64" | "-mabi=n64" => mips_abi = Some("mips64"),
-            "-fpic" | "-fPIC" | "--fpic" | "--fPIC" | "-fno-pic" | "--fno-pic" | "-KPIC" => {
-                kpic |= arg == "-KPIC";
+            "-fpic" | "-fPIC" | "--fpic" | "--fPIC" | "-fno-pic" | "--fno-pic" | "-KPIC" | "-K" => {
+                if arg == "-K" && next(&mut i, "-K")? != "PIC" {
+                    return Err("expected PIC after -K".into());
+                }
+                kpic |= matches!(arg, "-KPIC" | "-K");
                 let enabled = !arg.ends_with("no-pic");
                 edit(&mut a.options, |o| {
                     o.with_target_flag(TargetFlag::Pic(enabled))
@@ -712,15 +716,19 @@ fn parse_args(args: &[String]) -> Result<Option<Args>, String> {
             .arch
             .as_deref()
             .map_or_else(arch::default_arch, arch::lookup)
-            .filter(|t| t.elf_machine() == 8)
-            .ok_or("the selected ABI or -KPIC requires a MIPS target")?;
+            .ok_or("unknown architecture for ABI or -KPIC")?;
         if let Some(abi) = mips_abi {
+            if target.elf_machine() != 8 {
+                return Err("the selected ABI requires a MIPS target".into());
+            }
             let suffix = if target.endian() == arch::Endian::Little {
                 "el"
             } else {
                 ""
             };
             a.arch = Some(format!("{abi}{suffix}"));
+        } else if !matches!(target.elf_machine(), 2 | 8 | 43) {
+            return Err("-KPIC requires a MIPS or SPARC target".into());
         }
     }
     if let Some(base) = base {

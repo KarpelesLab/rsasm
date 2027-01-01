@@ -1682,7 +1682,7 @@ impl Assembler {
         match kind.link {
             LinkValue::Plain => {}
             LinkValue::EncodedLeb { .. } => return None,
-            LinkValue::Constant => {
+            LinkValue::Constant | LinkValue::ConstantOrLinker(_) => {
                 let value = self.eval(e).ok()?;
                 return self.fold_distance(value)?.as_abs();
             }
@@ -1900,7 +1900,7 @@ impl Assembler {
         at: u64,
     ) -> Option<String> {
         match kind.link {
-            LinkValue::LinkerOnly(what) => {
+            LinkValue::LinkerOnly(what) | LinkValue::ConstantOrLinker(what) => {
                 return Some(format!(
                     "this refers to {what}, which only a linker creates; a flat binary has none"
                 ));

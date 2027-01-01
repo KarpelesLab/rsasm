@@ -231,7 +231,7 @@ pub enum TargetFlag {
     X86(X86Flag),
     /// Allow linker relaxation on RISC-V.
     Relax(bool),
-    /// Select position-independent addressing for RISC-V or MIPS.
+    /// Select position-independent addressing for RISC-V, MIPS or SPARC.
     Pic(bool),
     /// Microchip AVR assembler options.
     #[cfg(feature = "avr")]

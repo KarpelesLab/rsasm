@@ -1478,3 +1478,65 @@ fn v9_address_models_split_the_full_value_and_select_the_elf_relocations() {
         assert!(!errors_for("sparcv9", bad).is_empty(), "{bad}");
     }
 }
+
+#[test]
+fn pic_distinguishes_the_table_from_its_entries_and_preserves_tls() {
+    use rsasm::arch::TargetFlag;
+    use rsasm::assembler::{Assembler, Options};
+    for target in ["sparc", "sparcv9"] {
+        let opts = Options::new().with_target_flag(TargetFlag::Pic(true));
+        let mut asm = Assembler::new(arch::lookup(target).unwrap(), opts.clone());
+        asm.assemble_str(
+            "test.s",
+            "
+base: call .Lhere
+ sethi %hi(_GLOBAL_OFFSET_TABLE_+(. - base)), %i1
+.Lhere: or %i1, %lo(_GLOBAL_OFFSET_TABLE_+(.Lhere - base)), %i1
+ set external+4,%i2
+ add %i1, .Lhere, %i2
+ call f
+ nop
+ call __tls_get_addr, %tgd_call(tv)
+ nop
+ sethi %tie_hi22(tv), %i2
+ .word external
+ .global f
+f: add %i0, .Lhere-base, %i0
+",
+        );
+        assert!(asm.finish(), "{}", asm.diags.render(&asm.sm, false));
+        let got: Vec<_> = asm
+            .relocs
+            .iter()
+            .map(|r| {
+                (
+                    r.offset,
+                    r.kind,
+                    r.addend,
+                    asm.interner.get(asm.symbols.get(r.symbol.unwrap()).name),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (4, 17, 4, "_GLOBAL_OFFSET_TABLE_"),
+                (8, 16, 8, "_GLOBAL_OFFSET_TABLE_"),
+                (12, 15, 4, "external"),
+                (16, 13, 4, "external"),
+                (20, 14, 0, ".Lhere"),
+                (24, 18, 0, "f"),
+                (32, 59, 0, "tv"),
+                (40, 67, 0, "tv"),
+                (44, 3, 0, "external"),
+            ]
+        );
+        let text = section(&asm, ".text");
+        assert_eq!(&text[0..4], &[0x40, 0, 0, 2]);
+        assert_eq!(text[51], 8);
+        let mut flat = Assembler::new(arch::lookup(target).unwrap(), opts.with_relocatable(false));
+        flat.assemble_str("test.s", "x: sethi %hi(x), %o0");
+        assert!(!flat.finish());
+        assert!(flat.diags.render(&flat.sm, false).contains("GOT entry"));
+    }
+}

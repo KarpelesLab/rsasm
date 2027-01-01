@@ -188,6 +188,10 @@ pub enum LinkValue {
     /// Something only a linker creates, described for the diagnostic: "a GOT
     /// entry". A flat binary refuses it.
     LinkerOnly(&'static str),
+    /// An immediate that can hold a plain number or label difference.
+    /// An address instead requires a linker-created object, even when
+    /// the symbol is defined in this file (SPARC PIC addressing).
+    ConstantOrLinker(&'static str),
     /// A branch whose instruction depends on its target: ARM's `bl` becomes
     /// `blx` to a Thumb function, and a branch into the other instruction
     /// set is left to the linker. The backend's

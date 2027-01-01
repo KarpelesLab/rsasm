@@ -1087,3 +1087,27 @@ fn elf_size_check_can_downgrade_nonconstant_sizes_to_warnings() {
             .success()
     );
 }
+
+#[cfg(feature = "sparc")]
+#[test]
+fn sparc_pic_is_independent_of_the_memory_model() {
+    let src = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("sparc-flags.s");
+    std::fs::write(&src, "set ext,%o0\ncall helper\n").unwrap();
+    let object = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_rsasm"))
+            .args(args)
+            .args(["-a", "sparcv9", "--hex"])
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out.stdout
+    };
+    let pic = object(&["-K", "PIC", "-RMO"]);
+    assert_eq!(pic, object(&["-RMO", "-KPIC"]));
+    assert_eq!(pic, object(&["-RMO", "-fPIC"]));
+    assert_ne!(pic, object(&["-RMO"]));
+    assert_ne!(pic, object(&["-KPIC"]));
+    assert_eq!(object(&["-KPIC", "-fno-pic"]), object(&[]));
+    std::fs::remove_file(src).unwrap();
+}

@@ -25,10 +25,12 @@ use crate::cursor::Cursor;
 use crate::dwarf::{CfiTarget, DwarfTarget, Flavor, cfi};
 use crate::expr::{ExprKind, ExprRef};
 use crate::lexer::{Punct, TokKind, Token};
-use crate::section::{Fixup, Variant};
+use crate::section::{Fixup, LinkValue, RelocSymbol, Variant};
 use encode::{BranchKind, BranchSuffix};
 use insn::Form;
 use operand::{Imm, ImmPart, Operand, OperandParser};
+
+const PIC: u64 = 1 << 2;
 
 pub const NAMES: &[&str] = &["sparc", "sparcv9"];
 
@@ -103,13 +105,26 @@ impl Architecture for Sparc {
     }
 
     fn select_flag(&self, state: &mut ArchState, flag: crate::arch::TargetFlag) -> bool {
-        if self.v9
-            && let crate::arch::TargetFlag::SparcMemoryModel(model) = flag
-        {
-            state.features = model as u64;
-            true
-        } else {
-            false
+        use crate::arch::TargetFlag;
+        match flag {
+            TargetFlag::SparcMemoryModel(model) if self.v9 => {
+                state.features = (state.features & !3) | model as u64;
+            }
+            TargetFlag::Pic(true) => state.features |= PIC,
+            TargetFlag::Pic(false) => state.features &= !PIC,
+            _ => return false,
+        }
+        true
+    }
+
+    // The table itself is located by its distance from the PC. All
+    // other symbols select entries within it. Decide after expression
+    // folding so an addend such as (.Lhere - .Lbase) is immaterial.
+    fn reloc_for_symbol(&self, reloc: u32, name: &str) -> u32 {
+        match (reloc, name) {
+            (reloc::GOT22, "_GLOBAL_OFFSET_TABLE_") => reloc::PC22,
+            (reloc::GOT10, "_GLOBAL_OFFSET_TABLE_") => reloc::PC10,
+            _ => reloc,
         }
     }
 
@@ -375,14 +390,14 @@ impl Architecture for Sparc {
                 Form::BranchReg(rcond) => encode::branch_reg(cx, &m, req.span, rcond, sfx, &ops),
                 form => encode::encode(cx, &m, req.span, form, &ops),
             };
-            return attach_mark(cx, words?, mark, &ops);
+            return finish_instruction(cx, words?, mark, &ops);
         }
 
         if synth::is_synthetic(&m) {
             let (body, mark) = tls_mark(cx, cur.rest())?;
             let ops = OperandParser { cx }.parse_list(&Cursor::new(body))?;
             let words = synth::assemble(cx, &m, req.span, &ops)?;
-            return attach_mark(cx, words, mark, &ops);
+            return finish_instruction(cx, words, mark, &ops);
         }
 
         cx.error(req.mnemonic_span, format!("unknown instruction `{m}`"));
@@ -401,7 +416,7 @@ fn tls_mark<'t>(cx: &mut AsmCtx<'_>, toks: &'t [Token]) -> Option<(&'t [Token], 
     Some((body, Some(imm)))
 }
 
-/// Puts a thread-local mark on the instruction just assembled.
+/// Select PIC relocations or attach an explicit thread-local mark.
 ///
 /// GNU as makes the operator the instruction's own relocation rather than a
 /// field's, so it refuses one on an instruction that has a field to relocate
@@ -411,13 +426,36 @@ fn tls_mark<'t>(cx: &mut AsmCtx<'_>, toks: &'t [Token]) -> Option<(&'t [Token], 
 /// `call`'s displacement, which is why they are allowed only on
 /// `call __tls_get_addr`, the one target whose address the linker can work
 /// out from the relocation alone.
-fn attach_mark(
+fn finish_instruction(
     cx: &mut AsmCtx<'_>,
     mut words: Vec<Variant>,
     mark: Option<Imm>,
     ops: &[Operand],
 ) -> Option<Vec<Variant>> {
     let Some(mark) = mark else {
+        if cx.state.features & PIC != 0 {
+            for fix in words.iter_mut().flat_map(|v| &mut v.fixups) {
+                let reloc = match fix.kind.reloc {
+                    reloc::HI22 => reloc::GOT22,
+                    reloc::LO10 => reloc::GOT10,
+                    reloc::ABS13 => reloc::GOT13,
+                    reloc::WDISP30 => {
+                        // Local calls still resolve directly in this section.
+                        fix.kind.reloc = reloc::WPLT30;
+                        continue;
+                    }
+                    _ => continue,
+                };
+                // A GOT slot belongs to the actual symbol, even for local
+                // labels. Constants and intra-section differences still
+                // fold normally. A flat image cannot supply a GOT.
+                fix.kind = fix
+                    .kind
+                    .with_reloc(reloc)
+                    .with_reloc_symbol(RelocSymbol::Symbol);
+                fix.kind = fix.kind.link(LinkValue::ConstantOrLinker("a GOT entry"));
+            }
+        }
         return Some(words);
     };
     let ImmPart::Tls(op) = mark.part else {

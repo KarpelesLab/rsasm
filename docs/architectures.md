@@ -645,6 +645,20 @@ local labels in the same section. In flat output, displacements are
 signed, PLT references resolve to the function itself and TLS offsets
 require a linker. See the [SPARC ELF relocation tables](https://docs.oracle.com/cd/E26505_01/html/E26506/chapter6-54839.html).
 
+### Position-independent SPARC code
+
+Use `-KPIC`, `-K PIC` or `-fPIC` for position-independent code on
+both SPARC targets. Use `-fno-pic` to restore absolute addressing.
+The last setting wins. These switches leave the V9 memory model unchanged.
+
+With PIC enabled, `%hi` and `%lo` on `_GLOBAL_OFFSET_TABLE_` compute
+the distance to the table. On other symbols they compute the offset of
+the symbol's entry within that table. A plain 13-bit symbolic immediate
+uses `R_SPARC_GOT13`. Calls that require relocation use `R_SPARC_WPLT30`.
+Local calls in the same section still resolve directly. TLS operators,
+data directives, numeric constants and differences within a section
+retain their usual meaning. A flat image cannot supply a GOT entry.
+
 ### SPARC V9 address construction
 
 For a 64-bit address, build its upper 32 bits with `%hh` and `%hm`,

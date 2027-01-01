@@ -250,6 +250,7 @@ options:
   -msoft-float       MIPS floating-point ABI, also -mhard-float,
                      -msingle-float, -mdouble-float, -mfp32, -mfp64, -mfpxx
   -KPIC              MIPS: use GOT loads and indirect calls
+                     SPARC: select GOT and PLT relocations (also -K PIC)
   -I <dir>           add <dir> to the .include search path
   -D <sym>[=<val>]   define <sym> before assembling (default value 1)
       --defsym <sym>=<val>
