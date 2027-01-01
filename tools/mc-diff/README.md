@@ -10,11 +10,24 @@ $ tools/mc-diff/run.sh            # every architecture that has a corpus
 $ tools/mc-diff/run.sh aarch64    # just one
 ```
 
+Set both `RSASM` and `HEXDUMP` to the paths of existing binaries to
+skip the Cargo build. `HEXDUMP` refers to the project's
+[`hexdump` example](../../examples/hexdump.rs).
+
 ## Adding a corpus
 
 `<arch>.txt` holds one instruction per line; `#` starts a comment. Optionally
 `<arch>-programs.txt` holds multi-line snippets separated by `=== <name>`
 lines, for anything that needs labels, branch relaxation or directives.
+
+On x86 the harness batches up to 128 independent instructions. Each
+instruction is followed by a byte giving its length. This preserves each
+instruction boundary in the comparison, even when adjacent instructions
+can have different lengths. Branches, directives, labels and standalone
+prefixes still run in isolation. If either assembler fails or the bytes
+differ, the harness reruns each line separately to identify the case.
+Use `MC_DIFF_SINGLE=1 tools/mc-diff/run.sh x86-64` to check every line
+in isolation.
 
 `<arch>-*-words.txt` is one instruction per line too, for a fixed-width
 instruction set and a corpus large enough for that to matter: its lines are

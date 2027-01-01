@@ -8,6 +8,7 @@
 #
 #   tools/mc-diff/run.sh              # every architecture with a corpus
 #   tools/mc-diff/run.sh aarch64      # just one
+#   MC_DIFF_SINGLE=1 tools/mc-diff/run.sh x86-64  # isolate each x86 line
 #
 # Corpora live in tools/mc-diff/<arch>.txt, one instruction per line, and
 # optionally tools/mc-diff/<arch>-programs.txt, multi-line snippets separated
@@ -84,7 +85,9 @@ case "$(llvm-mc --version)" in
   *"LLVM version 22."*) ;;
   *) echo "warning: the corpora were verified against LLVM 22; expect version drift" >&2 ;;
 esac
-cargo build --quiet --manifest-path "$root/Cargo.toml" --all-features --example hexdump --bin rsasm || exit 1
+if [ -z "${RSASM:-}" ] || [ -z "${HEXDUMP:-}" ]; then
+  cargo build --quiet --manifest-path "$root/Cargo.toml" --all-features --example hexdump --bin rsasm || exit 1
+fi
 built_root=$root
 . "$here/../built.sh"
 . "$here/compare-object.sh"
@@ -163,25 +166,56 @@ compare_object() { # arch, rsasm_arch, triple, flags, header, name, source
   compare_elf_objects "$d" "$arch" "$name" "$m" "$r" "$@"
 }
 
-# Compares a batch of one-instruction lines at once. A fixed-width
-# instruction set lets a batch that matches count as a match of every line in
-# it; only a batch that differs is gone through a line at a time, to say
-# which line it was.
+# With a fixed width the concatenation already gives every instruction's
+# boundaries. For x86, append a length byte after each instruction. Reading
+# from the end then recovers every boundary, even for adjacent identical bytes.
+# On any difference rerun each original line for an isolated diagnostic.
 batch=()
-flush_batch() { # arch, rsasm_arch, triple, flags, header
-  [ ${#batch[@]} -eq 0 ] && return 0
-  local src m r l
-  src=$(with_header "$5" "$(printf '%s\n' "${batch[@]}")")
-  m=$(printf '%s\n' "$src" | mc "$3" "$4")
-  r=$(printf '%s\n' "$src" | "$hexdump" "$2" 2>&1)
-  if [ "$m" = "$r" ]; then
-    pass=$((pass + ${#batch[@]}))
+flush_batch() { # arch, rsasm_arch, triple, flags, header, [x86]
+  local src m r l i n=${#batch[@]}
+  [ "$n" -eq 0 ] && return 0
+  if [ "${6:-}" = x86 ]; then
+    src=
+    for ((i = 0; i < n; i++)); do
+      src+=".Lmc_diff_$i:
+${batch[i]}
+.byte . - .Lmc_diff_$i
+"
+    done
+    src=$(with_header "$5" "$src")
+  else
+    src=$(with_header "$5" "$(printf '%s\n' "${batch[@]}")")
+  fi
+  # Require at least one space-separated hex byte per case.
+  if m=$(printf '%s\n' "$src" | mc "$3" "$4") &&
+     r=$(printf '%s\n' "$src" | "$hexdump" "$2" 2>&1) &&
+     [ "$m" = "$r" ] && [ "${#r}" -ge "$((3 * n - 1))" ]; then
+    pass=$((pass + n))
   else
     for l in "${batch[@]}"; do
       compare "$1" "$2" "$3" "$4" "$5" "$l" "$l"
     done
   fi
   batch=()
+}
+
+# Only ordinary instructions can share one translation unit. Isolate
+# directives, labels, assignments, comments, multiple statements, local
+# references, branches and standalone prefixes. A braced encoding selector
+# on the same line still needs a complete, batchable mnemonic after it.
+x86_batchable() {
+  local LC_ALL=C line=$1
+  case "$line" in
+    *[.:@/]*|*';'*|*'#'*|*'\'*) return 1 ;;
+    '{nf} '*|'{evex} '*|'{rex2} '*) line=${line#* } ;;
+  esac
+  # Allow a flag suffix like {dfv=zf}, but keep "name = value" isolated.
+  [[ $line =~ ^[[:space:]]*([a-z][a-z0-9_]*)([[:space:]]+[^=[:space:]]|$) ]] || return 1
+  case "${BASH_REMATCH[1]}" in
+    j*|ljmp*|call*|lcall*|loop*|xbegin*) return 1 ;;
+    lock|rep*|rex*|data*|addr*|[cdefgs]s|bnd|notrack|xacquire|xrelease|wait|fwait) return 1 ;;
+  esac
+  [[ ! $line =~ (^|[^[:alnum:]_])[0-9]+[bf]([^[:alnum:]_]|$) ]]
 }
 
 words() { # file, arch, rsasm_arch, triple, flags, header
@@ -219,11 +253,22 @@ run_arch() { # arch, rsasm_arch, triple, flags, header
   local before=$((pass + fail))
 
   if [ -f "$lines" ]; then
-    while IFS= read -r line; do
+    local x86=0
+    if [[ ${MC_DIFF_SINGLE:-0} != 1 && ( $rs = x86-64 || $rs = i386 ) ]]; then
+      x86=1
+    fi
+    while IFS= read -r line || [ -n "$line" ]; do
       [ -z "$line" ] && continue
       case "$line" in \#*) continue ;; esac
-      compare "$arch" "$rs" "$triple" "$flags" "$header" "$line" "$line"
+      if (( x86 )) && x86_batchable "$line"; then
+        batch+=("$line")
+        [ ${#batch[@]} -ge 128 ] && flush_batch "$@" x86
+      else
+        (( x86 )) && flush_batch "$@" x86
+        compare "$@" "$line" "$line"
+      fi
     done < "$lines"
+    (( x86 )) && flush_batch "$@" x86
   fi
 
   local w
