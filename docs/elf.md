@@ -501,3 +501,26 @@ In a TOC section, `.tc item[TC],item` aligns to a pointer boundary and
 emits a pointer to `item`. The storage class in brackets comes from XCOFF.
 For ELF, define a label separately to refer to the slot. On 32-bit
 PowerPC a TOC entry occupies four bytes.
+
+### ELFv1 descriptors
+
+The [PowerPC64 ELFv1 ABI](https://refspecs.linuxfoundation.org/ELF/ppc64/PPC-elf64abi.html)
+defines three doublewords for a function descriptor in §3.2.5. The first
+selects the code entry. The second asks the linker for the TOC base using
+`R_PPC64_TOC` against symbol zero. The last holds the environment pointer,
+usually zero.
+
+```asm
+.abiversion 1
+.section .opd,"aw",@progbits
+.p2align 3
+.globl example
+.type example,@function
+example: .quad .Lcode, .TOC.@tocbase, 0
+.text
+.Lcode: blr
+```
+
+`.TOC.@tocbase` accepts a constant addend and requires an eight-byte field
+in a relocatable PowerPC64 ELF object. The expression introduces no
+undefined `.TOC.` symbol.

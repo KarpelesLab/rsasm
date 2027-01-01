@@ -2,6 +2,7 @@
 
 use crate::assembler::Assembler;
 use crate::cursor::Cursor;
+use crate::expr::{BinOp, ExprKind, ExprRef};
 use crate::lexer::Punct;
 use crate::output::Format;
 use crate::section::{FragKind, Fragment};
@@ -49,6 +50,52 @@ impl Assembler {
             }
         }
         true
+    }
+
+    /// ELFv1 §§3.2.5 and 4.5. The second doubleword of a function
+    /// descriptor asks for the TOC base selected by the linker. The
+    /// spelling .TOC. in this field introduces no undefined symbol.
+    pub(super) fn ppc_tocbase(&mut self, size: u8, e: ExprRef) {
+        let span = self.exprs.span(e);
+        if self.options.format != Format::Elf || !self.options.relocatable || size != 8 {
+            self.diags
+                .error(span, "`@tocbase` needs an eight-byte PowerPC64 ELF field");
+            return;
+        }
+        let Some(addend) = self.ppc_toc_addend(e) else {
+            self.diags.error(
+                span,
+                "expected `.TOC.@tocbase` with an optional constant addend",
+            );
+            return;
+        };
+        let expr = self.exprs.int(addend as u64, span);
+        let kind = crate::section::FixupKind::data(size)
+            .with_reloc(crate::arch::powerpc::reloc::TOC_BASE)
+            .relocated_in_objects();
+        self.cur_section().emit_fixup(size, expr, kind, span);
+    }
+
+    fn ppc_toc_addend(&self, mut e: ExprRef) -> Option<i64> {
+        let mut addend = 0i64;
+        loop {
+            e = match self.exprs.get(e).kind {
+                ExprKind::Modifier(n, inner) if self.interner.get(n) == "tocbase" => inner,
+                ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub), base, offset)
+                    if self.find_modifier(offset).is_none() =>
+                {
+                    let offset = self.eval_ref(offset).ok()?.as_abs()?;
+                    addend = if op == BinOp::Add {
+                        addend.wrapping_add(offset)
+                    } else {
+                        addend.wrapping_sub(offset)
+                    };
+                    base
+                }
+                ExprKind::Sym(n) if self.interner.get(n) == ".TOC." => return Some(addend),
+                _ => return None,
+            }
+        }
     }
 
     /// The XCOFF name and storage mapping class introduce an ELF .tc

@@ -258,3 +258,37 @@ fn toc_entries_align_and_use_the_target_pointer_size() {
         assert!(!errors_for("powerpc64le", src).is_empty());
     }
 }
+
+#[test]
+fn elfv1_descriptors_relocate_the_toc_against_symbol_zero() {
+    let src = ".abiversion 1\n.section .opd,\"aw\",@progbits\nf: .quad .Lentry, .TOC.@tocbase, 0\n.data\n.quad .TOC.@tocbase+8, .TOC.@tocbase-4\n.text\n.Lentry: blr\n";
+    for arch in ["powerpc64", "powerpc64le"] {
+        let asm = assemble_for(arch, src);
+        assert!(
+            !asm.diags.has_errors(),
+            "{}",
+            asm.diags.render(&asm.sm, false)
+        );
+        let entries: Vec<_> = asm
+            .relocs
+            .iter()
+            .filter(|r| r.kind == 51)
+            .map(|r| (r.offset, r.symbol, r.addend))
+            .collect();
+        assert_eq!(entries, [(8, None, 0), (0, None, 8), (8, None, -4)]);
+        assert!(asm.relocs.iter().any(|r| r.kind == 38 && r.offset == 0));
+    }
+    for src in [
+        ".long .TOC.@tocbase\n",
+        ".quad symbol@tocbase\n",
+        ".quad .TOC.@tocbase + other\n",
+    ] {
+        assert!(errors_for("powerpc64", src).contains("tocbase"));
+    }
+    assert!(errors_for("powerpc", ".quad .TOC.@tocbase\n").contains("tocbase"));
+    assert!(
+        assemble_flat_for("powerpc64", ".quad .TOC.@tocbase\n", 0)
+            .diags
+            .has_errors()
+    );
+}

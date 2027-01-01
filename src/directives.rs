@@ -1149,6 +1149,11 @@ impl Assembler {
                 );
                 return;
             }
+            #[cfg(feature = "powerpc")]
+            if name == "tocbase" && self.arch.elf_machine() == 21 {
+                self.ppc_tocbase(size, e);
+                return;
+            }
             let width = self.arch.data_modifier_width(&name, size).min(size);
             match self.arch.modifier_reloc(&name, width, false) {
                 Some(r) => {

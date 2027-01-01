@@ -116,6 +116,7 @@ pub const TOC16: u32 = 47;
 pub const TOC16_LO: u32 = 48;
 pub const TOC16_HI: u32 = 49;
 pub const TOC16_HA: u32 = 50;
+pub const TOC_BASE: u32 = 51;
 /// The DS-form variants, whose low two bits belong to the opcode.
 pub const ADDR16_DS: u32 = 56;
 pub const ADDR16_LO_DS: u32 = 57;
